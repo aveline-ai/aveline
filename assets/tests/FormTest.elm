@@ -9,6 +9,7 @@ message carrying a form (the form is skipped; its words remain).
 
 import Dict
 import Expect
+import Html
 import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
@@ -43,7 +44,7 @@ six =
 
 draw : W.Form -> Form.Draft -> Query.Single Form.Msg
 draw f d =
-    Form.view { toMsg = identity, answeredLine = "Answered by Ann" } f d |> Query.fromHtml
+    Form.view { toMsg = identity, answeredLine = "Answered by Ann", answeredMark = Html.text "" } f d |> Query.fromHtml
 
 
 suite : Test

@@ -73,6 +73,10 @@ type alias Release =
 
     -- The docs, views and queries its words reference, as they are now.
     , links : List ( String, String, String )
+
+    -- Who recorded it (`by`: `{kind, name}`, an agent or a person); a
+    -- server that does not say means the deployer, the only one that may.
+    , by : Maybe { agent : Bool, name : String }
     }
 
 
@@ -115,6 +119,21 @@ releaseDecoder =
             , D.succeed []
             ]
         )
+        |> D.andThen
+            (\r ->
+                D.map r
+                    (D.oneOf
+                        [ D.field "by"
+                            (D.nullable
+                                (D.map2 (\kind name -> { agent = kind == "agent", name = name })
+                                    (D.field "kind" D.string)
+                                    (D.field "name" D.string)
+                                )
+                            )
+                        , D.succeed Nothing
+                        ]
+                    )
+            )
 
 
 pageDecoder : Decoder Page
@@ -166,6 +185,9 @@ type alias ViewConfig msg =
     , onBack : msg
     , href : String -> String
     , listHref : String
+
+    -- What the workspace calls its deployer ("the deployer")
+    , deployerName : String
     }
 
 
@@ -410,9 +432,40 @@ detailView config =
                                     r.threads
                             )
                     , Html.p [ class "av-rel-full-sha" ] [ Html.text "Commit ", Html.code [] [ Html.text r.sha ] ]
+                    , recordedBy config r
                     ]
                 ]
             ]
+
+
+{-| Who recorded the release, said plainly: a person or an agent, and
+which (Aveline's decision 12). Only the deployer records one today.
+-}
+recordedBy : ViewConfig msg -> Release -> Html msg
+recordedBy config r =
+    let
+        ( name, agent ) =
+            case r.by of
+                Just by ->
+                    ( if by.agent && by.name == "Agent" then
+                        config.deployerName
+
+                      else
+                        by.name
+                    , by.agent
+                    )
+
+                Nothing ->
+                    ( config.deployerName, True )
+    in
+    Html.p [ class "av-rel-by", id "av-rel-by" ]
+        [ Html.text ("Recorded by " ++ name ++ " ")
+        , if agent then
+            Html.span [ class "av-chip-agent" ] [ Html.text "AGENT" ]
+
+          else
+            Html.span [ class "av-chip-person" ] [ Html.text "PERSON" ]
+        ]
 
 
 

@@ -192,7 +192,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> withStatus bosThread bosThread |> Query.has [ text "Bo's agent: Working" ]
-                        , \_ -> withStatus bosThread Nothing |> Query.has [ text "Agent: Working" ]
+                        , \_ -> withStatus bosThread Nothing |> Query.has [ text "The deployer: Working" ]
                         , \_ -> withStatus Nothing Nothing |> Query.hasNot [ text "Agent:" ]
                         ]
                         ()
@@ -204,7 +204,7 @@ suite =
                         |> Query.count (Expect.equal 0)
             ]
         , describe "the thread"
-            [ test "a builder's name goes before its AGENT chip; the deployer's chip stands alone" <|
+            [ test "a builder's name goes before its AGENT chip; the deployer is named too (Aveline: the workspace's name for it)" <|
                 \_ ->
                     let
                         page =
@@ -214,8 +214,9 @@ suite =
                     in
                     Expect.all
                         [ \q -> q |> Query.findAll [ class "av-chip-agent" ] |> Query.count (Expect.equal 2)
-                        , \q -> q |> Query.findAll [ class "av-agent-name" ] |> Query.count (Expect.equal 1)
-                        , \q -> q |> Query.find [ class "av-agent-name" ] |> Query.has [ text "Bo's agent" ]
+                        , \q -> q |> Query.findAll [ class "av-agent-name" ] |> Query.count (Expect.equal 2)
+                        , \q -> q |> Query.findAll [ class "av-agent-name" ] |> Query.first |> Query.has [ text "Bo's agent" ]
+                        , \q -> q |> Query.findAll [ class "av-agent-name" ] |> Query.index 1 |> Query.has [ text "The deployer" ]
                         ]
                         page
             , test "two agents close together are two groups" <|

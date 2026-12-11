@@ -310,7 +310,7 @@ viewerSuite =
                         -- who and when, and the message's first line
                         viewerOf (step (OpenImage 12) gallery)
                             |> Query.find [ class "av-viewer-caption" ]
-                            |> Query.has [ text "Agent · ", text "Two options" ]
+                            |> Query.has [ text "The deployer · ", text "Two options" ]
                     , \_ ->
                         -- the open image is the stage's, its stored size laid out
                         viewerOf (step (OpenImage 12) gallery)
@@ -850,7 +850,7 @@ suite =
                     Expect.all
                         [ \_ -> words (with base) |> Query.has [ text "Charlie: Bigger, please" ]
                         , \_ -> words (with { base | authorId = Just "sam" }) |> Query.has [ text "You: Bigger, please" ]
-                        , \_ -> words (with { base | agent = True, authorId = Nothing, name = "Agent" }) |> Query.has [ text "Agent: Bigger, please" ]
+                        , \_ -> words (with { base | agent = True, authorId = Nothing, name = "Agent" }) |> Query.has [ text "The deployer: Bigger, please" ]
                         , \_ -> words (with { base | agent = True, authorId = Nothing, name = "Bo's agent" }) |> Query.has [ text "Bo's agent: Bigger, please" ]
                         , \_ -> words (with { base | text = "", images = 1 }) |> Query.has [ text "Charlie: Photo" ]
                         , \_ -> words (with { base | card = Just "pending" }) |> Query.has [ text "Ship card · waiting" ]
@@ -1343,6 +1343,7 @@ release n body =
     , shippedAt = 1000 * n
     , live = n == 553
     , links = []
+    , by = Nothing
     }
 
 

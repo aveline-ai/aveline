@@ -63,6 +63,7 @@ import Json.Encode as Enc
 import Set exposing (Set)
 import Task
 import Time
+import Workspace.Actor as Actor
 import Workspace.AgentPanel as AgentPanel
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workspace.Camera as WorkspaceCamera
@@ -1764,7 +1765,7 @@ shownImages model =
                             who =
                                 case m.author of
                                     Agent a ->
-                                        a.name
+                                        Actor.sentence (Actor.agentName model.config a)
 
                                     Person p ->
                                         if p.id == model.me then
@@ -3609,7 +3610,7 @@ threadItem model thread =
                             Html.span [ class "av-item-preview" ] [ Html.text (previewWords model thread.preview) ]
 
                         else
-                            statusLine thread.agent s
+                            statusLine model.config thread.agent s
 
                     Nothing ->
                         Html.span [ class "av-item-preview" ] [ Html.text (previewWords model thread.preview) ]
@@ -3902,7 +3903,11 @@ previewWords model preview =
                     not p.agent && p.authorId == Just model.me
 
                 who =
-                    if p.agent then
+                    if p.agent && p.name == W.deployer.name then
+                        -- the wire's deployer ("Agent"): the workspace's name for it
+                        Actor.deployerLabel model.config
+
+                    else if p.agent then
                         p.name
 
                     else if mine then
@@ -3961,11 +3966,11 @@ liveStatus model status =
 
 
 {-| A status line. In a thread a builder owns (`owner`), it says which
-agent set it, as messages do: the builder's name, or "Agent" for the
-deployer; in the deployer's own threads it reads as it always did.
+agent set it, as messages do: the builder's name, or the workspace's name
+for the deployer ("The deployer"); in the deployer's own threads it reads as it always did.
 -}
-statusLine : Maybe W.ThreadAgent -> W.Status -> Html msg
-statusLine owner s =
+statusLine : Config -> Maybe W.ThreadAgent -> W.Status -> Html msg
+statusLine config owner s =
     let
         who =
             case ( s.agent, owner ) of
@@ -3973,7 +3978,7 @@ statusLine owner s =
                     a.name ++ ": "
 
                 ( Nothing, Just _ ) ->
-                    W.deployer.name ++ ": "
+                    Actor.deployerLabel config ++ ": "
 
                 ( Nothing, Nothing ) ->
                     ""
@@ -4078,6 +4083,7 @@ releasesConfig model =
     , onBack = ReleaseBack
     , href = \v -> pathTo model (Route.Release v)
     , listHref = pathTo model Route.Releases
+    , deployerName = model.config.deployerName
     }
 
 
@@ -4163,7 +4169,7 @@ headView model =
                 rest =
                     case status of
                         Just s ->
-                            statusLine listener s
+                            statusLine model.config listener s
 
                         Nothing ->
                             Html.span [ class "av-head-quiet" ] [ Html.text active ]
@@ -4397,16 +4403,21 @@ rowView model row =
                                     -- for an owner or the agent by name. A
                                     -- builder's name (someone's own agent) goes
                                     -- before its chip; the deployer's is the
-                                    -- chip alone.
+                                    -- workspace's name for it (Aveline:
+                                    -- every agent is named, decision 12).
                                     Agent a ->
-                                        case a.id of
-                                            Just _ ->
-                                                [ Html.span [ class "av-name av-agent-name" ] [ Html.text a.name ]
-                                                , Html.span [ class "av-chip-agent" ] [ Html.text "AGENT" ]
-                                                ]
+                                        [ Html.span [ class "av-name av-agent-name" ]
+                                            [ Html.text
+                                                (case a.id of
+                                                    Just _ ->
+                                                        a.name
 
-                                            Nothing ->
-                                                [ Html.span [ class "av-chip-agent" ] [ Html.text "AGENT" ] ]
+                                                    Nothing ->
+                                                        Actor.deployerLabel model.config
+                                                )
+                                            ]
+                                        , Actor.chip Actor.Agent
+                                        ]
 
                                     Person p ->
                                         [ Html.span [ class "av-name" ] [ Html.text p.name ]
@@ -4507,6 +4518,14 @@ messageView model m =
                                     "Answered"
                                         ++ (f.answeredBy |> Maybe.map (\n -> " by " ++ n) |> Maybe.withDefault "")
                                         ++ (f.answeredAt |> Maybe.map (\at -> " · " ++ clock model.zone at) |> Maybe.withDefault "")
+
+                                -- Only a signed-in person answers a form.
+                                , answeredMark =
+                                    if f.answeredBy /= Nothing then
+                                        Actor.chip Actor.Person
+
+                                    else
+                                        Html.text ""
                                 }
                                 f
                                 (Dict.get f.id model.formDrafts |> Maybe.withDefault Form.empty)
@@ -5050,7 +5069,7 @@ handoverView model m =
         who =
             case m.author of
                 Agent a ->
-                    a.name
+                    Actor.sentence (Actor.agentName model.config a)
 
                 Person p ->
                     p.name
@@ -5187,6 +5206,7 @@ cardView model m =
                                             [ Html.span [ class "av-stamp-live" ] [ Html.text ("Live in " ++ version) ]
                                             , Html.text (" · approved by " ++ who)
                                             ]
+                                        , Actor.chip Actor.Person
                                         ]
                                     ]
 
@@ -5197,17 +5217,18 @@ cardView model m =
                                     [ Html.p [ class "av-stamp is-shipping" ]
                                         [ Html.span [ class "av-stamp-spin", A.attribute "aria-hidden" "true" ] []
                                         , words [ Html.text ("Shipping · approved by " ++ who) ]
+                                        , Actor.chip Actor.Person
                                         ]
                                     ]
 
                                 ( "approved", _, _ ) ->
                                     [ Html.p [ class "av-stamp" ]
-                                        [ Icon.icon "check-circle" Icon.S20, words [ Html.text ("Approved by " ++ who) ] ]
+                                        [ Icon.icon "check-circle" Icon.S20, words [ Html.text ("Approved by " ++ who) ], Actor.chip Actor.Person ]
                                     ]
 
                                 _ ->
                                     [ Html.p [ class "av-stamp is-held" ]
-                                        [ Icon.icon "pause-circle" Icon.S20, words [ Html.text ("Held by " ++ who) ] ]
+                                        [ Icon.icon "pause-circle" Icon.S20, words [ Html.text ("Held by " ++ who) ], Actor.chip Actor.Person ]
                                     ]
                     )
                  ]

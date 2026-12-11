@@ -303,6 +303,16 @@
   font-family: var(--family-pixel); font-size: 8px; letter-spacing: 0.06em; padding: 3px 5px 2px; border-radius: var(--round-sm, 4px);
   background: var(--av-agent); color: var(--av-agent-fg);
 }
+/* Aveline: who did it, said plainly (decision 12). A person's mark is the
+   AGENT chip's quiet twin: outlined, never the agent's colour. */
+.av-chip-person {
+  flex: none; font-family: var(--family-pixel); font-size: 8px; letter-spacing: 0.06em; padding: 2px 4px 1px; border-radius: var(--round-sm, 4px);
+  color: var(--av-muted); border: 1px solid var(--av-line); vertical-align: 1px;
+}
+.av-stamp .av-chip-person, .av-stamp .av-chip-agent { flex: none; margin-left: 2px; }
+.av-form-quiet .av-chip-person { margin-left: 6px; }
+.av-rel-by { margin: 8px 0 0; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-rel-by .av-chip-agent, .av-rel-by .av-chip-person { vertical-align: 1px; }
 .av-role {
   font-size: 10px; font-weight: 700; letter-spacing: 0.06em; line-height: 16px; padding: 0 5px; border-radius: var(--round-sm, 4px);
   color: var(--av-muted); border: 1px solid var(--av-line);

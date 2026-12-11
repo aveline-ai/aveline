@@ -230,10 +230,11 @@ decodeDraft text =
 
 
 {-| The form: open (to answer), answered (what was chosen, by whom) or
-withdrawn. `toMsg` wraps its messages; `answeredLine` the "Answered by
+withdrawn. `toMsg` wraps its messages; `answeredMark` says who answered
+(a person or an agent, `Workspace.Actor.chip`) after `answeredLine`, the "Answered by
 <name> · <time>" words.
 -}
-view : { toMsg : Msg -> msg, answeredLine : String } -> Form -> Draft -> Html msg
+view : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> Form -> Draft -> Html msg
 view cfg form draft =
     case form.state of
         "answered" ->
@@ -249,7 +250,7 @@ view cfg form draft =
             open cfg form draft
 
 
-summary : { toMsg : Msg -> msg, answeredLine : String } -> Form -> Html msg
+summary : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> Form -> Html msg
 summary cfg form =
     Html.div [ class "av-form is-answered", A.attribute "data-form" (String.fromInt form.id) ]
         [ Html.p [ class "av-form-eyebrow" ] [ Html.text "Answered" ]
@@ -264,7 +265,7 @@ summary cfg form =
                 form.questions
                 (form.answers ++ List.repeat (List.length form.questions) { choices = [], other = Nothing, skipped = True })
             )
-        , Html.p [ class "av-form-quiet" ] [ Html.text cfg.answeredLine ]
+        , Html.p [ class "av-form-quiet" ] [ Html.text cfg.answeredLine, cfg.answeredMark ]
         ]
 
 
@@ -294,7 +295,7 @@ pickWords p =
             )
 
 
-open : { toMsg : Msg -> msg, answeredLine : String } -> Form -> Draft -> Html msg
+open : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> Form -> Draft -> Html msg
 open cfg form draft =
     let
         fid =
@@ -443,7 +444,7 @@ open cfg form draft =
         ]
 
 
-sendButton : { toMsg : Msg -> msg, answeredLine : String } -> String -> Draft -> Bool -> Html msg
+sendButton : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> String -> Draft -> Bool -> Html msg
 sendButton cfg fid draft canSend =
     Html.button
         [ A.type_ "button"
@@ -462,7 +463,7 @@ sendButton cfg fid draft canSend =
         ]
 
 
-questionView : { toMsg : Msg -> msg, answeredLine : String } -> String -> Int -> FormQuestion -> Pick -> List (Html msg)
+questionView : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> String -> Int -> FormQuestion -> Pick -> List (Html msg)
 questionView cfg fid n q p =
     let
         role =
@@ -556,7 +557,7 @@ questionView cfg fid n q p =
     ]
 
 
-reviewView : { toMsg : Msg -> msg, answeredLine : String } -> String -> Form -> Draft -> List (Html msg)
+reviewView : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> String -> Form -> Draft -> List (Html msg)
 reviewView cfg fid form draft =
     [ Html.h3 [ class "av-form-question", id ("av-form-" ++ fid ++ "-q-" ++ String.fromInt (List.length form.questions)), A.tabindex -1 ] [ Html.text "Look it over, then send" ]
     , Html.div [ class "av-form-review" ]
