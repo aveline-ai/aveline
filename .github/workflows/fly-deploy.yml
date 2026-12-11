@@ -1,17 +1,27 @@
 # See https://fly.io/docs/app-guides/continuous-deployment-with-github-actions/
+#
+# The running instance (Fly app `aveline`, charlie.aveline.ai) is Aveline v1.
+# It deploys ONLY from the `v1` maintenance branch: a push to `main` (where
+# v2 is developed) never deploys. GitHub runs the copy of this file that is
+# in the pushed commit, so this trigger is what the `v1` branch carries.
 
 name: Fly Deploy
 on:
   push:
     branches:
-      - main
+      - v1
 jobs:
   deploy:
     name: Deploy app
+    # Belt and braces: whatever event starts this job, it only deploys the v1 branch.
+    if: github.ref == 'refs/heads/v1'
     runs-on: ubuntu-latest
     concurrency: deploy-group    # optional: ensure only one action runs at a time
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Exactly the commit that was pushed to v1 (never main).
+          ref: ${{ github.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@master
       # --ha=false: a deploy never creates a spare second machine.
       - run: flyctl deploy --remote-only --ha=false
