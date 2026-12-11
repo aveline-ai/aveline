@@ -1,0 +1,1746 @@
+/* ---- The Workspace (Workspace.Page; docs/client.md) ----
+   A role-holder's threads with the development agent. Phone first: the
+   list, then a thread full-screen; from 1024px the two side by side. The
+   thread is quiet rows (a disc, the name, the time, the words under), the
+   reader's own set right on a soft tint; a day's separator; the agent's
+   status pinned under the title; chips over the composer; the release
+   card. The whole page is the visual viewport's height under the host's
+   chrome (`--av-vh`, set by workspace.js as an iPhone's keyboard opens,
+   less `--av-offset`, the height of whatever the host draws above
+   it), so the composer rides on the keyboard.
+
+   Nothing moves when a control changes: the head, the status line, the
+   chip row and the composer are fixed heights; badges keep their room;
+   images sit in boxes reserved by their stored size; the pill, the
+   viewer and the drop veil float.
+
+   Every colour, size, radius, shadow, face and duration is a semantic
+   token the host defines (the list, with what each is for:
+   docs/client.md; a starting set: av-tokens-example.css). This file
+   names no colour of its own. Plain CSS: no build step, no utility
+   classes. */
+:root {
+  --av-bg: var(--surface-page);
+  --av-panel: var(--surface-raised);
+  --av-line: var(--border);
+  /* The reader's own bubbles: a soft blue tint, the strongest ink on it
+     (over 7:1 in both themes). Others' sit on the raised surface. */
+  --av-mine: var(--info-soft);
+  --av-mine-fg: var(--fg-strong);
+  --av-theirs: var(--surface-raised);
+  --av-muted: var(--fg-muted);
+  --av-hint: var(--fg-hint);
+  --av-field: var(--surface-sunken);
+  --av-active: var(--surface-hover);
+  --av-agent: var(--accent);
+  --av-agent-fg: var(--fg-on-accent);
+  --av-ship: var(--accent);
+  --av-ship-fg: var(--fg-on-accent);
+  --av-unread: var(--notice);
+  --av-unread-fg: var(--fg-on-notice);
+  /* A person's disc (six colours, picked by account): the host's
+     `--person-0..5` and their ink `--fg-on-person` when it has them. */
+  --av-person-0: var(--person-0, var(--info-soft));
+  --av-person-1: var(--person-1, var(--success-soft));
+  --av-person-2: var(--person-2, var(--surface-sunken));
+  --av-person-3: var(--person-3, var(--info-soft));
+  --av-person-4: var(--person-4, var(--success-soft));
+  --av-person-5: var(--person-5, var(--surface-sunken));
+  --av-person-fg: var(--fg-on-person, var(--fg));
+  --av-head-h: 60px;
+  --av-chips-h: 52px;
+  /* The thread's reading measure: the rows, and the head, chips and
+     composer aligned with them. The page is the viewport's full width; the
+     words are not. */
+  --av-measure: 760px;
+}
+@media (min-width: 1600px) { :root { --av-measure: 820px; } }
+
+.av-chat {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0; overflow: hidden;
+  height: calc(var(--av-vh, 100dvh) - var(--av-offset, 0px));
+  background: var(--av-bg); color: var(--fg); font-family: var(--family-text);
+  overscroll-behavior: contain;
+}
+.av-list, .av-pane { min-width: 0; min-height: 0; }
+.av-pane { display: none; position: relative; flex-direction: column; background: var(--av-bg); }
+.av-chat.is-open .av-list { display: none; }
+.av-chat.is-open .av-pane { display: flex; }
+
+/* One rule at every width: the section bar over everything (where you
+   are), then the list of that section, then the one item picked. From
+   1024px the list is the left column and the item the rest; under it, one
+   at a time (the item replaces the list, a back arrow returns). "My
+   agent" has no list: it takes the whole width. Inside the item's side the
+   head lines up with the reading measure. */
+.av-chat.is-agent .av-pane, .av-chat.is-wide .av-pane { grid-column: 1 / -1; }
+@media (min-width: 1024px) {
+  .av-chat { grid-template-columns: 340px minmax(0, 1fr); width: 100%; }
+  .av-chat .av-list, .av-chat.is-open .av-list { display: flex; border-right: 1px solid var(--av-line); }
+  .av-chat .av-pane { display: flex; }
+  .av-head .av-back { display: none; }
+  .av-chat .av-head {
+    padding-left: max(8px, calc((100% - var(--av-measure)) / 2 - 4px));
+    padding-right: max(6px, calc((100% - var(--av-measure)) / 2));
+  }
+}
+
+/* ---- The list ---- */
+.av-list { display: flex; flex-direction: column; background: var(--av-panel); }
+/* The section bar: the sections as pills (the current one filled, so it
+   reads at a glance), the gear at its end; one height, nothing in it moves
+   as a section changes. */
+.av-sections {
+  grid-column: 1 / -1; flex: none; height: 52px; display: flex; align-items: center; gap: 4px;
+  padding: 0 6px 0 8px; box-sizing: border-box; border-bottom: 1px solid var(--av-line); background: var(--av-panel); min-width: 0;
+}
+.av-sections .av-agent-open { flex: none; margin-left: auto; }
+/* A column's head: one height in every section, so the list starts at the
+   same line whatever it holds. */
+.av-col-head {
+  flex: none; height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 12px 0 16px; box-sizing: border-box; border-bottom: 1px solid var(--av-line); min-width: 0;
+}
+.av-col-title { font-size: var(--fs-md); font-weight: 700; color: var(--fg-strong); }
+.av-col-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-col-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px; box-sizing: border-box; }
+.av-list-body { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 6px 0; overscroll-behavior: contain; }
+.av-item {
+  display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; min-height: 64px; box-sizing: border-box;
+  color: inherit; text-decoration: none; border-left: 3px solid transparent;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.av-item:hover { background: var(--av-active); }
+.av-item.is-active { background: var(--av-active); border-left-color: var(--av-agent); }
+.av-item-top, .av-item-sub { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.av-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.av-item.is-unread .av-item-title { font-weight: 800; }
+.av-item-time { flex: none; font-size: var(--fs-xs); color: var(--av-hint); font-variant-numeric: tabular-nums; }
+.av-item-sub { height: 20px; font-size: var(--fs-sm); color: var(--av-muted); }
+.av-item-sub > .av-status, .av-item-preview { flex: 1; min-width: 0; }
+.av-item-preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-item.is-unread .av-item-preview { color: var(--fg-secondary); }
+/* The reader's own pin (docs/client.md, "Pins"): a room at the end of the
+   row's first line, and the toggle floating over it beside the row's link
+   (a button is never inside a link); quiet until the row is hovered or
+   focused, faint but there on a touch screen; pinned, it is a filled
+   pushpin (`.av-ico-pin-solid`, the state in its shape) and stays shown. */
+.av-list-body > li { position: relative; }
+.av-pin-room { flex: none; width: 24px; }
+.av-pin {
+  position: absolute; top: 8px; right: 14px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: var(--round-md); background: transparent; color: var(--av-hint); cursor: pointer; opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.av-list-body > li:hover .av-pin, .av-list-body > li:focus-within .av-pin, .av-pin.is-on { opacity: 1; }
+.av-pin:hover { background: var(--av-active); color: var(--fg); }
+.av-pin.is-on { color: var(--fg-secondary); }
+.av-pin:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 0; }
+@media (pointer: coarse) { .av-pin { opacity: 0.55; } .av-pin.is-on { opacity: 1; } }
+.av-head-pin.is-on { color: var(--fg-secondary); }
+/* A row's facts, on its second line and never wrapping: who wrote (discs
+   that overlap a little), the messages and the releases (each count's
+   room kept, so nothing moves as it rises; the releases' kept while
+   there are none). A narrow row drops the discs. */
+.av-item { container-type: inline-size; }
+.av-facts { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--av-hint); }
+.av-facts-people { display: inline-flex; align-items: center; }
+.av-facts-people .av-av.is-person { width: 18px; height: 18px; font-size: 10px; box-shadow: inset 0 0 0 1px var(--border-strong), 0 0 0 1.5px var(--av-panel); }
+.av-facts-people .av-av + .av-av { margin-left: -4px; }
+.av-facts-more { margin-left: 3px; font-weight: 700; color: var(--av-muted); }
+.av-fact { display: inline-flex; align-items: center; gap: 3px; }
+.av-fact.is-none { visibility: hidden; }
+.av-fact-n { min-width: 2ch; font-variant-numeric: tabular-nums; }
+/* The agent's work in hand: a pulsing dot and "Working", or a pause mark
+   and "Queued"; a narrow row keeps the mark alone. */
+.av-work { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); }
+.av-work.is-queued { color: var(--av-muted); font-weight: 600; }
+@container (max-width: 300px) { .av-facts-people, .av-work-word { display: none; } }
+/* "Needs you" wears the accent (the card's own Ship it yellow); the unread
+   count is a neutral badge, so the two never read as one thing. */
+.av-needs {
+  flex: none; font-size: var(--fs-xs); font-weight: 800; line-height: 18px; padding: 0 7px; border-radius: var(--round-pill, 999px);
+  background: var(--accent); color: var(--fg-on-accent); border: 1px solid var(--border-bold);
+}
+.av-list-more { display: flex; justify-content: center; padding: 6px 0 14px; }
+.av-list-more .av-older { margin: 0; min-width: 88px; height: 36px; }
+.av-older.is-busy { color: var(--av-hint); }
+.av-badge {
+  flex: none; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: var(--round-pill, 999px);
+  font-size: var(--fs-xs); font-weight: 700; line-height: 20px; text-align: center; visibility: hidden;
+  background: var(--surface-inverse); color: var(--fg-on-inverse);
+}
+.av-badge.is-on { visibility: visible; }
+.av-empty { margin: 32px 16px; color: var(--av-muted); text-align: center; font-size: var(--fs-md); }
+.av-list-empty { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 56px; }
+.av-list-empty p { margin: 0; }
+.av-start {
+  display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 18px; border-radius: var(--round-pill, 999px);
+  font: inherit; font-size: var(--fs-md); font-weight: 700; cursor: pointer;
+  background: var(--surface-primary); color: var(--fg-on-primary); border: 0;
+}
+.av-start:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-skel { height: 52px; margin: 10px 16px; border-radius: var(--round-lg); background: var(--skeleton); }
+.av-skel.is-short { width: 55%; }
+
+/* ---- Buttons ---- */
+.av-icon-btn {
+  flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: var(--round-lg);
+  background: transparent; color: var(--fg); border: 0; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.av-icon-btn:hover { background: var(--av-active); }
+.av-icon-btn:focus-visible, .av-chip:focus-visible, .av-send:focus-visible, .av-ship:focus-visible, .av-hold:focus-visible,
+.av-item:focus-visible, .av-thumb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-icon-btn.is-blank { visibility: hidden; }
+
+/* ---- The thread's head: back, title, status, archive ---- */
+.av-head {
+  flex: none; height: var(--av-head-h); display: flex; align-items: center; gap: 4px; padding: 0 6px;
+  border-bottom: 1px solid var(--av-line); background: var(--av-panel); box-sizing: border-box;
+}
+.av-head-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 4px; }
+.av-head-title {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+  font-size: var(--fs-md); font-weight: 700; color: var(--fg); background: none; border: 0; padding: 0; cursor: text; height: 22px;
+}
+.av-head-name { display: flex; align-items: center; gap: 2px; min-width: 0; height: 26px; }
+.av-head-name .av-head-title { flex: 0 1 auto; min-width: 0; }
+/* The pencil keeps its room beside the title: quiet until hovered. */
+.av-head-edit {
+  flex: none; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--round-md);
+  background: transparent; color: var(--av-muted); cursor: pointer;
+}
+.av-head-edit:hover { background: var(--av-active); color: var(--fg); }
+.av-head-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+/* Move the thread: a quiet 18px button at the end of the line under the
+   title, its room taken only in a thread the reader may move. */
+.av-head-move {
+  flex: none; width: 22px; height: 18px; margin-left: 4px; display: grid; place-items: center; padding: 0; border: 0;
+  border-radius: var(--round-sm); background: transparent; color: var(--av-muted); cursor: pointer;
+}
+.av-head-move:hover { background: var(--av-active); color: var(--fg); }
+.av-head-move:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-head-move:disabled { opacity: 0.5; cursor: default; }
+.av-rename { margin: 0; height: 26px; }
+.av-rename-input {
+  width: 100%; height: 26px; box-sizing: border-box; font: inherit; font-size: 16px; font-weight: 700;
+  color: var(--fg); background: var(--av-field); border: 1px solid var(--av-line); border-radius: var(--round-md); padding: 0 6px;
+}
+.av-head-status { height: 18px; line-height: 18px; overflow: hidden; display: flex; align-items: center; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-head-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--av-hint); }
+/* A builder's thread: who listens leads the line, cut before it could push
+   the rest off or wrap; the line keeps its height either way. */
+.av-head-agent { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--av-muted); }
+.av-head-sep { flex: none; margin: 0 6px; color: var(--av-hint); }
+.av-head-status.has-agent > .av-head-quiet, .av-head-status.has-agent > .av-status { flex: 1 1 0; min-width: 0; }
+
+/* The agent's status: a dot and words, a calm pulse while it works. */
+.av-status { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.av-status-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-status-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--av-agent); }
+.av-status.is-gate .av-status-dot, .av-status.is-deploying .av-status-dot { background: var(--warning); }
+.av-status.is-waiting .av-status-dot { background: var(--fg-hint); }
+.av-status-dots { display: inline-flex; gap: 2px; flex: none; }
+.av-status-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: 0.35; }
+.av-status.is-waiting .av-status-dots { display: none; }
+/* Queued: still, quiet (it waits; nothing is moving). */
+.av-status.is-queued .av-status-dot { background: var(--fg-hint); }
+.av-status.is-queued .av-status-dots { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .av-status-dot { animation: av-pulse 1.8s var(--motion-ease) infinite; }
+  .av-status.is-waiting .av-status-dot, .av-status.is-queued .av-status-dot { animation: none; }
+  .av-status-dots i { animation: av-dot 1.2s var(--motion-ease) infinite; }
+  .av-status-dots i:nth-child(2) { animation-delay: 0.2s; }
+  .av-status-dots i:nth-child(3) { animation-delay: 0.4s; }
+}
+@keyframes av-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes av-dot { 0%, 100% { opacity: 0.25; } 40% { opacity: 0.9; } }
+
+/* ---- The log ---- */
+.av-log {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px 12px;
+  -webkit-overflow-scrolling: touch;
+}
+.av-rows { display: flex; flex-direction: column; gap: 2px; max-width: var(--av-measure); margin: 0 auto; }
+.av-log-empty { margin-top: 30vh; }
+.av-log-loading { max-width: var(--av-measure); margin: 0 auto; }
+.av-older {
+  display: block; margin: 4px auto 10px; padding: 6px 14px; border-radius: var(--round-pill, 999px); font-size: var(--fs-sm);
+  color: var(--link); background: var(--av-panel); border: 1px solid var(--av-line); cursor: pointer;
+}
+.av-day { display: flex; justify-content: center; margin: 14px 0 6px; }
+.av-day span {
+  font-size: var(--fs-xs); font-weight: 600; color: var(--av-muted); padding: 3px 10px; border-radius: var(--round-pill, 999px);
+  background: var(--av-panel); border: 1px solid var(--av-line);
+}
+.av-group { display: flex; flex-direction: column; gap: 3px; margin-top: 10px; max-width: 92%; align-self: flex-start; min-width: 0; }
+.av-group.is-mine { align-self: flex-end; align-items: flex-end; }
+.av-group-head { display: flex; align-items: center; gap: 7px; min-height: 24px; padding: 0 2px; }
+.av-group.is-mine .av-group-head { flex-direction: row-reverse; }
+.av-av {
+  flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  font-size: var(--fs-xs); font-weight: 700; background: var(--av-field); color: var(--av-muted);
+}
+.av-av.is-agent { background: var(--av-agent); color: var(--av-agent-fg); }
+.av-av.is-person { color: var(--av-person-fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.av-av.is-hue-0 { background: var(--av-person-0); }
+.av-av.is-hue-1 { background: var(--av-person-1); }
+.av-av.is-hue-2 { background: var(--av-person-2); }
+.av-av.is-hue-3 { background: var(--av-person-3); }
+.av-av.is-hue-4 { background: var(--av-person-4); }
+.av-av.is-hue-5 { background: var(--av-person-5); }
+.av-name { font-weight: 700; font-size: var(--fs-sm); color: var(--link); }
+.av-group.is-mine .av-name { color: var(--fg); }
+.av-chip-agent {
+  font-family: var(--family-pixel); font-size: 8px; letter-spacing: 0.06em; padding: 3px 5px 2px; border-radius: var(--round-sm, 4px);
+  background: var(--av-agent); color: var(--av-agent-fg);
+}
+.av-role {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em; line-height: 16px; padding: 0 5px; border-radius: var(--round-sm, 4px);
+  color: var(--av-muted); border: 1px solid var(--av-line);
+}
+.av-role.is-owner { color: var(--fg-strong); border-color: var(--border-strong); }
+.av-time { font-size: var(--fs-xs); color: var(--av-hint); font-variant-numeric: tabular-nums; }
+.av-group-body { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding-left: 31px; min-width: 0; }
+.av-group.is-mine .av-group-body { padding-left: 0; align-items: flex-end; }
+.av-msg { min-width: 0; max-width: 100%; }
+.av-text {
+  margin: 0; font-size: var(--fs-body, 16px); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+}
+/* Bubbles: theirs on the raised surface with a hairline, the reader's on
+   the tint; the corner nearest the name is the tight one, as in any
+   messenger. An image alone wears no bubble. */
+.av-msg { background: var(--av-theirs); border: 1px solid var(--av-line); border-radius: 4px 18px 18px 18px; padding: 7px 12px; }
+.av-msg-row + .av-msg-row > .av-msg { border-radius: 4px 18px 18px 4px; }
+.av-group.is-mine .av-msg { background: var(--av-mine); color: var(--av-mine-fg); border-color: transparent; border-radius: 18px 4px 18px 18px; }
+.av-group.is-mine .av-msg-row + .av-msg-row > .av-msg { border-radius: 18px 4px 4px 18px; }
+.av-group.is-mine .av-msg .av-link { color: var(--av-mine-fg); }
+.av-msg:has(> .av-images:only-child) { background: none; border-color: transparent; padding: 0; }
+.av-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; padding: 1px 5px; border-radius: 5px;
+  background: var(--code-bg); color: var(--code-fg);
+  /* Wraps at its own <wbr>s (after / . _ -, Workspace.Text.breakable),
+     mid-word only as a last resort for one longer than the line. */
+  overflow-wrap: break-word; word-break: normal; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.av-link { color: var(--link); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: break-word; word-break: normal; }
+/* A card's ref: the commit the owner's tap authorises, in mono under the
+   title; whole where the card is wide enough, else cut in the middle (the
+   whole in the tip). */
+.av-card { container-type: inline-size; }
+.av-card-ref {
+  position: relative; margin: 0 0 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm);
+  color: var(--av-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all;
+}
+.av-ref-short { display: none; }
+@container (max-width: 420px) {
+  .av-ref-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .av-ref-short { display: inline; }
+}
+.av-quiet { margin: 10px auto 4px; max-width: 90%; text-align: center; font-size: var(--fs-sm); color: var(--av-muted); white-space: pre-wrap; }
+/* A builder's handover: a quiet block of its own, the ref on one line. */
+.av-handover {
+  margin: 12px auto 6px; max-width: min(92%, 560px); padding: 8px 12px; border: 1px solid var(--av-line);
+  border-left: 3px solid var(--av-agent); border-radius: var(--round-md); background: var(--av-panel);
+  font-size: var(--fs-sm); color: var(--fg-secondary);
+}
+.av-handover-head { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; color: var(--av-muted); }
+.av-handover-words { flex: 1 1 auto; min-width: 0; }
+.av-handover-who { font-weight: 700; color: var(--fg); }
+.av-handover-head .av-time { flex: none; }
+.av-handover-ref {
+  margin: 4px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: all;
+}
+.av-handover-ref code { background: var(--code-bg); color: var(--code-fg); padding: 1px 4px; border-radius: var(--round-sm); }
+.av-handover-body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
+
+/* New rows ease in; nothing else moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .av-msg.is-new, .av-card.is-new, .av-quiet.is-new, .av-handover.is-new { animation: av-in 160ms var(--motion-ease-out) both; }
+}
+@keyframes av-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* Images: each a box of its own shape fitted in a square (Workspace.Page's
+   `thumbSize`: width inline, height from the aspect ratio), reserved
+   before the image loads, so nothing jumps; never wider than the row. */
+.av-images { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; max-width: 100%; }
+.av-text + .av-images { margin-top: 8px; }
+.av-thumb {
+  display: block; flex: none; position: relative; padding: 0; border: 1px solid var(--av-line); border-radius: 14px; overflow: hidden;
+  background: var(--av-field); cursor: zoom-in; max-width: 100%; height: auto;
+}
+/* A tall sheet shows its top; the whole is the viewer's. */
+.av-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.av-thumb:not(.is-local):hover { border-color: var(--border-bold); }
+.av-thumb.is-local { width: 120px; height: 90px; cursor: default; }
+/* Several images: a grid of square boxes, two across on a phone and up to
+   four from 640px, each at most 160px and sharing the row when it is
+   narrower; reserved before a byte loads. */
+.av-images.is-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 160px)); width: 100%; }
+.av-images.is-grid .av-thumb { width: auto; aspect-ratio: 1 / 1; }
+@media (min-width: 640px) {
+  .av-images.is-grid.is-n3 { grid-template-columns: repeat(3, minmax(0, 160px)); }
+  .av-images.is-grid.is-n4 { grid-template-columns: repeat(4, minmax(0, 160px)); }
+}
+
+/* Sending, sent, failed. */
+/* ---- People to people: asides, tags, reactions ----
+   A message row is its bubble and, beside it, the control that opens the
+   reactions: its room is always kept (it only fades in on hover with a
+   mouse; it is always there, quiet, on a touch screen), so nothing moves.
+   An aside (a message that tags someone, never the agent's) is the same
+   bubble with a dashed edge and one quiet line saying so; a tag is a small
+   chip. */
+.av-msg-row { display: flex; align-items: flex-end; gap: 2px; max-width: 100%; min-width: 0; }
+.av-group.is-mine .av-msg-row { flex-direction: row-reverse; }
+.av-msg-row > .av-msg { min-width: 0; }
+.av-react-add {
+  flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 0; padding: 0;
+  background: transparent; color: var(--fg-hint); cursor: pointer; opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.av-msg-row:hover .av-react-add, .av-card:hover .av-react-add, .av-react-add:focus-visible, .av-react-add.is-on { opacity: 1; }
+.av-react-add:hover, .av-react-add.is-on { background: var(--av-active); color: var(--fg); }
+@media (pointer: coarse) { .av-react-add { opacity: 0.6; } }
+.av-msg-row.is-picked > .av-msg, .av-card.is-picked { box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-card-top-end { display: inline-flex; align-items: center; gap: 4px; }
+.av-msg.is-aside { border-style: dashed; border-color: var(--border-strong); }
+.av-group.is-mine .av-msg.is-aside { border-color: var(--border-strong); }
+.av-aside { margin: 0 0 2px; font-size: var(--fs-xs); line-height: 16px; color: var(--av-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.av-tag {
+  display: inline; padding: 0 5px; border-radius: var(--round-sm, 4px); font-weight: 700; color: var(--link);
+  background: var(--surface-sunken); -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+/* A thread reference: `#` and the title now, one line cut with an
+   ellipsis (the whole title its tip), a link to the thread. */
+.av-ref {
+  display: inline-block; max-width: min(28ch, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  vertical-align: bottom; padding: 0 5px; border-radius: var(--round-sm, 4px); font-weight: 700; color: var(--link);
+  background: var(--surface-sunken); text-decoration: none; box-sizing: border-box;
+}
+.av-ref:hover { text-decoration: underline; }
+.av-ref:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-reacts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+/* A finger held on a chip shows who reacted (`#av-who`): no callout, no
+   selection on the chip. */
+.av-react { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.av-who {
+  position: fixed; z-index: 30;
+  transform: translateY(calc(-100% - 8px)); width: max-content; max-width: 220px; margin: 0; padding: 8px 10px; box-sizing: border-box;
+  background: var(--av-panel); color: var(--fg); border: 1px solid var(--av-line); border-radius: var(--round-lg); box-shadow: var(--elev-float);
+  font-size: var(--fs-sm); pointer-events: auto;
+}
+.av-who.is-below { transform: translateY(8px); }
+.av-who-kind { margin: 0 0 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--av-muted); }
+.av-who-names { margin: 0; padding: 0; list-style: none; }
+.av-who-names li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.av-who-more { color: var(--av-muted); }
+.av-card > .av-reacts { margin-top: 12px; }
+.av-react {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: var(--round-pill, 999px);
+  font: inherit; font-size: var(--fs-sm); line-height: 1; color: var(--fg); cursor: pointer;
+  background: var(--surface-sunken); border: 1px solid var(--av-line);
+}
+.av-react:hover { border-color: var(--border-strong); }
+.av-react.is-mine { background: var(--info-soft); border-color: var(--link); }
+.av-react-glyph { font-size: 14px; }
+.av-react-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .av-react { height: 32px; padding: 0 10px; } }
+
+.av-group.is-pending .av-msg { opacity: 0.72; }
+.av-group.is-failed .av-msg { opacity: 1; box-shadow: inset 0 0 0 1px var(--danger); }
+.av-group.is-pending { margin-top: 6px; }
+.av-sending { display: flex; gap: 12px; align-items: center; justify-content: flex-end; flex-wrap: wrap; min-height: 18px; font-size: var(--fs-xs); color: var(--av-hint); }
+.av-sending .av-link-btn { min-height: 32px; padding: 0 2px; font-size: var(--fs-sm); }
+.av-failed-words { color: var(--fg-error); }
+.av-link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--link); cursor: pointer; }
+.av-link-btn.is-quiet { color: var(--av-muted); font-weight: 500; }
+
+/* ---- The release card ---- */
+.av-card {
+  align-self: stretch; margin: 14px 0 6px; padding: 14px 16px 16px; border-radius: var(--round-xl);
+  background: var(--av-panel); border: 1px solid var(--av-line); box-shadow: var(--elev-card); max-width: 520px;
+}
+.av-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.av-card-eyebrow {
+  display: inline-flex; align-items: center; gap: 5px; font-family: var(--family-pixel); font-size: 9px; letter-spacing: 0.08em;
+  color: var(--av-muted);
+}
+.av-card-title { margin: 0 0 4px; font-size: var(--fs-xl); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.av-card-body { margin: 0; font-size: var(--fs-md); color: var(--fg-secondary); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A card's images: one strip that scrolls inside itself, never the page. */
+.av-card-images:empty { display: none; }
+.av-card-images { margin-top: 10px; }
+/* A card's images: the message's grid (or its one box), within the card. */
+.av-card-foot { display: flex; gap: 10px; align-items: center; margin-top: 14px; min-height: 48px; }
+.av-ship, .av-hold {
+  height: 48px; padding: 0 20px; border-radius: var(--round-lg); font: inherit; font-weight: 800; font-size: var(--fs-md); cursor: pointer;
+  transition: transform var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.av-ship { flex: 1; background: var(--av-ship); color: var(--av-ship-fg); border: 1px solid var(--border-bold); box-shadow: var(--elev-raised); }
+.av-ship:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.av-hold { background: transparent; color: var(--fg); border: 1px solid var(--av-line); font-weight: 600; }
+.av-ship:disabled, .av-hold:disabled { cursor: default; opacity: 0.6; }
+.av-ship.is-busy { opacity: 1; position: relative; color: transparent; }
+.av-ship.is-busy::after {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid var(--av-ship-fg); border-right-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) { .av-ship.is-busy::after { animation: av-spin 0.8s linear infinite; } }
+@keyframes av-spin { to { transform: rotate(360deg); } }
+.av-card-wait { margin: 0; font-size: var(--fs-sm); color: var(--av-muted); font-weight: 600; }
+.av-stamp {
+  display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--round-lg);
+  font-size: var(--fs-md); font-weight: 700; background: var(--success-soft); color: var(--success-fg);
+}
+.av-stamp.is-held, .av-stamp.is-withdrawn { background: var(--surface-sunken); color: var(--av-muted); }
+/* An answered card's stamp is one line whatever it says: its words give
+   way to an ellipsis at the end (the name, the time) before the line
+   wraps, so the card does not move from shipping to live. A deploy's
+   state leads ("Shipping · approved by", "Live in v553 · approved by"). */
+.av-stamp { max-width: 100%; min-width: 0; }
+.av-stamp > .av-ico { flex: none; }
+.av-stamp-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-stamp.is-live { text-decoration: none; }
+.av-stamp.is-live .av-stamp-live { text-decoration: underline; text-underline-offset: 2px; }
+.av-stamp.is-live:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* The spinner takes the icon's 20px, so the stamp keeps its width. */
+.av-stamp-spin {
+  flex: none; box-sizing: border-box; width: 16px; height: 16px; margin: 2px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) { .av-stamp-spin { animation: av-spin 0.8s linear infinite; } }
+/* Withdrawn by the agent: greyed, its stamp in place of the buttons. */
+.av-card.is-withdrawn { background: var(--surface-sunken); box-shadow: none; }
+.av-card.is-withdrawn .av-card-title, .av-card.is-withdrawn .av-card-body { color: var(--av-muted); }
+.av-card.is-withdrawn .av-card-images { opacity: 0.55; }
+
+/* ---- The jump pill ---- */
+.av-jump {
+  position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 10px); transform: translate(-50%, 8px); white-space: nowrap;
+  display: inline-flex; gap: 6px; align-items: center; padding: 8px 14px; border-radius: var(--round-pill, 999px);
+  font: inherit; font-size: var(--fs-sm); font-weight: 700; background: var(--surface-inverse); color: var(--fg-on-inverse);
+  border: 0; box-shadow: var(--elev-pop); cursor: pointer; opacity: 0; pointer-events: none;
+  transition: opacity var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
+}
+.av-jump.is-on { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+
+/* ---- The foot: chips, attachments, the composer ---- */
+.av-foot {
+  position: relative; flex: none; display: flex; flex-direction: column; gap: 6px;
+  padding: 6px calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+  background: var(--av-panel); border-top: 1px solid var(--av-line);
+}
+.av-chips {
+  display: flex; gap: 8px; height: 44px; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, var(--fg) 88%, transparent); mask-image: linear-gradient(to right, var(--fg) 88%, transparent);
+  max-width: var(--av-measure); width: 100%; margin: 0 auto; padding-right: 24px; box-sizing: border-box;
+}
+.av-chips::-webkit-scrollbar { display: none; }
+.av-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: var(--round-pill, 999px);
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer;
+  background: var(--av-field); color: var(--fg); border: 1px solid var(--av-line);
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.av-chip:hover { background: var(--av-active); }
+.av-chips.is-replies .av-chip { background: var(--av-panel); border-color: var(--av-agent); color: var(--fg); }
+@media (pointer: coarse) { .av-chip { height: 44px; } .av-chips { height: 48px; } }
+/* Where the bar's camera took its picture (`Workspace.Page.compose`): one
+   quiet line over the images, cut with an ellipsis, never wrapped; sent
+   under the words. */
+.av-context {
+  display: flex; align-items: center; gap: 6px; max-width: var(--av-measure); width: 100%; margin: 0 auto;
+  box-sizing: border-box; height: 30px; padding: 0 4px 0 10px; border-radius: 10px;
+  background: var(--av-field); border: 1px solid var(--av-line); color: var(--fg-muted); font-size: var(--fs-xs);
+}
+.av-context-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.av-context-x {
+  flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%;
+  background: transparent; color: var(--fg-muted); border: 0; cursor: pointer;
+}
+.av-context-x:hover { background: var(--av-active); color: var(--fg); }
+.av-attachments { display: flex; gap: 8px; max-width: var(--av-measure); width: 100%; margin: 0 auto; }
+.av-attachment { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; background: var(--av-field); border: 1px solid var(--av-line); }
+.av-attachment img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.av-attachment-blank { display: block; width: 100%; height: 100%; background: var(--skeleton); }
+.av-attachment-x {
+  position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--surface-inverse); color: var(--fg-on-inverse); border: 0; cursor: pointer;
+}
+/* One line over the chips, always there: who else is typing (three dots
+   that bounce unless motion is reduced) at its start, the aside warning
+   at its end. */
+.av-foot-line {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 16px; overflow: hidden;
+  max-width: var(--av-measure); width: 100%; margin: 0 auto; padding: 0 4px; box-sizing: border-box;
+  font-size: var(--fs-xs); line-height: 16px; color: var(--av-muted);
+}
+.av-typing { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.av-typing-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-typing-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.av-typing-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+@media (prefers-reduced-motion: no-preference) {
+  .av-typing-dots i { animation: av-bounce 1.2s var(--motion-ease) infinite; }
+  .av-typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+  .av-typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+}
+@keyframes av-bounce { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-3px); } }
+.av-aside-warn { flex: none; white-space: nowrap; font-weight: 700; color: var(--fg-secondary); }
+/* The picker (`@` people, `#` threads) floats just over the words' box,
+   its left edge on the box's and never wider than it (the box is its
+   anchor, at every width); the reactions float over the composer's
+   column, centred as it is; the clear layer under the reactions closes
+   them on a tap beside. */
+.av-input-box { position: relative; flex: 1; min-width: 0; display: flex; }
+.av-mentions {
+  position: absolute; z-index: 5; left: 0; bottom: calc(100% + 6px);
+  width: min(320px, 100%); margin: 0; padding: 4px; list-style: none; box-sizing: border-box;
+  background: var(--av-panel); border: 1px solid var(--av-line); border-radius: var(--round-lg); box-shadow: var(--elev-float);
+}
+.av-mention {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 8px; border: 0; border-radius: var(--round-md);
+  background: transparent; font: inherit; font-size: var(--fs-md); color: var(--fg); text-align: left; cursor: pointer;
+}
+.av-mention.is-at, .av-mention:hover { background: var(--av-active); }
+.av-mention-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-mention-hash { flex: none; width: 24px; text-align: center; font-weight: 700; color: var(--link); }
+.av-mention-note { flex: none; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-react-layer { display: contents; }
+.av-react-scrim { position: fixed; inset: 0; z-index: 4; background: transparent; }
+.av-react-pick {
+  position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
+  display: flex; gap: 2px; padding: 4px; max-width: calc(100vw - 16px); box-sizing: border-box;
+  background: var(--av-panel); border: 1px solid var(--av-line); border-radius: var(--round-pill, 999px); box-shadow: var(--elev-float);
+}
+.av-react-choice {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; font-size: 22px; line-height: 1; cursor: pointer;
+}
+.av-react-choice:hover { background: var(--av-active); }
+.av-react-choice.is-mine { background: var(--info-soft); box-shadow: inset 0 0 0 1px var(--link); }
+@media (max-width: 340px) { .av-react-choice { width: 36px; height: 36px; font-size: 20px; } }
+.av-notice { margin: 0 auto; max-width: var(--av-measure); width: 100%; font-size: var(--fs-xs); color: var(--fg-error); }
+.av-composer { display: flex; align-items: flex-end; gap: 6px; margin: 0 auto; max-width: var(--av-measure); width: 100%; }
+.av-input {
+  flex: 1; min-width: 0; min-height: 44px; max-height: 160px; box-sizing: border-box; resize: none; field-sizing: content;
+  padding: 10px 14px; border-radius: 22px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--fg);
+  background: var(--av-field); border: 1px solid var(--av-line); outline: none;
+}
+.av-input::placeholder { color: var(--av-hint); }
+.av-input:focus { border-color: var(--border-strong); }
+.av-send {
+  flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; border: 0; cursor: pointer;
+  background: var(--surface-idle); color: var(--fg-muted);
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.av-send.is-ready { background: var(--av-ship); color: var(--av-ship-fg); }
+
+/* ---- The empty pane, the drop veil ---- */
+.av-pane-empty { flex: 1; display: grid; place-items: center; color: var(--av-muted); padding: 24px; text-align: center; }
+.av-pane.is-dragging::after {
+  content: "Drop images"; position: absolute; inset: 8px; display: grid; place-items: center; border-radius: var(--round-xl);
+  border: 2px dashed var(--av-agent); background: var(--surface-scrim-soft); color: var(--fg); font-weight: 700; pointer-events: none;
+}
+
+/* ---- The viewer (Workspace.Viewer, assets/js/workspace_viewer.js) ----
+   Every image of the thread, one at a time, on a dark ground in both
+   themes (the subtree is locked dark with data-scheme, so its tokens are
+   the dark ones). A bar on top (the count, who and when, the first words,
+   the original, close), the stage under it, the arrows at its sides. The
+   image is laid out by <av-zoom> from its stored size (fit, zoom, pan),
+   so nothing jumps while it loads; a spinner sits under it until it has.
+   The page behind does not scroll while it is open. */
+html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
+.av-viewer {
+  position: fixed; inset: 0; z-index: 80; background: var(--surface-sunken); color: var(--fg);
+  touch-action: none; overscroll-behavior: contain; outline: none; user-select: none; -webkit-user-select: none;
+}
+.av-viewer-bar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2; box-sizing: border-box;
+  height: calc(56px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px;
+  padding: env(safe-area-inset-top) calc(6px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
+}
+.av-viewer-count { flex: none; margin: 0; min-width: 5ch; font-weight: 700; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.av-viewer-caption {
+  flex: 1; min-width: 0; margin: 0; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden;
+  font-size: var(--fs-sm);
+}
+.av-viewer-who { flex: none; color: var(--fg-muted); }
+.av-viewer-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.av-viewer-btn {
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 0;
+  background: transparent; color: var(--fg); cursor: pointer; text-decoration: none;
+}
+.av-viewer-btn:hover { background: var(--surface-hover); }
+.av-viewer-btn:focus-visible, .av-viewer-nav:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* The stage: the screen under the bar, inside the safe area; from 640px
+   the arrows have gutters of their own and never cover the image. */
+.av-viewer-frame {
+  position: absolute; top: calc(56px + env(safe-area-inset-top)); bottom: calc(8px + env(safe-area-inset-bottom));
+  left: env(safe-area-inset-left); right: env(safe-area-inset-right);
+}
+@media (min-width: 640px) {
+  .av-viewer-frame { left: calc(72px + env(safe-area-inset-left)); right: calc(72px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+}
+.av-viewer-stage { position: absolute; inset: 0; display: block; overflow: hidden; touch-action: none; }
+.av-viewer-img {
+  position: absolute; left: 0; top: 0; z-index: 1; max-width: none; transform-origin: 0 0; cursor: zoom-in;
+  -webkit-user-drag: none; user-select: none;
+}
+.av-viewer-stage[data-zoomed] .av-viewer-img, .av-viewer-stage[data-zoomed] { cursor: grab; }
+.av-viewer-spin {
+  position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%;
+  border: 3px solid var(--border); border-top-color: var(--fg-muted); animation: av-spin 0.9s linear infinite; pointer-events: none;
+}
+.av-viewer-stage.is-loaded .av-viewer-spin { display: none; }
+.av-viewer-failed { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--fg-muted); font-size: var(--fs-sm); pointer-events: none; }
+.av-viewer-nav {
+  position: absolute; z-index: 2; top: calc(50% + 28px + env(safe-area-inset-top) / 2); width: 44px; height: 44px; margin-top: -22px;
+  display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-raised);
+  color: var(--fg); box-shadow: var(--elev-pop); cursor: pointer;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.av-viewer-nav.is-prev { left: calc(10px + env(safe-area-inset-left)); }
+.av-viewer-nav.is-next { right: calc(10px + env(safe-area-inset-right)); }
+.av-viewer-nav:disabled { opacity: 0.3; cursor: default; box-shadow: none; }
+@media (min-width: 640px) {
+  .av-viewer-nav { width: 48px; height: 48px; margin-top: -24px; }
+  .av-viewer-nav.is-prev { left: calc(14px + env(safe-area-inset-left)); }
+  .av-viewer-nav.is-next { right: calc(14px + env(safe-area-inset-right)); }
+}
+.av-viewer-preload { display: none; }
+@media (prefers-reduced-motion: reduce) { .av-viewer-spin { animation: none; } }
+
+/* ---- The host menu's Workspace row (Workspace.Menu.dot): the dot keeps
+   its room, lit while the agent has written where the reader has not
+   read ---- */
+.av-menu-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--av-unread); visibility: hidden; }
+.av-menu-dot.is-on { visibility: visible; }
+
+/* The reader's own images sit to the right. */
+.av-group.is-mine .av-msg:has(> .av-images:only-child) .av-images { justify-content: flex-end; }
+
+/* ---- The list head: two tabs, Inbox and Releases (the newest version
+   rides in the Releases tab once one is written, while there is no
+   Knowledge tab), and the plus pinned right. The tabs are the head's full height, the selected one marked by
+   its ink and a bar on the head's line; switching moves nothing. At 320
+   the tabs, the tag and the plus fit on the one line. ---- */
+.av-tabs { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.av-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; box-sizing: border-box;
+  border-radius: var(--round-pill); font-size: var(--fs-md); font-weight: 700; color: var(--fg-muted); text-decoration: none; white-space: nowrap;
+  transition: color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+/* Exactly one section looks selected: the filled pill. Hover only
+   changes the ink, and only where a pointer hovers (never sticky after a
+   tap); focus is the ring, never a fill. */
+@media (hover: hover) { .av-tab:not(.is-on):hover { color: var(--fg); } }
+.av-tab.is-on { color: var(--fg-strong); background: var(--av-field); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.av-tab:focus { outline: none; }
+.av-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-tabs.is-sub .av-tab::after {
+  content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0;
+  background: var(--fg-strong); opacity: 0;
+}
+.av-tabs.is-sub .av-tab.is-on::after { opacity: 1; }
+.av-ver {
+  flex: none; min-width: 0; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs); font-weight: 700;
+  line-height: 20px; padding: 0 6px; border-radius: var(--round-pill, 999px);
+  color: var(--av-muted); background: var(--av-field); border: 1px solid var(--av-line);
+}
+
+/* The Inbox: its one switch, quiet, at the top right of the list on the
+   list's own background (no band, no rule: the tabs' line is the head's
+   only one), then the list. The button is the 44px target; the label and
+   the switch are small and muted, and only the knob moves. */
+.av-inbox { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.av-list-bar { padding: 0 12px 0 8px; }
+.av-list-bar + .av-inbox .av-list-body { padding-top: 6px; }
+.av-switch {
+  display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); font-weight: 500; color: var(--fg-muted);
+  transition: color var(--motion-fast) var(--motion-ease);
+}
+.av-switch:hover { color: var(--fg); }
+.av-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -4px; border-radius: var(--round-md); }
+.av-switch-track {
+  flex: none; position: relative; width: 28px; height: 16px; box-sizing: border-box; border-radius: var(--round-pill, 999px);
+  background: var(--surface-idle); border: 1px solid var(--border);
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.av-switch-knob {
+  position: absolute; top: 1px; left: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-muted);
+  transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
+}
+.av-switch.is-on .av-switch-track { background: var(--surface-primary); border-color: var(--surface-primary); }
+.av-switch.is-on .av-switch-knob { transform: translateX(12px); background: var(--fg-on-primary); }
+
+/* An archived thread among the open ones (Show archived): quieter ink,
+   still readable (--fg-muted on the raised surface, 5.9 and 6.2 to 1),
+   and a word that says so. */
+.av-item.is-archived .av-item-title { color: var(--fg-muted); }
+.av-item.is-archived:not(.is-unread) .av-item-title { font-weight: 500; }
+.av-archived-tag {
+  flex: none; font-size: var(--fs-xs); font-weight: 600; line-height: 18px; padding: 0 6px; border-radius: var(--round-sm, 4px);
+  color: var(--fg-muted); border: 1px solid var(--av-line);
+}
+
+/* Releases on a phone: the tabs over the releases' pane, the list's body
+   gone. From 1024px the column keeps its tabs over an empty panel and the
+   releases fill the pane. */
+
+
+/* ---- Releases (Workspace.Releases): the live version under the title,
+   a quiet note when the running build has no entry, then one card per
+   deploy, newest first, on the thread's reading measure. ---- */
+.av-rel-title { margin: 0; cursor: default; }
+.av-rel-head { padding-left: 12px; }
+.av-rel-list { max-width: var(--av-measure); margin: 0 auto; padding-top: 4px; }
+.av-rel-note {
+  margin: 4px 0 12px; padding: 9px 12px; border-radius: var(--round-lg); font-size: var(--fs-sm);
+  color: var(--av-muted); background: var(--surface-sunken); border: 1px solid var(--av-line);
+}
+.av-rel-empty { margin-top: 30vh; }
+.av-rel-skel { height: 104px; margin: 10px 0; }
+.av-rel-entries { list-style: none; margin: 0; padding: 0 0 12px; display: flex; flex-direction: column; gap: 10px; }
+.av-rel-entry {
+  padding: 12px 14px 14px; border-radius: var(--round-xl); background: var(--av-panel); border: 1px solid var(--av-line);
+  min-width: 0;
+}
+.av-rel-entry.is-live { border-color: var(--border-strong); box-shadow: var(--elev-card); }
+.av-rel-top { display: flex; align-items: center; gap: 8px; min-height: 24px; min-width: 0; }
+.av-rel-version {
+  flex: none; font-size: var(--fs-md); font-weight: 800; line-height: 24px; padding: 0 8px; border-radius: var(--round-sm, 4px);
+  background: var(--surface-inverse); color: var(--fg-on-inverse); font-variant-numeric: tabular-nums;
+}
+.av-rel-live-chip {
+  flex: none; font-family: var(--family-pixel); font-size: 8px; letter-spacing: 0.08em; padding: 4px 6px 3px;
+  border-radius: var(--round-sm, 4px); background: var(--success-soft); color: var(--success-fg);
+}
+.av-rel-time { flex: none; font-size: var(--fs-xs); color: var(--av-hint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.av-rel-sha {
+  margin-left: auto; flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs);
+  padding: 1px 6px; border-radius: 5px; background: var(--code-bg); color: var(--code-fg); user-select: all;
+}
+.av-rel-body {
+  margin: 8px 0 0; font-size: var(--fs-md); line-height: 1.45; color: var(--fg);
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+}
+.av-rel-threads { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; min-width: 0; }
+.av-rel-thread {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; max-width: 100%; box-sizing: border-box; padding: 0 10px;
+  border-radius: var(--round-pill, 999px); font-size: var(--fs-sm); font-weight: 600; text-decoration: none;
+  color: var(--link); background: var(--av-field); border: 1px solid var(--av-line);
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.av-rel-thread:hover { background: var(--av-active); }
+.av-rel-thread:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-rel-thread-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- The camera in the host's bar (Workspace.Camera) ----
+   A role-holder's alone, drawn like a quiet icon button in a slot of its
+   own width. With no screenshot on the clipboard a small dark hint floats
+   under it, absolutely placed (nothing moves), and goes by itself. Only
+   where the main pointer is a finger: a desktop, a touch laptop and an
+   iPad driven by a trackpad have a fine main pointer, and no camera
+   (`workspace_camera.js` asks the same query before it reads). A host
+   whose bar is tight at 320px may narrow `.av-camera` and
+   `.av-camera-btn` (to 30px, say) in its own sheet. */
+.av-camera { position: relative; flex: none; display: none; width: 36px; height: 38px; }
+@media (hover: none) and (pointer: coarse) { .av-camera { display: grid; } }
+.av-camera-btn {
+  position: relative; display: grid; place-items: center; width: 36px; height: 38px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--fg); cursor: pointer;
+  transition: background-color 0.15s;
+}
+.av-camera-btn:hover, .av-camera-btn:focus-visible { background: color-mix(in oklab, var(--fg) 7%, transparent); outline: none; }
+.av-camera-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-camera-btn:active { background: color-mix(in oklab, var(--fg) 12%, transparent); }
+.av-camera-btn[aria-busy="true"] { cursor: progress; }
+.av-camera-hint {
+  position: absolute; z-index: 60; top: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  padding: 6px 10px; border-radius: 8px; white-space: nowrap; pointer-events: none;
+  background: var(--surface-inverse); color: var(--fg-on-inverse); font-size: 13px; font-weight: 500; line-height: 1.3;
+  box-shadow: var(--elev-float); animation: av-camera-hint 0.16s ease-out;
+}
+.av-camera-hint:empty { display: none; }
+@keyframes av-camera-hint { from { opacity: 0; translate: 0 -3px; } }
+@media (prefers-reduced-motion: reduce) { .av-camera-hint { animation: none; } }
+
+/* ---- The bell in the host's bar (Workspace.Bell) ----
+   A role-holder's alone: a bare bell, no box, in one 44px slot of its own
+   with a faint round tint on hover and press only. Its red count sits over
+   the icon's top right ("9+" past nine), so its coming and going moves
+   nothing. Open, a panel floats under the bar (fixed, so it never pushes
+   anything) and a clear layer under it over the page takes a tap beside
+   it. The panel stops well short of the screen's foot and scrolls inside
+   itself; every entry is one height, read or not. The count's ring is the
+   bar's ground: a host whose bar is not `--surface-page` sets
+   `--av-bell-ground` (and `--av-bell-top`, the panel's distance from the
+   top of the viewport, to its bar's height and a little). */
+:root {
+  --av-bell-ground: var(--surface-page);
+  --av-bell-top: calc(var(--av-offset, 60px) + 8px);
+  --av-bell-count: var(--danger);
+  --av-bell-count-fg: var(--fg-on-danger);
+  --av-bell-new: color-mix(in oklab, var(--link) 6%, transparent);
+  --av-bell-new-hover: color-mix(in oklab, var(--link) 11%, transparent);
+}
+.av-bell { position: relative; flex: none; width: 44px; height: 44px; margin: 0 -3px; }
+.av-bell-btn {
+  position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--fg); cursor: pointer;
+  transition: background-color 0.15s;
+}
+.av-bell-btn:hover, .av-bell-btn:focus-visible, .av-bell-btn[aria-expanded="true"] { background: color-mix(in oklab, var(--fg) 7%, transparent); outline: none; }
+.av-bell-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-bell-btn:active { background: color-mix(in oklab, var(--fg) 12%, transparent); }
+.av-bell-count {
+  position: absolute; top: 5px; left: 24px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 8px; background: var(--av-bell-count); color: var(--av-bell-count-fg); box-shadow: 0 0 0 2px var(--av-bell-ground);
+  font-family: var(--family-text); font-size: 10px; font-weight: 800; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.av-bell-scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
+.av-bell-panel {
+  position: fixed; z-index: 60; top: var(--av-bell-top); right: 12px; width: min(380px, calc(100vw - 24px));
+  max-height: min(70dvh, 560px, calc(100dvh - var(--av-bell-top) - 16px)); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box;
+  background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--round-xl, 14px);
+  box-shadow: var(--elev-float); color: var(--fg); font-family: var(--family-text); text-align: left;
+}
+.av-bell-group + .av-bell-group { margin-top: 4px; }
+.av-bell-eyebrow { margin: 10px 16px 2px; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; color: var(--fg-muted); }
+/* The entries run edge to edge, the header's 16px inset, hairlines
+   between them inside each row's height. */
+.av-bell-item {
+  box-sizing: border-box; display: flex; align-items: center; gap: 12px; height: 66px; padding: 6px 16px;
+  color: var(--fg); text-decoration: none;
+}
+.av-bell-item + .av-bell-item { border-top: 1px solid var(--border); }
+.av-bell-item:hover, .av-bell-item:focus-visible { background: var(--surface-hover); outline: none; }
+.av-bell-item:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+/* Unread: a faint tint behind the row as well as the bold line and the
+   dot, so new reads as new at a glance; a background only. */
+.av-bell-item.is-unread { background: var(--av-bell-new); }
+.av-bell-item.is-unread:hover, .av-bell-item.is-unread:focus-visible { background: var(--av-bell-new-hover); }
+.av-bell-av {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: var(--av-agent); color: var(--av-agent-fg);
+}
+.av-bell-item.is-note .av-bell-av { background: var(--surface-sunken); color: var(--fg-muted); }
+.av-bell-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.av-bell-line { font-size: 13.5px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-bell-item.is-unread .av-bell-line { font-weight: 800; }
+.av-bell-excerpt { font-size: var(--fs-sm, 12px); line-height: 16px; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-bell-sub { font-size: var(--fs-sm, 12px); line-height: 16px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-bell-unread { flex: none; display: inline-grid; place-items: center; width: 10px; height: 10px; }
+.av-bell-unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--av-bell-count); }
+.av-bell-quiet { margin: 0; padding: 16px 12px; font-size: 14px; color: var(--fg-muted); text-align: center; min-height: 20px; }
+.av-bell-older {
+  display: block; margin: 4px auto 6px; height: 32px; padding: 0 14px; border: 0; background: none; color: var(--link);
+  font-family: inherit; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; cursor: pointer;
+}
+.av-bell-older:disabled { opacity: 0.5; cursor: default; }
+.av-bell-older:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* ---- Words for a screen reader alone ---- */
+.av-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
+}
+
+/* ---- Icons (Workspace.Icon) ----
+   Heroicons, 24px outline (MIT License, Copyright (c) Tailwind Labs,
+   Inc.; https://heroicons.com), each drawn as a mask in the text's
+   colour, so the host needs no icon library and no build step. */
+.av-ico {
+  display: inline-block; flex: none; vertical-align: middle; background-color: currentColor;
+  -webkit-mask: var(--av-ico) no-repeat center / contain; mask: var(--av-ico) no-repeat center / contain;
+}
+.av-ico.is-12 { width: 12px; height: 12px; }
+.av-ico.is-16 { width: 16px; height: 16px; }
+.av-ico.is-20 { width: 20px; height: 20px; }
+.av-ico.is-24 { width: 24px; height: 24px; }
+.av-ico-archive-box { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m20.25%207.5-.625%2010.632a2.25%202.25%200%200%201-2.247%202.118H6.622a2.25%202.25%200%200%201-2.247-2.118L3.75%207.5M10%2011.25h4M3.375%207.5h17.25c.621%200%201.125-.504%201.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621%200-1.125.504-1.125%201.125v1.5c0%20.621.504%201.125%201.125%201.125Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-arrow-down { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M19.5%2013.5%2012%2021m0%200-7.5-7.5M12%2021V3%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-arrow-top-right-on-square { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M13.5%206H5.25A2.25%202.25%200%200%200%203%208.25v10.5A2.25%202.25%200%200%200%205.25%2021h10.5A2.25%202.25%200%200%200%2018%2018.75V10.5m-10.5%206L21%203m0%200h-5.25M21%203v5.25%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-arrow-up { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M4.5%2010.5%2012%203m0%200%207.5%207.5M12%203v18%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-arrow-uturn-left { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2015%203%209m0%200%206-6M3%209h12a6%206%200%200%201%200%2012h-3%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-bell { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M14.857%2017.082a23.848%2023.848%200%200%200%205.454-1.31A8.967%208.967%200%200%201%2018%209.75V9A6%206%200%200%200%206%209v.75a8.967%208.967%200%200%201-2.312%206.022c1.733.64%203.56%201.085%205.455%201.31m5.714%200a24.255%2024.255%200%200%201-5.714%200m5.714%200a3%203%200%201%201-5.714%200%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-camera { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M6.827%206.175A2.31%202.31%200%200%201%205.186%207.23c-.38.054-.757.112-1.134.175C2.999%207.58%202.25%208.507%202.25%209.574V18a2.25%202.25%200%200%200%202.25%202.25h15A2.25%202.25%200%200%200%2021.75%2018V9.574c0-1.067-.75-1.994-1.802-2.169a47.865%2047.865%200%200%200-1.134-.175%202.31%202.31%200%200%201-1.64-1.055l-.822-1.316a2.192%202.192%200%200%200-1.736-1.039%2048.774%2048.774%200%200%200-5.232%200%202.192%202.192%200%200%200-1.736%201.039l-.821%201.316Z%22%2F%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M16.5%2012.75a4.5%204.5%200%201%201-9%200%204.5%204.5%200%200%201%209%200ZM18.75%2010.5h.008v.008h-.008V10.5Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-chat-bubble-left-right { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M20.25%208.511c.884.284%201.5%201.128%201.5%202.097v4.286c0%201.136-.847%202.1-1.98%202.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354%200-2.694-.055-4.02-.163a2.115%202.115%200%200%201-.825-.242m9.345-8.334a2.126%202.126%200%200%200-.476-.095%2048.64%2048.64%200%200%200-8.048%200c-1.131.094-1.976%201.057-1.976%202.192v4.286c0%20.837.46%201.58%201.155%201.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455%2048.455%200%200%200%2011.25%203c-2.115%200-4.198.137-6.24.402-1.608.209-2.76%201.614-2.76%203.235v6.226c0%201.621%201.152%203.026%202.76%203.235.577.075%201.157.14%201.74.194V21l4.155-4.155%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-check-circle { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2012.75%2011.25%2015%2015%209.75M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-chevron-left { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15.75%2019.5%208.25%2012l7.5-7.5%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-chevron-right { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m8.25%204.5%207.5%207.5-7.5%207.5%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-face-smile { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15.182%2015.182a4.5%204.5%200%200%201-6.364%200M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200ZM9.75%209.75c0%20.414-.168.75-.375.75S9%2010.164%209%209.75%209.168%209%209.375%209s.375.336.375.75Zm-.375%200h.008v.015h-.008V9.75Zm5.625%200c0%20.414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75Zm-.375%200h.008v.015h-.008V9.75Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-map-pin { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15%2010.5a3%203%200%201%201-6%200%203%203%200%200%201%206%200Z%22%2F%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M19.5%2010.5c0%207.142-7.5%2011.25-7.5%2011.25S4.5%2017.642%204.5%2010.5a7.5%207.5%200%201%201%2015%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-minus-circle { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15%2012H9m12%200a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-pause-circle { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M14.25%209v6m-4.5%200V9M21%2012a9%209%200%201%201-18%200%209%209%200%200%201%2018%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-cog-6-tooth { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9.594%203.94c.09-.542.56-.94%201.11-.94h2.593c.55%200%201.02.398%201.11.94l.213%201.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257%201.075.124l1.217-.456a1.125%201.125%200%200%201%201.37.49l1.296%202.247a1.125%201.125%200%200%201-.26%201.431l-1.003.827c-.293.241-.438.613-.43.992a7.723%207.723%200%200%201%200%20.255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26%201.43l-1.298%202.247a1.125%201.125%200%200%201-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47%206.47%200%200%201-.22.128c-.331.183-.581.495-.644.869l-.213%201.281c-.09.543-.56.94-1.11.94h-2.594c-.55%200-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52%206.52%200%200%201-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125%201.125%200%200%201-1.369-.49l-1.297-2.247a1.125%201.125%200%200%201%20.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932%206.932%200%200%201%200-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125%201.125%200%200%201-.26-1.43l1.297-2.247a1.125%201.125%200%200%201%201.37-.491l1.216.456c.356.133.751.072%201.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z%22%2F%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15%2012a3%203%200%201%201-6%200%203%203%200%200%201%206%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-arrows-right-left { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M7.5%2021%203%2016.5m0%200L7.5%2012M3%2016.5h13.5m0-13.5L21%207.5m0%200L16.5%2012M21%207.5H7.5%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-pencil { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m16.862%204.487%201.687-1.688a1.875%201.875%200%201%201%202.652%202.652L6.832%2019.82a4.5%204.5%200%200%201-1.897%201.13l-2.685.8.8-2.685a4.5%204.5%200%200%201%201.13-1.897L16.863%204.487Zm0%200L19.5%207.125%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-document-text { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M19.5%2014.25v-2.625a3.375%203.375%200%200%200-3.375-3.375h-1.5A1.125%201.125%200%200%201%2013.5%207.125v-1.5a3.375%203.375%200%200%200-3.375-3.375H8.25m0%2012.75h7.5m-7.5%203H12M10.5%202.25H5.625c-.621%200-1.125.504-1.125%201.125v17.25c0%20.621.504%201.125%201.125%201.125h12.75c.621%200%201.125-.504%201.125-1.125V11.25a9%209%200%200%200-9-9Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-view-columns { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%204.5v15m6-15v15m-10.875%200h15.75c.621%200%201.125-.504%201.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504%204.5%203%205.004%203%205.625v12.75c0%20.621.504%201.125%201.125%201.125Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-chart-bar { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M3%2013.125C3%2012.504%203.504%2012%204.125%2012h2.25c.621%200%201.125.504%201.125%201.125v6.75C7.5%2020.496%206.996%2021%206.375%2021h-2.25A1.125%201.125%200%200%201%203%2019.875v-6.75ZM9.75%208.625c0-.621.504-1.125%201.125-1.125h2.25c.621%200%201.125.504%201.125%201.125v11.25c0%20.621-.504%201.125-1.125%201.125h-2.25a1.125%201.125%200%200%201-1.125-1.125V8.625ZM16.5%204.125c0-.621.504-1.125%201.125-1.125h2.25C20.496%203%2021%203.504%2021%204.125v15.75c0%20.621-.504%201.125-1.125%201.125h-2.25a1.125%201.125%200%200%201-1.125-1.125V4.125Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-photo { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m2.25%2015.75%205.159-5.159a2.25%202.25%200%200%201%203.182%200l5.159%205.159m-1.5-1.5%201.409-1.409a2.25%202.25%200%200%201%203.182%200l2.909%202.909m-18%203.75h16.5a1.5%201.5%200%200%200%201.5-1.5V6a1.5%201.5%200%200%200-1.5-1.5H3.75A1.5%201.5%200%200%200%202.25%206v12a1.5%201.5%200%200%200%201.5%201.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375%200a.375.375%200%201%201-.75%200%20.375.375%200%200%201%20.75%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-pin { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2015l-5.25%205.25M14.25%204.5l5.25%205.25-3%201.5-2.25%202.25.75%203.75-1.5%201.5-7.5-7.5%201.5-1.5%203.75.75%202.25-2.25%201.5-3Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-pin-solid { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22currentColor%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M14.25%204.5l5.25%205.25-3%201.5-2.25%202.25.75%203.75-1.5%201.5-7.5-7.5%201.5-1.5%203.75.75%202.25-2.25%201.5-3Z%22%2F%3E%3Cpath%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2015l-5.25%205.25%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-plus { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M12%204.5v15m7.5-7.5h-15%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-rocket-launch { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M15.59%2014.37a6%206%200%200%201-5.84%207.38v-4.8m5.84-2.58a14.98%2014.98%200%200%200%206.16-12.12A14.98%2014.98%200%200%200%209.631%208.41m5.96%205.96a14.926%2014.926%200%200%201-5.841%202.58m-.119-8.54a6%206%200%200%200-7.381%205.84h4.8m2.581-5.84a14.927%2014.927%200%200%200-2.58%205.84m2.699%202.7c-.103.021-.207.041-.311.06a15.09%2015.09%200%200%201-2.448-2.448%2014.9%2014.9%200%200%201%20.06-.312m-2.24%202.39a4.493%204.493%200%200%200-1.757%204.306%204.493%204.493%200%200%200%204.306-1.758M16.5%209a1.5%201.5%200%201%201-3%200%201.5%201.5%200%200%201%203%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-sparkles { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9.813%2015.904%209%2018.75l-.813-2.846a4.5%204.5%200%200%200-3.09-3.09L2.25%2012l2.846-.813a4.5%204.5%200%200%200%203.09-3.09L9%205.25l.813%202.846a4.5%204.5%200%200%200%203.09%203.09L15.75%2012l-2.846.813a4.5%204.5%200%200%200-3.09%203.09ZM18.259%208.715%2018%209.75l-.259-1.035a3.375%203.375%200%200%200-2.455-2.456L14.25%206l1.036-.259a3.375%203.375%200%200%200%202.455-2.456L18%202.25l.259%201.035a3.375%203.375%200%200%200%202.456%202.456L21.75%206l-1.035.259a3.375%203.375%200%200%200-2.456%202.456ZM16.894%2020.567%2016.5%2021.75l-.394-1.183a2.25%202.25%200%200%200-1.423-1.423L13.5%2018.75l1.183-.394a2.25%202.25%200%200%200%201.423-1.423l.394-1.183.394%201.183a2.25%202.25%200%200%200%201.423%201.423l1.183.394-1.183.394a2.25%202.25%200%200%200-1.423%201.423Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-x-mark { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M6%2018%2018%206M6%206l12%2012%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-bookmark-solid { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22currentColor%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M17.593%203.322c1.1.128%201.907%201.077%201.907%202.185V21L12%2017.25%204.5%2021V5.507c0-1.108.806-2.057%201.907-2.185a48.507%2048.507%200%200%201%2011.186%200Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-check { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m4.5%2012.75%206%206%209-13.5%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-chevron-down { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m19.5%208.25-7.5%207.5-7.5-7.5%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-exclamation-triangle { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M12%209v3.75m-9.303%203.376c-.866%201.5.217%203.374%201.948%203.374h14.71c1.73%200%202.813-1.874%201.948-3.374L13.949%203.378c-.866-1.5-3.032-1.5-3.898%200L2.697%2016.126ZM12%2015.75h.007v.008H12v-.008Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-lock-closed { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M16.5%2010.5V6.75a4.5%204.5%200%201%200-9%200v3.75m-.75%2011.25h10.5a2.25%202.25%200%200%200%202.25-2.25v-6.75a2.25%202.25%200%200%200-2.25-2.25H6.75a2.25%202.25%200%200%200-2.25%202.25v6.75a2.25%202.25%200%200%200%202.25%202.25Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-magnifying-glass { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m21%2021-5.197-5.197m0%200A7.5%207.5%200%201%200%205.196%205.196a7.5%207.5%200%200%200%2010.607%2010.607Z%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-pin-slash { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M9%2015l-5.25%205.25M14.25%204.5l5.25%205.25-3%201.5-2.25%202.25.75%203.75-1.5%201.5-7.5-7.5%201.5-1.5%203.75.75%202.25-2.25%201.5-3Z%22%2F%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M3%203l18%2018%22%2F%3E%3C%2Fsvg%3E"); }
+
+/* ---- My agent (Workspace.AgentPanel): the reader's own agent, its
+   choice, a token shown once; an owner's requests and agents. On the
+   thread's reading measure, like the releases. ---- */
+
+.av-agent-open.is-on { background: var(--av-active); color: var(--fg); }
+.av-agent-panel {
+  flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; width: 100%; max-width: var(--av-measure);
+  margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+}
+.av-agent-h { margin: 0; font-size: var(--fs-xl); font-weight: 700; color: var(--fg); }
+.av-agent-sub { margin: 0 0 6px; font-size: var(--fs-sm); font-weight: 700; color: var(--fg); }
+.av-agent-card, .av-agent-list, .av-agent-token {
+  padding: 12px; border: 1px solid var(--av-line); border-radius: var(--round-lg); background: var(--av-panel);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.av-agent-row { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.av-agent-name { font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-agent-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-hint); }
+.av-agent-dot.is-on { background: var(--success-fg); }
+.av-agent-quiet { margin: 0; font-size: var(--fs-sm); color: var(--av-muted); overflow-wrap: anywhere; }
+.av-agent-error { margin: 0; font-size: var(--fs-sm); color: var(--fg-error); }
+.av-agent-warn { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--fg); }
+.av-agent-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 36px; }
+.av-agent-btn {
+  min-height: 36px; padding: 0 14px; border-radius: var(--round-pill); border: 1px solid var(--av-line);
+  background: var(--surface-raised); color: var(--fg); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
+}
+.av-agent-btn.is-primary { background: var(--surface-primary); color: var(--fg-on-primary); border-color: transparent; }
+.av-agent-btn:focus-visible, .av-route:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-routes { display: flex; flex-direction: column; gap: 4px; }
+.av-route-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.av-route {
+  min-height: 32px; padding: 0 12px; border-radius: var(--round-pill); border: 1px solid var(--av-line);
+  background: var(--av-field); color: var(--fg-secondary); font: inherit; font-size: var(--fs-sm); cursor: pointer;
+}
+.av-route.is-on { background: var(--surface-inverse); color: var(--fg-on-inverse); border-color: transparent; }
+.av-agent-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.av-agent-who { min-width: 0; font-size: var(--fs-sm); color: var(--fg); overflow-wrap: anywhere; }
+.av-agent-token-row { display: flex; gap: 8px; min-width: 0; }
+.av-agent-token-input {
+  flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--fs-sm); color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--av-line); border-radius: var(--round-md);
+}
+.av-agent-steps { margin: 0; padding-left: 20px; font-size: var(--fs-sm); color: var(--fg-secondary); display: flex; flex-direction: column; gap: 4px; }
+.av-agent-steps code { background: var(--code-bg); color: var(--code-fg); padding: 1px 4px; border-radius: var(--round-sm); }
+
+/* ---- Telegram (Workspace.Telegram): an owner's card in My agent. Its
+   status line always holds one line, its buttons keep their labels while
+   busy and its switches are of fixed size, so nothing moves within a
+   step. ---- */
+.av-tg .av-skel { margin: 0; height: 36px; }
+.av-tg-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; margin: 0; }
+.av-tg-input {
+  flex: 1 1 180px; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: var(--fs-body);
+  color: var(--fg); background: var(--av-field); border: 1px solid var(--av-line); border-radius: var(--round-md);
+}
+.av-tg-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong); }
+.av-tg-pair { display: flex; flex-direction: column; gap: 8px; }
+.av-tg-code {
+  display: inline-flex; align-items: center; height: 36px; box-sizing: border-box; padding: 0 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-md); font-weight: 700; letter-spacing: .12em;
+  color: var(--code-fg); background: var(--code-bg); border: 1px solid var(--av-line); border-radius: var(--round-md); user-select: all;
+}
+.av-tg-open { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
+.av-tg-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-agent-btn:disabled { cursor: default; opacity: .6; }
+.av-tg-status { margin: 0; min-height: 1.5em; font-size: var(--fs-sm); line-height: 1.5; color: var(--av-muted); overflow-wrap: anywhere; }
+.av-tg-status.is-error { color: var(--fg-error); }
+.av-tg-toggle {
+  display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0; background: none; border: 0;
+  font: inherit; font-size: var(--fs-sm); color: var(--fg); cursor: pointer; text-align: left;
+}
+.av-tg-toggle:disabled { cursor: default; }
+.av-tg-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
+.av-tg-track {
+  flex: none; position: relative; width: 36px; height: 20px; box-sizing: border-box; border-radius: var(--round-pill);
+  background: var(--surface-idle); transition: background var(--motion-fast) var(--motion-ease);
+}
+.av-tg-track.is-on { background: var(--surface-primary); }
+.av-tg-knob {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface-raised); transition: transform var(--motion-fast) var(--motion-ease);
+}
+.av-tg-track.is-on .av-tg-knob { transform: translateX(16px); }
+.av-tg-confirm { min-height: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .av-tg-track, .av-tg-knob { transition: none; }
+}
+
+/* ---- Lists in a column (Workspace.DocsPane, Workspace.SkillsPane): a
+   search, a quiet note, rows, a refusal in its own words. ---- */
+.av-agent-btn.is-busy, .av-agent-btn[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+.av-head-edit.is-blank { visibility: hidden; }
+.av-kn-log { padding-top: 12px; scrollbar-gutter: stable; }
+.av-kn { max-width: var(--av-measure); margin: 0 auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.av-kn-search {
+  display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; box-sizing: border-box; margin: 0;
+  border-radius: var(--round-pill); background: var(--av-field); border: 1px solid var(--av-line); color: var(--av-muted);
+}
+.av-kn-search:focus-within { border-color: var(--border-strong); outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-kn-input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; font: inherit; font-size: 16px; color: var(--fg); outline: none; }
+.av-kn-input::placeholder { color: var(--av-hint); }
+.av-kn-note { display: flex; align-items: center; gap: 8px; min-height: 28px; margin: 0; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-kn-refused { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--fg-error); }
+.av-kn-skel { height: 58px; margin: 6px 0; }
+.av-kn-back { text-decoration: none; }
+.av-kn-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* Four sections, the version and the gear on one line on a phone: the
+   pills tighten; under 360px with all four the version leaves the bar
+   (the Releases column's head says what is live). Never a second row,
+   never a bar that scrolls. */
+@media (max-width: 419.98px) {
+  .av-sections { padding-left: 10px; gap: 0; }
+  .av-sections .av-tab { padding: 0 8px; gap: 5px; }
+  .av-sections .av-icon-btn { width: 40px; }
+}
+@media (max-width: 360px) {
+  .av-sections .av-tab { padding: 0 6px; }
+  .av-sections .av-ver { max-width: 52px; }
+  .av-sections.has-four .av-ver { display: none; }
+}
+
+/* ---- Docs (Workspace.DocsPane; docs/client.md, "Docs") ----
+   The column's head: Docs | Tags, a segmented switch, and the one New
+   button. A row is one title (two lines at most) over one line of tags,
+   who and when. A doc reads like a README: the title, its tags, the
+   version line, then the why in the secondary ink. The editor fills the
+   pane: the title and the tags, then the text beside its preview from
+   1024px (Write | Preview tabs under it), the why and Save at its foot,
+   their heights fixed so nothing moves as words come and go. A tag's
+   colour is a dot. */
+:root {
+  --av-tag-grey: var(--fg-muted);
+  --av-tag-blue: var(--link);
+  --av-tag-green: var(--success-fg);
+  --av-tag-amber: var(--warning, var(--fg-muted));
+  --av-tag-red: var(--danger);
+  --av-tag-pink: var(--person-0, var(--danger));
+  --av-tag-violet: var(--person-2, var(--link));
+  --av-tag-ink: var(--fg-strong);
+}
+.av-docs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.av-seg {
+  display: inline-flex; align-items: center; gap: 2px; height: 36px; padding: 3px; box-sizing: border-box;
+  border-radius: var(--round-pill); background: var(--av-field); flex: none;
+}
+.av-seg-btn {
+  display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 0; border-radius: var(--round-pill);
+  background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-muted); text-decoration: none; cursor: pointer;
+}
+.av-seg-btn.is-on { background: var(--av-panel); color: var(--fg-strong); box-shadow: var(--elev-raised); }
+.av-seg-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+/* The tags as filters: one row that scrolls sideways, so the list stays
+   in view; its last 24px fade, so a cut chip says more are there. */
+.av-docs-filters {
+  display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 28px; align-items: center;
+  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  padding-right: 24px; box-sizing: border-box;
+}
+.av-docs-filters::-webkit-scrollbar { display: none; }
+.av-docs-filters .av-doc-filter { flex: none; }
+.av-doc-filter {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; box-sizing: border-box;
+  border: 1px solid var(--av-line); border-radius: var(--round-pill); background: none; cursor: pointer;
+  font: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary);
+}
+.av-doc-filter.is-on { border-color: var(--border-strong); background: var(--av-active); color: var(--fg-strong); }
+.av-doc-filter:focus-visible, .av-doc-row:focus-visible, .av-tag-color:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-doc-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--av-tag-grey); }
+.av-doc-dot.is-blue { background: var(--av-tag-blue); }
+.av-doc-dot.is-green { background: var(--av-tag-green); }
+.av-doc-dot.is-amber { background: var(--av-tag-amber); }
+.av-doc-dot.is-red { background: var(--av-tag-red); }
+.av-doc-dot.is-pink { background: var(--av-tag-pink); }
+.av-doc-dot.is-violet { background: var(--av-tag-violet); }
+.av-doc-dot.is-ink { background: var(--av-tag-ink); }
+.av-doc-row {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; box-sizing: border-box; padding: 12px 0; min-width: 0;
+  border: 0; border-bottom: 1px solid var(--av-line); background: none; text-align: left; font: inherit; color: inherit; text-decoration: none; cursor: pointer;
+}
+.av-doc-row.is-selected { background: var(--av-active); margin: 0 -16px; padding-left: 16px; padding-right: 16px; width: calc(100% + 32px); }
+.av-doc-row-title {
+  font-size: var(--fs-md); font-weight: 700; line-height: 1.35; color: var(--fg-strong); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.av-doc-row:hover .av-doc-row-title { text-decoration: underline; text-underline-offset: 2px; }
+/* A search's row (docs/client.md, "Docs"): the matched question first,
+   then the title, then up to two snippets under it, each two lines at
+   most; the matched words marked, quietly. */
+.av-doc-row-q {
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.4; color: var(--fg-secondary); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.av-doc-row-snip {
+  font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.av-doc-row-head { font-weight: 600; color: var(--fg-secondary); }
+.av-doc-row-head::after { content: "\00a0\00b7\00a0"; font-weight: 400; color: var(--fg-hint); }
+.av-found-mark { background: color-mix(in oklab, var(--accent) 38%, transparent); color: var(--fg-strong); font-weight: 600; border-radius: 2px; padding: 0 1px; }
+.av-doc-row-meta { display: flex; align-items: center; gap: 4px 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-doc-tag { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary); }
+.av-doc-tag.is-gone { color: var(--av-muted); font-weight: 400; text-decoration: line-through; }
+.av-doc-row-by { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.av-doc-first { flex: none; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-strong); }
+.av-docs-more { align-self: center; }
+.av-tags-group { margin: 14px 0 0; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-muted); }
+.av-tag-name { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.av-tag-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The detail: its head holds the one action at its end. */
+.av-docs-detail-head { gap: 8px; }
+.av-docs-head-action { flex: none; margin-left: auto; display: flex; align-items: center; }
+.av-doc-close { border: 0; background: none; cursor: pointer; }
+/* The editor has no list beside it: its close shows at every width. */
+.av-head .av-back.av-doc-close { display: inline-flex; }
+.av-doc-card .av-doc-title { border-bottom: 0; padding-bottom: 0; }
+.av-doc-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 10px; }
+.av-doc-version { color: var(--fg-muted); }
+.av-doc-version strong { color: var(--fg-strong); }
+.av-doc-history-link { color: var(--link); font-weight: 700; text-decoration: none; }
+.av-doc-history-link:hover { text-decoration: underline; }
+.av-doc-why { margin: 4px 0 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-secondary); overflow-wrap: anywhere; }
+.av-doc-old, .av-doc-newer {
+  margin: 0 0 20px; padding: 12px 14px; border-left: 3px solid var(--warning, var(--border-strong));
+  border-radius: var(--round-md); background: var(--av-field); font-size: var(--fs-sm); line-height: 1.45; color: var(--fg);
+}
+.av-doc-old-line { margin: 0 0 6px; overflow-wrap: anywhere; }
+.av-doc-old-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 8px; }
+.av-doc-foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--av-line); }
+.av-doc-delete, .av-danger-link { color: var(--fg-error); }
+.av-doc-delete-ask { display: flex; flex-direction: column; gap: 6px; }
+.av-doc-delete-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.av-doc-label { display: block; margin: 16px 0 6px; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong); }
+.av-doc-hint { margin: 6px 0 0; }
+.av-doc-field {
+  width: 100%; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--av-line); border-radius: var(--round-md);
+  background: var(--av-field); font: inherit; font-size: 16px; color: var(--fg);
+}
+.av-doc-delete-row .av-doc-field { flex: 1 1 220px; width: auto; }
+.av-doc-field:focus-visible, .av-doc-title-input:focus-visible, .av-doc-why-input:focus-visible, .av-doc-text:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 1px; border-color: var(--border-strong);
+}
+/* An error line always has its room, so it appears without a move. */
+.av-doc-error-line { margin: 4px 0 0; min-height: 1.4em; font-size: var(--fs-xs); line-height: 1.4; color: var(--fg-error); }
+.av-doc-history { list-style: none; margin: 0 auto; }
+.av-doc-ver { display: flex; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--av-line); min-width: 0; }
+.av-doc-ver-n {
+  flex: none; width: 44px; display: flex; flex-direction: column; gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong);
+}
+.av-doc-ver-now { font-family: inherit; font-size: var(--fs-xs); font-weight: 700; color: var(--success-fg); }
+.av-doc-ver-main { flex: 1; min-width: 0; }
+.av-doc-ver-why { margin: 0 0 4px; font-size: var(--fs-md); line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+.av-doc-ver-open { color: var(--link); font-weight: 700; text-decoration: none; }
+.av-doc-ver-open:hover { text-decoration: underline; }
+
+/* The editor: the pane's height, the text and its preview filling it. */
+.av-doc-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.av-doc-edit-top { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 12px; border-bottom: 1px solid var(--av-line); }
+.av-doc-edit-top .av-doc-newer { margin: 0; }
+.av-doc-title-input {
+  width: 100%; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--av-line); border-radius: var(--round-md);
+  background: var(--av-field); font: inherit; font-size: 20px; font-weight: 700; color: var(--fg-strong);
+}
+.av-doc-pick-tags { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 28px; align-items: center; }
+.av-doc-pick-tags::-webkit-scrollbar { display: none; }
+.av-doc-pick-tags .av-doc-filter { flex: none; }
+.av-doc-tabs { display: none; align-self: flex-start; }
+.av-doc-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.av-doc-text {
+  min-height: 0; height: 100%; width: 100%; box-sizing: border-box; resize: none; margin: 0; padding: 16px 20px; border: 0;
+  border-right: 1px solid var(--av-line); border-radius: 0; background: var(--av-bg); color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; line-height: 1.6;
+}
+.av-doc-editor .av-doc-preview { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 40px; max-width: none; margin: 0; }
+.av-doc-save { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 20px 0; border-top: 1px solid var(--av-line); }
+.av-doc-why-input {
+  flex: 1; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--av-line); border-radius: var(--round-md);
+  background: var(--av-field); font: inherit; font-size: 16px; color: var(--fg);
+}
+.av-doc-editor > .av-doc-error-line { flex: none; margin: 4px 20px 8px; }
+@media (max-width: 1023.98px) {
+  .av-doc-tabs { display: inline-flex; }
+  .av-doc-split { grid-template-columns: minmax(0, 1fr); }
+  .av-doc-text { border-right: 0; }
+  .av-doc-editor:not(.is-preview) .av-doc-preview { display: none; }
+  .av-doc-editor.is-preview .av-doc-text { display: none; }
+}
+/* A short screen (a phone on its side): the editor scrolls as one, the
+   text keeps a usable height, and Save stays in view at its foot. */
+@media (max-height: 500px) {
+  .av-doc-editor { overflow-y: auto; overscroll-behavior: contain; }
+  .av-doc-split { flex: none; height: 240px; }
+  .av-doc-save { position: sticky; bottom: 0; z-index: 1; background: var(--av-bg); padding-bottom: 8px; }
+  .av-doc-edit-top { gap: 6px; padding-top: 8px; padding-bottom: 8px; }
+}
+@media (max-width: 599.98px) {
+  .av-doc-edit-top, .av-doc-save { padding-left: 16px; padding-right: 16px; }
+  .av-doc-text, .av-doc-editor .av-doc-preview { padding-left: 16px; padding-right: 16px; }
+  .av-doc-title-input { font-size: 18px; }
+}
+.av-tag-colors { display: flex; flex-wrap: wrap; gap: 10px; }
+.av-tag-color {
+  width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; background: var(--av-tag-grey); cursor: pointer; padding: 0;
+}
+.av-tag-color.is-on { border-color: var(--fg-strong); box-shadow: inset 0 0 0 3px var(--surface-page); }
+.av-tag-color.is-blue { background: var(--av-tag-blue); }
+.av-tag-color.is-green { background: var(--av-tag-green); }
+.av-tag-color.is-amber { background: var(--av-tag-amber); }
+.av-tag-color.is-red { background: var(--av-tag-red); }
+.av-tag-color.is-pink { background: var(--av-tag-pink); }
+.av-tag-color.is-violet { background: var(--av-tag-violet); }
+.av-tag-color.is-ink { background: var(--av-tag-ink); }
+.av-tag-delete { margin-top: 24px; }
+
+/* ---- Skills (Workspace.SkillsPane): the library's skills, read only.
+   The Truths | Skills switch over the Knowledge tab's pane keeps one
+   height on either side; each row is one height (the name, then what it
+   is for clamped to two lines); a skill's text is drawn by
+   Workspace.Markdown as text, code in the mono face, long lines scrolling
+   inside their block. ---- */
+.av-sk-row:focus-visible, .av-sk-sources-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px;
+}
+.av-sk-rows { display: flex; flex-direction: column; min-width: 0; }
+.av-sk-row {
+  display: flex; flex-direction: column; gap: 4px; height: 76px; box-sizing: border-box; padding: 10px 0;
+  border-bottom: 1px solid var(--av-line); color: inherit; text-decoration: none; min-width: 0;
+}
+.av-sk-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm); font-weight: 700; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-sk-row:hover .av-sk-name { text-decoration: underline; text-underline-offset: 2px; }
+.av-sk-desc {
+  font-size: var(--fs-xs); line-height: 1.45; color: var(--av-muted);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.av-sk-none { margin: 12px 0; font-size: var(--fs-sm); color: var(--av-muted); }
+.av-sk-file { margin: 16px 0 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm); color: var(--av-muted); }
+.av-sk-sources { margin-top: 16px; border-top: 1px solid var(--av-line); padding-top: 8px; }
+.av-sk-sources-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.av-sk-sources-toggle[aria-expanded="true"] .av-ico { transform: rotate(180deg); }
+.av-md { min-width: 0; color: var(--fg); font-size: var(--fs-sm); line-height: 1.55; }
+.av-md-h { margin: 18px 0 6px; line-height: 1.3; overflow-wrap: anywhere; }
+h3.av-md-h { font-size: var(--fs-xl); }
+h4.av-md-h { font-size: var(--fs-md); }
+h5.av-md-h { font-size: var(--fs-sm); }
+.av-md-p, .av-md-quote p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.av-md-quote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--av-line); color: var(--av-muted); }
+.av-md-list { margin: 0 0 10px; padding-left: 22px; list-style: disc outside; }
+ol.av-md-list { list-style: decimal outside; }
+.av-md-li { margin: 2px 0; overflow-wrap: anywhere; }
+.av-md-li.is-depth-1 { margin-left: 18px; }
+.av-md-li.is-depth-2 { margin-left: 36px; }
+.av-md-li.is-depth-3 { margin-left: 54px; }
+.av-md-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(--code-bg); color: var(--code-fg); overflow-wrap: anywhere; }
+.av-md-pre {
+  margin: 0 0 12px; padding: 10px 12px; overflow-x: auto; max-width: 100%; box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs); line-height: 1.5;
+  background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--av-line); border-radius: var(--round-lg); white-space: pre;
+}
+@media (prefers-reduced-motion: reduce) { .av-sk-sources-toggle .av-ico { transition: none; } }
+
+
+/* ---- 0.8.0: hierarchy. Whitespace and alignment first; a box only where
+   it means something (a message, a card awaiting approval, code, an
+   input, the selected row). One primary action a screen, the strongest
+   control after the title; the rest quieter. ---- */
+.av-btn-primary, .av-btn-secondary {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px;
+  border-radius: var(--round-pill); font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.av-btn-primary { background: var(--surface-primary); color: var(--fg-on-primary); border: 1px solid transparent; }
+.av-btn-primary:hover { box-shadow: var(--elev-raised); }
+.av-btn-secondary { background: transparent; color: var(--fg); border: 1px solid var(--border-strong); }
+.av-btn-secondary:hover { background: var(--av-active); }
+.av-btn-primary:focus-visible, .av-btn-secondary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-list-bar .av-archived-wrap { display: flex; align-items: center; min-width: 0; }
+
+/* The empty side: what to do, where to look. */
+.av-empty-words { max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.av-empty-words p { margin: 0; font-size: var(--fs-sm); line-height: 1.5; }
+.av-empty-words .av-empty-title { font-size: var(--fs-xl); font-weight: 700; color: var(--fg); }
+
+/* A selected row in any list: the one tint that says "this is open". */
+.av-sk-row.is-selected, .av-rel-entry.is-selected .av-rel-row { background: var(--av-active); }
+.av-sk-row.is-selected { margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+
+/* Releases: rows on the left (no cards), the release in full on the right. */
+.av-list .av-rel-entries { gap: 0; padding: 0; margin: 0 -16px; }
+.av-list .av-rel-entry { border: 0; border-radius: 0; padding: 0; background: none; box-shadow: none; border-bottom: 1px solid var(--av-line); }
+.av-list .av-rel-entry.is-live { box-shadow: none; }
+.av-rel-row {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; height: 64px; box-sizing: border-box; padding: 10px 16px;
+  border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer;
+}
+.av-rel-row:hover { background: var(--av-active); }
+.av-rel-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.av-list .av-rel-version { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-md); font-weight: 800; background: none; padding: 0; color: var(--fg-strong); }
+.av-rel-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-list .av-col-body.av-rel-log { padding-top: 0; }
+
+/* The item side: a plain header and the item on the reading measure, left
+   aligned within it (no card around it). */
+.av-detail-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.av-detail { max-width: var(--av-measure); margin: 0 auto; padding: 24px 24px 48px; box-sizing: border-box; min-width: 0; }
+.av-rel-detail { border: 0; background: none; box-shadow: none; border-radius: 0; }
+.av-rel-detail .av-rel-body { font-size: var(--fs-md); line-height: 1.6; margin: 16px 0; }
+.av-rel-asked { font-size: var(--fs-xs); color: var(--av-muted); margin-right: 4px; align-self: center; }
+.av-rel-full-sha { margin: 16px 0 0; font-size: var(--fs-xs); color: var(--av-muted); overflow-wrap: anywhere; }
+.av-rel-full-sha code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* A document (a skill): read like a README. Body text at the reading
+   size, a capped measure, clear heading steps, code the one boxed thing. */
+.av-doc { max-width: 820px; margin: 0; padding: 28px 40px 64px; }
+@media (min-width: 1024px) { .av-doc { margin: 0 auto; } }
+.av-doc-head { margin: 0 0 24px; }
+.av-doc-title {
+  margin: 0 0 8px; padding-bottom: 10px; border-bottom: 1px solid var(--av-line);
+  font-size: 30px; font-weight: 700; line-height: 1.2; color: var(--fg-strong); overflow-wrap: anywhere;
+}
+.av-doc-lead { margin: 0 0 6px; font-size: 16px; line-height: 1.55; color: var(--fg); }
+.av-doc-meta { margin: 0; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-doc .av-md { font-size: 16px; line-height: 1.6; max-width: 72ch; }
+.av-doc .av-md-h { margin: 28px 0 12px; font-weight: 700; color: var(--fg-strong); }
+.av-doc .av-md-h.is-h1 { font-size: 24px; padding-bottom: 8px; border-bottom: 1px solid var(--av-line); }
+.av-doc .av-md-h.is-h2 { font-size: 19px; padding-bottom: 6px; border-bottom: 1px solid var(--av-line); }
+.av-doc .av-md-h.is-h3 { font-size: 16px; }
+.av-doc .av-md-p { margin: 0 0 16px; }
+.av-doc .av-md-list { margin: 0 0 16px; padding-left: 2em; }
+.av-doc .av-md-li { margin: 6px 0; }
+.av-doc .av-md-quote { margin: 0 0 16px; padding: 0 0 0 16px; border-left: 3px solid var(--border-strong); }
+.av-doc .av-md-code { padding: 2px 6px; border-radius: 6px; font-size: 0.86em; }
+.av-doc .av-md-pre { margin: 0 0 16px; padding: 16px; border: 0; border-radius: var(--round-md); font-size: 13px; line-height: 1.5; }
+.av-md-table-wrap { overflow-x: auto; margin: 0 0 16px; }
+.av-md-table { border-collapse: collapse; font-size: 0.94em; }
+.av-md-table th, .av-md-table td { text-align: left; vertical-align: top; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--av-line); }
+.av-md-table th { font-weight: 700; color: var(--fg-strong); }
+.av-doc .av-sk-file { margin: 32px 0 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.av-doc .av-sk-sources { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--av-line); }
+.av-disclose {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-muted);
+}
+.av-disclose:hover { color: var(--fg); }
+.av-disclose[aria-expanded="true"] .av-ico { transform: rotate(180deg); }
+@media (max-width: 599.98px) {
+  .av-doc { padding: 20px 16px 48px; }
+  .av-doc-title { font-size: 24px; }
+  .av-detail { padding: 16px 16px 40px; }
+}
+
+.av-list .av-kn { gap: 10px; }
+
+/* The item side lines up with its head; no card around an item. */
+@media (min-width: 1024px) {
+  .av-detail { padding-left: 0; padding-right: 0; }
+  .av-doc { max-width: var(--av-measure); padding-left: 0; padding-right: 0; }
+}
+.av-rel-detail .av-rel-top { gap: 10px; }
+.av-rel-detail .av-rel-version { font-size: var(--fs-xl); font-weight: 800; background: none; padding: 0; color: var(--fg-strong); }
+.av-rel-detail .av-rel-thread { background: none; border: 0; padding: 4px 0; margin-right: 14px; }
+.av-rel-detail .av-rel-threads { align-items: center; }
+/* The note in the column: one line. */
+.av-list .av-kn-note { height: 34px; line-height: 1.45; }
+/* The live version beside Releases is quiet text, not a box. */
+.av-sections .av-ver { background: none; border: 0; padding: 0; color: var(--av-muted); font-weight: 600; }
+.av-sections .av-tab.is-on .av-ver { color: var(--fg-muted); }
+.av-rel-row { text-decoration: none; }
+.av-rel-detail .av-rel-body { font-size: 16px; }
+.av-rel-detail .av-rel-body { margin: 0 0 16px; }
+.av-rel-detail .av-rel-live-chip { display: inline-block; margin-bottom: 12px; }
+
+/* A detail head and its body share one left edge from 1024px: the head's
+   title and the body's text both start at the reading measure's edge. */
+.av-doc-lead { font-size: var(--fs-md); line-height: 1.5; color: var(--fg-muted); }
+.av-pane #av-doc-page { scrollbar-gutter: stable both-edges; }
+
+/* ---- Charts and saved queries (Workspace.Chart, Workspace.QueriesPane;
+   docs/client.md, "Charts", "Queries"). A chart is a figure in the doc:
+   its head (the title; the query, when it ran, Run again) then the body,
+   whose height is fixed while it loads, so nothing moves when the rows
+   come. A table result is a plain ruled table; numbers right-aligned. ---- */
+.av-chart { margin: 24px 0; min-width: 0; }
+.av-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.av-chart-title { font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong); }
+.av-chart-meta { font-size: var(--fs-xs); color: var(--av-muted); }
+.av-chart-again { font-size: var(--fs-xs); }
+av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
+.av-chart-canvas.is-table { height: 0; }
+.av-chart-skel { height: 200px; border-radius: var(--round-md); }
+.av-chart-state {
+  margin: 0; padding: 14px 16px; border-radius: var(--round-md); background: var(--av-field);
+  font-size: var(--fs-sm); color: var(--fg-secondary); overflow-wrap: anywhere;
+}
+.av-chart-error { color: var(--fg-error); }
+.av-chart-note { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-chart-table { max-height: 480px; overflow: auto; }
+.av-md-table td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
+.av-md-table td.is-null { color: var(--av-hint); }
+.av-query-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.av-query-desc { font-size: var(--fs-xs); color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-query-row.is-deleted .av-query-name { text-decoration: line-through; color: var(--av-muted); }
+.av-query-failed { color: var(--fg-error); font-weight: 700; }
+.av-query-head-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.av-query-description { margin: 0 0 14px; }
+.av-query-sql { white-space: pre; }
+.av-query-links { margin: 0 0 20px; }
+.av-query-links a { color: var(--link); font-weight: 700; text-decoration: none; }
+.av-query-result-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
+.av-query-result-head .av-doc-label { margin: 0; }
+.av-query-used { margin-top: 28px; }
+.av-query-docs { list-style: none; margin: 0; padding: 0; }
+.av-query-docs li { padding: 10px 0; border-bottom: 1px solid var(--av-line); }
+.av-query-docs a { color: var(--fg-strong); text-decoration: none; }
+.av-query-docs a:hover { text-decoration: underline; }
+.av-query-sql-input { min-height: 240px; border: 1px solid var(--av-line); border-radius: var(--round-md); background: var(--av-field); }
+.av-query-save { padding: 12px 0 0; border-top: 0; }
+.av-query-ver-sql summary { cursor: pointer; font-size: var(--fs-xs); color: var(--fg-muted); }
+/* The narrowest phones: the column head's New is its plus alone, so the
+   three-way switch and it share one line. */
+@media (max-width: 359.98px) {
+  .av-docs-head .av-new-label { display: none; }
+  .av-docs-head .av-new { padding: 0 11px; }
+}
+
+/* ---- Saved views and the board (Workspace.Views; docs/client.md,
+   "Views"). The views row is one line that scrolls sideways, the one
+   picked outlined. A board takes the whole width under its own bar: its
+   columns side by side from 1024px (each its own scroller), stacked
+   sections under it, each showing three cards until Show all. ---- */
+.av-views-row {
+  display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; min-height: 36px; align-items: center;
+  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
+  padding-right: 24px; box-sizing: border-box;
+}
+.av-views-row::-webkit-scrollbar { display: none; }
+.av-view-chip {
+  flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 10px; box-sizing: border-box;
+  border: 1px solid transparent; border-radius: var(--round-pill); font-size: var(--fs-sm); font-weight: 600;
+  color: var(--fg-muted); text-decoration: none; white-space: nowrap;
+}
+.av-view-chip:hover { color: var(--fg-strong); }
+.av-view-chip.is-on { border-color: var(--border-strong); background: var(--av-active); color: var(--fg-strong); }
+.av-view-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-view-new { color: var(--link); }
+.av-board-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; min-height: 36px; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-view-line { margin: 0; }
+.av-layout-seg .av-seg-btn { height: 28px; }
+.av-board-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 16px;
+  box-sizing: border-box; border-bottom: 1px solid var(--av-line);
+}
+.av-board-bar .av-layout-seg { margin-left: auto; }
+.av-board-page { padding: 12px 16px 40px; box-sizing: border-box; }
+.av-board { display: flex; flex-direction: column; gap: 24px; margin-top: 8px; }
+.av-board-col { min-width: 0; }
+.av-board-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 2px solid var(--av-line); }
+.av-board-count { font-size: var(--fs-xs); color: var(--av-muted); font-variant-numeric: tabular-nums; }
+.av-board-cards { list-style: none; margin: 0; padding: 0; }
+.av-board-card .av-doc-row { padding: 10px 0; }
+.av-board-empty { margin: 12px 0 0; font-size: var(--fs-sm); color: var(--av-muted); }
+.av-board-all, .av-board-more { margin-top: 8px; font-size: var(--fs-sm); }
+.av-board-more { display: none; }
+.av-board-col.is-open .av-board-more { display: inline-flex; }
+.av-board-col:not(.is-open) .av-board-card:nth-child(n+4) { display: none; }
+/* On a phone the board's bar keeps Docs | Queries | Tags and New (its
+   plus alone); List | Board moves to the line under the views. */
+.av-board-line-switch { display: none; }
+@media (max-width: 1023.98px) {
+  .av-board-bar .av-layout-seg { display: none; }
+  .av-board-bar .av-new-label { display: none; }
+  .av-board-bar .av-new { padding: 0 11px; margin-left: auto; }
+  .av-board-line-switch { display: inline-flex; margin-left: auto; }
+}
+@media (min-width: 1024px) {
+  .av-board { flex-direction: row; align-items: flex-start; overflow-x: auto; gap: 20px; }
+  .av-board-col { flex: 1 0 240px; max-width: 320px; }
+  .av-board-col:not(.is-open) .av-board-card:nth-child(n+4) { display: list-item; }
+  .av-board-all { display: none; }
+  .av-board-more { display: inline-flex; }
+}
+
+/* ---- Docs in the chat (docs/client.md, "Docs in the chat"). A doc's,
+   view's or query's reference is a thread reference's chip without the
+   `#`: its title now. A doc's change is a quiet line in the flow, quieter
+   than any message: small, muted, no bubble, its doc the one link. A
+   chart in a message sits in a box of fixed height, kept before its rows
+   arrive and while it loads, so the thread never moves; a table in it
+   shows what fits, the query's page holds the rest. */
+.av-ref-doc, .av-ref-view, .av-ref-query { font-weight: 600; }
+/* The kind's icon inside the chip: a link to a thing, not the writer's
+   words. Inline, its room part of the chip from the first frame. */
+.av-ref .av-ref-ico { display: inline-block; vertical-align: -1px; margin-right: 3px; }
+.av-doc-line {
+  /* One block of inline words, at most two lines, then an ellipsis: the
+     count comes before the why, so only the why is ever cut. */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+  margin: 6px 0 6px 40px; min-width: 0; overflow-wrap: anywhere;
+  font-size: var(--fs-xs); line-height: 1.5; color: var(--av-muted);
+}
+.av-doc-line .av-ico { vertical-align: -1px; opacity: .7; }
+.av-doc-line .av-ref { font-size: var(--fs-xs); font-weight: 600; max-width: min(24ch, 60%); vertical-align: bottom; }
+.av-doc-line-count { white-space: nowrap; }
+.av-doc-line-gone { text-decoration: line-through; }
+.av-msg-chart { margin: 8px 0 4px; min-width: 0; width: min(560px, 100%); }
+.av-msg-chart .av-chart { margin: 0; }
+.av-msg-chart .av-chart-body { height: 220px; overflow: hidden; position: relative; }
+.av-msg-chart av-chart, .av-msg-chart .av-chart-canvas { height: 220px; }
+.av-msg-chart .av-chart-canvas.is-table { height: 0; }
+.av-msg-chart .av-chart-skel { height: 220px; }
+.av-msg-chart .av-chart-table { max-height: 220px; overflow: hidden; }
+.av-msg-chart-open { display: inline-block; margin-top: 4px; font-size: var(--fs-xs); }
+@media (max-width: 480px) { .av-doc-line { margin-left: 8px; } }
+.av-doc-aside-title { margin: 0 0 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .02em; color: var(--av-muted); }
+.av-doc-answers { margin: 4px 0 20px; }
+.av-doc-answers ul, .av-doc-mentions ul { margin: 0; padding: 0; list-style: none; }
+.av-doc-answers li { padding: 3px 0 3px 12px; border-left: 2px solid var(--av-line); font-size: var(--fs-sm); color: var(--fg-secondary); }
+.av-doc-answers li + li { margin-top: 4px; }
+.av-doc-mentions { margin: 32px 0 8px; padding-top: 12px; border-top: 1px solid var(--av-line); }
+.av-doc-mentions li { display: block; margin: 4px 0; font-size: var(--fs-sm); }
+.av-doc-mentions .av-ref { max-width: 100%; }
+.av-doc-questions { width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical; font: inherit; font-size: var(--fs-sm); }
+.av-doc-questions-label { display: block; margin: 8px 0 4px; }
+.av-docs-answers { padding: 8px 0 10px; border-bottom: 1px solid var(--av-line); }
+.av-docs-answer { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; text-decoration: none; color: inherit; }
+.av-docs-answer:hover .av-docs-answer-q { text-decoration: underline; }
+.av-docs-answer-q { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); }
+.av-docs-answer-doc { font-size: var(--fs-xs); color: var(--av-muted); }
+
+/* ---- Questions in the chat (docs/client.md, "Questions in the chat").
+   An agent's form: never a card (no SHIP, no ref); the eyebrow names it.
+   The chips row never wraps (it scrolls), every step sits in one grid
+   cell (the form keeps its tallest step's height) and each option row
+   keeps its size picked or not: nothing moves as a person steps or picks. */
+.av-msg.has-form { width: min(560px, 100%); box-sizing: border-box; padding: 12px 14px; }
+.av-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.av-form-eyebrow { margin: 0; font-size: var(--fs-xs); font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--av-muted); }
+.av-form-intro { margin: 0; font-size: var(--fs-sm); color: var(--fg-secondary); }
+.av-form-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; flex-wrap: nowrap; }
+.av-form-chips::-webkit-scrollbar { display: none; }
+.av-form-chip {
+  flex: none; height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--av-line); background: transparent;
+  font: inherit; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-secondary); cursor: pointer; white-space: nowrap;
+}
+.av-form-chip.is-done { color: var(--fg-strong); background: var(--av-field); }
+.av-form-chip.is-done::before { content: "\2713\00a0"; }
+.av-form-chip.is-skipped { color: var(--av-muted); text-decoration: line-through; }
+.av-form-chip.is-on { border-color: var(--fg-strong); color: var(--fg-strong); }
+.av-form-chip:focus-visible, .av-form-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-form-stack { display: grid; }
+.av-form-step { grid-area: 1 / 1; visibility: hidden; min-width: 0; }
+.av-form-step.is-on { visibility: visible; }
+.av-form-question { margin: 2px 0 2px; font-size: var(--fs-body, 16px); font-weight: 700; line-height: 1.35; color: var(--fg-strong); outline: none; }
+.av-form-hint { margin: 0 0 8px; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-form-options { display: flex; flex-direction: column; gap: 6px; }
+.av-form-option, .av-form-other {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 10px 12px;
+  border: 1px solid var(--av-line); border-radius: var(--round-md, 10px); background: var(--av-panel);
+  font: inherit; text-align: left; color: var(--fg-strong); cursor: pointer;
+}
+.av-form-option.is-on, .av-form-other.is-on { border-color: var(--link); background: var(--av-field); }
+.av-form-mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 50%; box-sizing: border-box; }
+.av-form-option.is-multi .av-form-mark { border-radius: 4px; }
+.av-form-option.is-on .av-form-mark, .av-form-other.is-on .av-form-mark { border: 5px solid var(--link); }
+.av-form-option.is-multi.is-on .av-form-mark { border: 0; background: var(--link); }
+.av-form-option-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.av-form-option-label { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); overflow-wrap: anywhere; }
+.av-form-recommended { font-weight: 500; color: var(--av-muted); }
+.av-form-option-desc { font-size: var(--fs-xs); color: var(--fg-secondary); overflow-wrap: anywhere; }
+.av-form-key { flex: none; font-size: var(--fs-xs); color: var(--av-hint); }
+@media (hover: none) { .av-form-key { visibility: hidden; } }
+.av-form-other { align-items: center; cursor: text; }
+.av-form-other-input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; font-size: var(--fs-sm); color: var(--fg-strong); outline: none; padding: 0; }
+.av-form-review { display: flex; flex-direction: column; gap: 4px; }
+.av-form-review-row {
+  display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border: 0; border-bottom: 1px solid var(--av-line);
+  background: transparent; font: inherit; text-align: left; cursor: pointer; color: inherit;
+}
+.av-form-review-head { flex: none; width: 7.5em; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-form-review-answer { font-size: var(--fs-sm); color: var(--fg-strong); overflow-wrap: anywhere; }
+.av-form-review-answer.is-skipped { color: var(--av-muted); }
+.av-form-error { margin: 0; min-height: 1.2em; font-size: var(--fs-xs); color: var(--fg-error); }
+.av-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.av-form-nav { display: inline-flex; gap: 8px; }
+.av-form-foot .av-btn-primary, .av-form-foot .av-btn-secondary { min-width: 84px; }
+.av-form-summary { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.av-form-summary-row { display: flex; gap: 10px; align-items: baseline; }
+.av-form-summary dt { flex: none; width: 7.5em; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-form-summary dd { margin: 0; font-size: var(--fs-sm); color: var(--fg-strong); overflow-wrap: anywhere; }
+.av-form-summary dd.is-skipped { color: var(--av-muted); }
+.av-form-quiet { margin: 0; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-form-answer-note { color: var(--av-muted); font-size: var(--fs-sm); }
+
+/* ---- Mock grids (docs/client.md, "Mock grids"). In the thread: a table
+   of fixed-size thumbnails, the variants across and the pages down, the
+   pages' column held in view while it scrolls sideways; a missing cell is
+   an empty frame. In the viewer: where you are (variant and page, and
+   their counts), left and right across the variants, up and down across
+   the pages, and a mini-map of every cell. */
+.av-msg:has(.av-grid-wrap) { max-width: 100%; }
+.av-grid-wrap { max-width: 100%; overflow-x: auto; margin-top: 8px; overscroll-behavior-x: contain; }
+.av-grid { border-collapse: separate; border-spacing: 6px; margin: -6px; }
+.av-grid th { font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); text-align: left; white-space: nowrap; }
+.av-grid-variant { padding: 0 2px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.av-grid-page {
+  position: sticky; left: 0; z-index: 1; padding-right: 6px; min-width: 64px; max-width: 96px; white-space: normal !important;
+  overflow-wrap: break-word; hyphens: auto; background: var(--av-theirs);
+}
+.av-grid-corner { position: sticky; left: 0; z-index: 1; background: var(--av-theirs); }
+.av-grid-cell { padding: 0; }
+.av-grid-thumb, .av-grid-empty {
+  display: block; width: 120px; height: 80px; box-sizing: border-box; border-radius: var(--round-sm, 6px); overflow: hidden;
+}
+.av-grid-thumb { padding: 0; border: 1px solid var(--av-line); background: var(--av-field); cursor: zoom-in; }
+.av-grid-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.av-grid-thumb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-grid-empty { border: 1px dashed var(--border-strong); opacity: .5; }
+@media (max-width: 480px) {
+  .av-grid-thumb, .av-grid-empty { width: 84px; height: 58px; }
+  .av-grid-page { min-width: 56px; max-width: 72px; }
+}
+.av-viewer-arrows { display: contents; }
+.av-viewer-where { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); }
+.av-viewer-where-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-viewer-where-count { font-weight: 500; font-size: var(--fs-xs); color: var(--fg-muted); }
+.av-viewer-nav.is-up, .av-viewer-nav.is-down { left: 50%; margin-left: -22px; margin-top: 0; }
+.av-viewer-nav.is-up { top: calc(72px + env(safe-area-inset-top)); }
+.av-viewer-nav.is-down { top: auto; bottom: calc(14px + env(safe-area-inset-bottom)); }
+@media (min-width: 640px) { .av-viewer-nav.is-up, .av-viewer-nav.is-down { margin-left: -24px; margin-top: 0; } }
+.av-viewer-map {
+  position: absolute; z-index: 2; right: calc(12px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom));
+  display: grid; gap: 3px; padding: 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-raised);
+  box-shadow: var(--elev-pop);
+}
+.av-viewer-map-cell { width: 16px; height: 11px; padding: 0; border: 0; border-radius: 2px; background: var(--border-strong); cursor: pointer; }
+.av-viewer-map-cell.is-on { background: var(--fg); box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-viewer-map-cell.is-missing { background: transparent; outline: 1px dashed var(--border); outline-offset: -1px; cursor: default; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .av-viewer-nav.is-up { top: calc(56px + env(safe-area-inset-top)); }
+}

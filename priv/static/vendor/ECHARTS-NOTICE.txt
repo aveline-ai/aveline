@@ -1,0 +1,10 @@
+echarts.esm.min.js is Apache ECharts 5.6.0 (https://echarts.apache.org),
+an ES module build, unmodified. Copyright The Apache Software Foundation.
+Licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0); its licence header is kept
+at the top of the file. This product includes software developed at The
+Apache Software Foundation (http://www.apache.org/).
+
+The Workshop library loads it on demand, only on a page that draws a
+chart (docs/client.md, "Charts"); a host serves it as a static file
+(docs/host.md, "Charts: the static file").

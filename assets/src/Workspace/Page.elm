@@ -1,0 +1,5821 @@
+port module Workspace.Page exposing
+    ( Model
+    , Msg(..)
+    , Out(..)
+    , Row(..)
+    , chips
+    , compose
+    , draftKeys
+    , init
+    , leave
+    , mentionChoices
+    , open
+    , outgoing
+    , refChoices
+    , rows
+    , subscriptions
+    , threadsOf
+    , title
+    , typingWords
+    , update
+    , view
+    , withConfig
+    )
+
+{-| The Workspace page: the owners and the members talk with the
+development agent in threads. Phone: the list, then a thread full-screen
+with a back arrow; from 1024px the two side by side. A thread is rows
+grouped by author with names and times, day separators, images in
+reserved boxes that open in the viewer (`Workspace.Viewer`: every image of
+the thread, left and right, zoom and pan), the agent's status pinned under
+the title, its quick replies (or the role's shortcuts) as chips over the
+composer, and approval cards only an owner answers (any of them, once).
+
+People talk to people too: a message that tags a role-holder (`@name`) is
+an aside, drawn with its tags as chips and quietly marked as not sent to
+the agent (the composer says so before it is sent, and offers the
+Workspace's people as `@` is typed, and its threads as `#` is typed: a
+reference, `#12`, drawn as a chip with the thread's title, a link to it); anyone may react to a message with one
+of the server's set; and while someone types in the open thread the
+others see their name and three dots over the composer.
+
+Live through `assets/js/workspace.js` (one socket, the lobby and the open
+thread), sending through `Config.apiBase`. Every door is the server's to
+refuse: a 404 is drawn as the host's unknown page (`NotFound`).
+
+A host embeds it as any page of its own: `init` on a Workspace address
+(`Workspace.Route`), `open` on another one while the page is up, `update`
+(whose `Out` asks the host to navigate, or to show its unknown page),
+`view`, `subscriptions`, and `leave` when the reader goes elsewhere.
+
+-}
+
+import Browser.Events
+import Dict
+import File exposing (File)
+import File.Select
+import Html exposing (Html)
+import Html.Attributes as A exposing (class, classList, id)
+import Html.Events as E
+import Html.Keyed as Keyed
+import Json.Decode as D
+import Json.Encode as Enc
+import Set exposing (Set)
+import Task
+import Time
+import Workspace.AgentPanel as AgentPanel
+import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
+import Workspace.Camera as WorkspaceCamera
+import Workspace.Config exposing (Config)
+import Workspace.DocsPane as Docs
+import Workspace.Form as Form
+import Workspace.Http as Api
+import Workspace.Icon as Icon
+import Workspace.QueriesPane as Q
+import Workspace.Releases as R
+import Workspace.Route as Route
+import Workspace.SkillsPane as Skills
+import Workspace.Text as Text
+import Workspace.Time exposing (clock, month, weekday)
+import Workspace.Viewer as Viewer
+
+
+
+-- PORTS
+
+
+port workspaceOpen : { thread : Int } -> Cmd msg
+
+
+port workspaceClose : () -> Cmd msg
+
+
+port workspaceScroll : String -> Cmd msg
+
+
+port workspaceFocus : String -> Cmd msg
+
+
+port workspaceIn : (D.Value -> msg) -> Sub msg
+
+
+{-| Elm to JS: the reader is typing in the open thread (`typing` up its
+channel; sent at most once every 2.5 s while they type).
+-}
+port workspaceTyping : () -> Cmd msg
+
+
+{-| The viewer's history entry (`workspace_viewer.js`): "open" pushes one at the
+same address, so the browser's Back closes the viewer ("viewer-back" on
+`workspaceIn`); "close" goes back over it; "forget" leaves it (the page
+moved on by itself).
+-}
+port workspaceViewer : String -> Cmd msg
+
+
+{-| Docs: whether a draft has unsaved words (`workspace.js` then asks the
+browser to warn before the tab closes).
+-}
+port workspaceGuard : Bool -> Cmd msg
+
+
+{-| An old address put right in place (`history.replaceState`): a
+knowledge base address shows the docs, at their address.
+-}
+port workspaceReplace : String -> Cmd msg
+
+
+{-| A half-answered form kept in this browser (`localStorage`): a value
+of "" forgets it.
+-}
+port workspaceStash : { key : String, value : String } -> Cmd msg
+
+
+{-| Ask for a kept form: `workspace.js` answers on `workspaceIn` as
+`{type: "stash", payload: {key, value}}`.
+-}
+port workspaceUnstash : String -> Cmd msg
+
+
+
+-- MODEL
+
+
+type Load
+    = Loading
+    | Ready
+    | Missing
+    | Failed
+
+
+type alias Attachment =
+    { file : File
+    , url : String
+    }
+
+
+{-| A message on its way: drawn at once, swapped for the real one when it
+lands (by its `ref`), or marked failed with a retry.
+-}
+type alias Pending =
+    { ref : String
+    , text : String
+    , files : List File
+    , urls : List String
+    , failed : Bool
+    , at : Int
+    }
+
+
+type alias Open =
+    { thread : Thread
+    , messages : List Message
+    , more : Bool
+    , loadingOlder : Bool
+
+    -- A doc's changes recorded against the thread: quiet lines in the flow.
+    , docEvents : List W.DocEvent
+    }
+
+
+{-| Someone typing in the open thread, until when (the receiver's clock:
+five seconds after the last word that they are).
+-}
+type alias Typist =
+    { id : String
+    , name : String
+    , until : Int
+    }
+
+
+type alias Model =
+    { config : Config
+    , selected : Maybe Int
+    , showArchived : Bool
+    , releasesOpen : Bool
+    , agentPanel : Maybe AgentPanel.Model
+    , moving : Bool
+    , releases : Maybe R.Page
+    , releasesOlder : List R.Release
+    , releasesMore : Maybe Int
+    , releasesLoadingOlder : Bool
+    , releasesFailed : Bool
+    , composing : Bool
+    , listLoad : Load
+    , threadLoad : Load
+    , role : String
+    , me : String
+    , shortcuts : List Shortcut
+    , threads : List Thread
+    , listMore : Maybe String
+    , listPaged : Bool
+    , loadingMore : Bool
+    , current : Maybe Open
+    , atBottom : Bool
+    , below : Int
+    , arrived : Set Int
+    , draft : String
+    , attachments : List Attachment
+    , pending : List Pending
+    , nextRef : Int
+
+    -- The image viewer (`Workspace.Viewer`): the open image's id, and
+    -- which images have loaded or failed (the stage's spinner, its quiet
+    -- line)
+    , viewer : Maybe Int
+    , viewerLoaded : Set Int
+    , viewerFailed : Set Int
+    , answering : Maybe Int
+    , renaming : Maybe String
+    , now : Int
+    , zone : Time.Zone
+    , dragging : Bool
+    , notice : Maybe String
+
+    -- Where the bar's camera took its picture ("Page: /games/123456 ·
+    -- 390×844 · dark"): a chip over the new thread's
+    -- composer, sent under the words (`compose`)
+    , context : Maybe String
+
+    -- The Workspace's people (whom `@` tags), the reactions there are, who
+    -- is typing in the open thread, when the reader last said they were,
+    -- the message whose reactions are open, and the `@` picker's choice
+    -- (and whether Escape put it away until the words change)
+    , people : List W.Named
+    , reactionKinds : List W.ReactionKind
+    , typing : List Typist
+    , typedAt : Int
+    , reacting : Maybe Int
+    , mentionAt : Int
+    , mentionShut : Bool
+
+    -- Who reacted, held open by a long press on a reaction chip (a touch
+    -- screen; `workspace.js`): the chip and where it is on screen
+    , who : Maybe Who
+
+    -- The `#` picker's threads beyond the list's (the open and archived
+    -- ones together, asked once, the first time `#` is typed)
+    , refThreads : List Thread
+    , refAsked : Bool
+
+    -- The `#` picker's docs, views and saved queries (`( kind, key, title )`),
+    -- asked once with the threads.
+    , refLinks : List ( String, String, String )
+
+    -- Docs (docs/workspace.md, "Docs"): the pane while a docs address is
+    -- open; kept (its drafts with it) while the page is up
+    , docs : Maybe Docs.Model
+
+    -- The runs the charts in messages share (`Workspace.QueriesPane`'s:
+    -- asked when a chart comes into view, the run door's cache and budget).
+    , chat : Q.Model
+
+    -- The forms being answered here (by form id): their step and picks.
+    , formDrafts : Dict.Dict Int Form.Draft
+    , docsOpen : Bool
+
+    -- The library's skills (docs/workspace.md, "Skills"): how many the
+    -- server shows (the list's `skills`), the pane while a skills address
+    -- is open, and one opened before the list said
+    , skillsCount : Int
+
+    -- The release picked in the Releases list (its version); none: the
+    -- newest is shown on a wide screen, the list on a phone
+    , releasePick : Maybe String
+    , skills : Maybe Skills.Model
+    , skillsWaits : Maybe (Maybe String)
+    }
+
+
+type alias Who =
+    { messageId : Int
+    , reaction : String
+    , x : Float
+    , right : Float
+    , top : Float
+    , bottom : Float
+    , vw : Float
+    }
+
+
+type Out
+    = NoOut
+    | Go String
+    | NotFound
+
+
+{-| A Workspace address under the host's base (`Config.pageBase`).
+-}
+pathTo : Model -> Route.Route -> String
+pathTo model route =
+    Route.toPath model.config.pageBase route
+
+
+{-| The thread a Workspace address names, if any.
+-}
+selectedOf : Route.Route -> Maybe Int
+selectedOf at =
+    case at of
+        Route.Thread id ->
+            Just id
+
+        _ ->
+            Nothing
+
+
+init : Config -> Route.Route -> ( Model, Cmd Msg )
+init config at =
+    let
+        ( model, cmd ) =
+            initPlain config at
+
+        ( withPanel, panelCmd ) =
+            panelFor at model
+
+        ( withDocs, docsCmd ) =
+            docsFor at withPanel
+
+        ( withSkills, skillsCmd ) =
+            skillsFor at withDocs
+    in
+    ( withSkills, Cmd.batch [ cmd, panelCmd, docsCmd, skillsCmd ] )
+
+
+{-| The Docs pane (`Route.Docs`) is up while the address names it; the
+pane itself (its list, its drafts) is kept for the page's life, so
+leaving the editor and coming back finds the words. An address of the
+knowledge base before docs (`Route.OldKnowledge`) shows the list and
+puts its address in place (`workspaceReplace`).
+-}
+docsFor : Route.Route -> Model -> ( Model, Cmd Msg )
+docsFor at model =
+    let
+        start docsAt =
+            case model.docs of
+                Just d ->
+                    let
+                        ( next, cmd ) =
+                            Docs.show (docsContext model) docsAt d
+                    in
+                    ( { model | docs = Just next, docsOpen = True, composing = False, releasesOpen = False }, Cmd.map DocsMsg cmd )
+
+                Nothing ->
+                    let
+                        ( next, cmd ) =
+                            Docs.init (docsContext model) docsAt
+                    in
+                    ( { model | docs = Just next, docsOpen = True, composing = False, releasesOpen = False }, Cmd.map DocsMsg cmd )
+    in
+    case at of
+        Route.Docs docsAt ->
+            start docsAt
+
+        Route.OldKnowledge ->
+            start Route.DocList
+                |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, workspaceReplace (pathTo model (Route.Docs Route.DocList)) ])
+
+        _ ->
+            ( { model | docsOpen = False }, Cmd.none )
+
+
+{-| The skills pane (`Route.Skills`, `Route.Skill`) is up while the address
+names it, once the list has said the server shows skills (until then it
+waits).
+-}
+skillsFor : Route.Route -> Model -> ( Model, Cmd Msg )
+skillsFor at model =
+    let
+        shown =
+            case at of
+                Route.Skills ->
+                    Just Nothing
+
+                Route.Skill name ->
+                    Just (Just name)
+
+                _ ->
+                    Nothing
+    in
+    if shown /= Nothing && model.listLoad /= Ready then
+        ( { model | skills = Nothing, skillsWaits = shown }, Cmd.none )
+
+    else
+        startSkills
+            (if model.skillsCount > 0 then
+                shown
+
+             else
+                Nothing
+            )
+            { model | skillsWaits = Nothing }
+
+
+startSkills : Maybe (Maybe String) -> Model -> ( Model, Cmd Msg )
+startSkills shown model =
+    case ( shown, model.skills ) of
+        ( Just name, Just sk ) ->
+            let
+                ( next, cmd ) =
+                    Skills.show model.config name sk
+            in
+            ( { model | skills = Just next, composing = False, releasesOpen = False }, Cmd.map SkillsMsg cmd )
+
+        ( Just name, Nothing ) ->
+            let
+                ( next, cmd ) =
+                    Skills.init model.config name
+            in
+            ( { model | skills = Just next, composing = False, releasesOpen = False }, Cmd.map SkillsMsg cmd )
+
+        ( Nothing, _ ) ->
+            ( { model | skills = Nothing }, Cmd.none )
+
+
+{-| What the Docs pane is told: where things are, the time, and the
+page's focus and guard ports.
+-}
+docsContext : Model -> Docs.Context
+docsContext model =
+    { config = model.config
+    , now = model.now
+    , focus = workspaceFocus
+    , guard = workspaceGuard
+    }
+
+
+knownThreads : Model -> List Thread
+knownThreads model =
+    (Maybe.map .thread model.current |> Maybe.map List.singleton |> Maybe.withDefault [])
+        ++ model.threads
+        ++ model.refThreads
+
+
+threadTitle : Model -> Int -> Maybe String
+threadTitle model id =
+    knownThreads model
+        |> List.filter (\t -> t.id == id)
+        |> List.head
+        |> Maybe.map .title
+
+
+{-| "My agent" (`Route.MyAgent`) is open while the address names it: its
+view starts fresh each time (a token shown there goes with it).
+-}
+panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
+panelFor at model =
+    if at == Route.MyAgent then
+        case model.agentPanel of
+            Just _ ->
+                ( { model | composing = False }, Cmd.none )
+
+            Nothing ->
+                let
+                    ( panel, cmd ) =
+                        AgentPanel.init model.config
+                in
+                ( { model | agentPanel = Just panel, composing = False }, Cmd.map AgentPanelMsg cmd )
+
+    else
+        ( { model | agentPanel = Nothing }, Cmd.none )
+
+
+initPlain : Config -> Route.Route -> ( Model, Cmd Msg )
+initPlain config at =
+    let
+        selected =
+            selectedOf at
+
+        model =
+            { config = config
+            , selected = selected
+            , showArchived = False
+            , releasesOpen = isReleases at
+            , releasePick = pickOf at
+            , agentPanel = Nothing
+            , moving = False
+            , releases = Nothing
+            , releasesOlder = []
+            , releasesMore = Nothing
+            , releasesLoadingOlder = False
+            , releasesFailed = False
+            , composing = False
+            , listLoad = Loading
+            , threadLoad =
+                if selected == Nothing then
+                    Ready
+
+                else
+                    Loading
+            , role = ""
+            , me = ""
+            , shortcuts = []
+            , threads = []
+            , listMore = Nothing
+            , listPaged = False
+            , loadingMore = False
+            , current = Nothing
+            , atBottom = True
+            , below = 0
+            , arrived = Set.empty
+            , draft = ""
+            , attachments = []
+            , pending = []
+            , nextRef = 1
+            , viewer = Nothing
+            , viewerLoaded = Set.empty
+            , viewerFailed = Set.empty
+            , answering = Nothing
+            , renaming = Nothing
+            , now = 0
+            , zone = Time.utc
+            , dragging = False
+            , notice = Nothing
+            , context = Nothing
+            , people = []
+            , reactionKinds = []
+            , typing = []
+            , typedAt = 0
+            , reacting = Nothing
+            , mentionAt = 0
+            , mentionShut = False
+            , refThreads = []
+            , refAsked = False
+            , refLinks = []
+            , who = Nothing
+            , docs = Nothing
+            , chat = Q.init
+            , formDrafts = Dict.empty
+            , docsOpen = False
+            , skillsCount = 0
+            , skills = Nothing
+            , skillsWaits = Nothing
+            }
+    in
+    ( model
+    , Cmd.batch
+        [ W.fetchThreads config Nothing GotListing
+        , R.fetch config Nothing GotReleases
+        , fetchOpen model
+        , workspaceOpen { thread = Maybe.withDefault 0 selected }
+        , Task.perform GotZone Time.here
+        , Task.perform Tick Time.now
+        ]
+    )
+
+
+fetchOpen : Model -> Cmd Msg
+fetchOpen model =
+    case model.selected of
+        Just id ->
+            W.fetchThread model.config id Nothing GotThread
+
+        Nothing ->
+            Cmd.none
+
+
+{-| Another Workspace address while on the page: the list stays, the
+thread changes (and its channel).
+-}
+open : Route.Route -> Model -> ( Model, Cmd Msg )
+open at model =
+    let
+        ( withPanel, panelCmd ) =
+            panelFor at model
+
+        ( opened, cmd ) =
+            openPlain at withPanel
+
+        ( withDocs, docsCmd ) =
+            docsFor at opened
+
+        ( withSkills, skillsCmd ) =
+            skillsFor at withDocs
+    in
+    ( withSkills, Cmd.batch [ cmd, panelCmd, docsCmd, skillsCmd ] )
+
+
+isReleases : Route.Route -> Bool
+isReleases at =
+    case at of
+        Route.Releases ->
+            True
+
+        Route.Release _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The release an address picks (`<base>/releases?v=<version>`).
+-}
+pickOf : Route.Route -> Maybe String
+pickOf at =
+    case at of
+        Route.Release v ->
+            Just v
+
+        _ ->
+            Nothing
+
+
+openPlain : Route.Route -> Model -> ( Model, Cmd Msg )
+openPlain at model =
+    let
+        selected =
+            selectedOf at
+
+        releasesOpen =
+            isReleases at
+    in
+    if selected == model.selected && releasesOpen == model.releasesOpen then
+        ( { model | releasePick = pickOf at }, Cmd.none )
+
+    else if selected == model.selected then
+        -- Between the two tabs: to Releases leaves a new thread unsent; to
+        -- the Inbox keeps one the plus just opened (`NewThread`).
+        ( { model | releasesOpen = releasesOpen, releasePick = pickOf at, composing = model.composing && not releasesOpen }, Cmd.none )
+
+    else
+        let
+            next =
+                { model
+                    | selected = selected
+                    , releasesOpen = releasesOpen
+                    , releasePick = pickOf at
+                    , composing = model.composing && selected == Nothing && not releasesOpen
+                    , current = Nothing
+                    , threadLoad =
+                        if selected == Nothing then
+                            Ready
+
+                        else
+                            Loading
+                    , atBottom = True
+                    , below = 0
+                    , arrived = Set.empty
+                    , renaming = Nothing
+                    , viewer = Nothing
+                    , typing = []
+                    , reacting = Nothing
+                    , who = Nothing
+                    , pending = List.filter .failed model.pending
+
+                    -- a camera's new thread left for another one is thrown
+                    -- away, its picture with it
+                    , context =
+                        if selected == Nothing then
+                            model.context
+
+                        else
+                            Nothing
+                    , attachments =
+                        if selected /= Nothing && model.context /= Nothing then
+                            []
+
+                        else
+                            model.attachments
+                }
+        in
+        ( next
+        , Cmd.batch
+            [ fetchOpen next
+            , workspaceOpen { thread = Maybe.withDefault 0 selected }
+
+            -- Gone with the thread: its history entry is left as it is
+            -- (going back over it would undo this move).
+            , if model.viewer /= Nothing then
+                workspaceViewer "forget"
+
+              else
+                Cmd.none
+            ]
+        )
+
+
+{-| The bar's camera's screenshot (`Workspace.Camera`): the
+new thread's composer open, the screenshot attached as a picked file is
+(the same checks, the same upload when it is sent), the line saying where
+the camera was tapped over it, and the caret in the box.
+-}
+compose : WorkspaceCamera.Shot -> Model -> ( Model, Cmd Msg )
+compose shot model =
+    let
+        ( attached, cmd, _ ) =
+            attach [ shot.file ]
+                { model | composing = True, releasesOpen = False, draft = "", attachments = [], notice = Nothing, context = Just shot.context }
+    in
+    ( attached, Cmd.batch [ cmd, workspaceFocus "av-input" ] )
+
+
+{-| Leaving the page: the socket goes, and the viewer's history entry is
+forgotten (left where it is: going back over it would undo the move), so
+the next opening pushes one of its own.
+-}
+leave : Cmd msg
+leave =
+    Cmd.batch [ workspaceClose (), workspaceViewer "forget", workspaceGuard False ]
+
+
+withConfig : Config -> Model -> Model
+withConfig config model =
+    { model | config = config }
+
+
+title : Model -> String
+title model =
+    case ( onReleases model, model.current ) of
+        ( True, _ ) ->
+            "Releases"
+
+        ( False, Just o ) ->
+            o.thread.title
+
+        ( False, Nothing ) ->
+            case ( ( onDocs model, model.docs ), ( onSkills model, model.skills ) ) of
+                ( ( True, Just d ), _ ) ->
+                    Docs.title d
+
+                ( _, ( True, Just sk ) ) ->
+                    Skills.title sk
+
+                _ ->
+                    "Workspace"
+
+
+{-| Which tab is up: Releases only while nothing of the Inbox's is open
+(a thread, the new thread's composer). Every way into a thread or the
+composer therefore selects the Inbox, whatever the address said before.
+-}
+onReleases : Model -> Bool
+onReleases model =
+    model.releasesOpen && model.selected == Nothing && not model.composing
+
+
+{-| "My agent" fills the pane: the reader's own agent, its choice, its
+token once.
+-}
+onAgent : Model -> Bool
+onAgent model =
+    model.agentPanel /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| The Docs pane fills the pane while its address is open.
+-}
+onDocs : Model -> Bool
+onDocs model =
+    model.docsOpen && model.docs /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| On a phone the detail (an item picked) replaces the list: a thread
+open or being started, a release picked, a doc, its history, its editor
+or a tag, a skill's page,
+"My agent".
+-}
+detailOpen : Model -> Bool
+detailOpen model =
+    model.selected
+        /= Nothing
+        || model.composing
+        || onAgent model
+        || (onReleases model && model.releasePick /= Nothing)
+        || (onDocs model && (model.docs |> Maybe.map Docs.detailOpen) == Just True)
+        || (onSkills model && (model.skills |> Maybe.andThen .shown) /= Nothing)
+
+
+{-| The skills pane fills the pane while its address is open.
+-}
+onSkills : Model -> Bool
+onSkills model =
+    model.skills /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| The sections after Inbox and Releases, each its own list and item:
+Docs, then Skills while the server shows skills.
+-}
+readTabs : Model -> List ( String, String, Route.Route )
+readTabs model =
+    [ ( "docs", "Docs", Route.Docs Route.DocList ) ]
+        ++ (if model.skillsCount > 0 then
+                [ ( "skills", "Skills", Route.Skills ) ]
+
+            else
+                []
+           )
+
+
+
+-- UPDATE
+
+
+type Msg
+    = GotListing (Result Api.Error W.Listing)
+    | GotMoreThreads Bool (Result Api.Error W.Listing)
+    | MoreThreads
+    | GotThread (Result Api.Error W.ThreadPage)
+    | GotOlder (Result Api.Error W.ThreadPage)
+    | Incoming D.Value
+    | Tick Time.Posix
+    | GotZone Time.Zone
+    | DraftChanged String
+    | Composed Bool
+    | Pressed String
+    | PressedShortcut Shortcut
+    | Pick
+    | Picked File (List File)
+    | Previewed File String
+    | Unattach Int
+    | DropContext
+    | DragOver Bool
+    | Sent String (Result Api.Error { message : Message, thread : Thread })
+    | Retry String
+    | Discard String
+    | Answer Int Bool
+    | Answered Int (Result Api.Error Message)
+    | OpenImage Int
+    | CloseImage
+    | ViewerStep Int (Maybe String)
+    | ViewerMove Int Int (Maybe String)
+    | ViewerJump Int
+    | ViewerLoaded Int
+    | ViewerFailed Int
+    | ViewerFocus String
+    | Jump
+    | LoadOlder
+    | Back
+    | NewThread
+    | StartRename
+    | RenameChanged String
+    | SaveRename
+    | CancelRename
+    | Renamed (Result Api.Error Thread)
+    | Archive
+    | Archived (Result Api.Error ())
+    | Marked (Result Api.Error ())
+    | GotAll (Result Api.Error W.Listing)
+    | ToggleArchived
+    | InboxTab
+    | TabKey String
+    | Unarchive
+    | Unarchived (Result Api.Error Thread)
+    | GotReleases (Result Api.Error R.Page)
+    | PickRelease String
+    | ReleaseBack
+    | AgentPanelMsg AgentPanel.Msg
+    | Move String
+    | Moved (Result Api.Error { message : Message, thread : Thread })
+    | OlderReleases
+    | RetryReleases
+    | GotOlderReleases (Result Api.Error R.Page)
+    | Escape
+    | TypedAt Time.Posix
+    | TypingSeen W.Typing Time.Posix
+    | TypingTick Time.Posix
+    | OpenReactions Int
+    | CloseReactions
+    | React Int String
+    | Reacted (Result Api.Error W.Reactions)
+    | Mention W.Named
+    | TogglePin Int Bool
+    | PinSaid (Result Api.Error ())
+    | Refer Thread
+    | GotRefThreads (Result Api.Error W.Listing)
+    | GotRefLinks (Result Api.Error (List ( String, String, String )))
+    | ReferLink ( String, String, String )
+    | MentionMove Int
+    | MentionShut
+    | Ignore
+    | DocsMsg Docs.Msg
+    | ChatMsg Q.Msg
+    | FormMsg Int Int Form.Msg
+    | FormSent Int (Result Api.Error Message)
+    | SkillsMsg Skills.Msg
+
+
+{-| Every change, then one rule for the viewer: an open image the thread
+no longer holds (a refetch that kept only the newest page, a thread
+moved on) closes it, its history entry with it, so the viewer is never
+open without being on screen. The simpler of the two correct answers
+(rather than a snapshot of the images kept while it is open): what the
+reader sees is always the thread's.
+-}
+update : Msg -> Model -> ( Model, Cmd Msg, Out )
+update msg model =
+    let
+        ( next, cmd, out ) =
+            updatePage msg model
+    in
+    case next.viewer of
+        Just imageId ->
+            if Viewer.indexOf imageId (shownImages next) == Nothing then
+                ( { next | viewer = Nothing }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
+
+            else
+                ( next, cmd, out )
+
+        Nothing ->
+            ( next, cmd, out )
+
+
+updatePage : Msg -> Model -> ( Model, Cmd Msg, Out )
+updatePage msg model =
+    case msg of
+        GotListing (Ok listing) ->
+            if model.showArchived then
+                -- Asked before the toggle: the open list alone is not shown.
+                ( model, Cmd.none, NoOut )
+
+            else
+                landList listing model
+
+        GotListing (Err err) ->
+            refused err { model | listLoad = Failed }
+
+        GotAll (Ok listing) ->
+            if model.showArchived then
+                landList listing model
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotAll (Err err) ->
+            refused err { model | listLoad = Failed }
+
+        -- The Inbox tab: always the page as a fresh landing shows it (the
+        -- link itself goes to /workspace): a new thread left unsent is
+        -- thrown away, as Back does.
+        InboxTab ->
+            ( leaveComposer model, Cmd.none, NoOut )
+
+        -- The tablist's keys: either arrow (two tabs), Home and End move to
+        -- the tab and select it.
+        TabKey key ->
+            let
+                keys =
+                    List.map Tuple.first (tabList model)
+
+                n =
+                    List.length keys
+
+                at =
+                    keys
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, k ) -> k == currentTab model)
+                        |> List.head
+                        |> Maybe.map Tuple.first
+                        |> Maybe.withDefault 0
+
+                to =
+                    case key of
+                        "Home" ->
+                            Just 0
+
+                        "End" ->
+                            Just (n - 1)
+
+                        "ArrowLeft" ->
+                            Just (modBy n (at - 1))
+
+                        "ArrowRight" ->
+                            Just (modBy n (at + 1))
+
+                        _ ->
+                            Nothing
+            in
+            case to |> Maybe.andThen (\i -> List.drop i (tabList model) |> List.head) of
+                Just ( "inbox", _ ) ->
+                    ( leaveComposer model
+                    , workspaceFocus "av-tab-inbox"
+                    , if not model.releasesOpen && model.selected == Nothing && not (onDocs model) && not (onSkills model) then
+                        NoOut
+
+                      else
+                        Go (pathTo model Route.Inbox)
+                    )
+
+                Just ( tabKey, route ) ->
+                    ( model
+                    , workspaceFocus ("av-tab-" ++ tabKey)
+                    , if tabKey == currentTab model then
+                        NoOut
+
+                      else
+                        Go (pathTo model route)
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        ToggleArchived ->
+            let
+                next =
+                    { model
+                        | showArchived = not model.showArchived
+                        , listLoad = Loading
+                        , threads = []
+                        , listMore = Nothing
+                        , listPaged = False
+                        , loadingMore = False
+                    }
+            in
+            ( next, fetchList next Nothing, NoOut )
+
+        MoreThreads ->
+            case ( model.listMore, model.loadingMore ) of
+                ( Just cursor, False ) ->
+                    ( { model | loadingMore = True }
+                    , (if model.showArchived then
+                        W.fetchAll
+
+                       else
+                        W.fetchThreads
+                      )
+                        model.config
+                        (Just cursor)
+                        (GotMoreThreads model.showArchived)
+                    , NoOut
+                    )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        GotMoreThreads archived (Ok listing) ->
+            -- A page asked for the other list (before a toggle) is not
+            -- this list's.
+            if archived /= model.showArchived || not model.loadingMore then
+                ( model, Cmd.none, NoOut )
+
+            else
+                ( { model
+                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) listing.threads
+                    , listMore = listing.more
+                    , listPaged = True
+                    , loadingMore = False
+                  }
+                , Cmd.none
+                , NoOut
+                )
+
+        GotMoreThreads archived (Err _) ->
+            if archived == model.showArchived then
+                ( { model | loadingMore = False }, Cmd.none, NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotThread (Ok page) ->
+            if Just page.thread.id /= model.selected then
+                ( model, Cmd.none, NoOut )
+
+            else
+                let
+                    landed =
+                        { model
+                            | threadLoad = Ready
+                            , role = page.role
+                            , me = page.me
+                            , shortcuts = page.shortcuts
+                            , people = page.people
+                            , reactionKinds = page.reactionKinds
+                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents }
+                            , threads =
+                                List.map
+                                    (\t ->
+                                        if t.id == page.thread.id then
+                                            { t | unread = 0, status = page.thread.status }
+
+                                        else
+                                            t
+                                    )
+                                    model.threads
+                            , below = 0
+                        }
+                in
+                ( landed
+                , Cmd.batch
+                    (workspaceScroll "bottom"
+                        :: markNewest landed
+                        -- Each open form's draft, if this browser kept one,
+                        -- under the account as the page now knows it (on a
+                        -- cold load the people's list may not have answered).
+                        :: List.map workspaceUnstash (draftKeys landed page.messages)
+                    )
+                , NoOut
+                )
+
+        GotThread (Err err) ->
+            refused err { model | threadLoad = Failed }
+
+        GotOlder (Ok page) ->
+            case model.current of
+                Just o ->
+                    ( { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents } }
+                    , workspaceScroll "release"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotOlder (Err _) ->
+            ( { model | current = Maybe.map (\o -> { o | loadingOlder = False }) model.current }, Cmd.none, NoOut )
+
+        Incoming value ->
+            incoming value model
+
+        Tick posix ->
+            ( { model | now = Time.posixToMillis posix }, Cmd.none, NoOut )
+
+        GotZone zone ->
+            ( { model | zone = zone }, Cmd.none, NoOut )
+
+        DraftChanged text ->
+            let
+                askRefs =
+                    not model.refAsked && Text.refQuery text /= Nothing
+            in
+            ( { model | draft = text, mentionAt = 0, mentionShut = False, refAsked = model.refAsked || askRefs }
+            , Cmd.batch
+                [ if model.selected /= Nothing && String.trim text /= "" then
+                    Task.perform TypedAt Time.now
+
+                  else
+                    Cmd.none
+
+                -- The `#` picker's threads: the list's read, open and
+                -- archived together, once.
+                , if askRefs then
+                    Cmd.batch [ W.fetchAll model.config Nothing GotRefThreads, fetchRefLinks model.config ]
+
+                  else
+                    Cmd.none
+                ]
+            , NoOut
+            )
+
+        -- Typing in a thread: its others hear it, at most once every 2.5 s.
+        TypedAt posix ->
+            let
+                ms =
+                    Time.posixToMillis posix
+            in
+            -- (A time asked for words since sent is stale: nothing.)
+            if String.trim model.draft /= "" && ms - model.typedAt >= 2500 then
+                ( { model | typedAt = ms }, workspaceTyping (), NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        TypingSeen typist posix ->
+            let
+                ms =
+                    Time.posixToMillis posix
+            in
+            ( { model
+                | now = ms
+                , typing =
+                    List.filter (\t -> t.id /= typist.userId) model.typing
+                        ++ [ { id = typist.userId, name = typist.name, until = ms + 5000 } ]
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        -- A lost "stopped" never sticks: each name goes five seconds after
+        -- its last word.
+        TypingTick posix ->
+            let
+                ms =
+                    Time.posixToMillis posix
+            in
+            ( { model | now = ms, typing = List.filter (\t -> t.until > ms) model.typing }, Cmd.none, NoOut )
+
+        OpenReactions messageId ->
+            ( { model
+                | reacting =
+                    if model.reacting == Just messageId then
+                        Nothing
+
+                    else
+                        Just messageId
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        CloseReactions ->
+            ( { model | reacting = Nothing }, Cmd.none, NoOut )
+
+        React messageId reaction ->
+            ( { model | reacting = Nothing }, W.react model.config messageId reaction Reacted, NoOut )
+
+        Reacted (Ok r) ->
+            reactionsLanded r model
+
+        Reacted (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        Mention person ->
+            case Text.mentionQuery model.draft of
+                Just query ->
+                    ( { model
+                        | draft = String.dropRight (String.length query + 1) model.draft ++ "@" ++ person.name ++ " "
+                        , mentionAt = 0
+                      }
+                    , workspaceFocus "av-input"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Refer thread ->
+            case Text.refQuery model.draft of
+                Just query ->
+                    ( { model
+                        | draft = String.dropRight (String.length query + 1) model.draft ++ "#" ++ String.fromInt thread.id ++ " "
+                        , mentionAt = 0
+                      }
+                    , workspaceFocus "av-input"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotRefThreads (Ok listing) ->
+            ( { model | refThreads = listing.threads }, Cmd.none, NoOut )
+
+        GotRefLinks (Ok links) ->
+            ( { model | refLinks = links }, Cmd.none, NoOut )
+
+        GotRefLinks (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        ReferLink ( kind, key, _ ) ->
+            case Text.refQuery model.draft of
+                Just query ->
+                    ( { model
+                        | draft = String.dropRight (String.length query + 1) model.draft ++ "#" ++ kind ++ ":" ++ key ++ " "
+                        , mentionAt = 0
+                      }
+                    , workspaceFocus "av-input"
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotRefThreads (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        TogglePin threadId on ->
+            -- At once in this tab; the server says so to the reader's others.
+            ( setPinned threadId on model
+            , W.pin model.config threadId on PinSaid
+            , NoOut
+            )
+
+        PinSaid (Ok ()) ->
+            ( model, Cmd.none, NoOut )
+
+        PinSaid (Err err) ->
+            -- Refused or lost: the list as the server has it.
+            refused err model |> (\( m, c, o ) -> ( m, Cmd.batch [ c, fetchList m Nothing ], o ))
+
+        MentionMove by ->
+            let
+                n =
+                    List.length (pickChoices model)
+            in
+            ( { model | mentionAt = modBy (max 1 n) (model.mentionAt + by) }, Cmd.none, NoOut )
+
+        MentionShut ->
+            ( { model | mentionShut = True }, Cmd.none, NoOut )
+
+        Composed _ ->
+            send model.draft model
+
+        Pressed words ->
+            sendOnly words model
+
+        PressedShortcut shortcut ->
+            if shortcut.action == "attach" then
+                ( model, File.Select.files [ "image/png", "image/jpeg", "image/webp", "image/gif" ] Picked, NoOut )
+
+            else
+                sendOnly shortcut.label model
+
+        Pick ->
+            ( model, File.Select.files [ "image/png", "image/jpeg", "image/webp", "image/gif" ] Picked, NoOut )
+
+        Picked file more ->
+            attach (file :: more) model
+
+        Previewed file url ->
+            ( { model
+                | attachments =
+                    List.map
+                        (\a ->
+                            if a.file == file && a.url == "" then
+                                { a | url = url }
+
+                            else
+                                a
+                        )
+                        model.attachments
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        Unattach i ->
+            ( { model | attachments = List.take i model.attachments ++ List.drop (i + 1) model.attachments }, Cmd.none, NoOut )
+
+        DropContext ->
+            ( { model | context = Nothing }, workspaceFocus "av-input", NoOut )
+
+        DragOver on ->
+            ( { model | dragging = on }, Cmd.none, NoOut )
+
+        Sent ref (Ok { message, thread }) ->
+            let
+                wasNew =
+                    model.selected == Nothing
+
+                -- Only into the list it belongs in: a message into an
+                -- archived thread leaves it archived (in the list only
+                -- while archived threads are shown).
+                shown threads =
+                    if not thread.archived || model.showArchived then
+                        upsertThread thread threads
+
+                    else
+                        threads
+
+                landed =
+                    { model
+                        | pending = List.filter (\p -> p.ref /= ref) model.pending
+                        , threads = shown model.threads
+                    }
+                        |> addMessage message
+            in
+            if wasNew then
+                ( { landed | threads = shown landed.threads }
+                , Cmd.none
+                , Go (pathTo model (Route.Thread thread.id))
+                )
+
+            else
+                ( landed, workspaceScroll "smooth", NoOut )
+
+        Sent ref (Err err) ->
+            case err of
+                Api.ApiError { message } ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\p ->
+                                    if p.ref == ref then
+                                        { p | failed = True }
+
+                                    else
+                                        p
+                                )
+                                model.pending
+                        , notice = Just message
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+                _ ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\p ->
+                                    if p.ref == ref then
+                                        { p | failed = True }
+
+                                    else
+                                        p
+                                )
+                                model.pending
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+        Retry ref ->
+            case List.filter (\p -> p.ref == ref) model.pending of
+                p :: _ ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\q ->
+                                    if q.ref == ref then
+                                        { q | failed = False }
+
+                                    else
+                                        q
+                                )
+                                model.pending
+                        , notice = Nothing
+                      }
+                    , W.post model.config model.selected { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
+                    , NoOut
+                    )
+
+                [] ->
+                    ( model, Cmd.none, NoOut )
+
+        Discard ref ->
+            ( { model | pending = List.filter (\p -> p.ref /= ref) model.pending, notice = Nothing }, Cmd.none, NoOut )
+
+        Answer id approve ->
+            if model.answering /= Nothing then
+                ( model, Cmd.none, NoOut )
+
+            else
+                ( { model | answering = Just id }, W.answer model.config id approve (Answered id), NoOut )
+
+        Answered _ (Ok card) ->
+            ( replaceMessage card { model | answering = Nothing }, Cmd.none, NoOut )
+
+        Answered _ (Err _) ->
+            -- Answered already (another tap, another tab): ask the thread
+            -- again so the card shows its stamp.
+            ( { model | answering = Nothing }, refetch model, NoOut )
+
+        OpenImage imageId ->
+            if Viewer.indexOf imageId (shownImages model) == Nothing then
+                ( model, Cmd.none, NoOut )
+
+            else
+                -- A failure is asked again on every opening (a minute's
+                -- limit passes; a network comes back).
+                ( { model | viewer = Just imageId, viewerFailed = Set.empty }
+                , Cmd.batch [ workspaceViewer "open", workspaceFocus Viewer.dialogId ]
+                , NoOut
+                )
+
+        CloseImage ->
+            closeViewer True model
+
+        ViewerStep by source ->
+            case model.viewer of
+                Just imageId ->
+                    let
+                        shown =
+                            shownImages model
+                    in
+                    case Viewer.indexOf imageId shown |> Maybe.andThen (\at -> Viewer.neighbour at by shown |> Maybe.map (Tuple.pair at)) of
+                        Just ( at, next ) ->
+                            let
+                                nextAt =
+                                    at + by
+
+                                -- The arrow that was pressed (or held the
+                                -- focus) is disabled at the end: the focus
+                                -- goes to the dialog, never out of it.
+                                spent =
+                                    case source of
+                                        Just arrowId ->
+                                            not (List.member arrowId (Viewer.controls nextAt (List.length shown)))
+
+                                        Nothing ->
+                                            False
+                            in
+                            ( { model | viewer = Just next.image.id }
+                            , if spent then
+                                workspaceFocus Viewer.dialogId
+
+                              else
+                                Cmd.none
+                            , NoOut
+                            )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A grid's move (across variants, across pages); off a grid, a
+        -- move across is a step and a move down is nothing.
+        ViewerMove dx dy source ->
+            case model.viewer of
+                Just imageId ->
+                    let
+                        shown =
+                            shownImages model
+
+                        current =
+                            Viewer.indexOf imageId shown |> Maybe.andThen (\at -> List.drop at shown |> List.head)
+                    in
+                    case current |> Maybe.andThen .grid of
+                        Just g ->
+                            case Viewer.gridTarget g dx dy of
+                                Just next ->
+                                    let
+                                        landed =
+                                            shown |> List.filter (\s -> s.image.id == next) |> List.head |> Maybe.andThen .grid
+
+                                        -- The control pressed is spent at the edge: the focus to the dialog.
+                                        spent =
+                                            case ( source, landed ) of
+                                                ( Just _, Just lg ) ->
+                                                    Viewer.gridTarget lg dx dy == Nothing
+
+                                                _ ->
+                                                    False
+                                    in
+                                    ( { model | viewer = Just next }
+                                    , if spent then
+                                        workspaceFocus Viewer.dialogId
+
+                                      else
+                                        Cmd.none
+                                    , NoOut
+                                    )
+
+                                Nothing ->
+                                    ( model, Cmd.none, NoOut )
+
+                        Nothing ->
+                            if dy == 0 then
+                                update (ViewerStep dx source) model
+
+                            else
+                                ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        ViewerJump imageId ->
+            ( { model | viewer = Just imageId }, Cmd.none, NoOut )
+
+        ViewerLoaded imageId ->
+            ( { model | viewerLoaded = Set.insert imageId model.viewerLoaded }, Cmd.none, NoOut )
+
+        ViewerFailed imageId ->
+            ( { model | viewerFailed = Set.insert imageId model.viewerFailed }, Cmd.none, NoOut )
+
+        ViewerFocus elementId ->
+            ( model, workspaceFocus elementId, NoOut )
+
+        Escape ->
+            if viewerShown model then
+                closeViewer True model
+
+            else
+                ( { model | renaming = Nothing, reacting = Nothing, who = Nothing }, Cmd.none, NoOut )
+
+        Jump ->
+            ( { model | below = 0, atBottom = True }, Cmd.batch [ workspaceScroll "smooth", markNewest model ], NoOut )
+
+        LoadOlder ->
+            case model.current of
+                Just o ->
+                    if o.loadingOlder || not o.more then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | current = Just { o | loadingOlder = True } }
+                        , Cmd.batch
+                            [ workspaceScroll "hold"
+                            , W.fetchThread model.config o.thread.id (List.head o.messages |> Maybe.map .id) GotOlder
+                            ]
+                        , NoOut
+                        )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        -- Leaving a new thread unsent throws it away: the words, the
+        -- images (a camera's picture too) and where it was taken.
+        Back ->
+            if onReleases model then
+                ( model, Cmd.none, Go (pathTo model Route.Inbox) )
+
+            else if model.composing then
+                ( leaveComposer model, Cmd.none, NoOut )
+
+            else
+                ( model, Cmd.none, Go (pathTo model Route.Inbox) )
+
+        -- The plus, from anywhere (a thread, the Releases tab): the new
+        -- thread's composer, on the Inbox at /workspace.
+        NewThread ->
+            if model.selected == Nothing then
+                ( { model | composing = True, releasesOpen = False, draft = "", attachments = [], context = Nothing }
+                , workspaceFocus "av-input"
+                , if model.releasesOpen then
+                    Go (pathTo model Route.Inbox)
+
+                  else
+                    NoOut
+                )
+
+            else
+                ( { model | composing = True, releasesOpen = False }, workspaceFocus "av-input", Go (pathTo model Route.Inbox) )
+
+        StartRename ->
+            ( { model | renaming = Maybe.map (\o -> o.thread.title) model.current }, workspaceFocus "av-rename", NoOut )
+
+        RenameChanged text ->
+            ( { model | renaming = Just text }, Cmd.none, NoOut )
+
+        SaveRename ->
+            case ( model.renaming, model.selected ) of
+                ( Just text, Just id ) ->
+                    if String.trim text == "" then
+                        ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+                    else
+                        ( { model | renaming = Nothing }, W.rename model.config id text Renamed, NoOut )
+
+                _ ->
+                    ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+        CancelRename ->
+            ( { model | renaming = Nothing }, Cmd.none, NoOut )
+
+        Renamed (Ok thread) ->
+            ( retitle thread.id thread.title model, Cmd.none, NoOut )
+
+        Renamed (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        Archive ->
+            case model.selected of
+                Just id ->
+                    ( { model | threads = archivedRow id True model }, W.archive model.config id Archived, Go (pathTo model Route.Inbox) )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Archived _ ->
+            ( model, Cmd.none, NoOut )
+
+        Unarchive ->
+            case model.selected of
+                Just id ->
+                    ( model, W.unarchive model.config id Unarchived, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Unarchived (Ok thread) ->
+            -- It reads as before; only its row changes: back in the open
+            -- list (asked again), or undimmed where archived ones show.
+            ( markArchived thread.id False { model | threads = archivedRow thread.id False model }
+            , if model.showArchived then
+                Cmd.none
+
+              else
+                fetchList model Nothing
+            , NoOut
+            )
+
+        Unarchived (Err _) ->
+            ( model, Cmd.none, NoOut )
+
+        Marked _ ->
+            ( model, Cmd.none, NoOut )
+
+        PickRelease version ->
+            ( { model | releasePick = Just version }, Cmd.none, NoOut )
+
+        ReleaseBack ->
+            ( { model | releasePick = Nothing }, Cmd.none, NoOut )
+
+        GotReleases (Ok page) ->
+            -- The newest page, again or for the first time: older pages
+            -- start over from its cursor.
+            ( { model | releases = Just page, releasesOlder = [], releasesMore = page.more, releasesFailed = False }, Cmd.none, NoOut )
+
+        GotReleases (Err _) ->
+            -- Never the unknown page: mid-roll an older machine has no
+            -- releases door and says 404 to a role-holder. Who may see the
+            -- Workspace at all is the route's gate and the list's read.
+            ( { model | releasesFailed = True }, Cmd.none, NoOut )
+
+        AgentPanelMsg m ->
+            case model.agentPanel of
+                Just panel ->
+                    let
+                        ( next, cmd ) =
+                            AgentPanel.update m panel
+                    in
+                    ( { model | agentPanel = Just next }, Cmd.map AgentPanelMsg cmd, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Move to ->
+            case ( model.current, model.moving ) of
+                ( Just o, False ) ->
+                    ( { model | moving = True }, W.moveThread model.config o.thread.id to Moved, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Moved (Ok r) ->
+            let
+                added =
+                    addMessage r.message { model | moving = False }
+            in
+            ( reowned r.thread added, workspaceScroll "smooth", NoOut )
+
+        Moved (Err e) ->
+            ( { model | moving = False, notice = Just (Api.errorMessage e) }, Cmd.none, NoOut )
+
+        RetryReleases ->
+            ( { model | releasesFailed = False }, R.fetch model.config Nothing GotReleases, NoOut )
+
+        OlderReleases ->
+            case ( model.releasesMore, model.releasesLoadingOlder ) of
+                ( Just before, False ) ->
+                    ( { model | releasesLoadingOlder = True }, R.fetch model.config (Just before) GotOlderReleases, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        GotOlderReleases (Ok page) ->
+            ( { model
+                | releasesOlder = model.releasesOlder ++ page.releases
+                , releasesMore = page.more
+                , releasesLoadingOlder = False
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        GotOlderReleases (Err _) ->
+            ( { model | releasesLoadingOlder = False }, Cmd.none, NoOut )
+
+        Ignore ->
+            ( model, Cmd.none, NoOut )
+
+        SkillsMsg m ->
+            ( { model | skills = Maybe.map (Skills.update m) model.skills }, Cmd.none, NoOut )
+
+        FormMsg threadId formId fmsg ->
+            formMsg threadId formId fmsg model
+
+        FormSent formId (Ok asked) ->
+            ( { model | formDrafts = Dict.remove formId model.formDrafts } |> replaceMessage asked
+            , workspaceStash { key = Form.stashKey model.me formId, value = "" }
+            , NoOut
+            )
+
+        FormSent formId (Err err) ->
+            ( { model | formDrafts = Dict.update formId (Maybe.map (\d -> { d | sending = False, error = Just (Api.errorMessage err) })) model.formDrafts }
+            , Cmd.none
+            , NoOut
+            )
+
+        ChatMsg m ->
+            let
+                ( next, cmd, _ ) =
+                    Q.update { config = model.config, now = model.now } m model.chat
+            in
+            ( { model | chat = next }, Cmd.map ChatMsg cmd, NoOut )
+
+        DocsMsg m ->
+            case model.docs of
+                Just d ->
+                    let
+                        ( next, cmd, go ) =
+                            Docs.update (docsContext model) m d
+                    in
+                    ( { model | docs = Just next }
+                    , Cmd.map DocsMsg cmd
+                    , case go of
+                        Just path ->
+                            Go path
+
+                        Nothing ->
+                            NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+
+{-| The list's first page (or the page after a cursor) of the threads it
+shows: the open ones, or (Show archived) the open and the archived
+together.
+-}
+fetchList : Model -> Maybe String -> Cmd Msg
+fetchList model before =
+    if model.showArchived then
+        W.fetchAll model.config before GotAll
+
+    else
+        W.fetchThreads model.config before GotListing
+
+
+{-| A thread archived or back, as the list shows it: where archived ones
+show, its row stays and dims (or brightens); else an archived one leaves.
+-}
+archivedRow : Int -> Bool -> Model -> List Thread
+archivedRow threadId archived model =
+    if archived && not model.showArchived then
+        List.filter (\t -> t.id /= threadId) model.threads
+
+    else
+        List.map
+            (\t ->
+                if t.id == threadId then
+                    { t | archived = archived }
+
+                else
+                    t
+            )
+            model.threads
+
+
+{-| Every image of the open thread in order, a message's and a card's
+alike, each with its caption for the viewer: who and when, and the
+message's first line (a card's title).
+-}
+shownImages : Model -> List Viewer.Shown
+shownImages model =
+    case model.current of
+        Just o ->
+            o.messages
+                |> List.concatMap
+                    (\m ->
+                        let
+                            who =
+                                case m.author of
+                                    Agent a ->
+                                        a.name
+
+                                    Person p ->
+                                        if p.id == model.me then
+                                            "You"
+
+                                        else
+                                            p.name
+
+                            words =
+                                case m.card of
+                                    Just c ->
+                                        c.title
+
+                                    Nothing ->
+                                        m.body |> String.lines |> List.head |> Maybe.withDefault "" |> String.left 120
+                        in
+                        let
+                            caption =
+                                who ++ " · " ++ ago model.zone model.now m.at
+
+                            gridAt img =
+                                m.grid
+                                    |> Maybe.andThen
+                                        (\g ->
+                                            g.cells
+                                                |> List.filter (\c -> c.imageId == img.id)
+                                                |> List.head
+                                                |> Maybe.map (\c -> { variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page })
+                                        )
+
+                            -- A grid's images in reading order: page by page, each page's variants.
+                            inOrder =
+                                case m.grid of
+                                    Just g ->
+                                        g.cells
+                                            |> List.sortBy (\c -> ( c.page, c.variant ))
+                                            |> List.filterMap (\c -> List.filter (\i -> i.id == c.imageId) m.images |> List.head)
+
+                                    Nothing ->
+                                        m.images
+                        in
+                        List.map (\img -> { image = img, who = caption, words = words, grid = gridAt img }) inOrder
+                    )
+
+        Nothing ->
+            []
+
+
+{-| The viewer is on screen: an image open that the thread holds. Its
+keys listen only then.
+-}
+viewerShown : Model -> Bool
+viewerShown model =
+    case model.viewer of
+        Just imageId ->
+            Viewer.indexOf imageId (shownImages model) /= Nothing
+
+        Nothing ->
+            False
+
+
+{-| The viewer closes: the focus goes back to the open image's thumbnail,
+and (unless the browser's Back already did) its history entry goes.
+-}
+closeViewer : Bool -> Model -> ( Model, Cmd Msg, Out )
+closeViewer goBack model =
+    case model.viewer of
+        Just imageId ->
+            ( { model | viewer = Nothing }
+            , Cmd.batch
+                [ if goBack then
+                    workspaceViewer "close"
+
+                  else
+                    Cmd.none
+                , workspaceFocus ("av-thumb-" ++ String.fromInt imageId)
+                ]
+            , NoOut
+            )
+
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| A new thread left unsent is thrown away: the words, the images (a
+camera's picture too) and where it was taken.
+-}
+leaveComposer : Model -> Model
+leaveComposer model =
+    if model.composing then
+        { model | composing = False, draft = "", attachments = [], context = Nothing, notice = Nothing }
+
+    else
+        model
+
+
+{-| The first page, again or for the first time: once further pages are
+in, it is merged into them (and the cursor kept).
+-}
+landList : W.Listing -> Model -> ( Model, Cmd Msg, Out )
+landList listing model =
+    let
+        ( landed, cmd, out ) =
+            landListPlain listing model
+
+        ( withSkills, skillsCmd ) =
+            case model.skillsWaits of
+                Just shown ->
+                    startSkills
+                        (if listing.skills > 0 then
+                            Just shown
+
+                         else
+                            Nothing
+                        )
+                        { landed | skillsWaits = Nothing }
+
+                Nothing ->
+                    ( landed, Cmd.none )
+    in
+    ( withSkills, Cmd.batch [ cmd, skillsCmd ], out )
+
+
+landListPlain : W.Listing -> Model -> ( Model, Cmd Msg, Out )
+landListPlain listing model =
+    ( { model
+        | listLoad = Ready
+        , skillsCount = listing.skills
+        , role = listing.role
+        , me = listing.me
+        , shortcuts = listing.shortcuts
+        , people =
+            if listing.people == [] then
+                model.people
+
+            else
+                listing.people
+        , threads =
+            if model.listPaged then
+                -- Pins all come on the first page (either list): one not
+                -- on it any more has been answered.
+                model.threads
+                    |> List.filter (\t -> not t.needsYou && not t.pinned)
+                    |> (\kept -> List.foldl upsertListed kept listing.threads)
+                    |> ordered
+
+            else
+                listing.threads
+        , listMore =
+            if model.listPaged then
+                model.listMore
+
+            else
+                listing.more
+      }
+    , Cmd.none
+    , NoOut
+    )
+
+
+refetch : Model -> Cmd Msg
+refetch model =
+    case model.selected of
+        Just t ->
+            W.fetchThread model.config t Nothing GotThread
+
+        Nothing ->
+            Cmd.none
+
+
+refused : Api.Error -> Model -> ( Model, Cmd Msg, Out )
+refused err model =
+    if Api.errorCode err == "not_found" then
+        ( { model | listLoad = Missing, threadLoad = Missing }, Cmd.none, NotFound )
+
+    else
+        ( model, Cmd.none, NoOut )
+
+
+{-| Mark the open thread read up to its newest message.
+-}
+markNewest : Model -> Cmd Msg
+markNewest model =
+    case model.current |> Maybe.andThen (\o -> List.reverse o.messages |> List.head) of
+        Just newest ->
+            W.markRead model.config newest.threadId newest.id Marked
+
+        Nothing ->
+            Cmd.none
+
+
+{-| A chip's words, sent as they are: the draft and its images stay.
+-}
+sendOnly : String -> Model -> ( Model, Cmd Msg, Out )
+sendOnly words model =
+    let
+        ( sent, cmd, out ) =
+            send words { model | attachments = [], context = Nothing }
+    in
+    ( { sent | draft = model.draft, attachments = model.attachments, context = model.context }, cmd, out )
+
+
+{-| What a send carries: the words, then the camera's line under them
+(alone when there are no words).
+-}
+outgoing : String -> Maybe String -> String
+outgoing words context =
+    case ( String.trim words, context ) of
+        ( "", Just line ) ->
+            line
+
+        ( said, Just line ) ->
+            said ++ "\n\n" ++ line
+
+        ( said, Nothing ) ->
+            said
+
+
+send : String -> Model -> ( Model, Cmd Msg, Out )
+send words model =
+    let
+        text =
+            outgoing words model.context
+
+        files =
+            List.map .file model.attachments
+    in
+    if String.trim words == "" && files == [] then
+        ( model, Cmd.none, NoOut )
+
+    else
+        let
+            ref =
+                "c" ++ String.fromInt model.nextRef ++ "-" ++ String.fromInt (modBy 100000 model.now)
+
+            pending =
+                { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now }
+        in
+        ( { model
+            | pending = model.pending ++ [ pending ]
+            , nextRef = model.nextRef + 1
+            , draft = ""
+            , attachments = []
+            , notice = Nothing
+            , context = Nothing
+            , below = 0
+            , typedAt = 0
+            , mentionShut = False
+          }
+        , Cmd.batch
+            [ W.post model.config model.selected { text = text, ref = ref, files = files } (Sent ref)
+            , workspaceScroll "smooth"
+            ]
+        , NoOut
+        )
+
+
+attach : List File -> Model -> ( Model, Cmd Msg, Out )
+attach files model =
+    let
+        room =
+            4 - List.length model.attachments
+
+        images =
+            files
+                |> List.filter (\f -> List.member (File.mime f) [ "image/png", "image/jpeg", "image/webp", "image/gif" ])
+
+        taken =
+            List.take room images
+
+        notice =
+            if List.length images > room then
+                Just "Up to 4 images."
+
+            else if List.length images < List.length files then
+                Just "PNG, JPEG, WebP or GIF only."
+
+            else if List.any (\f -> File.size f > 6000000) taken then
+                Just "Each image is 6 MB at most."
+
+            else
+                Nothing
+
+        fits =
+            List.filter (\f -> File.size f <= 6000000) taken
+    in
+    ( { model | attachments = model.attachments ++ List.map (\f -> { file = f, url = "" }) fits, notice = notice, dragging = False }
+    , Cmd.batch
+        (workspaceFocus "av-input"
+            :: List.map (\f -> Task.perform (Previewed f) (File.toUrl f)) fits
+        )
+    , NoOut
+    )
+
+
+{-| A thread a send answered with: to the top, keeping what only the list
+knows (the unread count, the pin, the preview until the lobby's line
+brings the new one).
+-}
+upsertThread : Thread -> List Thread -> List Thread
+upsertThread thread threads =
+    let
+        kept =
+            List.filter (\t -> t.id /= thread.id) threads
+
+        old =
+            List.filter (\t -> t.id == thread.id) threads |> List.head
+    in
+    ordered
+        ({ thread
+            | unread = Maybe.map .unread old |> Maybe.withDefault 0
+            , needsYou = Maybe.map .needsYou old |> Maybe.withDefault False
+            , messages = Maybe.map .messages old |> Maybe.withDefault thread.messages
+            , releases = Maybe.map .releases old |> Maybe.withDefault thread.releases
+            , participants = Maybe.map .participants old |> Maybe.withDefault thread.participants
+            , preview =
+                case thread.preview of
+                    Just p ->
+                        Just p
+
+                    Nothing ->
+                        Maybe.andThen .preview old
+         }
+            :: kept
+        )
+
+
+{-| A listed thread, fresh from the server, in place of the one held.
+-}
+upsertListed : Thread -> List Thread -> List Thread
+upsertListed thread threads =
+    thread :: List.filter (\t -> t.id /= thread.id) threads
+
+
+{-| The list's order, the server's: a card waiting for an owner first,
+then the newest activity.
+-}
+ordered : List Thread -> List Thread
+ordered threads =
+    List.sortWith
+        (\a b ->
+            case ( ( a.pinned, a.needsYou ), ( b.pinned, b.needsYou ) ) of
+                ( ( True, _ ), ( False, _ ) ) ->
+                    LT
+
+                ( ( False, _ ), ( True, _ ) ) ->
+                    GT
+
+                ( ( _, True ), ( _, False ) ) ->
+                    LT
+
+                ( ( _, False ), ( _, True ) ) ->
+                    GT
+
+                _ ->
+                    case compare b.lastMessageMs a.lastMessageMs of
+                        EQ ->
+                            compare b.id a.id
+
+                        o ->
+                            o
+        )
+        threads
+
+
+retitle : Int -> String -> Model -> Model
+retitle id newTitle model =
+    { model
+        | threads =
+            List.map
+                (\t ->
+                    if t.id == id then
+                        { t | title = newTitle }
+
+                    else
+                        t
+                )
+                model.threads
+        , refThreads =
+            List.map
+                (\t ->
+                    if t.id == id then
+                        { t | title = newTitle }
+
+                    else
+                        t
+                )
+                model.refThreads
+        , current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == id then
+                        let
+                            t =
+                                o.thread
+                        in
+                        { o | thread = { t | title = newTitle } }
+
+                    else
+                        o
+                )
+                model.current
+    }
+
+
+{-| A referenced thread's title as this page knows it now (a rename heard
+live), else as the server resolved it.
+-}
+liveTitle : Model -> W.ThreadRef -> String
+liveTitle model ref =
+    (Maybe.map .thread model.current |> Maybe.map List.singleton |> Maybe.withDefault [])
+        ++ model.threads
+        ++ model.refThreads
+        |> List.filter (\t -> t.id == ref.id)
+        |> List.head
+        |> Maybe.map .title
+        |> Maybe.withDefault ref.title
+
+
+{-| A message into the open thread, once (by id), in order.
+-}
+addMessage : Message -> Model -> Model
+addMessage message model =
+    case model.current of
+        Just o ->
+            if o.thread.id /= message.threadId || List.any (\m -> m.id == message.id) o.messages then
+                model
+
+            else
+                { model
+                    | current = Just { o | messages = o.messages ++ [ message ] }
+                    , arrived = Set.insert message.id model.arrived
+                    , pending =
+                        case message.clientRef of
+                            Just ref ->
+                                List.filter (\p -> p.ref /= ref) model.pending
+
+                            Nothing ->
+                                model.pending
+                }
+
+        Nothing ->
+            model
+
+
+replaceMessage : Message -> Model -> Model
+replaceMessage message model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    { o
+                        | messages =
+                            List.map
+                                (\m ->
+                                    if m.id == message.id then
+                                        message
+
+                                    else
+                                        m
+                                )
+                                o.messages
+                    }
+                )
+                model.current
+    }
+
+
+incoming : D.Value -> Model -> ( Model, Cmd Msg, Out )
+incoming value model =
+    case D.decodeValue (D.map2 Tuple.pair (D.field "type" D.string) (D.field "payload" D.value)) value of
+        -- A paste the page made into pictures it takes (`workspace_camera.js`:
+        -- a Mac's TIFF, Photos' HEIC, an <img> in copied HTML, redrawn as
+        -- PNG): attached as a picked file is.
+        Ok ( "pasted", payload ) ->
+            case D.decodeValue (D.list File.decoder) payload of
+                Ok (f :: more) ->
+                    attach (f :: more) model
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A form half-answered in this browser before, asked back.
+        Ok ( "stash", payload ) ->
+            case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
+                Ok ( key, Just kept ) ->
+                    case
+                        if String.startsWith ("av-form-" ++ model.me ++ "-") key then
+                            String.toInt (String.dropLeft (String.length ("av-form-" ++ model.me ++ "-")) key)
+
+                        else
+                            Nothing
+                    of
+                        Just formId ->
+                            case ( Dict.get formId model.formDrafts, Form.decodeDraft kept ) of
+                                ( Nothing, Just draft ) ->
+                                    ( { model | formDrafts = Dict.insert formId draft model.formDrafts }, Cmd.none, NoOut )
+
+                                _ ->
+                                    ( model, Cmd.none, NoOut )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A doc's change in the open thread: its quiet line, new or folded.
+        Ok ( "doc_event", payload ) ->
+            case ( D.decodeValue W.docEventDecoder payload, model.current ) of
+                ( Ok e, Just o ) ->
+                    if o.thread.id /= e.threadId then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | current = Just { o | docEvents = List.filter (\x -> x.id /= e.id) o.docEvents ++ [ e ] } }
+                        , if model.atBottom then
+                            workspaceScroll "smooth"
+
+                          else
+                            Cmd.none
+                        , NoOut
+                        )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "message", payload ) ->
+            case D.decodeValue W.messageDecoder payload of
+                Ok message ->
+                    let
+                        mine =
+                            case message.author of
+                                Person p ->
+                                    p.id == model.me
+
+                                Agent _ ->
+                                    False
+
+                        -- Their words landed: their dots go at once.
+                        added =
+                            addMessage message
+                                { model
+                                    | typing =
+                                        case message.author of
+                                            Person p ->
+                                                List.filter (\t -> t.id /= p.id) model.typing
+
+                                            Agent _ ->
+                                                model.typing
+                                }
+                    in
+                    if mine || model.atBottom then
+                        ( { added | below = 0 }
+                        , Cmd.batch
+                            [ workspaceScroll "smooth"
+                            , if mine then
+                                Cmd.none
+
+                              else
+                                W.markRead model.config message.threadId message.id Marked
+                            ]
+                        , NoOut
+                        )
+
+                    else if message.kind == "answer" then
+                        ( added, Cmd.none, NoOut )
+
+                    else
+                        ( { added | below = added.below + 1 }, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "card", payload ) ->
+            case D.decodeValue W.messageDecoder payload of
+                Ok card ->
+                    ( replaceMessage card model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "status", payload ) ->
+            case D.decodeValue W.statusEventDecoder payload of
+                Ok { threadId, status } ->
+                    ( setStatus threadId status model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "reactions", payload ) ->
+            case D.decodeValue W.reactionsDecoder payload of
+                Ok r ->
+                    reactionsLanded r model
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "typing", payload ) ->
+            case D.decodeValue W.typingDecoder payload of
+                Ok typist ->
+                    if typist.userId == model.me then
+                        ( model, Cmd.none, NoOut )
+
+                    else if typist.typing then
+                        ( model, Task.perform (TypingSeen typist) Time.now, NoOut )
+
+                    else
+                        ( { model | typing = List.filter (\t -> t.id /= typist.userId) model.typing }, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "thread", payload ) ->
+            case D.decodeValue W.threadDecoder payload of
+                Ok thread ->
+                    ( retitle thread.id thread.title model |> reowned thread, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- The reader's own pin, from another of their tabs (or this one).
+        Ok ( "pinned", payload ) ->
+            case D.decodeValue (D.map2 Tuple.pair (D.field "thread_id" D.int) (D.field "pinned" D.bool)) payload of
+                Ok ( threadId, on ) ->
+                    let
+                        next =
+                            setPinned threadId on model
+                    in
+                    ( next
+                    , if on && not (List.any (\t -> t.id == threadId) model.threads) then
+                        -- Pinned where this list has not got it: the first page again.
+                        fetchList next Nothing
+
+                      else
+                        Cmd.none
+                    , NoOut
+                    )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Ok ( "activity", payload ) ->
+            if D.decodeValue (D.field "kind" D.string) payload == Ok "release" then
+                -- The agent wrote a deploy up: the tag and the releases
+                -- again, and the list (its rows count the releases).
+                ( model, Cmd.batch [ R.fetch model.config Nothing GotReleases, fetchList model Nothing ], NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "status" then
+                -- The agent's status on a thread the list holds: its row
+                -- shows it (working, queued) without the thread open.
+                case D.decodeValue W.statusEventDecoder payload of
+                    Ok e ->
+                        ( { model
+                            | threads =
+                                List.map
+                                    (\t ->
+                                        if t.id == e.threadId then
+                                            { t | status = e.status }
+
+                                        else
+                                            t
+                                    )
+                                    model.threads
+                          }
+                        , Cmd.none
+                        , NoOut
+                        )
+
+                    Err _ ->
+                        ( model, Cmd.none, NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "doc" then
+                -- A doc saved (docs/workspace.md, "Docs"): the doc open
+                -- says a newer version exists; nothing else moves.
+                case D.decodeValue (D.map2 (\sl v -> { slug = sl, version = v }) (D.field "slug" D.string) (D.field "version" D.int)) payload of
+                    Ok change ->
+                        ( { model | docs = Maybe.map (Docs.docChanged change) model.docs }, Cmd.none, NoOut )
+
+                    Err _ ->
+                        ( model, Cmd.none, NoOut )
+
+            else
+                activityLine payload model
+
+        Ok ( "joined", _ ) ->
+            -- After a drop: anything missed while away.
+            ( model
+            , Cmd.batch
+                [ if model.current /= Nothing then
+                    refetch model
+
+                  else
+                    Cmd.none
+                , R.fetch model.config Nothing GotReleases
+                ]
+            , NoOut
+            )
+
+        Ok ( "viewer-back", _ ) ->
+            -- The browser's Back closed the viewer (its history entry is
+            -- spent already: nothing to go back over).
+            closeViewer False model
+
+        -- A long press on a reaction chip (or null: a press elsewhere
+        -- put the list away).
+        Ok ( "react-who", payload ) ->
+            ( { model
+                | who =
+                    D.decodeValue
+                        (D.nullable
+                            (D.map7 Who
+                                (D.field "message_id" D.int)
+                                (D.field "reaction" D.string)
+                                (D.field "x" D.float)
+                                (D.field "right" D.float)
+                                (D.field "top" D.float)
+                                (D.field "bottom" D.float)
+                                (D.field "vw" D.float)
+                            )
+                        )
+                        payload
+                        |> Result.withDefault Nothing
+              }
+            , Cmd.none
+            , NoOut
+            )
+
+        Ok ( "scrolled", payload ) ->
+            case D.decodeValue (D.field "at_bottom" D.bool) payload of
+                Ok at ->
+                    ( { model
+                        | atBottom = at
+                        , below =
+                            if at then
+                                0
+
+                            else
+                                model.below
+                      }
+                    , if at && model.below > 0 then
+                        markNewest model
+
+                      else
+                        Cmd.none
+                    , NoOut
+                    )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        _ ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| A message's reactions now: in place on it. A reader at the bottom
+stays there as its chips come and go; anywhere else the browser keeps
+what is on screen where it is (`overflow-anchor`).
+-}
+reactionsLanded : W.Reactions -> Model -> ( Model, Cmd Msg, Out )
+reactionsLanded r model =
+    let
+        set m =
+            if m.id == r.messageId then
+                { m | reactions = r.reactions }
+
+            else
+                m
+
+        -- On the reader's own words, seen here: their bell's reaction
+        -- note is read (the mark at the newest message, the reactions
+        -- seen now).
+        mine =
+            model.current
+                |> Maybe.map .messages
+                |> Maybe.withDefault []
+                |> List.any
+                    (\m ->
+                        m.id
+                            == r.messageId
+                            && (case m.author of
+                                    Person p ->
+                                        p.id == model.me
+
+                                    Agent _ ->
+                                        False
+                               )
+                    )
+    in
+    ( { model | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) model.current }
+    , Cmd.batch
+        [ if model.atBottom then
+            workspaceScroll "bottom"
+
+          else
+            Cmd.none
+        , if mine then
+            markNewest model
+
+          else
+            Cmd.none
+        ]
+    , NoOut
+    )
+
+
+{-| The `@` picker's people: while a tag is being typed at the end of the
+words (and Escape has not put the picker away), the Workspace's people but
+the reader whose names start with what follows the `@`, five at most; a
+name typed in full is not offered again.
+-}
+mentionChoices : Model -> List W.Named
+mentionChoices model =
+    if model.mentionShut then
+        []
+
+    else
+        case Text.mentionQuery model.draft of
+            Just query ->
+                let
+                    q =
+                        String.toLower query
+                in
+                model.people
+                    |> List.filter
+                        (\p ->
+                            p.id
+                                /= model.me
+                                && String.startsWith q (String.toLower p.name)
+                                && q
+                                /= String.toLower p.name
+                        )
+                    |> List.take 5
+
+            Nothing ->
+                []
+
+
+{-| The `#` picker's threads: while a reference is being typed at the end
+of the words (and Escape has not put the picker away), the Workspace's
+threads but the open one whose titles hold what follows the `#` (any
+case; a hyphen matches a space), or whose id starts with it: the open
+ones first, then the archived, each newest activity first, six at most.
+An id typed in full is a reference already: nothing is offered.
+-}
+refChoices : Model -> List Thread
+refChoices model =
+    if model.mentionShut then
+        []
+
+    else
+        case Text.refQuery model.draft of
+            Just query ->
+                let
+                    plain words =
+                        String.toLower words |> String.replace "-" " "
+
+                    q =
+                        plain query
+
+                    known =
+                        model.threads ++ List.filter (\r -> not (List.any (\t -> t.id == r.id) model.threads)) model.refThreads
+
+                    digits =
+                        query /= "" && String.all Char.isDigit query
+                in
+                if digits && List.any (\t -> String.fromInt t.id == query) known then
+                    []
+
+                else
+                    known
+                        |> List.filter
+                            (\t ->
+                                Just t.id
+                                    /= model.selected
+                                    && (String.contains q (plain t.title) || (digits && String.startsWith query (String.fromInt t.id)))
+                            )
+                        |> List.sortBy
+                            (\t ->
+                                ( if t.archived then
+                                    1
+
+                                  else
+                                    0
+                                , negate t.lastMessageMs
+                                )
+                            )
+                        |> List.take 6
+
+            Nothing ->
+                []
+
+
+{-| One of the composer's picker's choices: a person (`@`) or a thread
+(`#`).
+-}
+type Choice
+    = ChoosePerson W.Named
+    | ChooseThread Thread
+    | ChooseLink ( String, String, String )
+
+
+pickChoices : Model -> List Choice
+pickChoices model =
+    case Text.pickQuery model.draft of
+        Just ( '#', _ ) ->
+            List.map ChooseThread (refChoices model) ++ List.map ChooseLink (linkChoices model)
+
+        Just _ ->
+            List.map ChoosePerson (mentionChoices model)
+
+        Nothing ->
+            []
+
+
+choose : Choice -> Msg
+choose choice =
+    case choice of
+        ChoosePerson p ->
+            Mention p
+
+        ChooseThread t ->
+            Refer t
+
+        ChooseLink l ->
+            ReferLink l
+
+
+{-| The `#` picker's docs, views and saved queries: while a reference is
+being typed, those whose title or key holds what follows the `#` (any
+case; a hyphen matches a space; a leading `doc:`, `view:` or `query:`
+narrows to that kind), docs first, four at most.
+-}
+linkChoices : Model -> List ( String, String, String )
+linkChoices model =
+    if model.mentionShut then
+        []
+
+    else
+        case Text.refQuery model.draft of
+            Just query ->
+                let
+                    plain words =
+                        String.toLower words |> String.replace "-" " "
+
+                    ( only, rest ) =
+                        case String.split ":" query of
+                            [ k, r ] ->
+                                if List.member k [ "doc", "view", "query" ] then
+                                    ( Just k, r )
+
+                                else
+                                    ( Nothing, query )
+
+                            _ ->
+                                ( Nothing, query )
+
+                    q =
+                        plain rest
+                in
+                if query /= "" && String.all Char.isDigit query then
+                    []
+
+                else
+                    model.refLinks
+                        |> List.filter
+                            (\( kind, key, named ) ->
+                                (only == Nothing || only == Just kind)
+                                    && (String.contains q (plain named) || String.contains q (plain key))
+                            )
+                        |> List.take 4
+
+            Nothing ->
+                []
+
+
+fetchRefLinks : Config -> Cmd Msg
+fetchRefLinks config =
+    Api.get config
+        (config.apiBase ++ "/doc-links")
+        (D.map3 (\docs views queries -> docs ++ views ++ queries)
+            (D.field "docs" (D.list (D.map2 (\k t -> ( "doc", k, t )) (D.field "slug" D.string) (D.field "title" D.string))))
+            (D.oneOf [ D.field "views" (D.list (D.map2 (\k t -> ( "view", k, t )) (D.field "slug" D.string) (D.field "name" D.string))), D.succeed [] ])
+            (D.oneOf [ D.field "queries" (D.list (D.map (\k -> ( "query", k, k )) (D.field "name" D.string))), D.succeed [] ])
+        )
+        GotRefLinks
+
+
+{-| Who is typing, in words: one name, two, or several.
+-}
+typingWords : List String -> String
+typingWords names =
+    case names of
+        [] ->
+            ""
+
+        [ one ] ->
+            one ++ " is typing"
+
+        [ one, two ] ->
+            one ++ " and " ++ two ++ " are typing"
+
+        _ ->
+            "Several people are typing"
+
+
+{-| A lobby line about a thread: a status, or a message anywhere.
+-}
+activityLine : D.Value -> Model -> ( Model, Cmd Msg, Out )
+activityLine payload model =
+    case ( D.decodeValue W.activityDecoder payload, D.decodeValue W.statusEventDecoder payload ) of
+        ( Ok a, Ok s ) ->
+            if a.kind == "status" then
+                -- The list shows what the agent is doing in each thread.
+                ( setStatus s.threadId s.status model, Cmd.none, NoOut )
+
+            else
+                activity a model
+
+        ( Ok a, Err _ ) ->
+            activity a model
+
+        _ ->
+            ( model, Cmd.none, NoOut )
+
+
+setStatus : Int -> Maybe W.Status -> Model -> Model
+setStatus threadId status model =
+    { model
+        | threads =
+            List.map
+                (\t ->
+                    if t.id == threadId then
+                        { t | status = status }
+
+                    else
+                        t
+                )
+                model.threads
+        , current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == threadId then
+                        let
+                            t =
+                                o.thread
+                        in
+                        { o | thread = { t | status = status } }
+
+                    else
+                        o
+                )
+                model.current
+    }
+
+
+{-| The open thread, archived or back: its head's button follows.
+-}
+markArchived : Int -> Bool -> Model -> Model
+markArchived threadId archived model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == threadId then
+                        let
+                            t =
+                                o.thread
+                        in
+                        { o | thread = { t | archived = archived } }
+
+                    else
+                        o
+                )
+                model.current
+    }
+
+
+activity : W.Activity -> Model -> ( Model, Cmd Msg, Out )
+activity a model =
+    case a.kind of
+        "archived" ->
+            -- Out of the open list; dimmed where archived ones show.
+            ( markArchived a.threadId True { model | threads = archivedRow a.threadId True model }, Cmd.none, NoOut )
+
+        "unarchived" ->
+            -- Back in the open list (asked again: it may be pages away);
+            -- undimmed where archived ones show.
+            ( markArchived a.threadId False { model | threads = archivedRow a.threadId False model }
+            , if model.showArchived then
+                Cmd.none
+
+              else
+                fetchList model Nothing
+            , NoOut
+            )
+
+        "status" ->
+            -- (The row's status: `listStatus`, before this.)
+            ( model, Cmd.none, NoOut )
+
+        "thread" ->
+            ( retitle a.threadId (Maybe.withDefault "" a.title) model, Cmd.none, NoOut )
+
+        "agents" ->
+            -- Someone's agent was added, asked for, answered or removed:
+            -- the panel, when open, reads itself again.
+            case model.agentPanel of
+                Just panel ->
+                    let
+                        ( next, cmd ) =
+                            AgentPanel.refresh panel
+                    in
+                    ( { model | agentPanel = Just next }, Cmd.map AgentPanelMsg cmd, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        kind ->
+            let
+                known =
+                    List.any (\t -> t.id == a.threadId) model.threads
+
+                isOpen =
+                    model.selected == Just a.threadId
+
+                counts =
+                    (kind == "text" || kind == "approval") && a.authorId /= Just model.me && not isOpen
+            in
+            if not known || kind == "approval" || kind == "answer" || kind == "withdrawn" then
+                -- A thread the list has not got, or a card asked,
+                -- answered or withdrawn (the pins move): the first page again.
+                ( model, fetchList model Nothing, NoOut )
+
+            else
+                let
+                    bumped =
+                        model.threads
+                            |> List.map
+                                (\t ->
+                                    if t.id == a.threadId then
+                                        { t
+                                            | unread =
+                                                if counts then
+                                                    t.unread + 1
+
+                                                else
+                                                    t.unread
+                                            , messages =
+                                                if kind == "text" then
+                                                    t.messages + 1
+
+                                                else
+                                                    t.messages
+                                            , participants =
+                                                case ( kind, a.authorId, a.preview ) of
+                                                    ( "text", Just author, Just p ) ->
+                                                        if p.agent || List.any (\w -> w.id == author) t.participants then
+                                                            t.participants
+
+                                                        else
+                                                            t.participants ++ [ { id = author, name = p.name } ]
+
+                                                    _ ->
+                                                        t.participants
+                                            , lastMessageMs = Maybe.withDefault t.lastMessageMs a.at
+                                            , lastMessageId = Maybe.withDefault t.lastMessageId a.messageId
+                                            , preview =
+                                                case a.preview of
+                                                    Just p ->
+                                                        Just p
+
+                                                    Nothing ->
+                                                        t.preview
+                                        }
+
+                                    else
+                                        t
+                                )
+                            |> ordered
+                in
+                ( { model | threads = bumped }, Cmd.none, NoOut )
+
+
+
+-- WHAT THE THREAD SHOWS
+
+
+{-| A thread's rows: a day's separator, a group of one author's messages
+(each agent its own author), a quiet status line, an approval card, a
+builder's handover. Answers are not rows: the card wears its stamp.
+-}
+type Row
+    = Day String
+    | Group { author : Author, mine : Bool, at : Int, messages : List Message }
+    | Quiet Message
+    | CardRow Message
+    | Handover Message
+    | DocLine W.DocEvent
+
+
+rows : Time.Zone -> Int -> String -> List Message -> List Row
+rows zone now me messages =
+    rowsWith zone now me messages []
+
+
+{-| The rows, with each doc change's quiet line where it stands: after the
+message it followed (`afterId`), before any message after it; a line ends
+a group, as any quiet line does.
+-}
+rowsWith : Time.Zone -> Int -> String -> List Message -> List W.DocEvent -> List Row
+rowsWith zone now me messages events =
+    let
+        shown =
+            List.filter (\m -> m.kind /= "answer") messages
+
+        sorted =
+            List.sortBy (\e -> ( e.afterId, e.id )) events
+
+        ids =
+            List.map .id shown
+
+        -- Each line goes after the last shown message at or before its afterId.
+        anchor e =
+            ids |> List.filter (\id -> id <= e.afterId) |> List.maximum |> Maybe.withDefault 0
+
+        lead =
+            List.filter (\e -> anchor e == 0) sorted
+
+        items =
+            List.map Right lead
+                ++ List.concatMap (\m -> Left m :: List.map Right (List.filter (\e -> anchor e == m.id) sorted)) shown
+
+        fold item ( acc, lastDay, lastAuthor ) =
+            case item of
+                Left m ->
+                    step zone now me m ( acc, lastDay, lastAuthor )
+
+                Right e ->
+                    ( DocLine e :: acc, lastDay, Nothing )
+    in
+    items
+        |> List.foldl fold ( [], Nothing, Nothing )
+        |> (\( acc, _, _ ) -> List.reverse acc)
+
+
+type Either a b
+    = Left a
+    | Right b
+
+
+step : Time.Zone -> Int -> String -> Message -> ( List Row, Maybe String, Maybe ( String, Int ) ) -> ( List Row, Maybe String, Maybe ( String, Int ) )
+step zone now me m ( acc, lastDay, lastAuthor ) =
+    let
+        day =
+            dayLabel zone now m.at
+
+        withDay =
+            if Just day /= lastDay then
+                Day day :: acc
+
+            else
+                acc
+
+        key =
+            authorKey m.author
+
+        sameGroup =
+            Just day
+                == lastDay
+                && (case lastAuthor of
+                        Just ( k, at ) ->
+                            k == key && m.at - at < 5 * 60 * 1000
+
+                        Nothing ->
+                            False
+                   )
+    in
+    case m.kind of
+        "status" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
+        "approval" ->
+            ( CardRow m :: withDay, Just day, Nothing )
+
+        "handover" ->
+            ( Handover m :: withDay, Just day, Nothing )
+
+        "move" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
+        -- A line from the knowledge base before docs (one saved, one
+        -- disputed): its stored words, as a quiet line.
+        "truth" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
+        "dispute" ->
+            ( Quiet m :: withDay, Just day, Nothing )
+
+        _ ->
+            case ( sameGroup, withDay ) of
+                ( True, (Group g) :: rest ) ->
+                    ( Group { g | messages = g.messages ++ [ m ] } :: rest, Just day, Just ( key, m.at ) )
+
+                _ ->
+                    ( Group { author = m.author, mine = key == "u:" ++ me, at = m.at, messages = [ m ] } :: withDay, Just day, Just ( key, m.at ) )
+
+
+authorKey : Author -> String
+authorKey author =
+    case author of
+        Person p ->
+            "u:" ++ p.id
+
+        Agent a ->
+            "agent:" ++ Maybe.withDefault "" (Maybe.map String.fromInt a.id)
+
+
+isAgent : Author -> Bool
+isAgent author =
+    case author of
+        Agent _ ->
+            True
+
+        Person _ ->
+            False
+
+
+{-| The chips over the composer: the newest message's quick replies when
+it is the agent's and nothing came after it (nor is on its way), else the
+role's shortcuts.
+-}
+chips : Model -> ( Bool, List Shortcut )
+chips model =
+    let
+        newest =
+            model.current
+                |> Maybe.andThen (\o -> o.messages |> List.filter (\m -> m.kind /= "answer") |> List.reverse |> List.head)
+    in
+    case newest of
+        Just m ->
+            if isAgent m.author && m.replies /= [] && model.pending == [] then
+                ( True, List.map (\r -> { label = r, action = "send" }) m.replies )
+
+            else
+                ( False, model.shortcuts )
+
+        Nothing ->
+            ( False, model.shortcuts )
+
+
+
+-- TIME WORDS
+
+
+dayLabel : Time.Zone -> Int -> Int -> String
+dayLabel zone now at =
+    let
+        dayOf ms =
+            let
+                q =
+                    Time.millisToPosix ms
+            in
+            ( Time.toYear zone q, Time.toMonth zone q, Time.toDay zone q )
+
+        p =
+            Time.millisToPosix at
+    in
+    if dayOf at == dayOf now then
+        "Today"
+
+    else if dayOf at == dayOf (now - 86400000) then
+        "Yesterday"
+
+    else
+        weekday (Time.toWeekday zone p) ++ " " ++ String.fromInt (Time.toDay zone p) ++ " " ++ month (Time.toMonth zone p)
+
+
+ago : Time.Zone -> Int -> Int -> String
+ago zone now at =
+    if dayLabel zone now at == "Today" then
+        clock zone at
+
+    else
+        dayLabel zone now at
+
+
+
+-- SUBSCRIPTIONS
+
+
+subscriptions : Model -> Sub Msg
+subscriptions model =
+    Sub.batch
+        [ workspaceIn Incoming
+        , Time.every 30000 Tick
+        , if model.typing /= [] then
+            Time.every 1000 TypingTick
+
+          else
+            Sub.none
+        , if viewerShown model then
+            -- The viewer's keys: Escape closes, the arrows move (and stop
+            -- at the ends); the arrow that had the focus says so.
+            Browser.Events.onKeyDown
+                (D.map2 Tuple.pair
+                    (D.field "key" D.string)
+                    (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
+                    |> D.andThen
+                        (\( k, target ) ->
+                            case k of
+                                "Escape" ->
+                                    D.succeed Escape
+
+                                "ArrowLeft" ->
+                                    D.succeed (ViewerMove -1 0 (Just target))
+
+                                "ArrowRight" ->
+                                    D.succeed (ViewerMove 1 0 (Just target))
+
+                                "ArrowUp" ->
+                                    D.succeed (ViewerMove 0 -1 (Just target))
+
+                                "ArrowDown" ->
+                                    D.succeed (ViewerMove 0 1 (Just target))
+
+                                _ ->
+                                    D.fail "other"
+                        )
+                )
+
+          else if model.renaming /= Nothing || model.reacting /= Nothing then
+            Browser.Events.onKeyDown
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\k ->
+                            if k == "Escape" then
+                                D.succeed Escape
+
+                            else
+                                D.fail "other"
+                        )
+                )
+
+          else
+            Sub.none
+        ]
+
+
+
+-- VIEW
+
+
+view : Model -> Html Msg
+view model =
+    let
+        -- The editor, like "My agent", takes the whole width.
+        editing =
+            onDocs model && (model.docs |> Maybe.map Docs.editing) == Just True
+    in
+    Html.div
+        [ class "av-chat"
+        , classList
+            [ ( "is-open", detailOpen model )
+            , ( "is-agent", onAgent model )
+            , ( "is-wide", editing )
+            ]
+        , id "workspace"
+        ]
+        [ sectionBar model
+        , if onAgent model || editing then
+            Html.text ""
+
+          else
+            listView model
+        , paneView model
+        , whoView model
+        , viewerView model
+        ]
+
+
+{-| Who reacted, after a long press on a reaction chip (a touch screen
+has no hover for the chip's tip): the kind, then the names (eight, then
+"+N more"), floating just over the chip (under it near the top of the
+screen), inside the screen. A press anywhere else, or Escape, puts it
+away (`workspace.js`); the press itself never toggled the reaction.
+-}
+whoView : Model -> Html Msg
+whoView model =
+    case model.who of
+        Just w ->
+            let
+                found =
+                    model.current
+                        |> Maybe.map .messages
+                        |> Maybe.withDefault []
+                        |> List.filter (\m -> m.id == w.messageId)
+                        |> List.concatMap .reactions
+                        |> List.filter (\r -> r.reaction == w.reaction)
+                        |> List.head
+
+                label =
+                    model.reactionKinds
+                        |> List.filter (\k -> k.reaction == w.reaction)
+                        |> List.head
+                        |> Maybe.map (\k -> k.glyph ++ " " ++ k.label)
+                        |> Maybe.withDefault w.reaction
+
+                below =
+                    w.top < 140
+            in
+            case found of
+                Just r ->
+                    Html.div
+                        [ class "av-who"
+                        , id "av-who"
+                        , classList [ ( "is-below", below ) ]
+                        , A.attribute "role" "status"
+
+                        -- Lined up with the chip: its left edge on the chip's
+                        -- in the screen's left half, its right edge on the
+                        -- chip's in the right half; 8px inside the screen.
+                        , if w.x + w.right < w.vw then
+                            A.style "left" (String.fromFloat (max 8 w.x) ++ "px")
+
+                          else
+                            A.style "right" (String.fromFloat (max 8 (w.vw - w.right)) ++ "px")
+                        , A.style "top"
+                            (String.fromFloat
+                                (if below then
+                                    w.bottom
+
+                                 else
+                                    w.top
+                                )
+                                ++ "px"
+                            )
+                        ]
+                        [ Html.p [ class "av-who-kind" ] [ Html.text label ]
+                        , Html.ul [ class "av-who-names" ]
+                            (List.map (\p -> Html.li [] [ Html.text (nameOf model p) ]) (List.take 8 r.by)
+                                ++ (if List.length r.by > 8 then
+                                        [ Html.li [ class "av-who-more" ] [ Html.text ("+" ++ String.fromInt (List.length r.by - 8) ++ " more") ] ]
+
+                                    else
+                                        []
+                                   )
+                            )
+                        ]
+
+                Nothing ->
+                    Html.text ""
+
+        Nothing ->
+            Html.text ""
+
+
+nameOf : Model -> W.Named -> String
+nameOf model p =
+    if p.id == model.me then
+        "You"
+
+    else
+        p.name
+
+
+{-| The two tabs, Inbox and Releases, head the list's column (on a phone,
+the list's screen and the releases'): links, so a reload and Back know
+where you were; the arrows, Home and End move between them. The Inbox
+tab always lands on the fresh page (`InboxTab`). The newest release's
+version rides in the Releases tab.
+-}
+tabsView : Model -> Html Msg
+tabsView model =
+    let
+        releases =
+            onReleases model
+
+        reads =
+            onDocs model || onSkills model
+
+        version =
+            model.releases |> Maybe.andThen (.live >> .version)
+
+        keys =
+            E.preventDefaultOn "keydown"
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\k ->
+                            if List.member k [ "ArrowLeft", "ArrowRight", "Home", "End" ] then
+                                D.succeed ( TabKey k, True )
+
+                            else
+                                D.fail "other"
+                        )
+                )
+
+        tab key href selected label extra =
+            Html.a
+                ([ A.href href
+                 , class "av-tab"
+                 , classList [ ( "is-on", selected ) ]
+                 , id ("av-tab-" ++ key)
+                 , A.attribute "role" "tab"
+                 , A.attribute "aria-selected"
+                    (if selected then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                 , A.tabindex
+                    (if selected || (key == "inbox" && onAgent model) then
+                        0
+
+                     else
+                        -1
+                    )
+                 , keys
+                 ]
+                    ++ (if selected then
+                            [ A.attribute "aria-controls"
+                                (case key of
+                                    "inbox" ->
+                                        "av-inbox"
+
+                                    "docs" ->
+                                        "av-docs"
+
+                                    "skills" ->
+                                        "av-skills"
+
+                                    _ ->
+                                        "av-releases"
+                                )
+                            ]
+
+                        else
+                            []
+                       )
+                    ++ (if key == "inbox" then
+                            [ E.onClick InboxTab ]
+
+                        else
+                            []
+                       )
+                )
+                (Html.span [ class "av-tab-label" ] [ Html.text label ] :: extra)
+    in
+    Html.div [ class "av-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Workspace" ]
+        ([ tab "inbox" (pathTo model Route.Inbox) (not releases && not reads && not (onAgent model)) "Inbox" []
+         , tab "releases"
+            (pathTo model Route.Releases)
+            releases
+            "Releases"
+            -- The live version rides in the tab: the section bar, which
+            -- holds only the sections and the gear, has room for it at 320.
+            (case ( version, () ) of
+                ( Just v, _ ) ->
+                    [ Html.span [ class "av-ver", id "av-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
+
+                _ ->
+                    []
+            )
+         ]
+            -- Docs; Skills while the server shows skills: each a section
+            -- of its own.
+            ++ List.map
+                (\( key, label, route ) ->
+                    tab key
+                        (pathTo model route)
+                        (if key == "skills" then
+                            onSkills model
+
+                         else
+                            onDocs model
+                        )
+                        label
+                        []
+                )
+                (readTabs model)
+        )
+
+
+{-| The tabs there are, in order: their keys and addresses.
+-}
+tabList : Model -> List ( String, Route.Route )
+tabList model =
+    [ ( "inbox", Route.Inbox ), ( "releases", Route.Releases ) ]
+        ++ List.map (\( key, _, route ) -> ( key, route )) (readTabs model)
+
+
+currentTab : Model -> String
+currentTab model =
+    if onReleases model then
+        "releases"
+
+    else if onDocs model then
+        "docs"
+
+    else if onSkills model then
+        "skills"
+
+    else
+        "inbox"
+
+
+{-| "Show archived": the Inbox's one switch. Off (every visit starts
+there) the open threads; on, the archived ones too, in the same list by
+activity, dimmed and tagged.
+-}
+archivedSwitch : Model -> Html Msg
+archivedSwitch model =
+    Html.div [ class "av-archived-wrap" ]
+        [ Html.button
+            [ A.type_ "button"
+            , class "av-switch"
+            , classList [ ( "is-on", model.showArchived ) ]
+            , id "av-archived"
+            , A.attribute "aria-pressed"
+                (if model.showArchived then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , E.onClick ToggleArchived
+            ]
+            [ Html.span [ class "av-switch-label" ] [ Html.text "Show archived" ]
+            , Html.span [ class "av-switch-track", A.attribute "aria-hidden" "true" ] [ Html.span [ class "av-switch-knob" ] [] ]
+            ]
+        ]
+
+
+{-| The section bar: where you are (Inbox, Releases, the third tab) over
+both columns, the gear at its end.
+-}
+sectionBar : Model -> Html Msg
+sectionBar model =
+    Html.nav
+        [ class "av-sections"
+
+        -- All four sections: under 360px the version leaves the bar (a class,
+        -- so it holds where `:has()` does not).
+        , classList [ ( "has-four", List.length (readTabs model) == 2 ) ]
+        , A.attribute "aria-label" "Workspace"
+        ]
+        [ Html.h1 [ class "av-sr-only" ] [ Html.text "Workspace" ]
+        , tabsView model
+        , Html.a
+            [ A.href (pathTo model Route.MyAgent)
+            , class "av-icon-btn av-agent-open"
+            , classList [ ( "is-on", onAgent model ) ]
+            , id "av-agent-open"
+            , A.attribute "data-tip" "My agent"
+            , A.attribute "aria-label" "My agent"
+            ]
+            [ Icon.icon "cog-6-tooth" Icon.S20 ]
+        ]
+
+
+{-| The list column: the list of the section you are in, under its own
+head (the Inbox's switch and New thread; what is live; Docs | Tags and
+New doc).
+-}
+listView : Model -> Html Msg
+listView model =
+    Html.aside [ class "av-list", A.attribute "aria-label" "List" ]
+        (if onReleases model then
+            R.columnView (releasesConfig model)
+
+         else
+            case ( onDocs model, model.docs, ( onSkills model, model.skills ) ) of
+                ( True, Just d, _ ) ->
+                    Docs.columnView (docsContext model) d |> List.map (Html.map DocsMsg)
+
+                ( _, _, ( True, Just sk ) ) ->
+                    readsHead :: (Skills.columnView model.config sk |> List.map (Html.map SkillsMsg))
+
+                _ ->
+                    [ Html.div [ class "av-col-head av-list-bar" ]
+                        [ archivedSwitch model
+                        , Html.button
+                            [ A.type_ "button", class "av-btn-primary av-new", id "av-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
+                            [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New thread" ] ]
+                        ]
+                    , Html.div
+                        [ class "av-inbox"
+                        , id "av-inbox"
+                        , A.attribute "role" "tabpanel"
+                        , A.attribute "aria-labelledby" "av-tab-inbox"
+                        ]
+                        [ inboxBody model ]
+                    ]
+        )
+
+
+{-| The head of the Skills column: what the list is, in one quiet line
+(the same height as every column's head).
+-}
+readsHead : Html Msg
+readsHead =
+    Html.div [ class "av-col-head av-reads-head" ]
+        [ Html.span [ class "av-col-meta" ]
+            [ Html.text "How the agents work, as the library writes it"
+            ]
+        ]
+
+
+inboxBody : Model -> Html Msg
+inboxBody model =
+    case ( model.listLoad, model.threads ) of
+        ( Loading, _ ) ->
+            Html.div [ class "av-list-body" ] (List.repeat 4 (Html.div [ class "av-skel" ] []))
+
+        ( _, [] ) ->
+            Html.div [ class "av-empty av-list-empty" ]
+                [ Html.p []
+                    [ Html.text
+                        (if model.showArchived then
+                            "No threads yet, open or archived."
+
+                         else
+                            "No threads yet."
+                        )
+                    ]
+                , Html.button [ A.type_ "button", class "av-start", E.onClick NewThread ]
+                    [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
+                ]
+
+        _ ->
+            Keyed.node "ul"
+                [ class "av-list-body" ]
+                (List.map (\t -> ( String.fromInt t.id, threadItem model t )) model.threads
+                    ++ (case model.listMore of
+                            Just _ ->
+                                [ ( "more"
+                                  , Html.li [ class "av-list-more" ]
+                                        [ Html.button
+                                            [ A.type_ "button"
+                                            , class "av-older"
+                                            , id "av-more-threads"
+                                            , classList [ ( "is-busy", model.loadingMore ) ]
+                                            , E.onClick MoreThreads
+                                            ]
+                                            [ Html.text "More" ]
+                                        ]
+                                  )
+                                ]
+
+                            Nothing ->
+                                []
+                       )
+                )
+
+
+threadItem : Model -> Thread -> Html Msg
+threadItem model thread =
+    let
+        live =
+            liveStatus model thread.status
+    in
+    Html.li []
+        [ Html.a
+            [ A.href (pathTo model (Route.Thread thread.id))
+            , class "av-item"
+            , classList
+                [ ( "is-active", model.selected == Just thread.id )
+                , ( "is-unread", thread.unread > 0 )
+                , ( "is-pinned", thread.needsYou )
+                , ( "is-pin", thread.pinned )
+                , ( "is-archived", thread.archived )
+                ]
+            ]
+            [ Html.span [ class "av-item-top" ]
+                [ Html.span [ class "av-item-title" ] [ Html.text thread.title ]
+
+                -- Archived says so in words, not by its dimness alone.
+                , if thread.archived then
+                    Html.span [ class "av-archived-tag" ] [ Html.text "Archived" ]
+
+                  else
+                    Html.text ""
+                , Html.span [ class "av-item-time" ] [ Html.text (ago model.zone model.now thread.lastMessageMs) ]
+
+                -- The pin's room: its toggle floats over it (beside the link,
+                -- not in it), so the row never moves as it comes and goes.
+                , Html.span [ class "av-pin-room", A.attribute "aria-hidden" "true" ] []
+                ]
+            , Html.span [ class "av-item-sub" ]
+                [ if thread.needsYou then
+                    Html.span [ class "av-needs" ] [ Html.text "Needs you" ]
+
+                  else
+                    Html.text ""
+                , case live of
+                    Just s ->
+                        if workState s then
+                            Html.span [ class "av-item-preview" ] [ Html.text (previewWords model thread.preview) ]
+
+                        else
+                            statusLine thread.agent s
+
+                    Nothing ->
+                        Html.span [ class "av-item-preview" ] [ Html.text (previewWords model thread.preview) ]
+                , case live of
+                    Just s ->
+                        if workState s then
+                            workChip s
+
+                        else
+                            Html.text ""
+
+                    Nothing ->
+                        Html.text ""
+                , facts model.people thread
+                , Html.span [ class "av-badge", classList [ ( "is-on", thread.unread > 0 ) ] ]
+                    [ Html.text
+                        (if thread.unread > 9 then
+                            "9+"
+
+                         else if thread.unread > 0 then
+                            String.fromInt thread.unread
+
+                         else
+                            ""
+                        )
+                    ]
+                ]
+            ]
+        , pinToggle thread
+        ]
+
+
+{-| Work the agent has in hand for a thread: `building` (being done now)
+or `queued` (taken on, held behind other work). A row shows it as a small
+mark and one word, keeping the newest message's line; the agent's other
+states take that line as ever.
+-}
+workState : W.Status -> Bool
+workState s =
+    s.state == "building" || s.state == "queued"
+
+
+{-| "Working" with a pulsing dot (still under reduced motion), or
+"Queued" with a pause mark; the agent's words in the tip. A narrow row
+keeps the mark and drops the word.
+-}
+workChip : W.Status -> Html msg
+workChip s =
+    let
+        words =
+            stateWord s.state
+                ++ (if s.text == "" then
+                        ""
+
+                    else
+                        " · " ++ s.text
+                   )
+    in
+    Html.span
+        [ class ("av-work is-" ++ s.state)
+        , A.attribute "data-tip" words
+        , A.attribute "aria-label" words
+        ]
+        [ if s.state == "queued" then
+            Icon.icon "pause-circle" Icon.S12
+
+          else
+            Html.span [ class "av-status-dot", A.attribute "aria-hidden" "true" ] []
+        , Html.span [ class "av-work-word" ] [ Html.text (stateWord s.state) ]
+        ]
+
+
+{-| What happened in a thread, on its second line, quiet: who has
+written (their discs, four at most, then "+N"; the names in the tip),
+how many messages, and how many releases named it (its room kept while
+there are none). Nothing wraps: a narrow list drops the discs (the CSS).
+-}
+facts : List W.Named -> Thread -> Html msg
+facts people thread =
+    let
+        shown =
+            List.take 4 thread.participants
+
+        more =
+            List.length thread.participants - List.length shown
+
+        names =
+            String.join ", " (List.map .name thread.participants)
+
+        count icon n words =
+            Html.span
+                [ class "av-fact"
+                , classList [ ( "is-none", n == 0 ) ]
+                , A.attribute "data-tip" (String.fromInt n ++ " " ++ words)
+                , A.attribute "aria-label" (String.fromInt n ++ " " ++ words)
+                ]
+                [ Icon.icon icon Icon.S12, Html.span [ class "av-fact-n" ] [ Html.text (String.fromInt n) ] ]
+    in
+    Html.span [ class "av-facts" ]
+        [ if shown == [] then
+            Html.text ""
+
+          else
+            Html.span [ class "av-facts-people", A.attribute "data-tip" names, A.attribute "aria-label" names ]
+                (List.map (personAv people) shown
+                    ++ (if more > 0 then
+                            [ Html.span [ class "av-facts-more" ] [ Html.text ("+" ++ String.fromInt more) ] ]
+
+                        else
+                            []
+                       )
+                )
+        , count "chat-bubble-left-right"
+            thread.messages
+            (if thread.messages == 1 then
+                "message"
+
+             else
+                "messages"
+            )
+        , count "rocket-launch"
+            thread.releases
+            (if thread.releases == 1 then
+                "release"
+
+             else
+                "releases"
+            )
+        ]
+
+
+{-| Whether the reader may move this thread, and where: its starter (or
+any owner) between the starter's own agent and the main agent, and only
+while the starter has one. `("mine", its name)` or `("main", "the main
+agent")`. The server decides; this only offers it.
+-}
+moveFor : Model -> Thread -> Maybe ( String, String )
+moveFor model t =
+    case t.starterAgent of
+        Just starters ->
+            if model.role == "owner" || t.startedBy == Just model.me then
+                case t.agent of
+                    Nothing ->
+                        Just ( "mine", starters.name )
+
+                    Just _ ->
+                        Just ( "main", "the main agent" )
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| A thread's owner (and its starter's agent) as the server says now:
+after a move, in the open thread's head and the list.
+-}
+reowned : Thread -> Model -> Model
+reowned thread model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == thread.id then
+                        let
+                            t =
+                                o.thread
+                        in
+                        -- Who listens is everyone's to know; the starter's
+                        -- agent is told only to a reader who may move the
+                        -- thread (the move's own answer), never on the
+                        -- channel: keep it unless this answer says it.
+                        { o
+                            | thread =
+                                { t
+                                    | agent = thread.agent
+                                    , starterAgent =
+                                        case thread.starterAgent of
+                                            Just a ->
+                                                Just a
+
+                                            Nothing ->
+                                                t.starterAgent
+                                }
+                        }
+
+                    else
+                        o
+                )
+                model.current
+        , threads =
+            List.map
+                (\t ->
+                    if t.id == thread.id then
+                        { t | agent = thread.agent }
+
+                    else
+                        t
+                )
+                model.threads
+    }
+
+
+{-| The list's threads in the order drawn (for tests and hosts).
+-}
+threadsOf : Model -> List Thread
+threadsOf model =
+    model.threads
+
+
+{-| The reader's own pin on a row: a toggle floating over the row's room
+for it, quiet until the row is hovered or focused (always there, faint,
+on a touch screen), lit while the thread is pinned (why it leads).
+-}
+pinToggle : Thread -> Html Msg
+pinToggle thread =
+    let
+        words =
+            if thread.pinned then
+                "Unpin"
+
+            else
+                "Pin"
+    in
+    Html.button
+        [ A.type_ "button"
+        , class "av-pin"
+        , classList [ ( "is-on", thread.pinned ) ]
+        , id ("av-pin-" ++ String.fromInt thread.id)
+        , A.attribute "data-tip" words
+        , A.attribute "aria-label" (words ++ " " ++ thread.title)
+        , A.attribute "aria-pressed"
+            (if thread.pinned then
+                "true"
+
+             else
+                "false"
+            )
+        , E.onClick (TogglePin thread.id (not thread.pinned))
+        ]
+        [ pinIcon thread.pinned Icon.S16 ]
+
+
+{-| The pin's state is its shape: a filled pushpin while pinned, the
+outline while not (the same box, so nothing moves as it flips).
+-}
+pinIcon : Bool -> Icon.Size -> Html msg
+pinIcon pinned size =
+    if pinned then
+        Icon.icon "pin-solid" size
+
+    else
+        Icon.icon "pin" size
+
+
+{-| A thread pinned or unpinned for the reader: its row, in its place
+(`ordered`), and the open thread's head.
+-}
+setPinned : Int -> Bool -> Model -> Model
+setPinned threadId on model =
+    let
+        set t =
+            if t.id == threadId then
+                { t | pinned = on }
+
+            else
+                t
+    in
+    { model
+        | threads = model.threads |> List.map set |> ordered
+        , current = Maybe.map (\o -> { o | thread = set o.thread }) model.current
+    }
+
+
+{-| A list line's one line of the newest message: "Agent: ..." (a builder's
+own name for its words), "You: ...", or the author's first name; an image
+alone is "Photo"; a card is its state.
+The line is cut to fit by CSS, never wrapped.
+-}
+previewWords : Model -> Maybe W.Preview -> String
+previewWords model preview =
+    case preview of
+        Nothing ->
+            "Nothing yet"
+
+        Just p ->
+            let
+                mine =
+                    not p.agent && p.authorId == Just model.me
+
+                who =
+                    if p.agent then
+                        p.name
+
+                    else if mine then
+                        "You"
+
+                    else
+                        p.name |> String.words |> List.head |> Maybe.withDefault p.name
+
+                words =
+                    Text.oneLine p.text
+
+                said =
+                    case p.card of
+                        Just "pending" ->
+                            "Ship card · waiting"
+
+                        Just "approved" ->
+                            "Approved"
+
+                        Just "declined" ->
+                            "Held"
+
+                        Just "withdrawn" ->
+                            "Ship card · withdrawn"
+
+                        _ ->
+                            if words /= "" then
+                                words
+
+                            else if p.images > 1 then
+                                String.fromInt p.images ++ " photos"
+
+                            else
+                                "Photo"
+            in
+            case p.card of
+                Just _ ->
+                    said
+
+                Nothing ->
+                    who ++ ": " ++ said
+
+
+liveStatus : Model -> Maybe W.Status -> Maybe W.Status
+liveStatus model status =
+    case status of
+        Just s ->
+            if model.now == 0 || s.expiresAt > model.now then
+                Just s
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| A status line. In a thread a builder owns (`owner`), it says which
+agent set it, as messages do: the builder's name, or "Agent" for the
+deployer; in the deployer's own threads it reads as it always did.
+-}
+statusLine : Maybe W.ThreadAgent -> W.Status -> Html msg
+statusLine owner s =
+    let
+        who =
+            case ( s.agent, owner ) of
+                ( Just a, _ ) ->
+                    a.name ++ ": "
+
+                ( Nothing, Just _ ) ->
+                    W.deployer.name ++ ": "
+
+                ( Nothing, Nothing ) ->
+                    ""
+    in
+    Html.span [ class ("av-status is-" ++ s.state) ]
+        [ Html.span [ class "av-status-dot", A.attribute "aria-hidden" "true" ] []
+        , Html.span [ class "av-status-words" ]
+            [ Html.text
+                (who
+                    ++ stateWord s.state
+                    ++ (if s.text == "" then
+                            ""
+
+                        else
+                            " · " ++ s.text
+                       )
+                )
+            ]
+        , Html.span [ class "av-status-dots", A.attribute "aria-hidden" "true" ] [ Html.i [] [], Html.i [] [], Html.i [] [] ]
+        ]
+
+
+stateWord : String -> String
+stateWord state =
+    case state of
+        "thinking" ->
+            "Thinking"
+
+        "building" ->
+            "Working"
+
+        "queued" ->
+            "Queued"
+
+        "gate" ->
+            "Gate"
+
+        "deploying" ->
+            "Deploying"
+
+        "waiting" ->
+            "Waiting"
+
+        other ->
+            other
+
+
+paneView : Model -> Html Msg
+paneView model =
+    Html.section
+        [ class "av-pane"
+        , classList [ ( "is-dragging", model.dragging ) ]
+        , E.preventDefaultOn "dragover" (D.succeed ( DragOver True, True ))
+        , E.on "dragleave" (D.succeed (DragOver False))
+        , E.preventDefaultOn "drop" (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder)))
+        ]
+        (case ( onReleases model, model.selected, model.composing ) of
+            ( False, Nothing, False ) ->
+                case ( model.agentPanel, ( onDocs model, model.docs ), model.skills ) of
+                    ( Just panel, _, _ ) ->
+                        AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
+
+                    ( Nothing, ( True, Just d ), _ ) ->
+                        Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
+
+                    ( Nothing, _, Just sk ) ->
+                        Skills.detailView model.config sk |> List.map (Html.map SkillsMsg)
+
+                    ( Nothing, _, Nothing ) ->
+                        [ Html.div [ class "av-pane-empty", id "av-pane-empty" ]
+                            [ Html.div [ class "av-empty-words" ]
+                                [ Html.p [ class "av-empty-title" ] [ Html.text "Pick a thread, or start one." ]
+                                , Html.p [] [ Html.text "Threads are where you talk with the agent: ask for a change, answer its questions, approve what ships." ]
+                                , Html.button [ A.type_ "button", class "av-btn-secondary", id "av-new-empty", E.onClick NewThread ]
+                                    [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
+                                ]
+                            ]
+                        ]
+
+            ( True, _, _ ) ->
+                R.detailView (releasesConfig model)
+
+            _ ->
+                [ headView model
+                , logView model
+                , footView model
+                ]
+        )
+
+
+releasesConfig : Model -> R.ViewConfig Msg
+releasesConfig model =
+    { page = model.releases
+    , older = model.releasesOlder
+    , more = model.releasesMore
+    , loadingOlder = model.releasesLoadingOlder
+    , failed = model.releasesFailed
+    , now = model.now
+    , zone = model.zone
+    , threadHref = \id -> pathTo model (Route.Thread id)
+    , onOlder = OlderReleases
+    , onRetry = RetryReleases
+    , picked = model.releasePick
+    , onPick = PickRelease
+    , onBack = ReleaseBack
+    , href = \v -> pathTo model (Route.Release v)
+    , listHref = pathTo model Route.Releases
+    }
+
+
+dropped : List File -> Msg
+dropped files =
+    case files of
+        f :: more ->
+            Picked f more
+
+        [] ->
+            DragOver False
+
+
+headView : Model -> Html Msg
+headView model =
+    let
+        thread =
+            Maybe.map .thread model.current
+
+        status =
+            thread |> Maybe.andThen (\t -> liveStatus model t.status)
+    in
+    Html.header [ class "av-head" ]
+        [ Html.button [ A.type_ "button", class "av-icon-btn av-back", id "av-back", A.attribute "aria-label" "Threads", E.onClick Back ]
+            [ Icon.icon "chevron-left" Icon.S20 ]
+        , Html.div [ class "av-head-main" ]
+            [ case model.renaming of
+                Just text ->
+                    Html.form [ class "av-rename", E.onSubmit SaveRename ]
+                        [ Html.input [ id "av-rename", class "av-rename-input", A.value text, A.maxlength 80, E.onInput RenameChanged, E.onBlur SaveRename, A.attribute "aria-label" "Thread name" ] [] ]
+
+                Nothing ->
+                    -- The title, and a pencil beside it that keeps its
+                    -- room (only in a thread): both open the name for
+                    -- editing (Enter or leaving the box saves, Escape
+                    -- cancels).
+                    Html.div [ class "av-head-name" ]
+                        [ Html.button
+                            [ A.type_ "button", class "av-head-title", id "av-title", E.onClick StartRename, A.attribute "data-tip" "Rename" ]
+                            [ Html.text
+                                (Maybe.map .title thread
+                                    |> Maybe.withDefault
+                                        (if model.composing then
+                                            "New thread"
+
+                                         else
+                                            ""
+                                        )
+                                )
+                            ]
+                        , if thread == Nothing then
+                            Html.text ""
+
+                          else
+                            Html.button [ A.type_ "button", class "av-head-edit", id "av-rename-open", A.attribute "data-tip" "Rename", A.attribute "aria-label" "Rename", E.onClick StartRename ]
+                                [ Icon.icon "pencil" Icon.S16 ]
+                        ]
+            , -- One line under the title, always there: the agent's status
+              -- while it works, else when the thread last spoke. The title
+              -- never moves as the status comes and goes. A thread a
+              -- builder owns (someone's own agent) leads the line with who
+              -- is listening, cut before it could push anything.
+              let
+                active =
+                    case thread of
+                        Just t ->
+                            if t.lastMessageMs > 0 && model.now > 0 then
+                                "Active "
+                                    ++ (case ago model.zone model.now t.lastMessageMs of
+                                            "Yesterday" ->
+                                                "yesterday"
+
+                                            when ->
+                                                when
+                                       )
+
+                            else
+                                ""
+
+                        Nothing ->
+                            ""
+
+                rest =
+                    case status of
+                        Just s ->
+                            statusLine listener s
+
+                        Nothing ->
+                            Html.span [ class "av-head-quiet" ] [ Html.text active ]
+
+                listener =
+                    thread |> Maybe.andThen .agent
+
+                move =
+                    thread |> Maybe.andThen (moveFor model)
+
+                -- Who listens: a builder (online or not), or, where the
+                -- reader may move the thread to its starter's agent, the
+                -- main agent. A deployer's thread nobody can move draws the
+                -- line as it always did.
+                listening =
+                    case ( listener, move ) of
+                        ( Just a, _ ) ->
+                            Just
+                                ("Listening: "
+                                    ++ a.name
+                                    ++ (if a.online then
+                                            " · online"
+
+                                        else
+                                            " · offline"
+                                       )
+                                )
+
+                        ( Nothing, Just _ ) ->
+                            Just "Listening: the main agent"
+
+                        ( Nothing, Nothing ) ->
+                            Nothing
+
+                moveButton =
+                    case move of
+                        Just ( to, name ) ->
+                            [ Html.button
+                                [ A.type_ "button"
+                                , class "av-head-move"
+                                , id "av-move"
+                                , A.attribute "data-tip" ("Move to " ++ name)
+                                , A.attribute "aria-label" ("Move this thread to " ++ name)
+                                , A.disabled model.moving
+                                , E.onClick (Move to)
+                                ]
+                                [ Icon.icon "arrows-right-left" Icon.S16 ]
+                            ]
+
+                        Nothing ->
+                            []
+              in
+              Html.div
+                [ class "av-head-status"
+                , classList [ ( "is-on", status /= Nothing ), ( "has-agent", listening /= Nothing ) ]
+                ]
+                ((case listening of
+                    Just words ->
+                        Html.span [ class "av-head-agent", id "av-head-agent", A.attribute "data-tip" words ]
+                            [ Html.text words ]
+                            :: (if status == Nothing && active == "" then
+                                    [ rest ]
+
+                                else
+                                    [ Html.span [ class "av-head-sep", A.attribute "aria-hidden" "true" ] [ Html.text "·" ], rest ]
+                               )
+
+                    Nothing ->
+                        [ rest ]
+                 )
+                    ++ moveButton
+                )
+            ]
+        , case thread of
+            Just t ->
+                Html.button
+                    [ A.type_ "button"
+                    , class "av-icon-btn av-head-pin"
+                    , classList [ ( "is-on", t.pinned ) ]
+                    , id "av-head-pin"
+                    , A.attribute "data-tip"
+                        (if t.pinned then
+                            "Unpin"
+
+                         else
+                            "Pin"
+                        )
+                    , A.attribute "aria-label"
+                        (if t.pinned then
+                            "Unpin"
+
+                         else
+                            "Pin"
+                        )
+                    , A.attribute "aria-pressed"
+                        (if t.pinned then
+                            "true"
+
+                         else
+                            "false"
+                        )
+                    , E.onClick (TogglePin t.id (not t.pinned))
+                    ]
+                    [ pinIcon t.pinned Icon.S20 ]
+
+            Nothing ->
+                Html.span [ class "av-icon-btn is-blank" ] []
+        , case thread of
+            Just t ->
+                if t.archived then
+                    -- Where Archive sits: the same people may (the maker, an owner).
+                    Html.button [ A.type_ "button", class "av-icon-btn av-archive", id "av-unarchive", A.attribute "data-tip" "Unarchive", A.attribute "aria-label" "Unarchive", E.onClick Unarchive ]
+                        [ Icon.icon "arrow-uturn-left" Icon.S20 ]
+
+                else
+                    Html.button [ A.type_ "button", class "av-icon-btn av-archive", id "av-archive", A.attribute "data-tip" "Archive", A.attribute "aria-label" "Archive", E.onClick Archive ]
+                        [ Icon.icon "archive-box" Icon.S20 ]
+
+            Nothing ->
+                Html.span [ class "av-icon-btn is-blank" ] []
+        ]
+
+
+logView : Model -> Html Msg
+logView model =
+    let
+        messages =
+            Maybe.map .messages model.current |> Maybe.withDefault []
+
+        more =
+            Maybe.map .more model.current |> Maybe.withDefault False
+
+        threadRows =
+            rowsWith model.zone model.now model.me messages (Maybe.map .docEvents model.current |> Maybe.withDefault [])
+    in
+    Html.div [ class "av-log", id "av-log", A.attribute "role" "log", A.attribute "aria-live" "polite" ]
+        [ Html.text ""
+        , if more then
+            Html.button [ A.type_ "button", class "av-older", E.onClick LoadOlder ] [ Html.text "Earlier" ]
+
+          else
+            Html.text ""
+        , case ( model.threadLoad, threadRows, model.pending ) of
+            ( Loading, _, _ ) ->
+                Html.div [ class "av-log-loading" ] [ Html.div [ class "av-skel" ] [], Html.div [ class "av-skel is-short" ] [] ]
+
+            ( _, [], [] ) ->
+                Html.p [ class "av-empty av-log-empty" ]
+                    [ Html.text
+                        (if model.composing then
+                            "Say what you need. The first line names it."
+
+                         else
+                            "Nothing here yet."
+                        )
+                    ]
+
+            _ ->
+                Keyed.node "div"
+                    [ class "av-rows" ]
+                    (List.indexedMap (\i r -> ( rowKey i r, rowView model r )) threadRows
+                        ++ List.map (\p -> ( "p-" ++ p.ref, pendingView model p )) model.pending
+                    )
+        ]
+
+
+rowKey : Int -> Row -> String
+rowKey i row =
+    case row of
+        Day d ->
+            "d-" ++ d
+
+        Group g ->
+            "g-" ++ (List.head g.messages |> Maybe.map (.id >> String.fromInt) |> Maybe.withDefault (String.fromInt i))
+
+        Quiet m ->
+            "q-" ++ String.fromInt m.id
+
+        CardRow m ->
+            "c-" ++ String.fromInt m.id
+
+        Handover m ->
+            "h-" ++ String.fromInt m.id
+
+        DocLine e ->
+            "e-" ++ String.fromInt e.id
+
+
+{-| Every message row says which message it is (`data-msg-id`), so a
+link to one message can find its row.
+-}
+msgId : Message -> Html.Attribute msg
+msgId m =
+    A.attribute "data-msg-id" (String.fromInt m.id)
+
+
+rowView : Model -> Row -> Html Msg
+rowView model row =
+    case row of
+        Day label ->
+            Html.div [ class "av-day" ] [ Html.span [] [ Html.text label ] ]
+
+        Quiet m ->
+            Html.p [ class "av-quiet", msgId m, classList [ ( "is-new", Set.member m.id model.arrived ) ] ] (Text.view m.body)
+
+        CardRow m ->
+            cardView model m
+
+        Handover m ->
+            handoverView model m
+
+        DocLine e ->
+            docLineView model e
+
+        Group g ->
+            Html.div
+                [ class "av-group"
+                , classList [ ( "is-mine", g.mine ), ( "is-agent", isAgent g.author ) ]
+                ]
+                [ Html.div [ class "av-group-head" ]
+                    (if g.mine then
+                        [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
+
+                     else
+                        [ avatar model.people g.author
+                        ]
+                            ++ (case g.author of
+                                    -- The AGENT chip comes from the author's
+                                    -- kind alone; a person's name always wears
+                                    -- the role they wrote in, so nobody passes
+                                    -- for an owner or the agent by name. A
+                                    -- builder's name (someone's own agent) goes
+                                    -- before its chip; the deployer's is the
+                                    -- chip alone.
+                                    Agent a ->
+                                        case a.id of
+                                            Just _ ->
+                                                [ Html.span [ class "av-name av-agent-name" ] [ Html.text a.name ]
+                                                , Html.span [ class "av-chip-agent" ] [ Html.text "AGENT" ]
+                                                ]
+
+                                            Nothing ->
+                                                [ Html.span [ class "av-chip-agent" ] [ Html.text "AGENT" ] ]
+
+                                    Person p ->
+                                        [ Html.span [ class "av-name" ] [ Html.text p.name ]
+                                        , roleChip p.role
+                                        ]
+                               )
+                            ++ [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
+                    )
+                , Html.div [ class "av-group-body" ]
+                    (List.map (messageView model) g.messages)
+                ]
+
+
+avatar : List W.Named -> Author -> Html msg
+avatar people author =
+    case author of
+        Agent _ ->
+            Html.span [ class "av-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
+
+        Person p ->
+            personAv people p
+
+
+{-| A person's disc: the first letter of their name now, in their own
+colour, the same everywhere (the thread, the `@` picker, the list): one of
+six, picked by account id (never the name, which changes).
+-}
+personAv : List W.Named -> { a | id : String, name : String } -> Html msg
+personAv people p =
+    Html.span [ class ("av-av is-person is-hue-" ++ String.fromInt (hue people p.id)), A.attribute "aria-hidden" "true" ]
+        [ Html.text (String.left 1 p.name |> String.toUpper) ]
+
+
+{-| 0 to 5 for an account id: its place among the Workspace's people in
+the order of their ids (so up to six people never share a colour, and
+each keeps theirs while the roles stay as they are), else, for someone
+no longer among them, a hash of the id.
+-}
+hue : List W.Named -> String -> Int
+hue people id =
+    let
+        place =
+            people
+                |> List.map .id
+                |> List.sort
+                |> List.indexedMap Tuple.pair
+                |> List.filter (\( _, i ) -> i == id)
+                |> List.head
+                |> Maybe.map Tuple.first
+    in
+    case place of
+        Just i ->
+            modBy 6 i
+
+        Nothing ->
+            String.foldl (\c acc -> modBy 1000003 (acc * 31 + Char.toCode c)) 7 id |> modBy 6
+
+
+{-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).
+-}
+roleChip : Maybe String -> Html msg
+roleChip role =
+    case role of
+        Just "owner" ->
+            Html.span [ class "av-role is-owner" ] [ Html.text "OWNER" ]
+
+        Just "member" ->
+            Html.span [ class "av-role" ] [ Html.text "MEMBER" ]
+
+        _ ->
+            Html.text ""
+
+
+{-| A message: its bubble (an aside quietly marked as one, its tags as
+chips; its reactions under its words) and, beside it, the control that
+opens the reactions (shown on hover with a mouse, always there but quiet
+on a touch screen; its room is kept either way, so nothing moves).
+-}
+messageView : Model -> Message -> Html Msg
+messageView model m =
+    Html.div [ class "av-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
+        [ Html.div
+            [ class "av-msg"
+            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ), ( "has-form", m.form /= Nothing ) ]
+            , id ("av-m-" ++ String.fromInt m.id)
+            ]
+            ((if m.aside then
+                [ Html.p [ class "av-aside" ] [ Html.text "Aside · not sent to the agent" ] ]
+
+              else
+                []
+             )
+                ++ (case m.form of
+                        Just f ->
+                            [ Form.view
+                                { toMsg = FormMsg m.threadId f.id
+                                , answeredLine =
+                                    "Answered"
+                                        ++ (f.answeredBy |> Maybe.map (\n -> " by " ++ n) |> Maybe.withDefault "")
+                                        ++ (f.answeredAt |> Maybe.map (\at -> " · " ++ clock model.zone at) |> Maybe.withDefault "")
+                                }
+                                f
+                                (Dict.get f.id model.formDrafts |> Maybe.withDefault Form.empty)
+                            ]
+
+                        Nothing ->
+                            if m.answersTo /= Nothing then
+                                [ Html.p [ class "av-text av-form-answer-note" ] [ Html.text "Answered the questions above." ] ]
+
+                            else if String.isEmpty m.body then
+                                []
+
+                            else
+                                bodyView model m
+                   )
+                ++ (case m.grid of
+                        Just g ->
+                            gridView g m.images
+
+                        Nothing ->
+                            imagesView 240 m.images
+                   )
+                ++ reactionsView model m
+            )
+        , reactButton model m
+        ]
+
+
+{-| The keys of the drafts to ask this browser for: each open form in
+`messages` that has no draft here yet, under the reader's account
+(`model.me`, which must be the account as the thread's page says it).
+-}
+draftKeys : Model -> List Message -> List String
+draftKeys model messages =
+    if model.me == "" then
+        []
+
+    else
+        List.filterMap
+            (\m ->
+                case m.form of
+                    Just f ->
+                        if f.state == "open" && not (Dict.member f.id model.formDrafts) then
+                            Just (Form.stashKey model.me f.id)
+
+                        else
+                            Nothing
+
+                    Nothing ->
+                        Nothing
+            )
+            messages
+
+
+{-| A form's message: a pick, a word, a step (focus follows to the new
+question), a key, or Send. The draft is kept in this browser as it
+changes, so a reload or leaving the thread loses nothing.
+-}
+formMsg : Int -> Int -> Form.Msg -> Model -> ( Model, Cmd Msg, Out )
+formMsg threadId formId fmsg model =
+    let
+        found =
+            model.current
+                |> Maybe.map .messages
+                |> Maybe.withDefault []
+                |> List.filterMap .form
+                |> List.filter (\f -> f.id == formId)
+                |> List.head
+
+        draft =
+            Dict.get formId model.formDrafts |> Maybe.withDefault Form.empty
+    in
+    case found of
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+        Just form ->
+            let
+                count =
+                    List.length form.questions
+
+                single =
+                    count == 1
+
+                -- A key, as the step it stands for.
+                resolved =
+                    case fmsg of
+                        Form.Key key ->
+                            case ( key, String.toInt key ) of
+                                ( _, Just d ) ->
+                                    case List.drop draft.step form.questions |> List.head |> Maybe.andThen (\q -> List.drop (d - 1) q.options |> List.head) of
+                                        Just o ->
+                                            Just (Form.Choose draft.step o.label)
+
+                                        Nothing ->
+                                            Nothing
+
+                                ( "Enter", _ ) ->
+                                    if single || draft.step >= count then
+                                        Just Form.Send
+
+                                    else
+                                        Just (Form.Step (draft.step + 1))
+
+                                ( "ArrowRight", _ ) ->
+                                    Just (Form.Step (draft.step + 1))
+
+                                ( "ArrowLeft", _ ) ->
+                                    Just (Form.Step (draft.step - 1))
+
+                                _ ->
+                                    Nothing
+
+                        other ->
+                            Just other
+            in
+            case resolved of
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+                Just Form.Send ->
+                    ( { model | formDrafts = Dict.insert formId { draft | sending = True, error = Nothing } model.formDrafts }
+                    , Api.post model.config
+                        (model.config.apiBase ++ "/threads/" ++ String.fromInt threadId ++ "/forms/" ++ String.fromInt formId ++ "/answer")
+                        (Enc.object [ ( "answers", Form.encodeAnswers form draft ) ])
+                        (D.field "message" W.messageDecoder)
+                        (FormSent formId)
+                    , NoOut
+                    )
+
+                Just m ->
+                    let
+                        next =
+                            Form.update form m draft
+
+                        stepped =
+                            next.step /= draft.step
+                    in
+                    ( { model | formDrafts = Dict.insert formId next model.formDrafts }
+                    , Cmd.batch
+                        [ workspaceStash { key = Form.stashKey model.me formId, value = Form.encodeDraft next }
+                        , if stepped then
+                            workspaceFocus ("av-form-" ++ String.fromInt formId ++ "-q-" ++ String.fromInt next.step)
+
+                          else
+                            Cmd.none
+                        ]
+                    , NoOut
+                    )
+
+
+{-| A message's words: text with its tags and references as chips, and up
+to `Workspace.Rules.max_charts/0` (3) `chart` blocks drawn in place, each
+in a box of fixed height kept before its rows arrive (nothing in the
+thread moves), its rows asked when it comes into view.
+-}
+bodyView : Model -> Message -> List (Html Msg)
+bodyView model m =
+    let
+        marks =
+            { tags = List.map (\t -> ( t.written, t.name )) m.tags
+            , refs = List.map (\r -> ( r.id, liveTitle model r )) m.refs
+            , links = List.map (\l -> ( l.kind, l.key, l.title )) m.links
+            }
+
+        words text =
+            if String.trim text == "" then
+                []
+
+            else
+                [ Html.p [ class "av-text" ] (Text.viewLinked { thread = \id -> pathTo model (Route.Thread id), base = model.config.pageBase } marks (String.trim text)) ]
+
+        chart source =
+            let
+                name =
+                    source
+                        |> String.lines
+                        |> List.filterMap
+                            (\l ->
+                                String.trim l
+                                    |> String.split ":"
+                                    |> (\p ->
+                                            if List.head p == Just "query" then
+                                                Just (String.join ":" (List.drop 1 p) |> String.trim)
+
+                                            else
+                                                Nothing
+                                       )
+                            )
+                        |> List.head
+                        |> Maybe.withDefault ""
+            in
+            Html.div [ class "av-msg-chart" ]
+                [ Q.chart { config = model.config, now = model.now } model.chat ChatMsg source
+                , Html.a [ class "av-msg-chart-open", A.href (Route.toPath model.config.pageBase (Route.Docs (Route.QueryPage name))) ] [ Html.text "Open the query" ]
+                ]
+    in
+    chartParts m.body
+        |> List.concatMap
+            (\part ->
+                case part of
+                    Left text ->
+                        words text
+
+                    Right source ->
+                        [ chart source ]
+            )
+
+
+{-| A message's words split at its `chart` fences: the text between, and
+each block's lines (at most three; a fence past them stays words).
+-}
+chartParts : String -> List (Either String String)
+chartParts body =
+    let
+        go lines inChart charts buffer acc =
+            case lines of
+                [] ->
+                    List.reverse
+                        (if inChart then
+                            Left (String.join "\n" (List.reverse buffer)) :: acc
+
+                         else
+                            Left (String.join "\n" (List.reverse buffer)) :: acc
+                        )
+
+                line :: rest ->
+                    if not inChart && String.trim line == "```chart" && charts < 3 then
+                        go rest True charts [] (Left (String.join "\n" (List.reverse buffer)) :: acc)
+
+                    else if inChart && String.trim line == "```" then
+                        go rest False (charts + 1) [] (Right (String.join "\n" (List.reverse buffer)) :: acc)
+
+                    else
+                        go rest inChart charts (line :: buffer) acc
+    in
+    go (String.lines body) False 0 [] []
+        |> List.filter ((/=) (Left ""))
+
+
+{-| A doc's change in the thread: one quiet line, an event and not a
+message ("The agent updated <doc>: why", "3 changes" when folded).
+-}
+docLineView : Model -> W.DocEvent -> Html Msg
+docLineView model e =
+    let
+        verb =
+            case e.change of
+                "created" ->
+                    "wrote"
+
+                "retagged" ->
+                    "retagged"
+
+                "deleted" ->
+                    "deleted"
+
+                _ ->
+                    "updated"
+
+        doc =
+            case e.title of
+                Just docTitle ->
+                    Text.chip model.config.pageBase "doc" e.slug docTitle
+
+                Nothing ->
+                    Html.span [ class "av-doc-line-gone" ] [ Html.text e.slug ]
+    in
+    Html.p [ class "av-doc-line", A.attribute "data-doc-event" (String.fromInt e.id) ]
+        -- The count before the why, so a long why is what is cut (after
+        -- two lines), never the count.
+        ([ Icon.icon "pencil" Icon.S12
+         , Html.span [ class "av-doc-line-who" ] [ Html.text (" " ++ e.by ++ " " ++ verb ++ " ") ]
+         , doc
+         ]
+            ++ (if e.changes > 1 then
+                    [ Html.span [ class "av-doc-line-count" ] [ Html.text (" · " ++ String.fromInt e.changes ++ " changes") ] ]
+
+                else
+                    []
+               )
+            ++ [ Html.span [ class "av-doc-line-why" ] [ Html.text (": " ++ e.why) ] ]
+        )
+
+
+{-| A message's reactions: a chip per kind used, its count, the reader's
+own lit; pressing one is the reader's own on or off. Who reacted is the
+chip's tip.
+-}
+reactionsView : Model -> Message -> List (Html Msg)
+reactionsView model m =
+    if m.reactions == [] then
+        []
+
+    else
+        [ Html.div [ class "av-reacts" ]
+            (List.map
+                (\r ->
+                    let
+                        mine =
+                            List.any (\p -> p.id == model.me) r.by
+
+                        -- Eight names, then "+N": a tip stays a few lines.
+                        who =
+                            (r.by |> List.take 8 |> List.map (nameOf model) |> String.join ", ")
+                                ++ (if List.length r.by > 8 then
+                                        " +" ++ String.fromInt (List.length r.by - 8)
+
+                                    else
+                                        ""
+                                   )
+
+                        kind =
+                            model.reactionKinds
+                                |> List.filter (\k -> k.reaction == r.reaction)
+                                |> List.head
+                                |> Maybe.withDefault { reaction = r.reaction, glyph = r.reaction, label = r.reaction }
+                    in
+                    Html.button
+                        [ A.type_ "button"
+                        , class "av-react"
+                        , classList [ ( "is-mine", mine ) ]
+                        , A.attribute "data-reaction" r.reaction
+                        , A.attribute "data-message" (String.fromInt m.id)
+                        , A.attribute "aria-pressed"
+                            (if mine then
+                                "true"
+
+                             else
+                                "false"
+                            )
+                        , A.attribute "aria-label" (kind.label ++ " " ++ String.fromInt r.count ++ ": " ++ who)
+                        , A.attribute "data-tip" (kind.label ++ ": " ++ who)
+                        , E.onClick (React m.id r.reaction)
+                        ]
+                        [ Html.span [ class "av-react-glyph", A.attribute "aria-hidden" "true" ] [ Html.text kind.glyph ]
+                        , Html.span [ class "av-react-n" ] [ Html.text (String.fromInt r.count) ]
+                        ]
+                )
+                m.reactions
+            )
+        ]
+
+
+reactButton : Model -> Message -> Html Msg
+reactButton model m =
+    if model.reactionKinds == [] then
+        Html.text ""
+
+    else
+        Html.button
+            [ A.type_ "button"
+            , class "av-react-add"
+            , id ("av-react-" ++ String.fromInt m.id)
+            , classList [ ( "is-on", model.reacting == Just m.id ) ]
+            , A.attribute "aria-label" "React"
+            , A.attribute "data-tip" "React"
+            , A.attribute "aria-expanded"
+                (if model.reacting == Just m.id then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , E.onClick (OpenReactions m.id)
+            ]
+            [ Icon.icon "face-smile" Icon.S16 ]
+
+
+{-| A message's images as a table (docs/client.md, "Mock grids"): the
+variants across, the pages down, each name on its axis (the variants row
+and the pages column stay in view as the table scrolls), each cell a
+thumbnail of fixed size (kept before it loads: nothing moves), a missing
+cell drawn empty. A thumbnail opens the viewer on its cell.
+-}
+gridView : W.Grid -> List Image -> List (Html Msg)
+gridView g images =
+    let
+        cellAt v p =
+            g.cells
+                |> List.filter (\c -> c.variant == v && c.page == p)
+                |> List.head
+                |> Maybe.andThen (\c -> List.filter (\i -> i.id == c.imageId) images |> List.head)
+    in
+    [ Html.div [ class "av-grid-wrap" ]
+        [ Html.table [ class "av-grid" ]
+            [ Html.thead []
+                [ Html.tr []
+                    (Html.th [ class "av-grid-corner", A.scope "col" ] []
+                        :: List.map (\v -> Html.th [ class "av-grid-variant", A.scope "col" ] [ Html.text v ]) g.variants
+                    )
+                ]
+            , Html.tbody []
+                (List.indexedMap
+                    (\p page ->
+                        Html.tr []
+                            (Html.th [ class "av-grid-page", A.scope "row" ] [ Html.text page ]
+                                :: List.indexedMap
+                                    (\v variant ->
+                                        Html.td [ class "av-grid-cell" ]
+                                            [ case cellAt v p of
+                                                Just img ->
+                                                    Html.button
+                                                        [ A.type_ "button"
+                                                        , class "av-grid-thumb"
+                                                        , id ("av-thumb-" ++ String.fromInt img.id)
+                                                        , A.attribute "aria-label" ("View " ++ variant ++ ", " ++ page)
+                                                        , A.attribute "data-tip" (variant ++ " · " ++ page)
+                                                        , E.onClick (OpenImage img.id)
+                                                        ]
+                                                        [ Html.img [ A.src img.url, A.alt "", A.attribute "loading" "lazy", A.attribute "decoding" "async" ] [] ]
+
+                                                Nothing ->
+                                                    Html.span [ class "av-grid-empty", A.attribute "aria-label" ("No " ++ variant ++ " for " ++ page) ] []
+                                            ]
+                                    )
+                                    g.variants
+                            )
+                    )
+                    g.pages
+                )
+            ]
+        ]
+    ]
+
+
+{-| A message's (or a card's) images. One is a box of its own shape
+(`thumbSize`); several are a grid of square boxes, two across on a phone
+and up to four from 640px (`.av-images.is-grid`). Every box is reserved
+before its image loads, so the thread never shifts; a tall sheet shows
+its top, and the whole of it is the viewer's. A press opens the viewer
+on it (`OpenImage`, by id; the id `av-thumb-<id>` takes the focus back
+when it closes).
+-}
+imagesView : Int -> List Image -> List (Html Msg)
+imagesView box images =
+    let
+        thumb size img =
+            Html.button
+                ([ A.type_ "button"
+                 , class "av-thumb"
+                 , id ("av-thumb-" ++ String.fromInt img.id)
+                 , A.attribute "aria-label" "View image"
+                 , A.attribute "data-tip" "View"
+                 , E.onClick (OpenImage img.id)
+                 ]
+                    ++ (case size of
+                            Just ( w, h ) ->
+                                [ A.style "width" (String.fromInt w ++ "px")
+                                , A.style "aspect-ratio" (String.fromInt w ++ " / " ++ String.fromInt h)
+                                ]
+
+                            Nothing ->
+                                []
+                       )
+                )
+                [ Html.img [ A.src img.url, A.alt "", A.width img.width, A.height img.height, A.attribute "loading" "lazy", A.attribute "decoding" "async" ] [] ]
+    in
+    case images of
+        [] ->
+            []
+
+        [ img ] ->
+            [ Html.div [ class "av-images" ] [ thumb (Just (thumbSize box img)) img ] ]
+
+        _ ->
+            [ Html.div [ class ("av-images is-grid is-n" ++ String.fromInt (min 4 (List.length images))) ]
+                (List.map (thumb Nothing) images)
+            ]
+
+
+{-| A lone image's box: its own shape, fitted inside a square of `side`
+pixels (never larger than it is), never lower than a third of the side,
+and never narrower than 9:16, so a tall phone screenshot or a mock sheet
+is a sensible card showing its top, not a column. The box is reserved
+before the image loads, so nothing moves.
+-}
+thumbSize : Int -> Image -> ( Int, Int )
+thumbSize side img =
+    let
+        w =
+            toFloat (max 1 img.width)
+
+        h =
+            toFloat (max 1 img.height)
+
+        scale =
+            List.minimum [ 1, toFloat side / w, toFloat side / h ] |> Maybe.withDefault 1
+
+        floor_ =
+            toFloat side / 3
+
+        high =
+            max floor_ (h * scale)
+    in
+    ( round (max (high * 9 / 16) (max floor_ (w * scale))), round high )
+
+
+pendingView : Model -> Pending -> Html Msg
+pendingView model p =
+    Html.div [ class "av-group is-mine is-pending", classList [ ( "is-failed", p.failed ) ] ]
+        [ Html.div [ class "av-group-body" ]
+            [ Html.div [ class "av-msg is-new" ]
+                ((if p.text == "" then
+                    []
+
+                  else
+                    [ Html.p [ class "av-text" ] (Text.view p.text) ]
+                 )
+                    ++ (if p.urls == [] then
+                            []
+
+                        else
+                            [ Html.div [ class "av-images", classList [ ( "is-many", List.length p.urls > 1 ) ] ]
+                                (List.map (\u -> Html.span [ class "av-thumb is-local" ] [ Html.img [ A.src u, A.alt "" ] [] ]) p.urls)
+                            ]
+                       )
+                )
+            , Html.div [ class "av-sending" ]
+                (if p.failed then
+                    [ Html.span [ class "av-failed-words" ] [ Html.text (Maybe.withDefault "Not sent." model.notice) ]
+                    , Html.button [ A.type_ "button", class "av-link-btn", E.onClick (Retry p.ref) ] [ Html.text "Retry" ]
+                    , Html.button [ A.type_ "button", class "av-link-btn is-quiet", E.onClick (Discard p.ref) ] [ Html.text "Discard" ]
+                    ]
+
+                 else
+                    [ Html.text "Sending" ]
+                )
+            ]
+        ]
+
+
+{-| A builder's handover: the work of the thread given to the deploying
+agent, a quiet block in the thread: who handed it over, the ref it names
+(one line, cut), and its words. Information, never an approval: only an
+owner's tap on a card approves.
+-}
+handoverView : Model -> Message -> Html Msg
+handoverView model m =
+    let
+        who =
+            case m.author of
+                Agent a ->
+                    a.name
+
+                Person p ->
+                    p.name
+    in
+    Html.div
+        [ class "av-handover"
+        , msgId m
+        , classList [ ( "is-new", Set.member m.id model.arrived ) ]
+        , id ("av-handover-" ++ String.fromInt m.id)
+        ]
+        [ Html.p [ class "av-handover-head" ]
+            [ Html.span [ class "av-handover-words" ]
+                [ Html.span [ class "av-handover-who" ] [ Html.text who ]
+                , Html.text " handed this to the deploying agent"
+                ]
+            , Html.span [ class "av-time" ] [ Html.text (clock model.zone m.at) ]
+            ]
+        , case m.handoverRef of
+            Just ref ->
+                Html.p [ class "av-handover-ref", A.attribute "data-tip" ref ] [ Html.code [] [ Html.text ref ] ]
+
+            Nothing ->
+                Html.text ""
+        , Html.p [ class "av-handover-body" ] (Text.view m.body)
+        ]
+
+
+{-| The release card: what the agent asks to ship, an owner's two
+buttons (busy while the answer is on its way; a second tap does nothing;
+every owner has them, and the first tap answers for all), a member's
+"Waiting for <the owner's name>" (`Config.ownerName`, given only while
+there is exactly one owner; else "Waiting for an owner"), and once
+answered the stamp: who answered, and when ("Approved by", "Held by").
+Approved is not shipped: a deploy's card (the server's `deploy`) reads
+"Shipping · approved by <name>" until a release of its commit is
+recorded, then "Live in <version> · approved by <name>", a link to the
+releases. The state leads, so a narrow card cuts the name, never the
+state; one line in every state, so the card does not move.
+-}
+cardView : Model -> Message -> Html Msg
+cardView model m =
+    case m.card of
+        Nothing ->
+            Html.text ""
+
+        Just card ->
+            let
+                busy =
+                    model.answering == Just m.id
+
+                owner =
+                    model.role == "owner"
+            in
+            Html.article
+                [ class "av-card"
+                , msgId m
+                , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-" ++ card.state, True ), ( "is-picked", model.reacting == Just m.id ) ]
+                , id ("av-card-" ++ String.fromInt m.id)
+                ]
+                ([ Html.div [ class "av-card-top" ]
+                    [ Html.span [ class "av-card-eyebrow" ] [ Icon.icon "rocket-launch" Icon.S16, Html.text "SHIP" ]
+                    , Html.span [ class "av-card-top-end" ]
+                        [ reactButton model m
+                        , Html.span [ class "av-time" ] [ Html.text (clock model.zone m.at) ]
+                        ]
+                    ]
+                 , Html.h3 [ class "av-card-title" ] [ Html.text card.title ]
+                 , -- What the tap authorises: the ref names the exact
+                   -- commit. Whole where it fits (and selectable), cut in
+                   -- the middle where it does not; whole in the tip.
+                   Html.p [ class "av-card-ref", A.attribute "data-tip" card.ref ]
+                    [ Html.span [ class "av-ref-full" ] [ Html.text card.ref ]
+                    , Html.span [ class "av-ref-short", A.attribute "aria-hidden" "true" ] [ Html.text (middleCut 26 card.ref) ]
+                    ]
+                 , if m.body == "" then
+                    Html.text ""
+
+                   else
+                    Html.p [ class "av-card-body" ] (Text.view m.body)
+                 , Html.div [ class "av-card-images" ] (imagesView 200 m.images)
+                 , Html.div [ class "av-card-foot" ]
+                    (case card.state of
+                        "pending" ->
+                            if owner then
+                                [ Html.button
+                                    [ A.type_ "button", class "av-ship", id ("av-ship-" ++ String.fromInt m.id), A.disabled (model.answering /= Nothing), classList [ ( "is-busy", busy ) ], E.onClick (Answer m.id True) ]
+                                    [ Html.text "Ship it" ]
+                                , Html.button
+                                    [ A.type_ "button", class "av-hold", id ("av-hold-" ++ String.fromInt m.id), A.disabled (model.answering /= Nothing), E.onClick (Answer m.id False) ]
+                                    [ Html.text "Not yet" ]
+                                ]
+
+                            else
+                                [ Html.p [ class "av-card-wait" ] [ Html.text ("Waiting for " ++ Maybe.withDefault "an owner" model.config.ownerName) ] ]
+
+                        "withdrawn" ->
+                            -- Taken back by the agent: nothing to answer.
+                            [ Html.p [ class "av-stamp is-withdrawn" ]
+                                [ Icon.icon "minus-circle" Icon.S20
+                                , Html.text
+                                    ("Withdrawn"
+                                        ++ (case card.withdrawnAt of
+                                                Just at ->
+                                                    " · " ++ clock model.zone at
+
+                                                Nothing ->
+                                                    ""
+                                           )
+                                    )
+                                ]
+                            ]
+
+                        state ->
+                            let
+                                who =
+                                    Maybe.withDefault "an owner" card.answeredBy
+                                        ++ (case card.answeredAt of
+                                                Just at ->
+                                                    " · " ++ clock model.zone at
+
+                                                Nothing ->
+                                                    ""
+                                           )
+
+                                words content =
+                                    Html.span [ class "av-stamp-words" ] content
+                            in
+                            case ( state, card.deploy, card.liveIn ) of
+                                ( "approved", True, Just version ) ->
+                                    -- A release of its commit is recorded: live.
+                                    [ Html.a [ class "av-stamp is-live", A.href (pathTo model (Route.Release version)) ]
+                                        [ Icon.icon "rocket-launch" Icon.S20
+                                        , words
+                                            [ Html.span [ class "av-stamp-live" ] [ Html.text ("Live in " ++ version) ]
+                                            , Html.text (" · approved by " ++ who)
+                                            ]
+                                        ]
+                                    ]
+
+                                ( "approved", True, Nothing ) ->
+                                    -- Approved is not shipped: the deploy starts
+                                    -- at the tap and lands when its release is
+                                    -- recorded (`live_in`, pushed on `card`).
+                                    [ Html.p [ class "av-stamp is-shipping" ]
+                                        [ Html.span [ class "av-stamp-spin", A.attribute "aria-hidden" "true" ] []
+                                        , words [ Html.text ("Shipping · approved by " ++ who) ]
+                                        ]
+                                    ]
+
+                                ( "approved", _, _ ) ->
+                                    [ Html.p [ class "av-stamp" ]
+                                        [ Icon.icon "check-circle" Icon.S20, words [ Html.text ("Approved by " ++ who) ] ]
+                                    ]
+
+                                _ ->
+                                    [ Html.p [ class "av-stamp is-held" ]
+                                        [ Icon.icon "pause-circle" Icon.S20, words [ Html.text ("Held by " ++ who) ] ]
+                                    ]
+                    )
+                 ]
+                    ++ reactionsView model m
+                )
+
+
+{-| A long value cut in its middle, its start and end kept: "deploy-1a2b3c…7d8e9f".
+-}
+middleCut : Int -> String -> String
+middleCut most value =
+    if String.length value <= most then
+        value
+
+    else
+        let
+            head =
+                (most - 1) // 2 + 3
+
+            tail =
+                most - 1 - head
+        in
+        String.left head value ++ "…" ++ String.right tail value
+
+
+jumpView : Model -> Html Msg
+jumpView model =
+    Html.button
+        [ A.type_ "button"
+        , class "av-jump"
+        , classList [ ( "is-on", model.below > 0 ) ]
+        , A.attribute "aria-hidden"
+            (if model.below > 0 then
+                "false"
+
+             else
+                "true"
+            )
+        , A.tabindex
+            (if model.below > 0 then
+                0
+
+             else
+                -1
+            )
+        , E.onClick Jump
+        ]
+        [ Html.text
+            (if model.below == 1 then
+                "1 new message"
+
+             else
+                String.fromInt model.below ++ " new messages"
+            )
+        , Icon.icon "arrow-down" Icon.S16
+        ]
+
+
+footView : Model -> Html Msg
+footView model =
+    let
+        ( fromAgent, list ) =
+            chips model
+
+        ready =
+            String.trim model.draft /= "" || model.attachments /= []
+    in
+    Html.footer [ class "av-foot", id "av-foot" ]
+        [ -- The pill floats just over the foot, whatever its height.
+          jumpView model
+        , reactPicker model
+        , footLine model
+        , Html.div
+            [ class "av-chips"
+            , classList [ ( "is-replies", fromAgent ) ]
+            , A.attribute "role" "group"
+            , A.attribute "aria-label"
+                (if fromAgent then
+                    "Quick replies"
+
+                 else
+                    "Shortcuts"
+                )
+            ]
+            (List.map
+                (\c ->
+                    Html.button
+                        [ A.type_ "button"
+                        , class "av-chip"
+                        , classList [ ( "is-attach", c.action == "attach" ) ]
+                        , E.onClick (PressedShortcut c)
+                        ]
+                        (if c.action == "attach" then
+                            [ Icon.icon "camera" Icon.S16, Html.text c.label ]
+
+                         else
+                            [ Html.text c.label ]
+                        )
+                )
+                list
+            )
+
+        -- Where the camera took its picture: sent under the words, one
+        -- line that never wraps (the whole of it is its tooltip), and an
+        -- × to leave it out
+        , case model.context of
+            Just line ->
+                Html.div [ class "av-context", id "av-context" ]
+                    [ Icon.icon "map-pin" Icon.S16
+                    , Html.span [ class "av-context-text", A.attribute "data-tip" line ] [ Html.text line ]
+                    , Html.button [ A.type_ "button", class "av-context-x", id "av-context-x", A.attribute "aria-label" "Leave out where it was taken", E.onClick DropContext ]
+                        [ Icon.icon "x-mark" Icon.S12 ]
+                    ]
+
+            Nothing ->
+                Html.text ""
+        , if model.attachments == [] then
+            Html.text ""
+
+          else
+            Html.div [ class "av-attachments" ]
+                (List.indexedMap
+                    (\i a ->
+                        Html.span [ class "av-attachment" ]
+                            [ if a.url == "" then
+                                Html.span [ class "av-attachment-blank" ] []
+
+                              else
+                                Html.img [ A.src a.url, A.alt "" ] []
+                            , Html.button [ A.type_ "button", class "av-attachment-x", A.attribute "aria-label" "Remove image", E.onClick (Unattach i) ]
+                                [ Icon.icon "x-mark" Icon.S12 ]
+                            ]
+                    )
+                    model.attachments
+                )
+        , case model.notice of
+            Just words ->
+                if List.any .failed model.pending then
+                    Html.text ""
+
+                else
+                    Html.p [ class "av-notice" ] [ Html.text words ]
+
+            Nothing ->
+                Html.text ""
+        , Html.form [ class "av-composer", E.onSubmit (Composed True) ]
+            [ Html.button [ A.type_ "button", class "av-icon-btn av-attach", id "av-attach", A.attribute "data-tip" "Add images", A.attribute "aria-label" "Add images", E.onClick Pick ]
+                [ Icon.icon "photo" Icon.S20 ]
+            , -- The words' box and its picker, which floats over it, its
+              -- left edge on the box's, never wider than it.
+              Html.div [ class "av-input-box" ]
+                [ Html.textarea
+                    [ id "av-input"
+                    , class "av-input"
+                    , A.placeholder "Message"
+                    , A.value model.draft
+                    , A.rows (clamp 1 6 (List.length (String.lines model.draft)))
+                    , A.attribute "enterkeyhint" "send"
+                    , A.attribute "aria-label" "Message"
+                    , E.onInput DraftChanged
+                    , E.preventDefaultOn "keydown" (composerKeys model)
+                    , E.preventDefaultOn "paste" pastedImages
+                    ]
+                    []
+                , mentionView model
+                ]
+            , Html.button
+                [ A.type_ "submit", class "av-send", id "av-send", classList [ ( "is-ready", ready ) ], A.attribute "aria-label" "Send", A.attribute "data-tip" "Send" ]
+                [ Icon.icon "arrow-up" Icon.S20 ]
+            ]
+        ]
+
+
+{-| One line over the chips, always there so nothing moves: who else is
+typing in the thread (their names and three dots), and, once the words tag
+someone, that the message is an aside the agent will not see.
+-}
+footLine : Model -> Html Msg
+footLine model =
+    let
+        aside =
+            Text.tagged model.people model.draft /= []
+    in
+    Html.div [ class "av-foot-line" ]
+        [ Html.span [ class "av-typing", id "av-typing", classList [ ( "is-on", model.typing /= [] ) ], A.attribute "aria-live" "polite" ]
+            (if model.typing == [] then
+                []
+
+             else
+                [ Html.span [ class "av-typing-dots", A.attribute "aria-hidden" "true" ] [ Html.i [] [], Html.i [] [], Html.i [] [] ]
+                , Html.span [ class "av-typing-words" ] [ Html.text (typingWords (List.map .name model.typing)) ]
+                ]
+            )
+        , Html.span [ class "av-aside-warn", id "av-aside-warn", classList [ ( "is-on", aside ) ] ]
+            (if aside then
+                [ Html.text "Aside · the agent won't see this" ]
+
+             else
+                []
+            )
+        ]
+
+
+{-| The composer's picker, floating just over the words' box while a tag
+(`@`) or a thread reference (`#`) is typed at the end of the words: the
+people, or the threads (an archived one says so). A tap (or Enter or Tab
+on the chosen one; the arrows choose) puts `@<name>` or `#<id>` in. The
+words' box keeps the focus.
+-}
+mentionView : Model -> Html Msg
+mentionView model =
+    case pickChoices model of
+        [] ->
+            Html.text ""
+
+        choices ->
+            let
+                threads =
+                    List.any
+                        (\c ->
+                            case c of
+                                ChooseThread _ ->
+                                    True
+
+                                ChooseLink _ ->
+                                    True
+
+                                ChoosePerson _ ->
+                                    False
+                        )
+                        choices
+            in
+            Html.ul
+                [ class "av-mentions"
+                , classList [ ( "is-threads", threads ) ]
+                , id "av-mentions"
+                , A.attribute "role" "listbox"
+                , A.attribute "aria-label"
+                    (if threads then
+                        "Threads to reference"
+
+                     else
+                        "People to tag"
+                    )
+                ]
+                (List.indexedMap
+                    (\i c ->
+                        Html.li [ A.attribute "role" "presentation" ]
+                            [ Html.button
+                                [ A.type_ "button"
+                                , class "av-mention"
+                                , classList [ ( "is-at", i == model.mentionAt ) ]
+                                , A.attribute "role" "option"
+                                , A.attribute "aria-selected"
+                                    (if i == model.mentionAt then
+                                        "true"
+
+                                     else
+                                        "false"
+                                    )
+                                , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
+                                , E.onClick (choose c)
+                                ]
+                                (case c of
+                                    ChoosePerson p ->
+                                        [ personAv model.people p
+                                        , Html.span [ class "av-mention-name" ] [ Html.text p.name ]
+                                        ]
+
+                                    ChooseLink ( kind, key, named ) ->
+                                        [ Html.span [ class "av-mention-hash", A.attribute "aria-hidden" "true" ] [ Html.text "#" ]
+                                        , Html.span [ class "av-mention-name", A.attribute ("data-" ++ kind) key ] [ Html.text named ]
+                                        , Html.span [ class "av-mention-note" ]
+                                            [ Html.text
+                                                (case kind of
+                                                    "view" ->
+                                                        "View"
+
+                                                    "query" ->
+                                                        "Query"
+
+                                                    _ ->
+                                                        "Doc"
+                                                )
+                                            ]
+                                        ]
+
+                                    ChooseThread t ->
+                                        [ Html.span [ class "av-mention-hash", A.attribute "aria-hidden" "true" ] [ Html.text "#" ]
+                                        , Html.span [ class "av-mention-name", A.attribute "data-thread" (String.fromInt t.id) ] [ Html.text t.title ]
+                                        , if t.archived then
+                                            Html.span [ class "av-mention-note" ] [ Html.text "Archived" ]
+
+                                          else
+                                            Html.text ""
+                                        ]
+                                )
+                            ]
+                    )
+                    choices
+                )
+
+
+{-| The reactions, floating over the composer for the message whose control
+was pressed (that message is outlined): the server's set, the reader's own
+lit; a tap is the reader's own on or off. A clear layer under it, a tap
+beside it or Escape closes it.
+-}
+reactPicker : Model -> Html Msg
+reactPicker model =
+    case model.reacting of
+        Just messageId ->
+            let
+                mine reaction =
+                    model.current
+                        |> Maybe.map .messages
+                        |> Maybe.withDefault []
+                        |> List.filter (\m -> m.id == messageId)
+                        |> List.concatMap .reactions
+                        |> List.any (\r -> r.reaction == reaction && List.any (\p -> p.id == model.me) r.by)
+            in
+            Html.div [ class "av-react-layer" ]
+                [ Html.div [ class "av-react-scrim", E.onClick CloseReactions ] []
+                , Html.div [ class "av-react-pick", id "av-react-pick", A.attribute "role" "group", A.attribute "aria-label" "React" ]
+                    (List.map
+                        (\k ->
+                            Html.button
+                                [ A.type_ "button"
+                                , class "av-react-choice"
+                                , classList [ ( "is-mine", mine k.reaction ) ]
+                                , A.attribute "data-reaction" k.reaction
+                                , A.attribute "aria-label" k.label
+                                , A.attribute "data-tip" k.label
+                                , E.onClick (React messageId k.reaction)
+                                ]
+                                [ Html.text k.glyph ]
+                        )
+                        model.reactionKinds
+                    )
+                ]
+
+        Nothing ->
+            Html.text ""
+
+
+{-| The composer's keys: while the picker is up (`@` or `#`), the arrows
+choose, Enter or Tab puts the choice in and Escape puts the picker away;
+otherwise as `enterSends`.
+-}
+composerKeys : Model -> D.Decoder ( Msg, Bool )
+composerKeys model =
+    case pickChoices model of
+        [] ->
+            enterSends
+
+        choices ->
+            let
+                chosen =
+                    case List.drop model.mentionAt choices of
+                        c :: _ ->
+                            ( choose c, True )
+
+                        [] ->
+                            ( Ignore, False )
+            in
+            D.map2
+                (\key composing ->
+                    if composing then
+                        ( Ignore, False )
+
+                    else
+                        case key of
+                            "ArrowDown" ->
+                                ( MentionMove 1, True )
+
+                            "ArrowUp" ->
+                                ( MentionMove -1, True )
+
+                            "Enter" ->
+                                chosen
+
+                            "Tab" ->
+                                chosen
+
+                            "Escape" ->
+                                ( MentionShut, True )
+
+                            _ ->
+                                ( Ignore, False )
+                )
+                (D.field "key" D.string)
+                (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
+
+
+{-| Enter sends on a desktop (Shift+Enter is a new line); on a touch
+screen Enter is a new line and the button sends (`workspace.js` marks the
+pointer on the root).
+-}
+enterSends : D.Decoder ( Msg, Bool )
+enterSends =
+    D.map4
+        (\key shift composing pointer ->
+            if key == "Enter" && not shift && not composing && pointer /= "coarse" then
+                ( Composed True, True )
+
+            else
+                ( Ignore, False )
+        )
+        (D.field "key" D.string)
+        (D.oneOf [ D.field "shiftKey" D.bool, D.succeed False ])
+        (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
+        (D.oneOf [ D.at [ "target", "ownerDocument", "documentElement", "dataset", "pointer" ] D.string, D.succeed "fine" ])
+
+
+{-| An image on the clipboard is attached (and not pasted as text); a
+paste of words goes on as ever.
+-}
+pastedImages : D.Decoder ( Msg, Bool )
+pastedImages =
+    D.at [ "clipboardData", "files" ] (D.list File.decoder)
+        |> D.map
+            (\files ->
+                case files of
+                    f :: more ->
+                        ( Picked f more, True )
+
+                    [] ->
+                        ( Ignore, False )
+            )
+
+
+{-| The image viewer over the page (`Workspace.Viewer`): every image of
+the thread, from the one pressed.
+-}
+viewerView : Model -> Html Msg
+viewerView model =
+    case model.viewer of
+        Just imageId ->
+            let
+                shown =
+                    shownImages model
+            in
+            case Viewer.indexOf imageId shown of
+                Just at ->
+                    Viewer.view
+                        { shown = shown
+                        , at = at
+                        , loaded = model.viewerLoaded
+                        , failed = model.viewerFailed
+                        , close = CloseImage
+                        , step = ViewerStep
+                        , loadedMsg = ViewerLoaded
+                        , failedMsg = ViewerFailed
+                        , tab = ViewerFocus
+                        , move = ViewerMove
+                        , jump = ViewerJump
+                        }
+
+                Nothing ->
+                    Html.text ""
+
+        Nothing ->
+            Html.text ""

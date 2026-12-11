@@ -1,0 +1,74 @@
+module Workspace.Menu exposing (Membership, Role(..), decoder, dot, roleFromString)
+
+{-| What the host app's chrome needs to draw the way into the Workspace:
+the reader's role and how many threads have news from the agent they have
+not read (the dot on the menu's Workspace row).
+
+The host reads it from its own "who am I" answer, as the server half
+gives it: `{"role": "owner" | "member", "unread": 3}`, present only for a
+role-holder, and never while an operator views another account. The host
+draws the menu row (and the camera, `Workspace.Camera`) only when it is
+there, and every Workspace door asks the server again: this only draws the
+way.
+
+-}
+
+import Html exposing (Html)
+import Html.Attributes exposing (attribute, class, classList)
+import Json.Decode as D exposing (Decoder)
+
+
+type Role
+    = Owner
+    | Member
+
+
+type alias Membership =
+    { role : Role
+    , unread : Int
+    }
+
+
+roleFromString : String -> Maybe Role
+roleFromString s =
+    case s of
+        "owner" ->
+            Just Owner
+
+        "member" ->
+            Just Member
+
+        _ ->
+            Nothing
+
+
+{-| `{role, unread}`; a role that is neither owner nor member fails.
+-}
+decoder : Decoder Membership
+decoder =
+    D.map2 Membership
+        (D.field "role" D.string
+            |> D.andThen
+                (\s ->
+                    case roleFromString s of
+                        Just role ->
+                            D.succeed role
+
+                        Nothing ->
+                            D.fail ("not a Workspace role: " ++ s)
+                )
+        )
+        (D.oneOf [ D.field "unread" D.int, D.succeed 0 ])
+
+
+{-| The menu row's dot: always in the row (it keeps its room, so nothing
+moves), lit while the agent has written where the reader has not read.
+-}
+dot : Membership -> Html msg
+dot membership =
+    Html.span
+        [ class "av-menu-dot"
+        , classList [ ( "is-on", membership.unread > 0 ) ]
+        , attribute "aria-hidden" "true"
+        ]
+        []

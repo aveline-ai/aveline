@@ -1,0 +1,379 @@
+// The Workspace live (`Workspace.Page`; docs/client.md): its own socket and
+// two channels -- `workspace:lobby` (a line per message anywhere, for the
+// list's unread counts) and `workspace:<thread>` (the open thread's
+// messages, card answers, status, renames, reactions and who is typing) --
+// relayed to Elm on one port, the reader's own typing sent up the thread's
+// channel (`workspaceTyping`), plus the thread pane's scrolling and the visual viewport (so the
+// composer rides above an iPhone's keyboard).
+//
+// The bell in the host's bar (`Workspace.Bell`) listens to the same lobby
+// on the same socket (`workspaceBell` true/false; its lines come back on
+// `workspaceBellIn`, with the reader's own `read`), so a host that draws it
+// keeps the lobby joined on every page; the socket closes only when
+// neither the page nor the bell wants it.
+//
+// Joining is the server's decision: a browser without a role is refused
+// as an unknown topic, and nothing here retries a refusal.
+//
+// The host passes Phoenix's `Socket` class in (`opts.Socket`), so this
+// file imports nothing from npm and resolves from any directory.
+import { installWorkspacePaste } from "./workspace_camera.js";
+import { installWorkspaceViewer } from "./workspace_viewer.js";
+import { installWorkspaceCharts } from "./workspace_chart.js";
+
+// installWorkspace(app, csrfToken, opts)
+//
+//   app        the Elm app (its `ports`)
+//   csrfToken  the page's CSRF token; a newer one in the meta tag wins
+//   opts.Socket        Phoenix's Socket class (required for live updates)
+//   opts.socketPath    the socket's path ("/socket")
+//   opts.socketParams  () => params for the socket's connect; by default
+//                      { _csrf_token: <the current token> }
+//   opts.echartsUrl    where the host serves priv/static/echarts.esm.min.js
+//                      ("/av-assets/echarts.esm.min.js"; docs/host.md)
+//   opts.csrfMeta      where the current token lives
+//                      ("meta[name='csrf-token']")
+export const installWorkspace = (app, csrfToken, opts = {}) => {
+  if (!app || !app.ports || !app.ports.workspaceOpen) return;
+  installWorkspaceCharts({ echartsUrl: opts.echartsUrl });
+
+  const {
+    Socket,
+    socketPath = "/socket",
+    csrfMeta = "meta[name='csrf-token']",
+  } = opts;
+
+  let socket = null;
+  let lobby = null;
+  let thread = null;
+  let threadId = 0;
+  const send = (message) => app.ports.workspaceIn?.send(message);
+  // A pasted picture the composer would refuse as it is, made into one it
+  // takes (`workspace_camera.js`). Only the Workspace's own box: nothing
+  // else on the site is listened to.
+  installWorkspacePaste(send);
+  // The image viewer's history entry: Back closes it (`workspace_viewer.js`).
+  installWorkspaceViewer(app, send);
+  const csrf = () => document.querySelector(csrfMeta)?.getAttribute("content") || csrfToken;
+  const socketParams = opts.socketParams || (() => ({ _csrf_token: csrf() }));
+
+  // Enter sends on a desktop and is a new line on a touch screen (the
+  // button sends there): the composer reads the main pointer from the root.
+  const coarse = window.matchMedia ? window.matchMedia("(pointer: coarse)") : null;
+  const markPointer = () => {
+    document.documentElement.dataset.pointer = coarse && coarse.matches ? "coarse" : "fine";
+  };
+  markPointer();
+  coarse?.addEventListener?.("change", markPointer);
+
+  // Who reacted, on a touch screen, where a chip's tip (the host's, on
+  // hover and focus) never shows: a finger held on a reaction chip for
+  // 450 ms tells the page (`react-who`, the chip and where it is), which
+  // floats the names over it. Moving the finger first is a scroll and
+  // cancels it; the click that follows the hold is swallowed (it never
+  // toggles the reaction); the browser's own menu and selection stay off
+  // the chip. A press anywhere but the list puts it away (`null`).
+  const HOLD_MS = 450;
+  const HOLD_SLOP = 10;
+  let hold = null;
+  let heldChip = null;
+  let whoOpen = false;
+  const chipOf = (e) => (e.target instanceof Element ? e.target.closest(".av-react[data-message]") : null);
+  const letGo = () => {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  };
+  document.addEventListener("pointerdown", (e) => {
+    if (whoOpen && !(e.target instanceof Element && e.target.closest("#av-who"))) {
+      whoOpen = false;
+      send({ type: "react-who", payload: null });
+    }
+    heldChip = null;
+    const chip = chipOf(e);
+    if (!chip || e.pointerType === "mouse") return;
+    letGo();
+    hold = {
+      x: e.clientX,
+      y: e.clientY,
+      timer: setTimeout(() => {
+        hold = null;
+        heldChip = chip;
+        whoOpen = true;
+        const r = chip.getBoundingClientRect();
+        send({
+          type: "react-who",
+          payload: { message_id: Number(chip.dataset.message), reaction: chip.dataset.reaction, x: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: window.innerWidth },
+        });
+      }, HOLD_MS),
+    };
+  }, true);
+  document.addEventListener("pointermove", (e) => {
+    if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > HOLD_SLOP) letGo();
+  }, true);
+  document.addEventListener("pointerup", letGo, true);
+  document.addEventListener("pointercancel", letGo, true);
+  document.addEventListener("click", (e) => {
+    if (heldChip && e.target instanceof Element && e.target.closest(".av-react") === heldChip) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    heldChip = null;
+  }, true);
+  document.addEventListener("contextmenu", (e) => {
+    if (chipOf(e)) e.preventDefault();
+  }, true);
+
+  let warned = false;
+  const ensureSocket = () => {
+    if (socket) return true;
+    if (typeof Socket !== "function") {
+      if (!warned) console.error("workspace: pass Phoenix's Socket as opts.Socket to installWorkspace");
+      warned = true;
+      return false;
+    }
+    socket = new Socket(socketPath, { params: socketParams });
+    socket.connect();
+    socket.onOpen(() => send({ type: "connection", payload: { up: true } }));
+    socket.onClose(() => send({ type: "connection", payload: { up: false } }));
+    return true;
+  };
+
+  const joinOnce = (topic, events, onJoined, to = send) => {
+    const channel = socket.channel(topic, {});
+    for (const name of events) channel.on(name, (payload) => to({ type: name, payload }));
+    channel
+      .join()
+      .receive("ok", () => onJoined && onJoined())
+      .receive("error", () => channel.leave());
+    return channel;
+  };
+
+  // The lobby, one join for the page and the bell: the page hears
+  // `activity` and the reader's own `pinned` while it is up, the bell
+  // `activity`, `read`, `note` and every
+  // (re)join while it is drawn.
+  let pageUp = false;
+  let bellUp = false;
+  const sendBell = (message) => app.ports.workspaceBellIn?.send(message);
+  const ensureLobby = () => {
+    if (lobby) return;
+    lobby = joinOnce(
+      "workspace:lobby",
+      ["activity", "read", "note", "pinned"],
+      () => bellUp && sendBell({ type: "joined", payload: {} }),
+      (message) => {
+        if (pageUp && (message.type === "activity" || message.type === "pinned")) send(message);
+        if (bellUp) sendBell(message);
+      },
+    );
+  };
+  const closeIfIdle = () => {
+    if (pageUp || bellUp) return;
+    if (lobby) lobby.leave();
+    lobby = null;
+    if (socket) socket.disconnect();
+    socket = null;
+  };
+
+  app.ports.workspaceBell?.subscribe((on) => {
+    bellUp = !!on;
+    if (bellUp) {
+      if (ensureSocket()) ensureLobby();
+    } else {
+      closeIfIdle();
+    }
+  });
+
+  app.ports.workspaceOpen.subscribe(({ thread: id }) => {
+    if (!ensureSocket()) return;
+    pageUp = true;
+    ensureLobby();
+    if (id === threadId && thread) return;
+    if (thread) thread.leave();
+    thread = null;
+    threadId = id || 0;
+    if (threadId > 0) {
+      // A rejoin after a drop asks the thread again (anything missed while
+      // away), so the page hears "joined" every time.
+      thread = joinOnce(
+        `workspace:${threadId}`,
+        ["message", "card", "status", "thread", "reactions", "typing", "doc_event"],
+        () => send({ type: "joined", payload: { thread: threadId } }),
+      );
+    }
+  });
+
+  // The reader is typing in the open thread: said up its channel (the page
+  // sends this at most once every 2.5 s; the server relays it to the
+  // thread's others, never stores it, and drops a flood).
+  app.ports.workspaceTyping?.subscribe(() => {
+    if (thread && threadId > 0) thread.push("typing", {});
+  });
+
+  app.ports.workspaceClose?.subscribe(() => {
+    if (thread) thread.leave();
+    thread = null;
+    threadId = 0;
+    pageUp = false;
+    closeIfIdle();
+  });
+
+  // ---- The thread pane's scroll ----
+  const pane = () => document.getElementById("av-log");
+  const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  let lastAt = null;
+  // While the page itself scrolls to the newest message (a smooth glide),
+  // the frames on the way are not the reader scrolling up: they are not
+  // reported, and when the glide ends the pane is set on the bottom again
+  // (a message may have landed meanwhile, past where the glide aimed).
+  let gliding = 0;
+  let glideEnd = null;
+  let glideFrom = 0;
+  const glide = (el) => {
+    if (!gliding) glideFrom = el.scrollTop;
+    gliding = Date.now() + 700;
+    clearTimeout(glideEnd);
+    glideEnd = setTimeout(() => {
+      gliding = 0;
+      const now = pane();
+      if (!now) return;
+      // Above where the glide began, the reader went up meanwhile: leave
+      // them there, and say where they are.
+      if (now.scrollTop + 4 >= glideFrom) now.scrollTop = now.scrollHeight;
+      const at = nearBottom(now);
+      if (at !== lastAt) {
+        lastAt = at;
+        send({ type: "scrolled", payload: { at_bottom: at } });
+      }
+    }, 720);
+  };
+  document.addEventListener(
+    "scroll",
+    (event) => {
+      const el = event.target;
+      if (!(el instanceof HTMLElement) || el.id !== "av-log") return;
+      if (Date.now() < gliding) return;
+      const at = nearBottom(el);
+      if (at !== lastAt) {
+        lastAt = at;
+        send({ type: "scrolled", payload: { at_bottom: at } });
+      }
+    },
+    true,
+  );
+
+  let held = null;
+  app.ports.workspaceScroll?.subscribe((what) => {
+    const el = pane();
+    if (!el) return;
+    if (what === "hold") {
+      // Older messages are about to go in above: keep what is on screen.
+      held = { height: el.scrollHeight, top: el.scrollTop };
+      return;
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const now = pane();
+        if (!now) return;
+        if (what === "release" && held) {
+          now.scrollTop = held.top + (now.scrollHeight - held.height);
+          held = null;
+        } else if (what === "bottom") {
+          now.scrollTop = now.scrollHeight;
+          lastAt = true;
+        } else if (what === "smooth") {
+          const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          lastAt = true;
+          if (!calm) glide(now);
+          now.scrollTo({ top: now.scrollHeight, behavior: calm ? "auto" : "smooth" });
+        }
+      }),
+    );
+  });
+
+  // "My agent": the reader's tap on Copy puts the token on the clipboard.
+  // It is never logged or kept here; a browser without the clipboard API
+  // selects the field instead, for the reader to copy by hand.
+  app.ports.workspaceCopy?.subscribe((text) => {
+    const field = document.getElementById("av-agent-token");
+    const select = () => { if (field) { field.focus(); field.select(); } };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(select);
+    else select();
+  });
+
+  // Docs: while a draft has unsaved words the browser warns before the
+  // tab closes; an old knowledge base address is put right in place.
+  const unsaved = (event) => { event.preventDefault(); event.returnValue = ""; };
+  app.ports.workspaceGuard?.subscribe((on) => {
+    window.removeEventListener("beforeunload", unsaved);
+    if (on) window.addEventListener("beforeunload", unsaved);
+  });
+  // A half-answered form, kept in this browser: written as it changes,
+  // forgotten once sent, asked back when its thread opens. A browser that
+  // keeps nothing (private mode, storage off) just answers nothing.
+  // The key names the account and the form: `av-form-<account>-<form>`.
+  const stashOk = (key) => typeof key === "string" && /^av-form-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
+  app.ports.workspaceStash?.subscribe(({ key, value }) => {
+    if (!stashOk(key)) return;
+    try {
+      if (value) localStorage.setItem(key, String(value).slice(0, 20000));
+      else localStorage.removeItem(key);
+    } catch (_) {}
+  });
+  app.ports.workspaceUnstash?.subscribe((key) => {
+    if (!stashOk(key)) return;
+    let value = null;
+    try { value = localStorage.getItem(key); } catch (_) {}
+    send({ type: "stash", payload: { key, value } });
+  });
+
+  app.ports.workspaceReplace?.subscribe((path) => {
+    if (typeof path === "string" && path.startsWith("/") && !path.startsWith("//")) {
+      history.replaceState(history.state, "", path);
+    }
+  });
+
+  app.ports.workspaceFocus?.subscribe((id) => {
+    requestAnimationFrame(() => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      // A form's step: its chip all the way into the chips row's view.
+      const chip = el.closest(".av-form")?.querySelector(".av-form-chip.is-on");
+      if (chip) chip.scrollIntoView({ block: "nearest", inline: "nearest" });
+      // The viewer closed on an image whose thumbnail is out of the
+      // thread's view (it moved on past the screen): brought into it. One
+      // in view, even in part, is left where it is: the thread never moves.
+      const log = pane();
+      if (id.startsWith("av-thumb-") && log) {
+        const r = el.getBoundingClientRect();
+        const v = log.getBoundingClientRect();
+        if (r.bottom <= v.top || r.top >= v.bottom) el.scrollIntoView({ block: "nearest" });
+      }
+    });
+  });
+
+  // ---- The visual viewport: the keyboard ----
+  // iOS keeps the layout viewport when its keyboard opens and shrinks only
+  // the visual one; the Workspace sizes itself to that (`--av-vh`) and
+  // keeps the page at its top, so the composer sits on the keyboard and
+  // the newest message stays in view.
+  const vv = window.visualViewport;
+  if (vv) {
+    const fit = () => {
+      if (!document.querySelector(".av-chat")) return;
+      // Pinned is what the reader last was (the scroll's own record, which
+      // a glide keeps), not what the pane measures mid-resize.
+      const el = pane();
+      const pinned = el && (lastAt !== false || nearBottom(el));
+      document.documentElement.style.setProperty("--av-vh", `${Math.round(vv.height)}px`);
+      if (window.scrollY !== 0 && vv.height < window.innerHeight) window.scrollTo(0, 0);
+      if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) p.scrollTop = p.scrollHeight; });
+    };
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+  }
+};
+
+export { installWorkspaceCamera } from "./workspace_camera.js";
+export { installWorkspaceCharts } from "./workspace_chart.js";
