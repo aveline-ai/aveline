@@ -1,5 +1,21 @@
 # aveline
 
+## Versions
+
+- **v1** is the current self-hosted Aveline: what runs at charlie.aveline.ai
+  today. It is maintained on the [`v1` branch](https://github.com/aveline-ai/aveline/tree/v1)
+  (fixes only) and tagged [`v1.0.0`](https://github.com/aveline-ai/aveline/releases/tag/v1.0.0).
+  The hosted instance deploys only from the `v1` branch.
+- **v2** is in development on `main` (and `v2` branches). It is a rewrite
+  that brings the Workshop's chat, cards and releases into Aveline. It is
+  not ready to run.
+- **Staying on v1:** build and deploy from the `v1` branch
+  (`git clone -b v1 https://github.com/aveline-ai/aveline.git`) or the
+  `v1.0.0` tag, not from `main`. If you deploy with GitHub Actions, trigger
+  on pushes to `v1` as `.github/workflows/fly-deploy.yml` does.
+- **Moving to v2:** a migration guide will ship with v2; the plan so far is
+  in [MIGRATING.md](./MIGRATING.md).
+
 Phoenix backend for [aveline.ai](https://aveline.ai) — Notion, built for AI agents.
 
 Currently v0: hello-world LiveView + a heartbeat endpoint. The real product is being built in the open.
@@ -48,7 +64,8 @@ mix test
 fly deploy
 ```
 
-Pushing to `main` also deploys (`.github/workflows/fly-deploy.yml`). The
+Run it from a checkout of the `v1` branch. Pushing to `v1` also deploys
+(`.github/workflows/fly-deploy.yml`); pushing to `main` never does. The
 hosted instance is served at the address `PHX_HOST` names in `fly.toml`;
 `LEGACY_HOSTS` there lists old addresses that still forward to it.
 
@@ -60,6 +77,7 @@ Tailscale). The Fly-specific behavior (IPv6 networking, the secure session
 cookie) is opt-out here via env/build args, so the Fly deploy is unaffected.
 
 ```sh
+git clone -b v1 https://github.com/aveline-ai/aveline.git && cd aveline   # v1, not main
 cp .env.docker.example .env      # then fill in the secrets it lists
 docker compose up -d --build
 ```
