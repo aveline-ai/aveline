@@ -116,16 +116,16 @@ async function walk(browser, { width, height, scheme }) {
   await page.fill("#new-name", `Walk ${tag} ${run}`);
   await shoot(page, `${tag}-07-new-workspace`);
   await page.click("#new-create");
-  await page.waitForSelector("#workspace-empty");
+  await page.waitForSelector("#workspace.av-chat");
   check(page.url().endsWith(`/w/walk-${tag}-${run}`), `${tag}: the workspace lives at /w/walk-${tag}-${run}`);
-  check((await page.textContent("#workspace-role")) === "Owner", `${tag}: its maker is its owner`);
+  check((await page.textContent("#workspace-current")) === `Walk ${tag} ${run}`, `${tag}: the bar names the workspace`);
   await shoot(page, `${tag}-08-workspace`);
 
   // Reload: still signed in, still the workspace.
   await page.reload();
-  await page.waitForSelector("#workspace-empty");
-  check((await page.textContent("#workspace-name")) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
-  check((await page.title()) === `Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
+  await page.waitForSelector("#workspace.av-chat");
+  check((await page.textContent("#workspace-current")) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
+  check((await page.title()) === `Chat · Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
   const barBox = await box(page, ".av-bar");
   await page.click("#workspace-button");
   await page.waitForSelector("#workspace-new");
@@ -200,7 +200,7 @@ async function stills(browser) {
       await shoot(page, `${tag}-new`);
       await page.fill("#new-name", `Stills ${tag} ${run} with a long workspace name to cut short`);
       await page.click("#new-create");
-      await page.waitForSelector("#workspace-empty");
+      await page.waitForSelector("#workspace.av-chat");
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       check(fits, `${tag}: no sideways scroll on a workspace with a long name`);
       await shoot(page, `${tag}-workspace`);
