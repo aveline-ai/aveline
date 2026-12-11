@@ -1,16 +1,9 @@
 defmodule Aveline.Config do
-  @landing_page_url Application.compile_env!(:aveline, :landing_page_url)
   @session_options Application.compile_env!(:aveline, :session_options)
 
   @moduledoc """
   Helper functions for accessing application configuration.
   """
-
-  @doc """
-  Returns the landing page URL for the application ("https://aveline.ai",
-  set in config/config.exs).
-  """
-  def landing_page_url!, do: @landing_page_url
 
   @doc """
   This instance's public address, e.g. "https://charlie.aveline.ai": the

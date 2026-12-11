@@ -75,7 +75,10 @@ defmodule AvelineWeb.Api.FeWorkspaceController do
 
     Envelope.ok(conn, %{
       prompt: AvelineWeb.Setup.prompt(ws),
-      api_base_override: AvelineWeb.Setup.api_base_override(),
+      api_url: Aveline.Config.base_url(),
+      # Same value, for SPA tabs loaded before api_url existed; drop it
+      # in a later release.
+      api_base_override: Aveline.Config.base_url(),
       doc_count: length(docs),
       view_count: length(Aveline.Views.list_for_workspace(ws.id, viewer: user.id)),
       member_names:
@@ -186,7 +189,7 @@ defmodule AvelineWeb.Api.FeWorkspaceController do
   defp invite_map(nil), do: nil
 
   defp invite_map(invite) do
-    %{code: invite.code, url: AvelineWeb.Endpoint.url() <> "/invite/" <> invite.code}
+    %{code: invite.code, url: Aveline.Config.base_url() <> "/invite/" <> invite.code}
   end
 
   defp iso(nil), do: nil

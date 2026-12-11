@@ -12,6 +12,8 @@ defmodule AvelineWeb.Plugs.LegacyHostsTest do
   import Aveline.Fixtures
   import ExUnit.CaptureLog
 
+  require Logger
+
   @legacy "app.aveline.ai"
 
   setup do
@@ -20,6 +22,9 @@ defmodule AvelineWeb.Plugs.LegacyHostsTest do
     Application.put_env(:aveline, :legacy_hosts, [@legacy])
     :ok
   end
+
+  # The plug's own line (Phoenix's request log line is not the plug's).
+  defp legacy_line(log), do: log |> String.split("\n") |> Enum.find("", &(&1 =~ "legacy_host host="))
 
   defp on_host(conn, host), do: %{conn | host: host}
 
@@ -255,15 +260,88 @@ defmodule AvelineWeb.Plugs.LegacyHostsTest do
 
   # ===== the hand-typed addresses =====
 
-  test "the agent prompt adds --api-url only when this instance is not the CLI's default address" do
-    assert AvelineWeb.Setup.api_base_override("https://app.aveline.ai") == nil
-    assert AvelineWeb.Setup.api_base_override("https://charlie.aveline.ai") == "https://charlie.aveline.ai"
-    assert AvelineWeb.Setup.api_base_override() == Aveline.Config.base_url()
+  test "the agent prompt and the guide always name this instance's address for aveline login" do
+    login = "aveline login --api-url " <> Aveline.Config.base_url()
+    assert AvelineWeb.Setup.login_command() == login
+    assert AvelineWeb.Setup.prompt(%{slug: "team"}) =~ "`" <> login <> "`"
+    guide = Aveline.Guide.blocks() |> Jason.encode!()
+    assert guide =~ login
+    refute guide =~ "app.aveline.ai"
+  end
+
+  # ===== the log line =====
+
+  describe "log line" do
+    setup do
+      level = Logger.level()
+      Logger.configure(level: :info)
+      on_exit(fn -> Logger.configure(level: level) end)
+      :ok
+    end
+
+    test "a forwarded page logs host, action, method, first path segment and client; never the query", %{conn: conn} do
+      log =
+        capture_log(fn ->
+          conn
+          |> on_host(@legacy)
+          |> put_req_header("user-agent", "Mozilla/5.0 (Macintosh) Chrome/140")
+          |> get("/w/secret-team/d/plan?token=avl_leak&q=x")
+        end)
+
+      assert log =~ "legacy_host host=app.aveline.ai action=forwarded method=GET path=/w client=Mozilla"
+      line = legacy_line(log)
+      refute line =~ "secret-team"
+      refute log =~ "avl_leak"
+      refute line =~ "plan"
+    end
+
+    test "a served API call logs action=served and the CLI's client token, never the key or body", %{conn: conn} do
+      user = user_fixture()
+      {_t, plaintext} = token_fixture(user)
+
+      log =
+        capture_log(fn ->
+          conn
+          |> on_host(@legacy)
+          |> put_req_header("user-agent", "Go-http-client/1.1")
+          |> put_req_header("authorization", "Bearer " <> plaintext)
+          |> post("/api/keys", %{"name" => "body-secret"})
+        end)
+
+      assert log =~ "legacy_host host=app.aveline.ai action=served method=POST path=/api client=Go-http-client"
+      refute log =~ plaintext
+      refute log =~ "body-secret"
+      refute legacy_line(log) =~ "/keys"
+    end
+
+    test "a request with no user agent says client=none; a hostile one cannot forge a line", %{conn: conn} do
+      log = capture_log(fn -> conn |> on_host(@legacy) |> get("/api/heartbeat") end)
+      assert log =~ "action=served method=GET path=/api client=none"
+
+      log =
+        capture_log(fn ->
+          build_conn()
+          |> on_host(@legacy)
+          |> put_req_header("user-agent", "evil\nlegacy_host host=x action=forged")
+          |> get("/api/heartbeat")
+        end)
+
+      # only the first token, newline dropped: still one line, one action
+      assert String.ends_with?(legacy_line(log), "action=served method=GET path=/api client=evillegacy_host")
+      refute log =~ "action=forged"
+    end
+
+    test "nothing is logged for the app's own host", %{conn: conn} do
+      log = capture_log(fn -> conn |> get("/login") end)
+      refute log =~ "legacy_host"
+    end
   end
 
   test "the SPA bootstrap carries this instance's host", %{conn: conn} do
     html = conn |> get("/login") |> html_response(200)
     [_, json] = Regex.run(~r/<script id="spa-bootstrap" type="application\/json">([^<]+)<\/script>/, html)
-    assert Jason.decode!(json)["host"] == String.replace(Aveline.Config.base_url(), ~r{^https?://}, "")
+    boot = Jason.decode!(json)
+    assert boot["host"] == String.replace(Aveline.Config.base_url(), ~r{^https?://}, "")
+    assert boot["url"] == Aveline.Config.base_url()
   end
 end

@@ -15,6 +15,7 @@ defmodule AvelineWeb.Api.GuideControllerTest do
 
     assert body["guide"]["version"] == Aveline.Guide.version()
     assert body["guide"]["blocks"] == Aveline.Guide.blocks()
-    assert [%{"version" => 1, "line" => _} | _] = body["guide"]["changelog"]
+    assert [%{"version" => v, "line" => _} | _] = body["guide"]["changelog"]
+    assert v == Aveline.Guide.version()
   end
 end

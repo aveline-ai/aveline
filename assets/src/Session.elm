@@ -18,6 +18,7 @@ type alias Session =
     , user : Maybe User
     , signup : SignupMode
     , host : String
+    , url : String
     }
 
 
@@ -45,11 +46,12 @@ repoUrl =
 
 decoder : Decoder Session
 decoder =
-    Decode.map4 Session
+    Decode.map5 Session
         (Decode.field "csrf" Decode.string)
         (Decode.field "user" (Decode.nullable userDecoder))
         (Decode.oneOf [ Decode.field "signup" signupDecoder, Decode.succeed SignupOpen ])
         (Decode.oneOf [ Decode.field "host" Decode.string, Decode.succeed "" ])
+        (Decode.oneOf [ Decode.field "url" Decode.string, Decode.succeed "" ])
 
 
 signupDecoder : Decoder SignupMode

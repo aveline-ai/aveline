@@ -17,8 +17,7 @@ defmodule Aveline.Gleam.Caps.Team do
      end,
      fn username ->
        username |> Accounts.get_user_by_username() |> opt(&team_user/1)
-     end,
-     fn workspace_id, user_id -> Workspaces.member?(workspace_id, user_id) end,
+     end, fn workspace_id, user_id -> Workspaces.member?(workspace_id, user_id) end,
      fn workspace_id, user_id ->
        {:ok, membership} = Workspaces.add_member(workspace_id, user_id)
 
@@ -59,8 +58,7 @@ defmodule Aveline.Gleam.Caps.Team do
      fn invite_id, user_id ->
        {:ok, _} = Workspaces.revoke_invite(Repo.get!(Invite, invite_id), user_id)
        nil
-     end,
-     fn -> AvelineWeb.Endpoint.url() end}
+     end, fn -> Aveline.Config.base_url() end}
   end
 
   defp member(m) do

@@ -7,20 +7,13 @@ defmodule AvelineWeb.Setup do
   """
   use AvelineWeb, :html
 
-  # The address the `aveline` CLI talks to when given no --api-url (its
-  # built-in default). Not this instance's address: that is
-  # Aveline.Config.base_url/0, read at boot.
-  @cli_default_api_url "https://app.aveline.ai"
-
   @doc """
-  Non-nil when this instance's address differs from the CLI's default
-  address: the CLI must be pointed at it explicitly, so the prompt and
-  the manual steps carry --api-url.
+  The login command for this instance. It always names the instance's
+  own address (`Aveline.Config.base_url/0`, read at boot): every Aveline
+  is self-hosted somewhere, and the CLI has no address of its own to
+  fall back on.
   """
-  def api_base_override, do: api_base_override(Aveline.Config.base_url())
-
-  @doc false
-  def api_base_override(base), do: if(base == @cli_default_api_url, do: nil, else: base)
+  def login_command, do: "aveline login --api-url #{Aveline.Config.base_url()}"
 
   @doc """
   The copy-paste prompt a user hands their coding agent (Claude Code,
@@ -29,11 +22,7 @@ defmodule AvelineWeb.Setup do
   signups and already-keyed members alike.
   """
   def prompt(ws) do
-    login_cmd =
-      case api_base_override() do
-        nil -> "`aveline login`"
-        base -> "`aveline login --api-url #{base}`"
-      end
+    login_cmd = "`#{login_command()}`"
 
     """
     Set up Aveline, the wiki our team uses for shared knowledge (built for AI agents like you). Ask me before you install anything or write any file.
@@ -202,7 +191,7 @@ defmodule AvelineWeb.Setup do
                 <details class="welcome-step" name="welcome-steps">
                   <summary class="welcome-step-title">Log in</summary>
                   <div class="welcome-step-body">
-                    <div class="welcome-step-line">aveline login<%= if base = api_base_override() do %> --api-url {base}<% end %></div>
+                    <div class="welcome-step-line">{login_command()}</div>
                     <div class="welcome-step-note">
                       Authenticates the CLI as you with your API key. Lost
                       track of yours? Mint a fresh one anytime in

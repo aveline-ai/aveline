@@ -22,7 +22,9 @@ defmodule AvelineWeb.SpaController do
       # The server enforces it either way (SignupApiController).
       signup: Atom.to_string(Aveline.Config.signup_mode()),
       # This instance's host, for copy that shows its own address.
-      host: String.replace(Aveline.Config.base_url(), ~r{^https?://}, "")
+      host: String.replace(Aveline.Config.base_url(), ~r{^https?://}, ""),
+      # ...and its full address, for the CLI's `aveline login --api-url`.
+      url: Aveline.Config.base_url()
     }
 
     conn

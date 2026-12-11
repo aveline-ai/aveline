@@ -16,20 +16,68 @@ defmodule AvelineWeb.Plugs.LegacyHosts do
     * no cookie is ever set: every `set-cookie` is stripped from the
       response. It sits first in the endpoint, so its before_send
       callback runs after all the others (Plug.Session's included).
+
+  Every request on a legacy host logs one info line, so the operator can
+  see (`fly logs`, or a count of `legacy_host` lines) when the old
+  address has gone quiet:
+
+      legacy_host host=app.aveline.ai action=served method=POST path=/api client=Go-http-client
+
+  Only the first path segment is logged, never the rest of the path, the
+  query, a header value or the body; `client` is the first token of the
+  user agent (e.g. `Mozilla`, `Go-http-client`, `curl`).
   """
   @behaviour Plug
 
   import Plug.Conn
+
+  require Logger
 
   @impl true
   def init(opts), do: opts
 
   @impl true
   def call(conn, _opts) do
+    host = String.downcase(conn.host)
+
     cond do
-      String.downcase(conn.host) not in Aveline.Config.legacy_hosts() -> conn
-      page_get?(conn) -> forward(conn)
-      true -> register_before_send(conn, &strip_cookies/1)
+      host not in Aveline.Config.legacy_hosts() ->
+        conn
+
+      page_get?(conn) ->
+        log(conn, host, "forwarded")
+        forward(conn)
+
+      true ->
+        log(conn, host, "served")
+        register_before_send(conn, &strip_cookies/1)
+    end
+  end
+
+  defp log(conn, host, action) do
+    path =
+      case conn.path_info do
+        [] -> "/"
+        [first | _] -> "/" <> token(first)
+      end
+
+    client =
+      case get_req_header(conn, "user-agent") do
+        [ua | _] -> ua |> String.split(["/", " "], parts: 2) |> hd() |> token()
+        [] -> "none"
+      end
+
+    Logger.info(
+      "legacy_host host=#{token(host)} action=#{action} method=#{token(conn.method)} path=#{path} client=#{client}"
+    )
+  end
+
+  # Log-safe: at most 40 characters from a small alphabet, so nothing a
+  # client sends can forge or break a log line.
+  defp token(value) do
+    case value |> String.replace(~r/[^A-Za-z0-9._-]/, "") |> String.slice(0, 40) do
+      "" -> "-"
+      safe -> safe
     end
   end
 

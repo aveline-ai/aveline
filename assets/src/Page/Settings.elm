@@ -290,7 +290,7 @@ view model =
             [ text "Keys are shown once at creation and stored hashed. Sign in on another browser with "
             , span [ class "mono" ] [ text "/login/<key>" ]
             , text ", or point the CLI at one via "
-            , span [ class "mono" ] [ text "aveline login" ]
+            , span [ class "mono" ] [ text ("aveline login --api-url " ++ model.session.url) ]
             , text "."
             ]
         ]
