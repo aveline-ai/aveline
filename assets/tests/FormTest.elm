@@ -12,7 +12,6 @@ import Expect
 import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
-import OldApi
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, containing, text)
@@ -173,11 +172,6 @@ suite =
                 Form.decodeDraft (Form.encodeDraft d)
                     |> Maybe.map (\back -> ( back.step, Dict.toList back.picks ))
                     |> Expect.equal (Just ( d.step, Dict.toList d.picks ))
-        , test "the last release's decoders read a message carrying a form: its words stay" <|
-            \_ ->
-                D.decodeString OldApi.messageDecoder formMessage
-                    |> Result.map .body
-                    |> Expect.equal (Ok "2 questions from the agent")
         , test "the new decoder reads the form" <|
             \_ ->
                 D.decodeString W.messageDecoder formMessage

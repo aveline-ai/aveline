@@ -156,7 +156,7 @@ start at =
     Page.init config (Route.Docs at)
         |> Tuple.first
         |> step (Tick (Time.millisToPosix 1795000000000))
-        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [], skills = 0 }))
+        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
 
 
 q : String -> Q.Msg -> Page.Msg

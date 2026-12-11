@@ -10,6 +10,9 @@ defmodule AvelineWeb.DesignTokensTest do
     * no part but the tokens writes a colour literal or names a primitive;
     * every semantic colour has a light and a dark value, and its light
       value is the same in the plain block and in its `light-dark()`;
+    * every custom property a part reads is defined by a part (the
+      workspace's sheet, 05-workspace, lifted from the Workshop, reads the
+      tokens by their names: a missing one would draw nothing, silently);
     * no Elm file writes a colour; tooltips are `data-tip`, never `title`.
   """
   use ExUnit.Case, async: true
@@ -17,7 +20,7 @@ defmodule AvelineWeb.DesignTokensTest do
   @parts Path.wildcard("assets/css/parts/*.css") |> Enum.sort()
   @tokens "assets/css/parts/01-tokens.css"
   @literal ~r/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(|:\s*(?:white|black|red|blue|green|gray|grey)\s*[;}]/
-  @primitive ~r/var\(--(?:white|black|grey-\d+|night-\d+|blue-\d+|red-\d+)\)/
+  @primitive ~r/var\(--(?:white|black|(?:grey|night|blue|red|yellow|amber|green)-\d+|person-[a-z]+)\)/
 
   defp strip_comments(css), do: Regex.replace(~r{/\*.*?\*/}s, css, "")
 
@@ -62,6 +65,19 @@ defmodule AvelineWeb.DesignTokensTest do
 
     for {name, value} <- light,
         do: assert(both[name] == value, "#{name}: light #{value} but light-dark says #{both[name]}")
+  end
+
+  # Set by a script, not a sheet: the visual viewport's height
+  # (assets/js/workspace/workspace.js), read with a fallback.
+  @set_by_script ~w(--av-vh)
+
+  test "every custom property a part reads is defined by a part" do
+    css = @parts |> Enum.map(&File.read!/1) |> Enum.join("\n") |> strip_comments()
+    defined = for [_, name] <- Regex.scan(~r/(--[a-z0-9-]+)\s*:/, css), into: MapSet.new(), do: name
+    read = for [_, name] <- Regex.scan(~r/var\((--[a-z0-9-]+)/, css), into: MapSet.new(), do: name
+
+    missing = read |> MapSet.difference(defined) |> MapSet.difference(MapSet.new(@set_by_script)) |> Enum.sort()
+    assert missing == [], "read but defined by no part: #{inspect(missing)}"
   end
 
   test "no Elm file writes a colour, and none uses a title for a tip" do

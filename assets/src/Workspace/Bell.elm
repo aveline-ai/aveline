@@ -65,9 +65,11 @@ import Workspace.Text
 import Workspace.Time
 
 
-{-| Elm to JS: listen to the lobby for the bell (`True`), or stop (`False`).
+{-| Elm to JS: listen to a workspace's lobby for the bell (its topic
+prefix, `w:<workspace id>`), or stop (`Nothing`). A new topic leaves the
+old workspace's lobby first.
 -}
-port workspaceBell : Bool -> Cmd msg
+port workspaceBell : Maybe String -> Cmd msg
 
 
 {-| JS to Elm: `{type, payload}`, the lobby's `activity` and `read`, and
@@ -135,8 +137,8 @@ type Msg
     | Shown Browser.Events.Visibility
 
 
-{-| A role-holder's bell: `unread` as the host's first frame knows it (its
-"who am I": `Workspace.me/1`'s count), asked again at once, and the lobby
+{-| A member's bell for one workspace: `unread` as the shell knows it (0
+until the server says), asked again at once, and the workspace's lobby
 listened to.
 -}
 init : Config -> Int -> ( Model, Cmd Msg )
@@ -146,7 +148,7 @@ init config count =
             { config = config, open = False, unread = count, entries = Loading, asked = 0, now = 0 }
     in
     refresh model
-        |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, workspaceBell True ])
+        |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, workspaceBell (Just config.topicPrefix) ])
 
 
 {-| The reader is no longer a role-holder (signed out, a role taken): stop
@@ -154,7 +156,7 @@ listening. Drop the `Model` with it.
 -}
 leave : Cmd msg
 leave =
-    workspaceBell False
+    workspaceBell Nothing
 
 
 {-| A newer CSRF token.

@@ -66,7 +66,7 @@ import Time
 import Workspace.AgentPanel as AgentPanel
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workspace.Camera as WorkspaceCamera
-import Workspace.Config exposing (Config)
+import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
 import Workspace.Form as Form
 import Workspace.Http as Api
@@ -74,7 +74,7 @@ import Workspace.Icon as Icon
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Route as Route
-import Workspace.SkillsPane as Skills
+import Workspace.Sections as Sections
 import Workspace.Text as Text
 import Workspace.Time exposing (clock, month, weekday)
 import Workspace.Viewer as Viewer
@@ -84,7 +84,11 @@ import Workspace.Viewer as Viewer
 -- PORTS
 
 
-port workspaceOpen : { thread : Int } -> Cmd msg
+{-| Elm to JS: join the workspace's lobby (`<topic>:lobby`) and a thread
+(`<topic>:t:<id>`; 0: none). A new topic leaves the old workspace's
+channels first.
+-}
+port workspaceOpen : { topic : String, thread : Int } -> Cmd msg
 
 
 port workspaceClose : () -> Cmd msg
@@ -117,12 +121,6 @@ port workspaceViewer : String -> Cmd msg
 browser to warn before the tab closes).
 -}
 port workspaceGuard : Bool -> Cmd msg
-
-
-{-| An old address put right in place (`history.replaceState`): a
-knowledge base address shows the docs, at their address.
--}
-port workspaceReplace : String -> Cmd msg
 
 
 {-| A half-answered form kept in this browser (`localStorage`): a value
@@ -274,16 +272,9 @@ type alias Model =
     , formDrafts : Dict.Dict Int Form.Draft
     , docsOpen : Bool
 
-    -- The library's skills (docs/workspace.md, "Skills"): how many the
-    -- server shows (the list's `skills`), the pane while a skills address
-    -- is open, and one opened before the list said
-    , skillsCount : Int
-
     -- The release picked in the Releases list (its version); none: the
     -- newest is shown on a wide screen, the list on a phone
     , releasePick : Maybe String
-    , skills : Maybe Skills.Model
-    , skillsWaits : Maybe (Maybe String)
     }
 
 
@@ -334,18 +325,13 @@ init config at =
 
         ( withDocs, docsCmd ) =
             docsFor at withPanel
-
-        ( withSkills, skillsCmd ) =
-            skillsFor at withDocs
     in
-    ( withSkills, Cmd.batch [ cmd, panelCmd, docsCmd, skillsCmd ] )
+    ( withDocs, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 {-| The Docs pane (`Route.Docs`) is up while the address names it; the
 pane itself (its list, its drafts) is kept for the page's life, so
-leaving the editor and coming back finds the words. An address of the
-knowledge base before docs (`Route.OldKnowledge`) shows the list and
-puts its address in place (`workspaceReplace`).
+leaving the editor and coming back finds the words.
 -}
 docsFor : Route.Route -> Model -> ( Model, Cmd Msg )
 docsFor at model =
@@ -370,65 +356,8 @@ docsFor at model =
         Route.Docs docsAt ->
             start docsAt
 
-        Route.OldKnowledge ->
-            start Route.DocList
-                |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, workspaceReplace (pathTo model (Route.Docs Route.DocList)) ])
-
         _ ->
             ( { model | docsOpen = False }, Cmd.none )
-
-
-{-| The skills pane (`Route.Skills`, `Route.Skill`) is up while the address
-names it, once the list has said the server shows skills (until then it
-waits).
--}
-skillsFor : Route.Route -> Model -> ( Model, Cmd Msg )
-skillsFor at model =
-    let
-        shown =
-            case at of
-                Route.Skills ->
-                    Just Nothing
-
-                Route.Skill name ->
-                    Just (Just name)
-
-                _ ->
-                    Nothing
-    in
-    if shown /= Nothing && model.listLoad /= Ready then
-        ( { model | skills = Nothing, skillsWaits = shown }, Cmd.none )
-
-    else
-        startSkills
-            (if model.skillsCount > 0 then
-                shown
-
-             else
-                Nothing
-            )
-            { model | skillsWaits = Nothing }
-
-
-startSkills : Maybe (Maybe String) -> Model -> ( Model, Cmd Msg )
-startSkills shown model =
-    case ( shown, model.skills ) of
-        ( Just name, Just sk ) ->
-            let
-                ( next, cmd ) =
-                    Skills.show model.config name sk
-            in
-            ( { model | skills = Just next, composing = False, releasesOpen = False }, Cmd.map SkillsMsg cmd )
-
-        ( Just name, Nothing ) ->
-            let
-                ( next, cmd ) =
-                    Skills.init model.config name
-            in
-            ( { model | skills = Just next, composing = False, releasesOpen = False }, Cmd.map SkillsMsg cmd )
-
-        ( Nothing, _ ) ->
-            ( { model | skills = Nothing }, Cmd.none )
 
 
 {-| What the Docs pane is told: where things are, the time, and the
@@ -506,7 +435,7 @@ initPlain config at =
 
                 else
                     Loading
-            , role = ""
+            , role = Config.roleWord config.reader.role
             , me = ""
             , shortcuts = []
             , threads = []
@@ -546,9 +475,6 @@ initPlain config at =
             , chat = Q.init
             , formDrafts = Dict.empty
             , docsOpen = False
-            , skillsCount = 0
-            , skills = Nothing
-            , skillsWaits = Nothing
             }
     in
     ( model
@@ -556,7 +482,7 @@ initPlain config at =
         [ W.fetchThreads config Nothing GotListing
         , R.fetch config Nothing GotReleases
         , fetchOpen model
-        , workspaceOpen { thread = Maybe.withDefault 0 selected }
+        , workspaceOpen { topic = config.topicPrefix, thread = Maybe.withDefault 0 selected }
         , Task.perform GotZone Time.here
         , Task.perform Tick Time.now
         ]
@@ -587,11 +513,8 @@ open at model =
 
         ( withDocs, docsCmd ) =
             docsFor at opened
-
-        ( withSkills, skillsCmd ) =
-            skillsFor at withDocs
     in
-    ( withSkills, Cmd.batch [ cmd, panelCmd, docsCmd, skillsCmd ] )
+    ( withDocs, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -680,7 +603,7 @@ openPlain at model =
         ( next
         , Cmd.batch
             [ fetchOpen next
-            , workspaceOpen { thread = Maybe.withDefault 0 selected }
+            , workspaceOpen { topic = model.config.topicPrefix, thread = Maybe.withDefault 0 selected }
 
             -- Gone with the thread: its history entry is left as it is
             -- (going back over it would undo this move).
@@ -732,15 +655,12 @@ title model =
             o.thread.title
 
         ( False, Nothing ) ->
-            case ( ( onDocs model, model.docs ), ( onSkills model, model.skills ) ) of
-                ( ( True, Just d ), _ ) ->
+            case ( onDocs model, model.docs ) of
+                ( True, Just d ) ->
                     Docs.title d
 
-                ( _, ( True, Just sk ) ) ->
-                    Skills.title sk
-
                 _ ->
-                    "Workspace"
+                    "Inbox"
 
 
 {-| Which tab is up: Releases only while nothing of the Inbox's is open
@@ -769,8 +689,7 @@ onDocs model =
 
 {-| On a phone the detail (an item picked) replaces the list: a thread
 open or being started, a release picked, a doc, its history, its editor
-or a tag, a skill's page,
-"My agent".
+or a tag, "My agent".
 -}
 detailOpen : Model -> Bool
 detailOpen model =
@@ -780,28 +699,18 @@ detailOpen model =
         || onAgent model
         || (onReleases model && model.releasePick /= Nothing)
         || (onDocs model && (model.docs |> Maybe.map Docs.detailOpen) == Just True)
-        || (onSkills model && (model.skills |> Maybe.andThen .shown) /= Nothing)
-
-
-{-| The skills pane fills the pane while its address is open.
--}
-onSkills : Model -> Bool
-onSkills model =
-    model.skills /= Nothing && model.selected == Nothing && not model.composing
 
 
 {-| The sections after Inbox and Releases, each its own list and item:
-Docs, then Skills while the server shows skills.
+Docs, while `Workspace.Sections` shows it.
 -}
 readTabs : Model -> List ( String, String, Route.Route )
 readTabs model =
-    [ ( "docs", "Docs", Route.Docs Route.DocList ) ]
-        ++ (if model.skillsCount > 0 then
-                [ ( "skills", "Skills", Route.Skills ) ]
+    if Sections.isShown model.config.sections Sections.Docs then
+        [ ( "docs", "Docs", Route.Docs Route.DocList ) ]
 
-            else
-                []
-           )
+    else
+        []
 
 
 
@@ -889,7 +798,6 @@ type Msg
     | ChatMsg Q.Msg
     | FormMsg Int Int Form.Msg
     | FormSent Int (Result Api.Error Message)
-    | SkillsMsg Skills.Msg
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -986,7 +894,7 @@ updatePage msg model =
                 Just ( "inbox", _ ) ->
                     ( leaveComposer model
                     , workspaceFocus "av-tab-inbox"
-                    , if not model.releasesOpen && model.selected == Nothing && not (onDocs model) && not (onSkills model) then
+                    , if not model.releasesOpen && model.selected == Nothing && not (onDocs model) then
                         NoOut
 
                       else
@@ -1145,7 +1053,14 @@ updatePage msg model =
                 -- The `#` picker's threads: the list's read, open and
                 -- archived together, once.
                 , if askRefs then
-                    Cmd.batch [ W.fetchAll model.config Nothing GotRefThreads, fetchRefLinks model.config ]
+                    Cmd.batch
+                        [ W.fetchAll model.config Nothing GotRefThreads
+                        , if Sections.isShown model.config.sections Sections.Docs then
+                            fetchRefLinks model.config
+
+                          else
+                            Cmd.none
+                        ]
 
                   else
                     Cmd.none
@@ -1758,9 +1673,6 @@ updatePage msg model =
         Ignore ->
             ( model, Cmd.none, NoOut )
 
-        SkillsMsg m ->
-            ( { model | skills = Maybe.map (Skills.update m) model.skills }, Cmd.none, NoOut )
-
         FormMsg threadId formId fmsg ->
             formMsg threadId formId fmsg model
 
@@ -1954,33 +1866,13 @@ in, it is merged into them (and the cursor kept).
 -}
 landList : W.Listing -> Model -> ( Model, Cmd Msg, Out )
 landList listing model =
-    let
-        ( landed, cmd, out ) =
-            landListPlain listing model
-
-        ( withSkills, skillsCmd ) =
-            case model.skillsWaits of
-                Just shown ->
-                    startSkills
-                        (if listing.skills > 0 then
-                            Just shown
-
-                         else
-                            Nothing
-                        )
-                        { landed | skillsWaits = Nothing }
-
-                Nothing ->
-                    ( landed, Cmd.none )
-    in
-    ( withSkills, Cmd.batch [ cmd, skillsCmd ], out )
+    landListPlain listing model
 
 
 landListPlain : W.Listing -> Model -> ( Model, Cmd Msg, Out )
 landListPlain listing model =
     ( { model
         | listLoad = Ready
-        , skillsCount = listing.skills
         , role = listing.role
         , me = listing.me
         , shortcuts = listing.shortcuts
@@ -3144,14 +3036,6 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
         "move" ->
             ( Quiet m :: withDay, Just day, Nothing )
 
-        -- A line from the knowledge base before docs (one saved, one
-        -- disputed): its stored words, as a quiet line.
-        "truth" ->
-            ( Quiet m :: withDay, Just day, Nothing )
-
-        "dispute" ->
-            ( Quiet m :: withDay, Just day, Nothing )
-
         _ ->
             case ( sameGroup, withDay ) of
                 ( True, (Group g) :: rest ) ->
@@ -3432,7 +3316,7 @@ tabsView model =
             onReleases model
 
         reads =
-            onDocs model || onSkills model
+            onDocs model
 
         version =
             model.releases |> Maybe.andThen (.live >> .version)
@@ -3482,9 +3366,6 @@ tabsView model =
                                     "docs" ->
                                         "av-docs"
 
-                                    "skills" ->
-                                        "av-skills"
-
                                     _ ->
                                         "av-releases"
                                 )
@@ -3518,21 +3399,9 @@ tabsView model =
                     []
             )
          ]
-            -- Docs; Skills while the server shows skills: each a section
-            -- of its own.
+            -- Docs, while `Workspace.Sections` shows it: a section of its own.
             ++ List.map
-                (\( key, label, route ) ->
-                    tab key
-                        (pathTo model route)
-                        (if key == "skills" then
-                            onSkills model
-
-                         else
-                            onDocs model
-                        )
-                        label
-                        []
-                )
+                (\( key, label, route ) -> tab key (pathTo model route) (onDocs model) label [])
                 (readTabs model)
         )
 
@@ -3552,9 +3421,6 @@ currentTab model =
 
     else if onDocs model then
         "docs"
-
-    else if onSkills model then
-        "skills"
 
     else
         "inbox"
@@ -3602,15 +3468,19 @@ sectionBar model =
         ]
         [ Html.h1 [ class "av-sr-only" ] [ Html.text "Workspace" ]
         , tabsView model
-        , Html.a
-            [ A.href (pathTo model Route.MyAgent)
-            , class "av-icon-btn av-agent-open"
-            , classList [ ( "is-on", onAgent model ) ]
-            , id "av-agent-open"
-            , A.attribute "data-tip" "My agent"
-            , A.attribute "aria-label" "My agent"
-            ]
-            [ Icon.icon "cog-6-tooth" Icon.S20 ]
+        , if Sections.isShown model.config.sections Sections.MyAgent then
+            Html.a
+                [ A.href (pathTo model Route.MyAgent)
+                , class "av-icon-btn av-agent-open"
+                , classList [ ( "is-on", onAgent model ) ]
+                , id "av-agent-open"
+                , A.attribute "data-tip" "My agent"
+                , A.attribute "aria-label" "My agent"
+                ]
+                [ Icon.icon "cog-6-tooth" Icon.S20 ]
+
+          else
+            Html.text ""
         ]
 
 
@@ -3625,12 +3495,9 @@ listView model =
             R.columnView (releasesConfig model)
 
          else
-            case ( onDocs model, model.docs, ( onSkills model, model.skills ) ) of
-                ( True, Just d, _ ) ->
+            case ( onDocs model, model.docs ) of
+                ( True, Just d ) ->
                     Docs.columnView (docsContext model) d |> List.map (Html.map DocsMsg)
-
-                ( _, _, ( True, Just sk ) ) ->
-                    readsHead :: (Skills.columnView model.config sk |> List.map (Html.map SkillsMsg))
 
                 _ ->
                     [ Html.div [ class "av-col-head av-list-bar" ]
@@ -3648,18 +3515,6 @@ listView model =
                         [ inboxBody model ]
                     ]
         )
-
-
-{-| The head of the Skills column: what the list is, in one quiet line
-(the same height as every column's head).
--}
-readsHead : Html Msg
-readsHead =
-    Html.div [ class "av-col-head av-reads-head" ]
-        [ Html.span [ class "av-col-meta" ]
-            [ Html.text "How the agents work, as the library writes it"
-            ]
-        ]
 
 
 inboxBody : Model -> Html Msg
@@ -4177,17 +4032,14 @@ paneView model =
         ]
         (case ( onReleases model, model.selected, model.composing ) of
             ( False, Nothing, False ) ->
-                case ( model.agentPanel, ( onDocs model, model.docs ), model.skills ) of
-                    ( Just panel, _, _ ) ->
+                case ( model.agentPanel, ( onDocs model, model.docs ) ) of
+                    ( Just panel, _ ) ->
                         AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
 
-                    ( Nothing, ( True, Just d ), _ ) ->
+                    ( Nothing, ( True, Just d ) ) ->
                         Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
 
-                    ( Nothing, _, Just sk ) ->
-                        Skills.detailView model.config sk |> List.map (Html.map SkillsMsg)
-
-                    ( Nothing, _, Nothing ) ->
+                    ( Nothing, _ ) ->
                         [ Html.div [ class "av-pane-empty", id "av-pane-empty" ]
                             [ Html.div [ class "av-empty-words" ]
                                 [ Html.p [ class "av-empty-title" ] [ Html.text "Pick a thread, or start one." ]

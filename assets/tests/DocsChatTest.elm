@@ -13,7 +13,6 @@ import Html
 import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
-import OldApi
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, containing, id, text)
@@ -146,14 +145,7 @@ suite =
                             ]
             ]
         , describe "a rolling deploy"
-            [ test "the last release's decoders read the new server's message and thread page: the new fields are skipped" <|
-                \_ ->
-                    Expect.all
-                        [ \_ -> D.decodeString OldApi.messageDecoder newMessage |> Result.map .body |> Expect.equal (Ok "See #doc:pricing")
-                        , \_ -> D.decodeString OldApi.oldThreadPageDecoder newPage |> Result.map (.messages >> List.length) |> Expect.equal (Ok 1)
-                        ]
-                        ()
-            , test "the new decoders read an old server's answers: no links, no lines" <|
+            [ test "the new decoders read an old server's answers: no links, no lines" <|
                 \_ ->
                     Expect.all
                         [ \_ -> D.decodeString W.messageDecoder oldMessage |> Result.map .links |> Expect.equal (Ok [])

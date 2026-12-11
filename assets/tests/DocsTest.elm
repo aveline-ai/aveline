@@ -69,7 +69,7 @@ start at =
     Page.init config (Route.Docs at)
         |> Tuple.first
         |> step (Tick (Time.millisToPosix now))
-        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [], skills = 0 }))
+        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
 
 
 html : Page.Model -> Query.Single Page.Msg
@@ -169,20 +169,6 @@ addresses =
                     , \_ -> Route.fromPath "/workspace" "/workspace/docs/deploys/v/0" |> Expect.equal Nothing
                     , \_ -> Route.fromPath "/workspace" "/workspace/docs/deploys/v/x" |> Expect.equal Nothing
                     , \_ -> Route.fromPath "/workspace" "/workspace/docs/a/b" |> Expect.equal Nothing
-                    ]
-                    ()
-        , test "an old knowledge base address shows the docs and is put right in place" <|
-            \_ ->
-                Expect.all
-                    [ \_ -> Route.fromPath "/workspace" "/workspace/knowledge" |> Expect.equal (Just Route.OldKnowledge)
-                    , \_ -> Route.fromPath "/workspace" "/workspace/knowledge/12" |> Expect.equal (Just Route.OldKnowledge)
-                    , \_ -> Route.toPath "/workspace" Route.OldKnowledge |> Expect.equal "/workspace/docs"
-                    , \_ ->
-                        Page.init config Route.OldKnowledge
-                            |> Tuple.first
-                            |> html
-                            |> Query.find [ id "av-tab-docs" ]
-                            |> Query.has [ attribute (Html.Attributes.attribute "aria-selected" "true") ]
                     ]
                     ()
         ]

@@ -1,16 +1,19 @@
-// The Workspace live (`Workspace.Page`; docs/client.md): its own socket and
-// two channels -- `workspace:lobby` (a line per message anywhere, for the
-// list's unread counts) and `workspace:<thread>` (the open thread's
-// messages, card answers, status, renames, reactions and who is typing) --
+// A workspace live (`Workspace.Page`; docs/client.md): its own socket and
+// two channels -- `<topic>:lobby` (a line per message anywhere in the
+// workspace, for the list's unread counts) and `<topic>:t:<thread>` (the
+// open thread's messages, card answers, status, renames, reactions and who
+// is typing), where `<topic>` is the workspace's `w:<workspace id>` --
 // relayed to Elm on one port, the reader's own typing sent up the thread's
 // channel (`workspaceTyping`), plus the thread pane's scrolling and the visual viewport (so the
 // composer rides above an iPhone's keyboard).
 //
-// The bell in the host's bar (`Workspace.Bell`) listens to the same lobby
-// on the same socket (`workspaceBell` true/false; its lines come back on
-// `workspaceBellIn`, with the reader's own `read`), so a host that draws it
-// keeps the lobby joined on every page; the socket closes only when
-// neither the page nor the bell wants it.
+// The bell in the bar (`Workspace.Bell`) listens to the same lobby on the
+// same socket (`workspaceBell` with the topic, or null; its lines come back
+// on `workspaceBellIn`, with the reader's own `read`); the socket closes
+// only when neither the page nor the bell wants it. Another workspace's
+// topic leaves the old one's channels first, so a page never hears a
+// workspace it has left; signing out closes the page and the bell, and with
+// them the socket.
 //
 // Joining is the server's decision: a browser without a role is refused
 // as an unknown topic, and nothing here retries a refusal.
@@ -29,13 +32,13 @@ import { installWorkspaceCharts } from "./workspace_chart.js";
 //   opts.socketPath    the socket's path ("/socket")
 //   opts.socketParams  () => params for the socket's connect; by default
 //                      { _csrf_token: <the current token> }
-//   opts.echartsUrl    where the host serves priv/static/echarts.esm.min.js
-//                      ("/av-assets/echarts.esm.min.js"; docs/host.md)
+//   opts.echartsUrl    where the static copy of ECharts is served
+//                      ("/vendor/echarts.esm.min.js"; docs/client.md)
 //   opts.csrfMeta      where the current token lives
 //                      ("meta[name='csrf-token']")
 export const installWorkspace = (app, csrfToken, opts = {}) => {
   if (!app || !app.ports || !app.ports.workspaceOpen) return;
-  installWorkspaceCharts({ echartsUrl: opts.echartsUrl });
+  installWorkspaceCharts({ echartsUrl: opts.echartsUrl || "/vendor/echarts.esm.min.js" });
 
   const {
     Socket,
@@ -45,6 +48,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
 
   let socket = null;
   let lobby = null;
+  let topic = null;
   let thread = null;
   let threadId = 0;
   const send = (message) => app.ports.workspaceIn?.send(message);
@@ -155,10 +159,23 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   let pageUp = false;
   let bellUp = false;
   const sendBell = (message) => app.ports.workspaceBellIn?.send(message);
+  // A workspace's topic is `w:<uuid>`; nothing else is joined.
+  const topicOk = (t) => typeof t === "string" && /^w:[0-9A-Za-z-]{1,64}$/.test(t);
+  // Another workspace: its old lobby and thread are left before anything
+  // of the new one is joined.
+  const switchTo = (next) => {
+    if (next === topic) return;
+    if (thread) thread.leave();
+    thread = null;
+    threadId = 0;
+    if (lobby) lobby.leave();
+    lobby = null;
+    topic = next;
+  };
   const ensureLobby = () => {
-    if (lobby) return;
+    if (lobby || !topic) return;
     lobby = joinOnce(
-      "workspace:lobby",
+      `${topic}:lobby`,
       ["activity", "read", "note", "pinned"],
       () => bellUp && sendBell({ type: "joined", payload: {} }),
       (message) => {
@@ -171,22 +188,26 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     if (pageUp || bellUp) return;
     if (lobby) lobby.leave();
     lobby = null;
+    topic = null;
     if (socket) socket.disconnect();
     socket = null;
   };
 
   app.ports.workspaceBell?.subscribe((on) => {
-    bellUp = !!on;
+    bellUp = topicOk(on);
     if (bellUp) {
-      if (ensureSocket()) ensureLobby();
+      if (!ensureSocket()) return;
+      switchTo(on);
+      ensureLobby();
     } else {
       closeIfIdle();
     }
   });
 
-  app.ports.workspaceOpen.subscribe(({ thread: id }) => {
-    if (!ensureSocket()) return;
+  app.ports.workspaceOpen.subscribe(({ topic: next, thread: id }) => {
+    if (!topicOk(next) || !ensureSocket()) return;
     pageUp = true;
+    switchTo(next);
     ensureLobby();
     if (id === threadId && thread) return;
     if (thread) thread.leave();
@@ -196,7 +217,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // A rejoin after a drop asks the thread again (anything missed while
       // away), so the page hears "joined" every time.
       thread = joinOnce(
-        `workspace:${threadId}`,
+        `${topic}:t:${threadId}`,
         ["message", "card", "status", "thread", "reactions", "typing", "doc_event"],
         () => send({ type: "joined", payload: { thread: threadId } }),
       );
@@ -302,7 +323,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   });
 
   // Docs: while a draft has unsaved words the browser warns before the
-  // tab closes; an old knowledge base address is put right in place.
+  // tab closes.
   const unsaved = (event) => { event.preventDefault(); event.returnValue = ""; };
   app.ports.workspaceGuard?.subscribe((on) => {
     window.removeEventListener("beforeunload", unsaved);
@@ -325,12 +346,6 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     let value = null;
     try { value = localStorage.getItem(key); } catch (_) {}
     send({ type: "stash", payload: { key, value } });
-  });
-
-  app.ports.workspaceReplace?.subscribe((path) => {
-    if (typeof path === "string" && path.startsWith("/") && !path.startsWith("//")) {
-      history.replaceState(history.state, "", path);
-    }
   });
 
   app.ports.workspaceFocus?.subscribe((id) => {

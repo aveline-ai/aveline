@@ -11,7 +11,7 @@
 // canvas text. Colours come from the page's tokens, light and dark, and
 // the chart redraws when the theme changes.
 
-let echartsUrl = "/av-assets/echarts.esm.min.js";
+let echartsUrl = "/vendor/echarts.esm.min.js";
 let loading = null;
 
 const loadECharts = () => {

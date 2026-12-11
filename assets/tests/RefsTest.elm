@@ -39,7 +39,7 @@ thread n title at archived =
 
 listing : List W.Thread -> W.Listing
 listing threads =
-    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], skills = 0 }
+    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ] }
 
 
 {-| Thread 7 open for Ann, the list holding the open threads, and the

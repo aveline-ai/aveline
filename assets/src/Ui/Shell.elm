@@ -1,15 +1,16 @@
-module Ui.Shell exposing (Config, Menu(..), menuId, view)
+module Ui.Shell exposing (Bell(..), Config, Menu(..), menuId, view)
 
 {-| The chrome every page sits in: the bar on top (the mark home, the
-workspace menu, the slack, the sun and moon, the account menu), a menu
-floating under it, and the page.
+workspace menu, the slack, the bell, the sun and moon, the account menu),
+a menu floating under it, and the page.
 
 Rule of the shell: nothing moves when a control changes. The bar is one
 fixed height (`--bar-h`); the sun and the moon share one slot and the
 sheet shows the one for the theme on screen (`03-shell.css`); the menus
 float over the page; while the server has not said who is reading
 (`Session.me` is Nothing) the workspace menu's and the account's places
-are held, unseen.
+are held, unseen. The bell (`Workspace.Bell`, the workspace on screen's)
+has one slot, held unseen for an account on a page of no workspace.
 
 The workspace menu (an account's): the reader's workspaces, with a check
 by the one on screen, and "New workspace". The account menu: an
@@ -32,9 +33,21 @@ type Menu
     | Account
 
 
+{-| The bell's slot: none (a stranger), held unseen (an account away
+from a workspace, or who is reading not yet known), or the bell of the
+workspace on screen.
+-}
+type Bell msg
+    = NoBell
+    | HeldBell
+    | Bell (Html msg)
+
+
 type alias Config msg =
     { session : Session
     , current : Maybe String
+    , bell : Bell msg
+    , chat : Bool
     , open : Maybe Menu
     , onToggle : Menu -> msg
     , onClose : msg
@@ -66,7 +79,7 @@ view config content =
 
           else
             Html.text ""
-        , Html.main_ [ id "page", class "av-page" ] content
+        , Html.main_ [ id "page", class "av-page", classList [ ( "is-chat", config.chat ) ] ] content
         ]
 
 
@@ -79,6 +92,15 @@ bar config =
             ]
         , workspaceSlot config
         , Html.span [ class "av-spacer" ] []
+        , case config.bell of
+            NoBell ->
+                Html.text ""
+
+            HeldBell ->
+                Html.div [ class "av-bell is-held", attribute "aria-hidden" "true" ] []
+
+            Bell bell ->
+                bell
         , schemeButton config
         , accountSlot config
         ]

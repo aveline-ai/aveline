@@ -426,10 +426,6 @@ type alias Listing =
     , threads : List Thread
     , more : Maybe String
     , people : List Named
-
-    -- How many library skills the server shows (`GET skills`); 0 from a
-    -- server before them
-    , skills : Int
     }
 
 
@@ -680,8 +676,7 @@ fetchList config query toMsg =
     Api.get config (config.apiBase ++ query) listingDecoder toMsg
 
 
-{-| A page of the list. `skills` (absent from a server before them) says
-whether the Skills tab is drawn.
+{-| A page of the list.
 -}
 listingDecoder : Decoder Listing
 listingDecoder =
@@ -692,7 +687,6 @@ listingDecoder =
         (D.field "threads" (D.list threadDecoder))
         (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
         peopleDecoder
-        |> D.andThen (\l -> D.map l (optionalField "skills" D.int 0))
 
 
 {-| A thread's newest page, or the page before message `before`.

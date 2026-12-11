@@ -34,7 +34,6 @@ import Json.Decode as D exposing (Decoder)
 import Json.Encode as Encode
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
-import Workspace.Telegram as Telegram
 import Workspace.Time
 
 
@@ -88,7 +87,6 @@ type alias Model =
     , copied : Bool
     , busy : Bool
     , error : Maybe String
-    , telegram : Maybe Telegram.Model
     }
 
 
@@ -106,14 +104,13 @@ type Msg
     | SetRoute String
     | Copy
     | Dismiss
-    | TelegramMsg Telegram.Msg
 
 
 {-| The view opened: its first read.
 -}
 init : Config -> ( Model, Cmd Msg )
 init config =
-    ( { config = config, load = Loading, confirm = Nothing, token = Nothing, copied = False, busy = False, error = Nothing, telegram = Nothing }
+    ( { config = config, load = Loading, confirm = Nothing, token = Nothing, copied = False, busy = False, error = Nothing }
     , fetch config
     )
 
@@ -206,17 +203,7 @@ update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
         Got (Ok panel) ->
-            -- An owner's Telegram card, read once the panel says who reads.
-            case ( panel.me.role, model.telegram ) of
-                ( "owner", Nothing ) ->
-                    let
-                        ( tg, cmd ) =
-                            Telegram.init model.config
-                    in
-                    ( { model | load = Ready panel, telegram = Just tg }, Cmd.map TelegramMsg cmd )
-
-                _ ->
-                    ( { model | load = Ready panel }, Cmd.none )
+            ( { model | load = Ready panel }, Cmd.none )
 
         Got (Err _) ->
             ( { model | load = Failed }, Cmd.none )
@@ -313,18 +300,6 @@ update msg model =
 
         Dismiss ->
             ( { model | token = Nothing, copied = False }, Cmd.none )
-
-        TelegramMsg m ->
-            case model.telegram of
-                Just tg ->
-                    let
-                        ( next, cmd ) =
-                            Telegram.update m tg
-                    in
-                    ( { model | telegram = Just next }, Cmd.map TelegramMsg cmd )
-
-                Nothing ->
-                    ( model, Cmd.none )
 
 
 
@@ -474,12 +449,6 @@ ready now model p =
 
       else
         Html.text ""
-    , case ( owner, model.telegram ) of
-        ( True, Just tg ) ->
-            Html.map TelegramMsg (Telegram.view tg)
-
-        _ ->
-            Html.text ""
     ]
 
 

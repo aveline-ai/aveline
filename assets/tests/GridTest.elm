@@ -10,7 +10,6 @@ message as its images.
 import Expect
 import Html.Attributes
 import Json.Decode as D
-import OldApi
 import Set
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
@@ -111,11 +110,6 @@ suite =
                 viewAt 103
                     |> Query.find [ id "av-viewer-down" ]
                     |> Query.has [ attribute (Html.Attributes.disabled True) ]
-        , test "the last release's decoders read a grid's message: its images, the grid skipped" <|
-            \_ ->
-                D.decodeString OldApi.messageDecoder gridMessage
-                    |> Result.map (.images >> List.length)
-                    |> Expect.equal (Ok 2)
         , test "the new decoder reads the grid" <|
             \_ ->
                 D.decodeString W.messageDecoder gridMessage

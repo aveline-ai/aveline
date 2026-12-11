@@ -2,14 +2,11 @@ module Workspace.Route exposing (DocsAt(..), Route(..), docSlug, fromPath, fromU
 
 {-| Where in the Workspace: the Inbox (`<base>`), one thread
 (`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
-agent's panel (`<base>/agent`), the docs (`<base>/docs`; `DocsAt` names
-where in them), the library's skills (`<base>/skills`) or one skill
-(`<base>/skills/:name`, `av-` and lowercase letters, digits and
-hyphens). An address of the knowledge base before docs
-(`<base>/knowledge...`) is `OldKnowledge`: the page shows the docs and
-puts their address in its place. The base is the
-host's (`Config.pageBase`, `/workspace` by default). Any other address
-under the base is no Workspace address (`Nothing`): the host's unknown page.
+agent's panel (`<base>/agent`) or the docs (`<base>/docs`; `DocsAt` names
+where in them). The base is the workspace's (`Config.pageBase`,
+`/w/<slug>`). Any other address under the base is no address of the
+page (`Nothing`): the host's unknown page. Which sections are drawn at all
+is `Workspace.Sections`' to say.
 -}
 
 import Url exposing (Url)
@@ -22,9 +19,6 @@ type Route
     | Release String
     | MyAgent
     | Docs DocsAt
-    | OldKnowledge
-    | Skills
-    | Skill String
 
 
 {-| Where in the docs: the list (`/docs`), the tags (`/docs/tags`), a new
@@ -187,21 +181,8 @@ fromPath base path =
         Just [ "agent" ] ->
             Just MyAgent
 
-        Just ("knowledge" :: _) ->
-            Just OldKnowledge
-
         Just ("docs" :: rest) ->
             docsAt rest |> Maybe.map Docs
-
-        Just [ "skills" ] ->
-            Just Skills
-
-        Just [ "skills", name ] ->
-            if skillName name then
-                Just (Skill name)
-
-            else
-                Nothing
 
         Just [ "t", id ] ->
             String.toInt id |> Maybe.map Thread
@@ -304,14 +285,6 @@ ifSlug slug make =
 
         Nothing ->
             Nothing
-
-
-skillName : String -> Bool
-skillName name =
-    String.startsWith "av-" name
-        && String.length name
-        <= 80
-        && String.all (\c -> Char.isLower c || Char.isDigit c || c == '-') name
 
 
 dropPrefix : List String -> List String -> Maybe (List String)
@@ -432,15 +405,6 @@ toPath base route =
                         ViewEdit slug ->
                             "/views/" ++ slug ++ "/edit"
                    )
-
-        OldKnowledge ->
-            root ++ "/docs"
-
-        Skills ->
-            root ++ "/skills"
-
-        Skill name ->
-            root ++ "/skills/" ++ name
 
 
 positive : Int -> Maybe Int

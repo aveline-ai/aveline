@@ -45,7 +45,25 @@
   --blue-600: #2f5fd0;
   --blue-700: #2a4fae;
   --red-300: #ff8f84;
+  --red-500: #e3453b;
   --red-600: #c0362c;
+  /* the chat's (05-workspace): the agent's yellow, the warm notices, the
+     approved green, a soft blue for your own words, six people */
+  --yellow-300: #ffd93d;
+  --amber-200: #e9c46a;
+  --amber-400: #dcaa52;
+  --amber-500: #d9a100;
+  --amber-800: #7a5400;
+  --green-50: #e4f4e9;
+  --green-300: #7ad9a2;
+  --green-700: #1f7a45;
+  --blue-50: #e6f3ff;
+  --person-pink: #f27ba1;
+  --person-green: #62c370;
+  --person-violet: #b79cff;
+  --person-orange: #f7a877;
+  --person-sky: #6ec1ff;
+  --person-teal: #7fd3db;
 }
 
 /* 2. Semantic tokens, light (every browser) */
@@ -78,6 +96,30 @@
   --link: var(--blue-700);
   --selection: rgba(47, 95, 208, 0.2);
   --elev-tint: var(--grey-900);
+  --fg-secondary: var(--grey-700);
+  --fg-on-accent: var(--grey-900);
+  --fg-on-notice: var(--grey-900);
+  --fg-on-danger: var(--white);
+  --fg-on-person: var(--grey-900);
+  --border-bold: var(--grey-900);
+  --surface-scrim-soft: rgba(22, 24, 29, 0.35);
+  --accent: var(--yellow-300);
+  --notice: var(--amber-400);
+  --danger: var(--red-500);
+  --warning: var(--amber-500);
+  --warning-fg: var(--amber-800);
+  --success-fg: var(--green-700);
+  --success-soft: var(--green-50);
+  --info-soft: var(--blue-50);
+  --person-0: var(--person-pink);
+  --person-1: var(--person-green);
+  --person-2: var(--person-violet);
+  --person-3: var(--person-orange);
+  --person-4: var(--person-sky);
+  --person-5: var(--person-teal);
+  --skeleton: rgba(35, 38, 46, 0.07);
+  --code-bg: var(--grey-100);
+  --code-fg: var(--grey-900);
 }
 
 /* 2. Semantic tokens, light and dark */
@@ -110,14 +152,44 @@
     --link: light-dark(var(--blue-700), var(--blue-300));
     --selection: light-dark(rgba(47, 95, 208, 0.2), rgba(147, 180, 255, 0.3));
     --elev-tint: light-dark(var(--grey-900), var(--black));
+    --fg-secondary: light-dark(var(--grey-700), var(--night-200));
+    --fg-on-accent: light-dark(var(--grey-900), var(--grey-900));
+    --fg-on-notice: light-dark(var(--grey-900), var(--grey-900));
+    --fg-on-danger: light-dark(var(--white), var(--white));
+    --fg-on-person: light-dark(var(--grey-900), var(--grey-900));
+    --border-bold: light-dark(var(--grey-900), var(--night-400));
+    --surface-scrim-soft: light-dark(rgba(22, 24, 29, 0.35), rgba(0, 0, 0, 0.45));
+    --accent: light-dark(var(--yellow-300), var(--yellow-300));
+    --notice: light-dark(var(--amber-400), var(--amber-400));
+    --danger: light-dark(var(--red-500), var(--red-500));
+    --warning: light-dark(var(--amber-500), var(--amber-500));
+    --warning-fg: light-dark(var(--amber-800), var(--amber-200));
+    --success-fg: light-dark(var(--green-700), var(--green-300));
+    --success-soft: light-dark(var(--green-50), rgba(122, 217, 162, 0.12));
+    --info-soft: light-dark(var(--blue-50), rgba(147, 180, 255, 0.12));
+    --person-0: light-dark(var(--person-pink), var(--person-pink));
+    --person-1: light-dark(var(--person-green), var(--person-green));
+    --person-2: light-dark(var(--person-violet), var(--person-violet));
+    --person-3: light-dark(var(--person-orange), var(--person-orange));
+    --person-4: light-dark(var(--person-sky), var(--person-sky));
+    --person-5: light-dark(var(--person-teal), var(--person-teal));
+    --skeleton: light-dark(rgba(35, 38, 46, 0.07), rgba(255, 255, 255, 0.06));
+    --code-bg: light-dark(var(--grey-100), var(--night-850));
+    --code-fg: light-dark(var(--grey-900), var(--night-200));
   }
-  :root[data-theme="light"] { color-scheme: light; }
-  :root[data-theme="dark"] { color-scheme: dark; }
+  :root[data-theme="light"], [data-scheme="light"] { color-scheme: light; }
+  :root[data-theme="dark"], [data-scheme="dark"] { color-scheme: dark; }
+  /* A subtree that pins its scheme (the image viewer is always dark):
+     its colour is resolved again in that scheme. */
+  [data-scheme] { color: var(--fg); }
 }
 
 /* 3. Scales, one value in both themes */
 :root {
   --family-text: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* the tiny capitals of the chat's AGENT, PERSON, SHIP and LIVE chips */
+  --family-pixel: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-xs: 11px;
   --fs-sm: 12px;
   --fs-body: 13px;
   --fs-md: 14px;
@@ -146,18 +218,25 @@
   --elev-1: 0 1px 2px rgba(35, 38, 46, 0.06);
   --elev-float: 0 18px 40px -16px rgba(35, 38, 46, 0.35);
   --elev-sheet: 0 1px 2px rgba(35, 38, 46, 0.06), 0 24px 48px -20px rgba(35, 38, 46, 0.4);
+  --elev-card: 0 1px 2px rgba(35, 38, 46, 0.05), 0 14px 28px -18px rgba(35, 38, 46, 0.28);
+  --elev-pop: 0 1px 2px rgba(35, 38, 46, 0.06), 0 16px 36px -14px rgba(35, 38, 46, 0.4);
+  --elev-raised: 0 1px 2px rgba(35, 38, 46, 0.06), 0 8px 24px -12px rgba(35, 38, 46, 0.25);
   --z-bar: 20;
   --z-menu: 40;
   --z-sheet: 50;
   --z-tip: 100;
   --motion-fast: 120ms;
   --motion-ease: ease;
+  --motion-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @supports (color: light-dark(#000, #fff)) {
   :root {
     --elev-1: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3));
     --elev-float: 0 18px 40px -16px light-dark(rgba(35, 38, 46, 0.35), rgba(0, 0, 0, 0.7));
     --elev-sheet: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3)), 0 24px 48px -20px light-dark(rgba(35, 38, 46, 0.4), rgba(0, 0, 0, 0.7));
+    --elev-card: 0 1px 2px light-dark(rgba(35, 38, 46, 0.05), rgba(0, 0, 0, 0.3)), 0 14px 28px -18px light-dark(rgba(35, 38, 46, 0.28), rgba(0, 0, 0, 0.55));
+    --elev-pop: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3)), 0 16px 36px -14px light-dark(rgba(35, 38, 46, 0.4), rgba(0, 0, 0, 0.65));
+    --elev-raised: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3)), 0 8px 24px -12px light-dark(rgba(35, 38, 46, 0.25), rgba(0, 0, 0, 0.55));
   }
 }
 
