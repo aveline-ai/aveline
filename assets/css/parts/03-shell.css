@@ -38,12 +38,12 @@
 .av-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .av-scheme { flex: none; display: grid; width: 38px; height: 38px; }
-.av-icon-btn {
+.av-bar-btn {
   grid-area: 1 / 1; display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
   border: 0; border-radius: var(--round-pill); background: transparent; color: var(--fg); cursor: pointer;
 }
-.av-icon-btn:hover, .av-icon-btn:focus-visible { background: var(--surface-hover); outline: none; }
-.av-icon-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-bar-btn:hover, .av-bar-btn:focus-visible { background: var(--surface-hover); outline: none; }
+.av-bar-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
 
 /* What follows the theme on screen: the sun or the moon. Both are drawn;
    the sheet shows one. */

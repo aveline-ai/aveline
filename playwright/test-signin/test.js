@@ -131,8 +131,8 @@ async function walk(browser, { width, height, scheme }) {
   check((await page.textContent("#workspace-name")) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
   check((await page.title()) === `Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
   const barBox = await box(page, ".av-bar");
-  await page.click("#ws-button");
-  await page.waitForSelector("#ws-new");
+  await page.click("#workspace-button");
+  await page.waitForSelector("#workspace-new");
   check((await box(page, ".av-bar")) === barBox, `${tag}: the workspace menu floats`);
   await shoot(page, `${tag}-09-workspace-menu`);
   await page.keyboard.press("Escape");
@@ -215,8 +215,8 @@ async function stills(browser) {
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       check(fits, `${tag}: no sideways scroll on a workspace with a long name`);
       await shoot(page, `${tag}-workspace`);
-      await page.click("#ws-button");
-      await page.waitForSelector("#ws-new");
+      await page.click("#workspace-button");
+      await page.waitForSelector("#workspace-new");
       await shoot(page, `${tag}-workspace-menu`);
       await ctx.close();
     }

@@ -10,7 +10,7 @@
 @import "./parts/02-base.css";
 @import "./parts/03-shell.css";
 @import "./parts/04-signin.css";
-@import "./parts/05-pages.css";
+@import "./parts/06-pages.css";
 
 @source "../css";
 @source "../js";

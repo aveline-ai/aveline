@@ -216,7 +216,7 @@ lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, 
                                  chat_uploads}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Scheme, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Workspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
-assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-pages
+assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 06-pages
 assets/js/                       app.js (the Elm boot, the scheme), tips.js
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
 playwright/walk/test.js          the browser walk of PR 1 (PR 8 brings the smoke suite)

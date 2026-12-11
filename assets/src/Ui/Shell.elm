@@ -51,7 +51,7 @@ menuId : Menu -> String
 menuId menu =
     case menu of
         Workspaces ->
-            "ws-menu"
+            "workspace-menu"
 
         Account ->
             "account-menu"
@@ -98,13 +98,13 @@ workspaceSlot config =
                 Html.div [ class "av-ws" ]
                     [ Html.button
                         [ type_ "button"
-                        , id "ws-button"
+                        , id "workspace-button"
                         , class "av-ws-btn"
                         , attribute "aria-haspopup" "menu"
                         , attribute "aria-expanded" (boolWord (config.open == Just Workspaces))
                         , onClick (config.onToggle Workspaces)
                         ]
-                        [ Html.span [ id "ws-current", class "av-ws-name" ] [ Html.text (currentName config me.workspaces) ]
+                        [ Html.span [ id "workspace-current", class "av-ws-name" ] [ Html.text (currentName config me.workspaces) ]
                         , chevron
                         ]
                     , if config.open == Just Workspaces then
@@ -131,7 +131,7 @@ workspaceMenu config places =
     Html.div [ id (menuId Workspaces), class "av-menu av-menu-left", attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Workspaces" ]
         (List.map (placeRow config) places
             ++ [ Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
-               , Html.a [ href "/new", id "ws-new", attribute "role" "menuitem", class "av-menu-row" ]
+               , Html.a [ href "/new", id "workspace-new", attribute "role" "menuitem", class "av-menu-row" ]
                     [ Html.span [ class "av-menu-icon" ] [ plus ]
                     , Html.span [ class "av-menu-grow" ] [ Html.text "New workspace" ]
                     ]
@@ -169,7 +169,7 @@ schemeButton config =
         [ Html.button
             [ type_ "button"
             , id "scheme-dark"
-            , class "av-icon-btn is-for-light"
+            , class "av-bar-btn is-for-light"
             , attribute "aria-label" "Dark mode"
             , attribute "data-tip" "Dark mode"
             , onClick (config.onPickScheme Scheme.Dark)
@@ -178,7 +178,7 @@ schemeButton config =
         , Html.button
             [ type_ "button"
             , id "scheme-light"
-            , class "av-icon-btn is-for-dark"
+            , class "av-bar-btn is-for-dark"
             , attribute "aria-label" "Light mode"
             , attribute "data-tip" "Light mode"
             , onClick (config.onPickScheme Scheme.Light)
@@ -198,7 +198,7 @@ accountSlot config =
                 [ Html.button
                     [ type_ "button"
                     , id "account-button"
-                    , class "av-icon-btn av-account-btn"
+                    , class "av-bar-btn av-account-btn"
                     , attribute "aria-label" "Account"
                     , attribute "aria-haspopup" "menu"
                     , attribute "aria-expanded" (boolWord (config.open == Just Account))

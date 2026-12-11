@@ -36,7 +36,7 @@ flip it in one frame (no transition runs), and nothing moves.
 
 `00-preamble`, `01-tokens`, `02-base` (the document, fonts), `03-shell`
 (the bar, its menus, tips), `04-signin` (the dialog, the form, the win:
-ermwut's), `05-pages` (home, new workspace, the workspace page). Class
+ermwut's), `06-pages` (home, new workspace, the workspace page). Class
 prefixes: `av-` (Aveline's own), `fm-` (form pieces), `si-`/`un-`/`lg-`/
 `dlg-` (sign-in, kept from ermwut).
 

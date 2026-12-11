@@ -75,15 +75,15 @@ view session model =
                     (Html.h1 [ class "av-h1" ] [ Html.text "Your workspaces" ]
                         :: (case me.workspaces of
                                 [] ->
-                                    [ Html.div [ id "home-empty", class "av-empty" ]
-                                        [ Html.p [ class "av-empty-title" ] [ Html.text "No workspaces yet" ]
-                                        , Html.p [ class "av-empty-note" ] [ Html.text "A workspace is one project: its people, its agents, its chat and its docs." ]
+                                    [ Html.div [ id "home-empty", class "av-blank" ]
+                                        [ Html.p [ class "av-blank-title" ] [ Html.text "No workspaces yet" ]
+                                        , Html.p [ class "av-blank-note" ] [ Html.text "A workspace is one project: its people, its agents, its chat and its docs." ]
                                         , Html.a [ href "/new", id "home-create", class "fm-btn" ] [ Html.text "Create your first workspace" ]
                                         ]
                                     ]
 
                                 places ->
-                                    [ Html.ul [ id "home-workspaces", class "av-cards" ] (List.map card places)
+                                    [ Html.ul [ id "home-workspaces", class "av-places" ] (List.map card places)
                                     , Html.a [ href "/new", id "home-new", class "fm-btn fm-btn-quiet" ] [ Html.text "New workspace" ]
                                     ]
                            )
@@ -92,15 +92,15 @@ view session model =
             else
                 Html.section [ id "home", class "av-section av-narrow" ]
                     [ Html.p [ class "av-lede" ] [ Html.text "Aveline: where a project's people and its agents work together." ]
-                    , Html.div [ class "av-card-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
+                    , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
                     ]
 
 
 card : Place -> Html msg
 card place =
     Html.li []
-        [ Html.a [ href ("/w/" ++ place.slug), class "av-card", Html.Attributes.attribute "data-slug" place.slug ]
-            [ Html.span [ class "av-card-name" ] [ Html.text place.name ]
-            , Html.span [ class "av-card-meta" ] [ Html.text ("/w/" ++ place.slug ++ " · " ++ Session.roleLabel place.role) ]
+        [ Html.a [ href ("/w/" ++ place.slug), class "av-place", Html.Attributes.attribute "data-slug" place.slug ]
+            [ Html.span [ class "av-place-name" ] [ Html.text place.name ]
+            , Html.span [ class "av-place-meta" ] [ Html.text ("/w/" ++ place.slug ++ " · " ++ Session.roleLabel place.role) ]
             ]
         ]
