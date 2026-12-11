@@ -4,9 +4,11 @@ defmodule Aveline.Mail do
   as a six-digit code under it (the mail often opens on another device
   than the one waiting).
 
-  `sign_in/4` builds it (pure: the words are decided here, once);
-  `deliver/1` posts it and never raises: a mail that cannot be posted is
-  logged by address, never by token, and the asker's answer is the same.
+  `sign_in/4` builds it (the words are decided here, once);
+  `dispatch/2` hands it to a supervised task, so the request that asked
+  does no mail work (its time says nothing about the address);
+  `deliver/2` posts it and never raises: a failure is logged without the
+  address or the token, and the asker's answer was the same anyway.
   In development the link and code are also logged and kept for
   `GET /dev/last-login`.
   """
@@ -34,7 +36,14 @@ defmodule Aveline.Mail do
     |> then(fn email -> if stream, do: put_provider_option(email, :message_stream, stream), else: email end)
   end
 
-  @doc "Post a sign-in mail. `:ok`, or `:error` (logged by address only)."
+  @doc "Post a sign-in mail off the request, in a task under `Aveline.TaskSupervisor`."
+  @spec dispatch(Swoosh.Email.t(), %{link: String.t(), code: String.t()}) :: :ok
+  def dispatch(email, secrets) do
+    {:ok, _pid} = Task.Supervisor.start_child(Aveline.TaskSupervisor, fn -> deliver(email, secrets) end)
+    :ok
+  end
+
+  @doc "Post a sign-in mail. `:ok`, or `:error` (logged with neither address nor token)."
   @spec deliver(Swoosh.Email.t(), %{link: String.t(), code: String.t()}) :: :ok | :error
   def deliver(email, %{link: link, code: code}) do
     [{_name, address}] = email.to
@@ -50,18 +59,23 @@ defmodule Aveline.Mail do
         :ok
 
       {:error, :mail_off} ->
-        Logger.warning("sign-in mail not sent to #{address}: no mail is configured (Aveline.Release.sign_in_link/2)")
+        Logger.warning("sign-in mail not sent: no mail is configured (Aveline.Release.sign_in_link/2)")
         :error
 
       {:error, reason} ->
-        Logger.error("sign-in mail failed for #{address}: #{inspect(reason)}")
+        Logger.error("sign-in mail failed: #{failure(reason)}")
         :error
     end
   rescue
     error ->
-      Logger.error("sign-in mail failed: #{Exception.message(error)}")
+      Logger.error("sign-in mail failed: #{inspect(error.__struct__)}")
       :error
   end
+
+  # The kind of failure only: an adapter's error can quote the message.
+  defp failure({kind, _detail}) when is_atom(kind) or is_integer(kind), do: inspect(kind)
+  defp failure(kind) when is_atom(kind), do: inspect(kind)
+  defp failure(_other), do: "unexpected answer"
 
   # "482 913" reads back off a screen; "482913" does not.
   defp spaced(<<first::binary-size(3), rest::binary-size(3)>>), do: first <> " " <> rest

@@ -12,6 +12,7 @@ defmodule Aveline.Accounts.Session do
     field :token_hash, :binary
     field :expires_at, :utc_datetime_usec
     field :revoked_at, :utc_datetime_usec
+    field :last_seen_at, :utc_datetime_usec
     timestamps(updated_at: false, type: :utc_datetime_usec)
   end
 

@@ -66,6 +66,9 @@ defmodule AvelineWeb.ConnCase do
     asked |> carry_on() |> post("/papi/auth/link", %{"token" => token}) |> carry_on()
   end
 
+  @doc "The session cookie's name in this build (`__Host-avl_session` where it is Secure)."
+  def session_cookie, do: AvelineWeb.Endpoint.session_options()[:key]
+
   @doc "A `<meta>` tag's content in a page, unescaped."
   def meta(html, name) do
     case Regex.run(~r/<meta name="#{name}" content="([^"]*)"/, html) do

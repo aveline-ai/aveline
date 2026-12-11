@@ -3,16 +3,21 @@ defmodule AvelineWeb.Endpoint do
 
   # The session cookie: encrypted and signed, host-only (no domain),
   # SameSite=Lax, `secure` in every build but dev's (config :aveline,
-  # :session_secure), a year long. It holds a signed-in browser's session
+  # :session_secure), a year long, and named `__Host-avl_session` wherever
+  # it is secure (the browser then refuses it a Domain, a non-/ path, or
+  # plain http: `AvelineWeb.SessionCookie`). It holds a signed-in browser's session
   # token (the `sessions` row is the truth), a signing-in browser's key,
   # and the CSRF token. docs/identity.md, "Sessions".
+  @secure Application.compile_env(:aveline, :session_secure, true)
+
   @session_options [
     store: :cookie,
-    key: "_avl_session",
+    key: AvelineWeb.SessionCookie.name(@secure),
+    path: "/",
     signing_salt: "avl-sign-v2",
     encryption_salt: "avl-encrypt-v2",
     same_site: "Lax",
-    secure: Application.compile_env(:aveline, :session_secure, true),
+    secure: @secure,
     http_only: true,
     max_age: 60 * 60 * 24 * 365
   ]
@@ -20,6 +25,8 @@ defmodule AvelineWeb.Endpoint do
   @doc false
   @spec session_options() :: keyword()
   def session_options, do: @session_options
+
+  plug AvelineWeb.Plugs.ForceSSL
 
   plug Plug.Static,
     at: "/",

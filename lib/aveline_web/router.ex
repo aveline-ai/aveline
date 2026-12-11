@@ -61,6 +61,7 @@ defmodule AvelineWeb.Router do
     post "/auth/link", AuthController, :link
     post "/auth/code", AuthController, :code
     post "/auth/logout", AuthController, :logout
+    post "/auth/logout-everywhere", AuthController, :logout_everywhere
 
     get "/me", AuthController, :me
     post "/me/username", AuthController, :rename

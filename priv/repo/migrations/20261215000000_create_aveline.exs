@@ -5,8 +5,8 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   followed by a second migration: a later PR adds its tables to `up/0` in
   the section that names it.
 
-  Global tables (this PR): users, login_tokens, sessions, workspaces,
-  memberships. Every table a later PR adds inside a workspace carries
+  Global tables (PR 1): users, login_tokens, code_strikes, sessions,
+  workspaces, memberships. Every table a later PR adds inside a workspace carries
   `workspace_id NOT NULL` and `UNIQUE (workspace_id, id)`, and its
   children reference it by composite key.
   """
@@ -53,6 +53,15 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
     create unique_index(:login_tokens, [:token_hash])
     create index(:login_tokens, [:email, :browser_hash])
 
+    # Wrong codes per address, in a fixed hour from the first (survives a
+    # restart): the tenth kills every live code for that address
+    # (`Aveline.SignIn.Rules.strike_verdict/1`); its mailed links still work.
+    create table(:code_strikes, primary_key: false) do
+      add :email, :citext, primary_key: true
+      add :window_start, :utc_datetime_usec, null: false
+      add :count, :integer, null: false
+    end
+
     # A signed-in browser. The cookie holds a random token; this row is the
     # truth: sign-out revokes it, and a revoked or expired row is nobody.
     create table(:sessions, primary_key: false) do
@@ -61,6 +70,9 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
       add :token_hash, :binary, null: false
       add :expires_at, :utc_datetime_usec, null: false
       add :revoked_at, :utc_datetime_usec
+      # Moved forward at most once an hour; a session unused for 30 days is
+      # nobody (`Aveline.Accounts.SessionRules`).
+      add :last_seen_at, :utc_datetime_usec, null: false
       timestamps(updated_at: false)
     end
 
@@ -118,6 +130,7 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
     execute("DROP FUNCTION workspaces_slug_immutable()")
     drop table(:workspaces)
     drop table(:sessions)
+    drop table(:code_strikes)
     drop table(:login_tokens)
     drop table(:users)
   end

@@ -48,4 +48,11 @@ defmodule Aveline.Workspaces.RulesTest do
     assert Rules.door(:found, nil) == :unknown
     assert Rules.door(:none, nil) == :unknown
   end
+
+  test "an account makes at most 20 workspaces, 5 an hour" do
+    assert Rules.limits() == %{cap: 20, per_hour: 5}
+    for n <- 0..19, do: assert(Rules.decide_create(n) == :create)
+    for n <- [20, 21], do: assert(Rules.decide_create(n) == {:error, :workspace_cap})
+    assert %{key: "workspaces:create:u1", limit: 5, window_s: 3_600} = Rules.creation_bucket("u1")
+  end
 end

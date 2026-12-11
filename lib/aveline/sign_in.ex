@@ -8,37 +8,39 @@ defmodule Aveline.SignIn do
       link    {token}          spend the link's token: signed in
       code    {email, code}    spend the six digits, from the browser that asked
       logout                   this browser's session ends
+      logout_everywhere        every session of the account ends
       rename  {username}       the account's new username
 
   and for an operator, `operator_link/3`: a printed one-time link.
   """
   alias Aveline.Accounts.{Reader, Sessions, User, UsernameRules, Users}
   alias Aveline.{Limiter, Mail}
-  alias Aveline.SignIn.{Context, LoginTokens, Pending, Rules, Secrets, SignedIn}
+  alias Aveline.SignIn.{CodeStrikes, Context, LoginTokens, Pending, Rules, Secrets, SignedIn}
 
   @type failure :: :not_an_address | :dead | :wrong_code | :signup_closed
 
   @doc """
-  Ask for a sign-in. Answers `:ok` whatever happens next (a mail, or
-  silence for a limit or an address that may not become an account): only
-  the shape of what was typed is ever refused.
+  Ask for a sign-in. Answers `:ok` whatever happens next: only the shape of
+  what was typed is ever refused. Within the caller's limits the sign-in's
+  row is written for every address alike (so a code tried next answers
+  the same whether or not an account exists); only whether a mail goes
+  differs, and the mail goes off the request (`Aveline.Mail.dispatch/2`).
   """
   @spec start(map(), Context.t()) :: :ok | {:error, :not_an_address}
   def start(params, %Context{} = ctx) do
     with {:ok, address} <- Rules.parse_address(params["email"]) do
-      next = Rules.local_path(params["next"])
-      buckets = Rules.buckets(address, ctx.browser && tag(ctx.browser), ctx.source, ctx.budget)
-      allowance = Limiter.reserve(buckets, DateTime.to_unix(ctx.now))
+      now_s = DateTime.to_unix(ctx.now)
+      caller = address |> Rules.caller_buckets(ctx.tag, ctx.source, ctx.budget) |> Limiter.reserve(now_s)
       account = if Users.by_email(address), do: :exists, else: :none
 
-      case Rules.decide_start(allowance, account, ctx.signup_mode) do
-        :send -> mail_sign_in(address, next, ctx)
+      case Rules.decide_start(caller, account, ctx.signup_mode) do
         :silent -> :ok
+        {:issue, mail} -> issue(address, Rules.local_path(params["next"]), mail, ctx)
       end
     end
   end
 
-  defp mail_sign_in(address, next, ctx) do
+  defp issue(address, next, mail, ctx) do
     {token, code} = {Secrets.token(), Secrets.code()}
 
     :ok =
@@ -52,9 +54,20 @@ defmodule Aveline.SignIn do
         now: ctx.now
       })
 
-    link = login_link(ctx.base_url, token)
-    _sent = address |> Mail.sign_in(link, code, ctx.mail) |> Mail.deliver(%{link: link, code: code})
-    :ok
+    global =
+      case mail do
+        :mail_within_global -> Limiter.reserve([Rules.global_bucket(ctx.budget)], DateTime.to_unix(ctx.now))
+        _ -> :not_asked
+      end
+
+    case Rules.decide_mail(mail, global) do
+      :send ->
+        link = login_link(ctx.base_url, token)
+        address |> Mail.sign_in(link, code, ctx.mail) |> Mail.dispatch(%{link: link, code: code})
+
+      :skip ->
+        :ok
+    end
   end
 
   @doc "What the page behind a mailed link boots with; spends nothing."
@@ -83,10 +96,26 @@ defmodule Aveline.SignIn do
          {:ok, browser} <- browser(ctx) do
       case LoginTokens.check_code(address, Secrets.hash(browser), Secrets.hash(code), ctx.now) do
         {:ok, pending} -> redeem(pending, ctx)
-        :wrong -> {:error, :wrong_code}
+        :wrong -> strike(address, ctx.now, {:error, :wrong_code})
+        :exhausted -> strike(address, ctx.now, {:error, :dead})
         :dead -> {:error, :dead}
       end
     end
+  end
+
+  # A wrong code counts against its address for the hour; the tenth kills
+  # every live code for it (its mailed links still work). The answer is the
+  # one the try already earned.
+  defp strike(address, now, answer) do
+    case address |> CodeStrikes.record(now) |> Rules.strike_verdict() do
+      :counted -> answer
+      :kill_codes -> kill_codes(address, now)
+    end
+  end
+
+  defp kill_codes(address, now) do
+    :ok = LoginTokens.kill_codes(address, now)
+    {:error, :dead}
   end
 
   defp dead_unless({:ok, address}), do: {:ok, address}
@@ -129,6 +158,11 @@ defmodule Aveline.SignIn do
   @spec logout(String.t() | nil, DateTime.t()) :: :ok
   def logout(nil, _now), do: :ok
   def logout(session_token, now), do: Sessions.revoke(Secrets.hash(session_token), now)
+
+  @doc "Every session of the reader's account ends: Log out everywhere."
+  @spec logout_everywhere(Reader.t() | nil, DateTime.t()) :: :ok | {:error, :signed_out}
+  def logout_everywhere(nil, _now), do: {:error, :signed_out}
+  def logout_everywhere(%Reader{user_id: user_id}, now), do: Sessions.revoke_all(user_id, now)
 
   @doc "The reader's account takes a new username (the rules, and unique in any case)."
   @spec rename(Reader.t() | nil, map()) ::
@@ -180,8 +214,4 @@ defmodule Aveline.SignIn do
   end
 
   defp login_link(base_url, token), do: base_url <> "/login/" <> token
-
-  # A browser's bucket is named by its key's hash, so no live key sits in
-  # the limiter's memory.
-  defp tag(browser), do: browser |> Secrets.hash() |> Base.url_encode64(padding: false)
 end

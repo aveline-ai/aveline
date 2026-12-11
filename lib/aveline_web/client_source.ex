@@ -3,8 +3,9 @@ defmodule AvelineWeb.ClientSource do
   The visitor's network address as a limiter key, for the sign-in mail's
   per-source bucket (docs/identity.md, "Rate limits"). Read only from a
   header the operator's proxy sets and the visitor cannot (`CLIENT_IP_HEADER`,
-  default `fly-client-ip`); without it the key is nil and the bucket is
-  left out, rather than counting every visitor behind the proxy as one.
+  none by default; `fly-client-ip` on Fly); without one the key is nil and
+  the bucket is left out, rather than trusting a header anyone can send or
+  counting every visitor behind the proxy as one.
   The key is an HMAC under a secret made at boot, so no raw address is
   stored or logged.
   """
@@ -17,7 +18,8 @@ defmodule AvelineWeb.ClientSource do
 
   @spec key(Plug.Conn.t()) :: String.t() | nil
   def key(conn) do
-    with [ip] <- get_req_header(conn, header()),
+    with header when is_binary(header) <- Application.get_env(:aveline, :client_ip_header),
+         [ip] <- get_req_header(conn, header),
          {:ok, address} <- :inet.parse_address(String.to_charlist(ip)) do
       :crypto.mac(:hmac, :sha256, :persistent_term.get(@secret), address |> :inet.ntoa() |> to_string())
       |> Base.url_encode64(padding: false)
@@ -25,6 +27,4 @@ defmodule AvelineWeb.ClientSource do
       _ -> nil
     end
   end
-
-  defp header, do: Application.get_env(:aveline, :client_ip_header, "fly-client-ip")
 end

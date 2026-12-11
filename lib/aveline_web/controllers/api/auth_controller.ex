@@ -6,6 +6,7 @@ defmodule AvelineWeb.Api.AuthController do
       POST /papi/auth/link     {token}          spend the link's token
       POST /papi/auth/code     {email, code}    spend the six digits
       POST /papi/auth/logout                    end this browser's session
+      POST /papi/auth/logout-everywhere         end every session of the account
       GET  /papi/me                             who this browser is
       POST /papi/me/username   {username}       rename the account
 
@@ -24,7 +25,7 @@ defmodule AvelineWeb.Api.AuthController do
 
   @spec start(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def start(conn, params) do
-    conn = ensure_browser_key(conn)
+    conn = fresh_browser_key(conn)
     result = SignIn.start(params, Doors.sign_in_context(conn))
     Doors.send_envelope(conn, with(:ok <- result, do: {:ok, %{}}))
   end
@@ -46,6 +47,21 @@ defmodule AvelineWeb.Api.AuthController do
   end
 
   # The account's own email is here: never cached.
+  @spec logout_everywhere(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def logout_everywhere(conn, _params) do
+    case SignIn.logout_everywhere(conn.assigns.reader, DateTime.utc_now()) do
+      :ok ->
+        conn
+        |> clear_session()
+        |> configure_session(renew: true)
+        |> fresh_csrf()
+        |> then(fn {conn, csrf} -> Doors.send_envelope(conn, {:ok, %{csrf: csrf}}) end)
+
+      {:error, reason} ->
+        Doors.send_envelope(conn, {:error, reason})
+    end
+  end
+
   @spec me(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def me(conn, _params) do
     reader = conn.assigns.reader
@@ -66,12 +82,18 @@ defmodule AvelineWeb.Api.AuthController do
     Doors.send_envelope(conn, result)
   end
 
-  # A browser that starts a sign-in holds a random key in its session; the
-  # code redeems only where the row's key hash matches it.
-  defp ensure_browser_key(conn) do
-    case get_session(conn, Doors.browser_key()) do
-      key when is_binary(key) -> conn
-      _ -> put_session(conn, Doors.browser_key(), Secrets.browser_key())
+  # Every start mints a fresh random key into this browser's session; the
+  # code redeems only where the row's key hash matches it, so only the
+  # newest mail's code works here, and a key that leaked before is worth
+  # nothing after the next start.
+  # The limiter tag is minted once and kept, so the browser's bucket counts
+  # its starts across fresh keys.
+  defp fresh_browser_key(conn) do
+    conn = put_session(conn, Doors.browser_key(), Secrets.browser_key())
+
+    case get_session(conn, Doors.limit_tag()) do
+      tag when is_binary(tag) -> conn
+      _ -> put_session(conn, Doors.limit_tag(), Secrets.browser_key())
     end
   end
 

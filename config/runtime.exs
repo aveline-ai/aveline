@@ -7,20 +7,27 @@ if System.get_env("PHX_SERVER") do
 end
 
 # SIGNUP: who may create an account on this instance (docs/identity.md,
-# "Sign-up mode"): open (the default, so a fresh instance can make its
-# first account), invite (treated as closed until invites exist), closed.
-# Tests set the mode per case, so the shell's SIGNUP is ignored there.
+# "Sign-up mode"): open, invite (treated as closed until invites exist) or
+# closed. Production defaults to closed: a fresh instance's first account
+# is made by its operator (`Aveline.Release.sign_in_link(email, create:
+# true)`). Development defaults to open. Tests set the mode per case.
 if config_env() != :test do
-  case Aveline.SignIn.SignupMode.parse(System.get_env("SIGNUP", "open")) do
+  default_signup = if config_env() == :prod, do: "closed", else: "open"
+
+  case Aveline.SignIn.SignupMode.parse(System.get_env("SIGNUP", default_signup)) do
     {:ok, mode} -> config :aveline, :signup, mode
     {:error, :unknown_mode} -> raise "SIGNUP must be open, invite or closed"
   end
 end
 
-# The header a trusted proxy sets to the visitor's IP (the sign-in mail's
-# per-source limit; AvelineWeb.ClientSource). Only one the visitor cannot set.
-if header = System.get_env("CLIENT_IP_HEADER") do
-  config :aveline, :client_ip_header, String.downcase(header)
+# CLIENT_IP_HEADER: the header a trusted proxy sets to the visitor's IP,
+# for the sign-in mail's per-source limit (AvelineWeb.ClientSource). None
+# by default: trusting a header means believing whoever set it, so name
+# one only if your proxy always sets it and strips a visitor's copy (on
+# Fly: fly-client-ip). docs/identity.md, "Rate limits".
+case System.get_env("CLIENT_IP_HEADER") do
+  header when is_binary(header) and header != "" -> config :aveline, :client_ip_header, String.downcase(header)
+  _ -> :ok
 end
 
 if config_env() == :prod do
@@ -51,6 +58,14 @@ if config_env() == :prod do
       nil -> ["#{scheme}://#{host}"]
       raw -> String.split(raw, ",", trim: true)
     end
+
+  # HTTPS only (and HSTS) when the instance's address is https, which is
+  # the default: a request that reached the proxy over http is redirected,
+  # read from the proxy's x-forwarded-proto. An instance served over plain
+  # http (docker compose on localhost: PHX_SCHEME=http) has none of it.
+  config :aveline,
+         :force_ssl,
+         if(scheme == "https", do: [rewrite_on: [:x_forwarded_proto], hsts: true, host: host], else: nil)
 
   config :aveline, AvelineWeb.Endpoint,
     url: [host: host, port: url_port, scheme: scheme],

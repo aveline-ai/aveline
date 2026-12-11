@@ -1,8 +1,8 @@
 defmodule Aveline.Limiter do
   @moduledoc """
   The counts behind every rate limit, in this node's memory (a runtime
-  concern, so a process): today only the sign-in mail's buckets
-  (docs/identity.md, "Rate limits"). The arithmetic is
+  concern, so a process): the sign-in mail's buckets (docs/identity.md,
+  "Rate limits") and workspace creation (5 an hour an account). The arithmetic is
   `Aveline.Limiter.Rules`; this process only serialises reservations and
   keeps the counts, so a reservation is all its buckets or none.
 
@@ -44,7 +44,7 @@ defmodule Aveline.Limiter do
         {:reply, :allowed, Map.merge(prune(entries, now), updated)}
 
       {:refused, key, _retry_after_s} ->
-        Logger.warning("sign-in mail limited: #{policy(key)}")
+        Logger.warning("#{policy(key)} limited")
         {:reply, :limited, entries}
     end
   end
@@ -55,9 +55,10 @@ defmodule Aveline.Limiter do
   # window is a day): dropped as new ones are written.
   defp prune(entries, now), do: Map.filter(entries, fn {_key, {started, _count}} -> now - started < 86_400 end)
 
-  defp policy("start:global"), do: "global"
-  defp policy("start:browser:" <> _), do: "browser"
-  defp policy("start:address:" <> _), do: "address"
-  defp policy("start:source:" <> _), do: "source"
-  defp policy(_other), do: "unknown"
+  defp policy("start:global"), do: "sign-in mail: global"
+  defp policy("start:browser:" <> _), do: "sign-in mail: browser"
+  defp policy("start:address:" <> _), do: "sign-in mail: address"
+  defp policy("start:source:" <> _), do: "sign-in mail: source"
+  defp policy("workspaces:create:" <> _), do: "workspace creation"
+  defp policy(_other), do: "unknown bucket"
 end

@@ -13,7 +13,8 @@ are held, unseen.
 
 The workspace menu (an account's): the reader's workspaces, with a check
 by the one on screen, and "New workspace". The account menu: an
-account's username and Log out, or a stranger's Log in.
+account's username, Log out and Log out everywhere (every browser of the
+account), or a stranger's Log in.
 
 -}
 
@@ -40,6 +41,7 @@ type alias Config msg =
     , onPickScheme : Scheme -> msg
     , onLogIn : msg
     , onLogOut : msg
+    , onLogOutEverywhere : msg
     }
 
 
@@ -212,6 +214,7 @@ accountSlot config =
                                     [ Html.text (Maybe.withDefault "Signed in" me.username) ]
                                 ]
                             , menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
+                            , menuButton { rowId = "account-logout-everywhere", label = "Log out everywhere", icon = doorOut, onPress = config.onLogOutEverywhere }
                             ]
 
                          else

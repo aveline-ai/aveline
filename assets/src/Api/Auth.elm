@@ -3,6 +3,7 @@ module Api.Auth exposing
     , SignedIn
     , fetchMe
     , logout
+    , logoutEverywhere
     , rename
     , start
     , withCode
@@ -78,6 +79,14 @@ withLink session token toMsg =
 logout : Session -> (Result Error String -> msg) -> Cmd msg
 logout session toMsg =
     Api.post session "/papi/auth/logout" (E.object []) (D.oneOf [ D.field "csrf" D.string, D.succeed "" ]) toMsg
+
+
+{-| End every session of this account, on every browser. The answer is
+this browser's fresh CSRF token.
+-}
+logoutEverywhere : Session -> (Result Error String -> msg) -> Cmd msg
+logoutEverywhere session toMsg =
+    Api.post session "/papi/auth/logout-everywhere" (E.object []) (D.oneOf [ D.field "csrf" D.string, D.succeed "" ]) toMsg
 
 
 rename : Session -> String -> (Result Error User -> msg) -> Cmd msg

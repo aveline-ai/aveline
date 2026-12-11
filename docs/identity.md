@@ -30,8 +30,9 @@ regardless of case: the column decides a race.
 ## Who is reading
 
 `AvelineWeb.Plugs.Reader` reads the session cookie's token once a request
-and looks it up in `sessions`: a live row (not revoked, not expired) names
-its account (`Aveline.Accounts.Reader`); anything else is nobody (`nil`).
+and looks it up in `sessions`: a live row (`Aveline.Accounts.SessionRules`:
+not revoked, not past its year, used within 30 days) names its account
+(`Aveline.Accounts.Reader`); anything else is nobody (`nil`).
 
 Every page is the shell (`AvelineWeb.Shell`), which carries
 `<meta name="me">`:
@@ -47,27 +48,37 @@ which brings the email and the session's current CSRF token.
 
 ## Sessions
 
-The session cookie `_avl_session`: encrypted and signed, host-only (no
-`domain`), `SameSite=Lax`, `HttpOnly`, `secure` in every build but dev's,
-a year long. It holds:
+The session cookie is `__Host-avl_session` wherever it is `Secure` (every
+build but dev's), so a browser refuses it a `Domain`, a path but `/`, or
+plain http; where it cannot be Secure (dev, and a compose build over
+http) it is `avl_session` (`AvelineWeb.SessionCookie.name/1`, the one
+place). Encrypted and signed, `SameSite=Lax`, `HttpOnly`, a year long. It
+holds:
 
 - `token`: a signed-in browser's session token (32 random bytes). Its
   sha256 is a `sessions` row (`user_id`, `expires_at` a year on,
-  `revoked_at`); **the row is the truth**.
-- `browser`: a random key minted when the browser starts a sign-in (see
-  "The code").
+  `last_seen_at`, `revoked_at`); **the row is the truth**.
+- `browser`: a random key minted **fresh at every start** (see "The
+  code"): only the newest mail's code redeems in this browser, and a key
+  that leaked is worth nothing after the next start.
+- `limit_tag`: a random name kept across starts, so the browser's rate
+  bucket counts them (not a credential).
 - `_csrf_token`.
 
-A sign-in **clears the session** and starts a fresh one holding only the
-new token (and a fresh CSRF token, returned in the answer): whatever the
-cookie held before, a planted cookie included, is worth nothing after.
-**Log out** (`POST /papi/auth/logout`) revokes the row and clears the
-session; the cookie as it was (a copy someone kept) is nobody from then
-on. Other browsers of the account stay signed in. (Sockets arrive in PR 2:
+A session is nobody once revoked, past its year, or **idle for 30 days**
+(`SessionRules.state/2`); a live session's `last_seen_at` moves forward at
+most once an hour. A sign-in **clears the session** and starts a fresh one
+holding only the new token (and a fresh CSRF token, returned in the
+answer): whatever the cookie held before is worth nothing after. **Log
+out** (`POST /papi/auth/logout`) revokes this browser's row and clears the
+session; **Log out everywhere** (`POST /papi/auth/logout-everywhere`, the
+account menu) revokes every session of the account. A cookie as it was (a
+copy someone kept) is nobody from then on. (Sockets arrive in PR 2:
 sign-out will drop that browser's sockets too.)
 
 The daily sweep (`Aveline.Sweeper`) deletes spent sign-ins and those
-expired a day, and sessions revoked or expired a month, in bounded batches.
+expired a day, and sessions revoked, expired or idle a month, in bounded
+batches.
 
 ## Signing in (`/papi/auth/*`)
 
@@ -79,8 +90,14 @@ of prod).
   lower-cased; only its shape is ever refused ("That doesn't look like an
   email address"). Otherwise the answer is `{"ok":true}` whether the
   address has an account, has none, is over its rate limit, or may not
-  become an account under SIGNUP: **no enumeration**
-  (`Rules.decide_start/3` says only whether a mail goes).
+  become an account under SIGNUP: **no enumeration**. Within the caller's
+  limits the sign-in's row (link and code) is written **for every address
+  alike**, so a code tried next answers the same for an address with an
+  account and one without (`Rules.decide_start/3`); only whether a mail
+  goes differs: always for an account, within everybody's budget for an
+  address that may become one, never for one that may not. The mail is
+  posted **off the request**, by a task (`Aveline.Mail.dispatch/2`), so
+  the request's time says nothing either.
 - **The token**: 32 random bytes (the link) and a separate six-digit code,
   both stored as sha256 and never logged, good for 15 minutes, single
   use. Several may be live for one address.
@@ -96,9 +113,12 @@ of prod).
   asked: the row keeps the sha256 of the asking browser's key, and the
   lookup needs the same key from this browser's session. Five tries (a
   wrong one counts on the row; the fifth kills the token), compared in
-  constant time under a row lock. A code from another browser, one out of
-  tries, one spent and an expired link all answer one sentence: "That
-  sign-in link has expired. Ask for a new one."
+  constant time under a row lock. **Ten wrong codes for one address in an
+  hour** (counted in `code_strikes`, so a restart forgets nothing) kill
+  every live code for that address; its mailed links still work
+  (`Rules.strike_verdict/1`). A code from another browser, one out of
+  tries, one killed, one spent and an expired link all answer one
+  sentence: "That sign-in link has expired. Ask for a new one."
 - **A sign-in** (`redeem`): the account is found, or made and named if
   SIGNUP (or the operator's link) allows (`Rules.decide_redeem/3`); a
   session row is written; the answer is `{next, new, csrf, user}`.
@@ -112,22 +132,25 @@ ermwut gives every visitor a silent guest (a cookie and a `guests` row)
 and ties the code to the guest; it rotates and retires the guest id at
 sign-in so a stale request cannot answer as the account. Aveline has no
 guests (nothing a stranger does is kept), so the minimum is kept instead:
-the **browser key** in the encrypted session cookie, minted at a start,
-whose hash the token row holds. It gives the same guarantee (only the
-browser that asked can redeem the code), and the rotation's job is done by
+the **browser key** in the encrypted session cookie, minted fresh at every
+start, whose hash the token row holds. It gives the same guarantee (only
+the browser that asked can redeem the code), and the rotation's job is done by
 clearing the session at sign-in and by the `sessions` row being the truth.
 The colour scheme is a plain cookie (`avl_scheme`, written by app.js), not
 an account preference.
 
 ## Sign-up mode (`SIGNUP`)
 
-Read at boot (config/runtime.exs; `Aveline.SignIn.SignupMode`):
+Read at boot (config/runtime.exs; `Aveline.SignIn.SignupMode`). **A
+production instance defaults to `closed`**; development defaults to
+`open`. A fresh instance's first account is made by its operator:
+`Aveline.Release.sign_in_link("you@example.com", create: true)` (below).
 
 | mode | an unknown address | an existing account |
 |---|---|---|
-| `open` (default) | becomes an account | signs in |
+| `open` | becomes an account | signs in |
 | `invite` | **treated as closed until invites exist (PR 7)** | signs in |
-| `closed` | no account; no mail goes, and the answer is the same | signs in |
+| `closed` | gets its row like any other, but no mail; no account is made | signs in |
 
 A token minted while open that is spent after the mode closed cannot make
 the account ("Sign-up is closed on this instance."; whoever sees that has
@@ -144,41 +167,74 @@ sent). Its operator prints a one-time link instead:
     mix aveline.sign_in_link you@example.com [--create]      # from a checkout
 
 The link is a token like a mailed one (15 minutes, single use, spent by
-the page's POST) with no code and no browser: whichever browser opens it
+the page's POST) with no code and no browser, and **no rate limit applies
+to it** (it is the operator's, at the machine): whichever browser opens it
 and presses Log in is signed in. It makes the account only if SIGNUP
 allows, or with `create: true` (how the first account of a closed
 instance is made).
 
 ## Rate limits
 
-The sign-in mail's budget (`config :aveline, :sign_in_mail_budget`). A
-start reserves all its buckets or none (`Aveline.Limiter`, arithmetic in
-`Aveline.Limiter.Rules`):
+A start reserves **the caller's buckets** (all or none). Over any of them,
+nothing is written and nothing is mailed, for every address alike, so a
+refusal says nothing about who exists:
 
-| bucket | default |
-|---|---|
-| `start:browser:<hash of the browser key>` | 10 an hour |
-| `start:address:<email>` | 30 an hour |
-| `start:source:<key>` | 20 an hour |
-| `start:global` | 200 a day |
+| bucket | default | counts |
+|---|---|---|
+| `start:browser:<limiter tag>` | 10 an hour | starts from this browser |
+| `start:address:<email>` | 30 an hour | starts for this address, from anywhere |
+| `start:source:<key>` | 20 an hour | starts from this client IP (only with `CLIENT_IP_HEADER`) |
 
-All in this node's memory: best effort, emptied by a restart (ermwut
-counts its global bucket in Postgres for a cluster; one instance is one
-node here, so it is not). `source` is a per-boot HMAC of the trusted
-client-IP header (`CLIENT_IP_HEADER`, default `fly-client-ip`,
-`AvelineWeb.ClientSource`); without the header the bucket is left out
-rather than shared by every visitor behind a proxy; no raw IP is stored or
-logged. A refusal logs only the policy ("sign-in mail limited: address").
-The limiter not answering fails open. None of this is a security control
-on its own: a token is still hashed, single use, fifteen minutes and five
-tries.
+and **everybody's bucket**, asked only for the mail to an address with
+**no account** (a would-be account's first mail):
+
+| bucket | default | counts |
+|---|---|---|
+| `start:global` | 200 a day | mail to strangers: it caps the mail spent on them |
+
+An address with an account never touches everybody's bucket, so spending
+it (200 starts to made-up addresses) locks nobody out; over it, a
+stranger's row is still written and only its mail is skipped. An address
+someone exhausts keeps every code and link it was already mailed (a limit
+only stops new starts), and the operator's printed link has no limit.
+Beside the mail:
+
+| limit | default | store |
+|---|---|---|
+| wrong codes per address | 10 an hour, then its live codes die | Postgres (`code_strikes`) |
+| workspaces made per account | 5 an hour | this node's memory |
+| workspaces per account | 20 | Postgres (counted under a row lock) |
+
+(`config :aveline, :sign_in_mail_budget`; `Aveline.Limiter`, arithmetic in
+`Aveline.Limiter.Rules`.) The buckets in memory are best effort: per
+node, emptied by a restart (ermwut counts its global bucket in Postgres
+for a cluster; an instance is one node).
+
+`source` is a per-boot HMAC of the client IP read from the header named by
+`CLIENT_IP_HEADER` (`AvelineWeb.ClientSource`). **None is named by
+default**: trusting a header means believing whoever set it, and a
+visitor can send any header they like, so name one only when a proxy in
+front always sets it and drops a visitor's own copy (on Fly:
+`CLIENT_IP_HEADER=fly-client-ip`). Without one the bucket is left out. No
+raw IP is stored or logged. A refusal logs only the policy ("sign-in mail:
+address limited"). The limiter not answering fails open. None of this is
+a security control on its own: a token is still hashed, single use,
+fifteen minutes and five tries.
+
+## HTTPS
+
+Where the instance's address is https (`PHX_SCHEME`, default `https`), every
+request is HTTPS only, with HSTS (`AvelineWeb.Plugs.ForceSSL`, `Plug.SSL`
+behind the proxy: `x-forwarded-proto`). An instance served over plain http
+(docker compose on localhost: `PHX_SCHEME=http`) has neither.
 
 ## Mail
 
 `Aveline.Mail.sign_in/4` builds the one mail ("Sign in to Aveline", the
 link, the code spaced "482 913", "Both work for 15 minutes");
+`Aveline.Mail.dispatch/2` hands it to a supervised task, off the request;
 `Aveline.Mail.deliver/2` posts it through `Aveline.Mailer` and never
-raises: a failure is logged by address, never by token. Production:
+raises: a failure is logged with neither the address nor the token. Production:
 Postmark (`POSTMARK_TOKEN`, from `MAIL_FROM`, stream `POSTMARK_STREAM`),
 over Req. Dev: the local mailbox at `/dev/mailbox`; the link and code are
 logged and `GET /dev/last-login` answers `{email, link, code}`. Tests:

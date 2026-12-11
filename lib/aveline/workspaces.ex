@@ -11,14 +11,19 @@ defmodule Aveline.Workspaces do
   alias Aveline.Workspaces.{Place, Rules, Store}
 
   @spec create(Reader.t() | nil, map(), DateTime.t()) ::
-          {:ok, Place.t()} | {:error, :signed_out | :slug_taken | Rules.refusal()}
+          {:ok, Place.t()}
+          | {:error, :signed_out | :slug_taken | :workspace_cap | :workspace_rate | Rules.refusal()}
   def create(nil, _params, _now), do: {:error, :signed_out}
 
   def create(%Reader{user_id: user_id}, params, now) do
-    with {:ok, new} <- Rules.parse_new(params) do
+    with {:ok, new} <- Rules.parse_new(params),
+         :allowed <- rate(Aveline.Limiter.reserve([Rules.creation_bucket(user_id)], DateTime.to_unix(now))) do
       Store.create(new, user_id, now)
     end
   end
+
+  defp rate(:allowed), do: :allowed
+  defp rate(:limited), do: {:error, :workspace_rate}
 
   @spec places(Reader.t() | nil) :: [Place.t()]
   def places(nil), do: []

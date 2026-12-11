@@ -8,6 +8,7 @@ defmodule Aveline.Workspaces.Rules do
       none is typed, and never changed once given (the database refuses).
     * **The name** is what people read: trimmed, 1 to 80 characters,
       printable.
+    * **Limits**: an account makes at most 20 workspaces, 5 an hour.
     * **A member enters**; anyone else (signed out, not a member) meets the
       unknown answer (`AvelineWeb.Unknown`), never a refusal that says a
       workspace is there.
@@ -17,6 +18,9 @@ defmodule Aveline.Workspaces.Rules do
 
   @type role :: :owner | :member
   @type refusal :: :name_blank | :name_too_long | :name_unprintable | :slug_invalid
+
+  @cap 20
+  @per_hour 5
 
   @slug_max 60
   @name_max 80
@@ -81,6 +85,24 @@ defmodule Aveline.Workspaces.Rules do
     do: String.length(slug) in 1..@slug_max and Regex.match?(~r/^[a-z0-9][a-z0-9-]*$/, slug)
 
   def valid_slug?(_slug), do: false
+
+  @doc """
+  How many workspaces one account may make (20), and how fast (5 an hour):
+  a product's limits, refused in plain sentences, so one account cannot
+  fill an instance.
+  """
+  @spec limits() :: %{cap: pos_integer(), per_hour: pos_integer()}
+  def limits, do: %{cap: @cap, per_hour: @per_hour}
+
+  @doc "The creation bucket for this account (`Aveline.Limiter`)."
+  @spec creation_bucket(Ecto.UUID.t()) :: Aveline.Limiter.Bucket.t()
+  def creation_bucket(user_id),
+    do: %Aveline.Limiter.Bucket{key: "workspaces:create:" <> user_id, limit: @per_hour, window_s: 3_600}
+
+  @doc "Whether an account that has made `count` live workspaces may make one more."
+  @spec decide_create(non_neg_integer()) :: :create | {:error, :workspace_cap}
+  def decide_create(count) when count < @cap, do: :create
+  def decide_create(_count), do: {:error, :workspace_cap}
 
   @doc "A role as the database writes it, read back."
   @spec parse_role(String.t()) :: {:ok, role()} | {:error, :unknown_role}

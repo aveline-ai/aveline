@@ -44,11 +44,14 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    doing it), writes through stores, and returns a value; the controller
    renders it through `AvelineWeb.Envelope` (JSON) or `AvelineWeb.Shell`
    (the one HTML document) and writes the cookie.
-2. **Pure modules** (`lib/aveline/**/rules.ex`, `Aveline.SignIn.SignupMode`,
-   `AvelineWeb.Envelope`, `AvelineWeb.Shell`, `AvelineWeb.Who`) open their
-   moduledoc with "Pure: data in, data out." and reach for no `Repo`,
-   `Req`, `Ecto.Query`, `System`, `Application`, clock, randomness or
-   process state (`test/aveline/guards_test.exs`).
+2. **Pure modules** (`lib/aveline/**/*rules.ex`, `Aveline.SignIn.SignupMode`,
+   `AvelineWeb.Envelope`, `AvelineWeb.Shell`, `AvelineWeb.Who`,
+   `AvelineWeb.SessionCookie`) open their moduledoc with "Pure: data in,
+   data out." and reach for no `Repo`, `Req`, `Ecto.Query`, `System`,
+   `Application`, clock, randomness, process state, and no store or
+   process module by any name or alias (`Users`, `Sessions`,
+   `LoginTokens`, `CodeStrikes`, `*.Store`, `Limiter`, `Mailer`;
+   `test/aveline/guards_test.exs`).
 3. **Stores** (`*/store.ex`, `Aveline.Accounts.Users`, `.Sessions`,
    `Aveline.SignIn.LoginTokens`) are the only code that touches the
    database; they speak structs (`Place`, `Reader`, `Pending`), decide
@@ -88,9 +91,14 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
   prod); tokens and codes are sha256 at rest, never logged, single use, 15
   minutes, five tries, compared in constant time; a code redeems only
   from the browser that asked; starting a sign-in answers the same for
-  every address and every SIGNUP mode; `next` is a local path or nothing;
-  a sign-in starts a fresh session; sign-out revokes the session's row; the
-  shell never carries the email. Keep every one of these when you touch
+  every address and every SIGNUP mode, writes the same row for every
+  address within the caller's limits and mails off the request (no
+  existence oracle); everybody's mail bucket counts strangers only; ten
+  wrong codes an hour per address kill its codes; `next` is a local path
+  or nothing; a sign-in starts a fresh session and every start a fresh
+  browser key; sign-out revokes the session's row (or all of them); idle
+  sessions die at 30 days; the cookie is `__Host-` where Secure; the shell
+  never carries the email; production defaults to `SIGNUP=closed`. Keep every one of these when you touch
   it, and say so in the PR if you change one.
 - **The unknown answer.** Anyone who may not see a workspace (signed out,
   not a member; from PR 2 a key for another workspace, a revoked key) gets
@@ -150,9 +158,9 @@ deploy.
 
 ```
 lib/aveline/sign_in.ex           the sign-in doors (start, link, code, logout, rename, operator_link)
-lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens (store), secrets,
+lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens and code_strikes (stores), secrets,
                                  context, pending, signed_in, login_token (schema)
-lib/aveline/accounts/            username_rules (pure), users and sessions (stores), reader, schemas
+lib/aveline/accounts/            username_rules and session_rules (pure), users and sessions (stores), reader, schemas
 lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
 lib/aveline/workspaces/          rules (pure), store, place, new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
@@ -162,8 +170,8 @@ lib/aveline/settings.ex          the instance's settings, read at the edge
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
 lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM), for PR 6
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent
-lib/aveline_web/                 envelope, unknown, shell, who, doors, client_source, endpoint,
-                                 plugs/{reader,workspace_door}, controllers/
+lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
+                                 plugs/{reader,workspace_door,force_ssl}, controllers/
 assets/src/                      Main, Route, Session, Scheme, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Workspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-pages

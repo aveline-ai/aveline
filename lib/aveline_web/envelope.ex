@@ -21,6 +21,8 @@ defmodule AvelineWeb.Envelope do
           | Aveline.Accounts.UsernameRules.refusal()
           | Aveline.Workspaces.Rules.refusal()
           | :slug_taken
+          | :workspace_cap
+          | :workspace_rate
           | :csrf
           | :not_found
 
@@ -59,6 +61,13 @@ defmodule AvelineWeb.Envelope do
     do: invalid("An address is lowercase letters, digits and dashes, starting with a letter or digit")
 
   def explain(:slug_taken), do: {409, "slug_taken", "That address is taken. Pick another."}
+
+  def explain(:workspace_cap),
+    do: {422, "workspace_cap", "You have made 20 workspaces, the most one account may."}
+
+  def explain(:workspace_rate),
+    do: {429, "rate_limited", "That is five new workspaces this hour. Try again in a while."}
+
   def explain(:csrf), do: {403, "csrf", "This page was open a while. Try again."}
   def explain(:not_found), do: {404, "not_found", "Nothing is here."}
 

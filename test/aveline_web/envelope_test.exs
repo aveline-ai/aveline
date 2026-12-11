@@ -21,6 +21,8 @@ defmodule AvelineWeb.EnvelopeTest do
     :name_unprintable,
     :slug_invalid,
     :slug_taken,
+    :workspace_cap,
+    :workspace_rate,
     :csrf,
     :not_found
   ]
@@ -33,7 +35,7 @@ defmodule AvelineWeb.EnvelopeTest do
   test "every reason a door returns is a status, a code and a sentence" do
     for reason <- @reasons do
       {status, body} = Envelope.error(reason)
-      assert status in [401, 403, 404, 409, 422]
+      assert status in [401, 403, 404, 409, 422, 429]
 
       assert %{"ok" => false, "error" => %{"code" => code, "message" => message}} =
                Jason.decode!(IO.iodata_to_binary(body))

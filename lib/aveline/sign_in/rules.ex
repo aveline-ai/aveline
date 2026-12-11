@@ -9,9 +9,12 @@ defmodule Aveline.SignIn.Rules do
       the hash of the browser's key; a code typed anywhere else is `:dead`.
     * **No enumeration.** Starting a sign-in answers the same whether the
       address has an account, has none, is over its limit, or may not make
-      one (`decide_start/3` only says whether a mail goes).
+      one; and it writes the same row for every address within the
+      caller's limits (`decide_start/3`), so a code tried after it answers
+      the same too. Only whether a mail goes differs, off the request.
     * **Fifteen minutes, one use, five tries.** `ttl_s/0`, `code_attempts/0`,
-      `code_verdict/3`.
+      `code_verdict/3`; and ten wrong codes an hour per address
+      (`strike_verdict/1`).
     * **`next` is a local path or nothing** (`local_path/1`).
 
   No IO here: the clock, the stores and the randomness are the caller's.
@@ -104,39 +107,74 @@ defmodule Aveline.SignIn.Rules do
   end
 
   @doc """
-  The buckets a start reserves, all or none: the browser's, the
-  address's, the source's (only when the trusted header gave one) and
-  everybody's. `budget` is the configured ceilings.
+  The caller's buckets a start reserves, all or none, for every address
+  alike: the browser's, the address's and the source's (only when a
+  trusted header gave one). A refusal here writes nothing for any address,
+  so it says nothing about who exists.
   """
-  @spec buckets(address(), String.t() | nil, String.t() | nil, keyword()) :: [Bucket.t()]
-  def buckets(address, browser, source, budget) do
+  @spec caller_buckets(address(), String.t() | nil, String.t() | nil, keyword()) :: [Bucket.t()]
+  def caller_buckets(address, browser, source, budget) do
     [
       browser && bucket("start:browser:" <> browser, budget[:browser]),
       bucket("start:address:" <> address, budget[:address]),
-      source && bucket("start:source:" <> source, budget[:source]),
-      bucket("start:global", budget[:global])
+      source && bucket("start:source:" <> source, budget[:source])
     ]
     |> Enum.reject(&is_nil/1)
   end
 
+  @doc """
+  Everybody's bucket: the mail spent on addresses with no account (a new
+  account's first mail). It caps the mail an instance sends to strangers;
+  an address with an account never touches it, so nobody can lock the
+  instance's people out by spending it.
+  """
+  @spec global_bucket(keyword()) :: Bucket.t()
+  def global_bucket(budget), do: bucket("start:global", budget[:global])
+
   defp bucket(key, ceiling),
     do: %Bucket{key: key, limit: Keyword.fetch!(ceiling, :limit), window_s: Keyword.fetch!(ceiling, :window_s)}
 
-  @doc """
-  Whether a start sends a mail. The answer to the asker is the same either
-  way: only this says what happens.
-
-    * over a limit: silence;
-    * an account exists: a mail;
-    * no account, and this instance makes accounts (`SignupMode`): a mail;
-    * no account, and it does not: silence.
+  @typedoc """
+  What a start does. `:silent` writes nothing. `{:issue, mail}` writes the
+  sign-in's row (with its code, tied to the browser) whatever the address,
+  so a code tried after it answers the same for every address; `mail`
+  says whether a mail goes: always for an account, within everybody's
+  budget for an address that may become one, never for one that may not.
   """
-  @spec decide_start(:allowed | :limited, :exists | :none, SignupMode.t()) :: :send | :silent
+  @type start :: :silent | {:issue, :mail | :mail_within_global | :no_mail}
+
+  @doc """
+  What a start does. The answer to the asker is the same either way.
+  """
+  @spec decide_start(:allowed | :limited, :exists | :none, SignupMode.t()) :: start()
   def decide_start(:limited, _account, _mode), do: :silent
-  def decide_start(:allowed, :exists, _mode), do: :send
+  def decide_start(:allowed, :exists, _mode), do: {:issue, :mail}
 
   def decide_start(:allowed, :none, mode),
-    do: if(SignupMode.may_create?(mode), do: :send, else: :silent)
+    do: if(SignupMode.may_create?(mode), do: {:issue, :mail_within_global}, else: {:issue, :no_mail})
+
+  @doc "Whether a mail goes, once everybody's bucket has answered (when it was asked)."
+  @spec decide_mail(:mail | :mail_within_global | :no_mail, :allowed | :limited | :not_asked) :: :send | :skip
+  def decide_mail(:mail, _global), do: :send
+  def decide_mail(:mail_within_global, :allowed), do: :send
+  def decide_mail(:mail_within_global, :limited), do: :skip
+  def decide_mail(:no_mail, _global), do: :skip
+
+  @strike_limit 10
+  @strike_window_s 3_600
+
+  @doc "Wrong codes an address may have in an hour before its codes die, and the hour."
+  @spec strikes() :: {pos_integer(), pos_integer()}
+  def strikes, do: {@strike_limit, @strike_window_s}
+
+  @doc """
+  After a wrong code, the address's count in its hour: the tenth kills
+  every live code for that address (its mailed links still work), so
+  guessing across many sign-ins gets ten tries an hour, not five a token.
+  """
+  @spec strike_verdict(pos_integer()) :: :counted | :kill_codes
+  def strike_verdict(count) when count >= @strike_limit, do: :kill_codes
+  def strike_verdict(_count), do: :counted
 
   @doc """
   A spent token's sign-in: the account it names, made if the instance (or

@@ -7,6 +7,9 @@ defmodule AvelineWeb.WorkspacesApiTest do
   """
   use AvelineWeb.ConnCase, async: false
 
+  # A refused creation logs its policy.
+  @moduletag :capture_log
+
   alias Aveline.Repo
   import Ecto.Query, only: [from: 2]
 
@@ -65,6 +68,33 @@ defmodule AvelineWeb.WorkspacesApiTest do
                build_conn() |> with_csrf() |> create(%{"name" => "Acme"}) |> json_response(401)
 
       assert Repo.aggregate(Workspace, :count) == 0
+    end
+
+    test "an account makes at most 20 workspaces" do
+      owner = signed_in(build_conn(), "her@example.com")
+      user_id = Repo.get_by!(Aveline.Accounts.User, email: "her@example.com").id
+
+      for n <- 1..20 do
+        Repo.insert!(%Workspace{slug: "made-#{n}", name: "Made #{n}", created_by: user_id})
+      end
+
+      assert %{"error" => %{"code" => "workspace_cap", "message" => message}} =
+               owner |> create(%{"name" => "One more"}) |> json_response(422)
+
+      assert message =~ "20 workspaces"
+      assert Repo.aggregate(Workspace, :count) == 20
+    end
+
+    test "an account makes at most 5 workspaces an hour" do
+      owner = signed_in(build_conn(), "her@example.com")
+      for n <- 1..5, do: owner |> create(%{"name" => "Quick #{n}"}) |> json_response(200)
+
+      assert %{"error" => %{"code" => "rate_limited"}} = owner |> create(%{"name" => "Quick 6"}) |> json_response(429)
+      assert Repo.aggregate(Workspace, :count) == 5
+
+      # another account is not held up by this one
+      other = signed_in(build_conn(), "him@example.com")
+      assert %{"ok" => true} = other |> create(%{"name" => "His"}) |> json_response(200)
     end
 
     test "a slug never changes once given" do
