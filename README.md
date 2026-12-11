@@ -67,7 +67,8 @@ fly deploy
 Run it from a checkout of the `v1` branch. Pushing to `v1` also deploys
 (`.github/workflows/fly-deploy.yml`); pushing to `main` never does. The
 hosted instance is served at the address `PHX_HOST` names in `fly.toml`;
-`LEGACY_HOSTS` there lists old addresses that still forward to it.
+`LEGACY_HOSTS` there can list old addresses that should still forward to it
+(none today).
 
 ## Self-hosting (docker compose)
 
