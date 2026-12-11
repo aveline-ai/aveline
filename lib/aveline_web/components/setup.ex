@@ -7,17 +7,20 @@ defmodule AvelineWeb.Setup do
   """
   use AvelineWeb, :html
 
-  @canonical_base "https://app.aveline.ai"
+  # The address the `aveline` CLI talks to when given no --api-url (its
+  # built-in default). Not this instance's address: that is
+  # Aveline.Config.base_url/0, read at boot.
+  @cli_default_api_url "https://app.aveline.ai"
 
   @doc """
-  Non-nil when this instance is served somewhere other than the
-  canonical host (staging, self-hosted): the CLI must be pointed at it
-  explicitly, so the prompt and the manual steps carry --api-url.
+  Non-nil when this instance's address differs from the CLI's default
+  address: the CLI must be pointed at it explicitly, so the prompt and
+  the manual steps carry --api-url.
   """
-  def api_base_override do
-    base = AvelineWeb.Endpoint.url()
-    if base == @canonical_base, do: nil, else: base
-  end
+  def api_base_override, do: api_base_override(Aveline.Config.base_url())
+
+  @doc false
+  def api_base_override(base), do: if(base == @cli_default_api_url, do: nil, else: base)
 
   @doc """
   The copy-paste prompt a user hands their coding agent (Claude Code,

@@ -7,6 +7,11 @@ defmodule AvelineWeb.Endpoint do
   # LiveView socket
   socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]
 
+  # Old addresses (env LEGACY_HOSTS): pages 301 to this instance's
+  # address, API calls are served, no cookie is set there. First, so its
+  # cookie strip runs after every other before_send callback.
+  plug AvelineWeb.Plugs.LegacyHosts
+
   # Serve at "/" the static files from "priv/static" directory.
   plug Plug.Static,
     at: "/",
@@ -35,12 +40,13 @@ defmodule AvelineWeb.Endpoint do
   plug Plug.Head
 
   plug Corsica,
-    origins: [Aveline.Config.client_base_url!()],
+    origins: {Aveline.Config, :own_origin?, []},
     allow_credentials: true,
     max_age: 600,
     allow_methods: :all,
     allow_headers: :all
 
+  plug AvelineWeb.Plugs.MigrateSessionCookie, @session_options
   plug Plug.Session, @session_options
   plug AvelineWeb.Router
 end

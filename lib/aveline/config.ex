@@ -1,5 +1,4 @@
 defmodule Aveline.Config do
-  @client_base_url Application.compile_env!(:aveline, :client_base_url)
   @landing_page_url Application.compile_env!(:aveline, :landing_page_url)
   @session_options Application.compile_env!(:aveline, :session_options)
 
@@ -8,15 +7,48 @@ defmodule Aveline.Config do
   """
 
   @doc """
-  Returns the landing page URL for the application.
-  Defaults to "https://aveline.ai" if not configured.
+  Returns the landing page URL for the application ("https://aveline.ai",
+  set in config/config.exs).
   """
   def landing_page_url!, do: @landing_page_url
 
   @doc """
-  Returns the client base URL for the application.
+  This instance's public address, e.g. "https://charlie.aveline.ai": the
+  endpoint's `url` config, which production sets at boot from `PHX_HOST`
+  (config/runtime.exs). Nothing about the address is compiled in.
   """
-  def client_base_url!, do: @client_base_url
+  def base_url, do: AvelineWeb.Endpoint.url()
+
+  @doc """
+  Corsica origin check (`origins: {Aveline.Config, :own_origin?, []}`):
+  only this instance's own address, read per request.
+  """
+  def own_origin?(_conn, origin), do: origin == base_url()
+
+  @doc """
+  Old host names this instance used to live at (env `LEGACY_HOSTS`, comma
+  separated, default none). See `AvelineWeb.Plugs.LegacyHosts`.
+  """
+  def legacy_hosts, do: Application.get_env(:aveline, :legacy_hosts, [])
+
+  @doc """
+  Parse a comma-separated host list (`LEGACY_HOSTS`): trimmed, lowercase,
+  empty entries dropped.
+  """
+  def parse_hosts(nil), do: []
+
+  def parse_hosts(raw) when is_binary(raw) do
+    raw |> String.split(",") |> Enum.map(&(&1 |> String.trim() |> String.downcase())) |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc """
+  The websocket `check_origin` list: `CHECK_ORIGIN` when set (an
+  instance reached at a scheme or port other than https on 443, such as
+  docker compose on http://localhost:7151), otherwise only the app's own
+  address. Legacy hosts are never in it.
+  """
+  def check_origins(host, nil), do: ["https://" <> host]
+  def check_origins(_host, raw) when is_binary(raw), do: String.split(raw, ",", trim: true)
 
   @doc """
   Returns the session options for the application.

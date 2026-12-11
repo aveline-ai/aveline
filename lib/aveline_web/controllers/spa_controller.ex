@@ -20,7 +20,9 @@ defmodule AvelineWeb.SpaController do
       user: user && %{id: user.id, username: user.username},
       # "open" | "invite" | "closed": which sign-up links the pages show.
       # The server enforces it either way (SignupApiController).
-      signup: Atom.to_string(Aveline.Config.signup_mode())
+      signup: Atom.to_string(Aveline.Config.signup_mode()),
+      # This instance's host, for copy that shows its own address.
+      host: String.replace(Aveline.Config.base_url(), ~r{^https?://}, "")
     }
 
     conn

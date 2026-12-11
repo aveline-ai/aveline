@@ -5,9 +5,8 @@ services:
     build:
       context: .
       args:
-        # Host-only, non-secure session cookie: works on localhost and on
-        # the Tailscale hostname (still HTTPS + WireGuard in transit).
-        SESSION_COOKIE_DOMAIN: ""
+        # Non-secure session cookie: works over http on localhost and on
+        # the Tailscale hostname (still WireGuard in transit).
         SESSION_COOKIE_SECURE: "false"
     restart: unless-stopped
     # Run pending migrations before serving; a no-op when there are none.

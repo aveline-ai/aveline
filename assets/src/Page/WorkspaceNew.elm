@@ -207,7 +207,7 @@ viewForm model =
                             [ span [ class "auth-error", style "margin" "0" ] [ text err ] ]
 
                         Nothing ->
-                            [ text "aveline.ai/w/"
+                            [ text (model.session.host ++ "/w/")
                             , code [] [ text (Maybe.withDefault "" slugPreview) ]
                             ]
                     )
