@@ -1,541 +1,445 @@
-module Main exposing (main)
+port module Main exposing (main)
 
-{-| SPA shell: routing + page dispatch + the shared workspace chrome
-(sidebar; see Ui.Chrome). STABLE shared surface — page agents fill
-their Page.\* module; only the coordinator edits this file.
+{-| The whole client: one `Browser.application` that owns every URL. The
+shell's flags say who is reading (`Session`), and `/papi/me` is asked on
+every boot as well, which brings the account's email and the session's
+current CSRF token.
+
+Pages: home (`Page.Home`), a new workspace (`Page.NewWorkspace`), a
+workspace (`Page.Workspace`), the page a mailed link opens (`Page.Login`)
+and the unknown page. The bar (`Ui.Shell`) holds the workspace menu, the
+sun and moon and the account menu, whose Log in opens the one sign-in
+(`Ui.SignIn`) in a dialog (`Ui.Dialog`).
+
 -}
 
 import Api
-import Api.Docs
-import Api.Workspaces
-import Browser exposing (Document)
+import Api.Auth as Auth
+import Browser
 import Browser.Events
 import Browser.Navigation as Nav
 import Html exposing (Html)
-import Json.Decode as Decode
-import Page.Activity
-import Page.DataSources
-import Page.DocShow
-import Page.Docs
-import Page.Guide
-import Page.Home
-import Page.Invite
-import Page.Login
-import Page.Settings
-import Page.Signup
-import Page.Team
-import Page.Welcome
-import Page.WorkspaceNew
+import Html.Attributes exposing (class, id)
+import Json.Decode as D
+import Page.Home as Home
+import Page.Login as Login
+import Page.NewWorkspace as NewWorkspace
+import Page.Workspace as Workspace
 import Route exposing (Route)
+import Scheme exposing (Scheme)
 import Session exposing (Session)
-import Ui.Chrome as Chrome
+import Ui.Dialog as Dialog
+import Ui.Focus as Focus
+import Ui.Shell as Shell
+import Ui.SignIn as SignIn
 import Url exposing (Url)
 
 
-main : Program Decode.Value Model Msg
+port applyScheme : String -> Cmd msg
+
+
+type alias Flags =
+    { session : Session
+    , login : Maybe String
+    }
+
+
+flagsDecoder : D.Decoder Flags
+flagsDecoder =
+    D.map2 Flags
+        Session.decoder
+        (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
+
+
+type Page
+    = HomePage Home.Model
+    | NewPage NewWorkspace.Model
+    | WorkspacePage Workspace.Model
+    | LoginPage Login.Model
+    | NotFoundPage
+
+
+type alias Model =
+    { key : Nav.Key
+    , session : Session
+    , route : Route
+    , page : Page
+    , menu : Maybe Shell.Menu
+    , dialog : Maybe SignIn.Model
+    , loginFlags : Maybe String
+    }
+
+
+type Msg
+    = UrlRequested Browser.UrlRequest
+    | UrlChanged Url
+    | GotMe (Result Api.Error Auth.Me)
+    | ToggledMenu Shell.Menu
+    | ClosedMenus
+    | PickedScheme Scheme
+    | PressedLogIn
+    | PressedLogOut
+    | GotLogout (Result Api.Error String)
+    | DialogMsg SignIn.Msg
+    | ClosedDialog
+    | PressedEscape
+    | HomeMsg Home.Msg
+    | NewMsg NewWorkspace.Msg
+    | WorkspaceMsg Workspace.Msg
+    | LoginMsg Login.Msg
+    | Focused
+
+
+main : Program D.Value Model Msg
 main =
     Browser.application
         { init = init
         , view = view
         , update = update
         , subscriptions = subscriptions
-        , onUrlRequest = LinkClicked
+        , onUrlRequest = UrlRequested
         , onUrlChange = UrlChanged
         }
 
 
-type alias Model =
-    { key : Nav.Key
-    , session : Session
-    , page : Page
-    , route : Maybe Route
-    , chrome : Maybe ChromeModel
-    }
-
-
-{-| Sidebar data for the current workspace. Fetched when entering a
-workspace, kept across same-workspace navigations, dropped on bare
-(auth) routes. Fetch failures leave the lists empty — the chrome still
-renders with the slug as the workspace name.
--}
-type alias ChromeModel =
-    { slug : String
-    , workspaces : List Api.Workspaces.Workspace
-    , sections : Maybe Chrome.Sections
-    , switcherOpen : Bool
-    }
-
-
-type Page
-    = NotFound
-    | Signup Page.Signup.Model
-    | Login Page.Login.Model
-    | Invite Page.Invite.Model
-    | WorkspaceNew Page.WorkspaceNew.Model
-    | Home Page.Home.Model
-    | Welcome Page.Welcome.Model
-    | Docs Page.Docs.Model
-    | DocShow Page.DocShow.Model
-    | Activity Page.Activity.Model
-    | DataSources Page.DataSources.Model
-    | Team Page.Team.Model
-    | Settings Page.Settings.Model
-    | Guide Page.Guide.Model
-
-
-type Msg
-    = LinkClicked Browser.UrlRequest
-    | UrlChanged Url
-    | SignupMsg Page.Signup.Msg
-    | LoginMsg Page.Login.Msg
-    | InviteMsg Page.Invite.Msg
-    | WorkspaceNewMsg Page.WorkspaceNew.Msg
-    | HomeMsg Page.Home.Msg
-    | WelcomeMsg Page.Welcome.Msg
-    | DocsMsg Page.Docs.Msg
-    | DocShowMsg Page.DocShow.Msg
-    | ActivityMsg Page.Activity.Msg
-    | DataSourcesMsg Page.DataSources.Msg
-    | TeamMsg Page.Team.Msg
-    | SettingsMsg Page.Settings.Msg
-    | GuideMsg Page.Guide.Msg
-    | GotChromeWorkspaces (Result Api.Error (List Api.Workspaces.Workspace))
-    | GotChromeViews String (Result Api.Error (List Api.Docs.ViewDef))
-    | SwitcherToggled Bool
-    | DismissSwitcher
-
-
-init : Decode.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
-init flags url key =
+init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
+init raw url key =
     let
-        session =
-            Decode.decodeValue Session.decoder flags
-                |> Result.withDefault { csrf = "", user = Nothing, signup = Session.SignupOpen, host = "", url = "" }
-    in
-    routeTo url
-        { key = key
-        , session = session
-        , page = NotFound
-        , route = Nothing
-        , chrome = Nothing
-        }
+        flags =
+            D.decodeValue flagsDecoder raw
+                |> Result.withDefault { session = { csrf = "", me = Nothing, scheme = Scheme.Light }, login = Nothing }
 
-
-routeTo : Url -> Model -> ( Model, Cmd Msg )
-routeTo url oldModel =
-    let
         route =
             Route.fromUrl url
 
-        ( chrome, chromeCmd ) =
-            syncChrome route oldModel
-
-        model =
-            { oldModel | route = route, chrome = chrome }
-
-        wrap toPage toMsg ( pageModel, cmd ) =
-            ( { model | page = toPage pageModel }
-            , Cmd.batch [ Cmd.map toMsg cmd, chromeCmd ]
-            )
+        ( page, pageCmd ) =
+            enter flags.session flags.login route
     in
-    case route of
-        Nothing ->
-            ( { model | page = NotFound }, chromeCmd )
-
-        Just Route.Signup ->
-            wrap Signup SignupMsg (Page.Signup.init model.session)
-
-        Just Route.Login ->
-            wrap Login LoginMsg (Page.Login.init model.session (queryParam "next" url))
-
-        Just (Route.Invite code) ->
-            wrap Invite InviteMsg (Page.Invite.init model.session code)
-
-        Just Route.WorkspaceNew ->
-            wrap WorkspaceNew WorkspaceNewMsg (Page.WorkspaceNew.init model.session)
-
-        Just (Route.Home slug) ->
-            wrap Home HomeMsg (Page.Home.init model.session slug)
-
-        Just (Route.Welcome slug) ->
-            wrap Welcome WelcomeMsg (Page.Welcome.init model.session slug)
-
-        Just (Route.Docs slug) ->
-            wrap Docs DocsMsg (Page.Docs.init model.session slug Nothing)
-
-        Just (Route.DocsView slug name) ->
-            wrap Docs DocsMsg (Page.Docs.init model.session slug (Just name))
-
-        Just (Route.DocShow slug docSlug) ->
-            wrap DocShow DocShowMsg (Page.DocShow.init model.session slug docSlug Nothing)
-
-        Just (Route.DocShowVersion slug docSlug version) ->
-            wrap DocShow DocShowMsg (Page.DocShow.init model.session slug docSlug (Just version))
-
-        Just (Route.Activity slug) ->
-            wrap Activity ActivityMsg (Page.Activity.init model.session slug)
-
-        Just (Route.DataSources slug) ->
-            wrap DataSources DataSourcesMsg (Page.DataSources.init model.session slug)
-
-        Just (Route.Team slug) ->
-            wrap Team TeamMsg (Page.Team.init model.session slug)
-
-        Just (Route.Settings slug) ->
-            wrap Settings SettingsMsg (Page.Settings.init model.session slug)
-
-        Just (Route.Guide slug) ->
-            wrap Guide GuideMsg (Page.Guide.init model.session slug)
-
-
-{-| Read one query parameter from the raw query string (Route parses
-paths only; ?next= on /login is the lone query-param dependency).
--}
-queryParam : String -> Url -> Maybe String
-queryParam name url =
-    url.query
-        |> Maybe.andThen
-            (\q ->
-                String.split "&" q
-                    |> List.filterMap
-                        (\pair ->
-                            case String.split "=" pair of
-                                key :: rest ->
-                                    if key == name then
-                                        Url.percentDecode (String.join "=" rest)
-
-                                    else
-                                        Nothing
-
-                                [] ->
-                                    Nothing
-                        )
-                    |> List.head
-            )
-
-
-{-| Keep sidebar data in step with the route: entering a workspace
-fetches the switcher's workspace list + the viewer's views for that
-workspace; navigating within the same workspace reuses what we have;
-bare (auth) routes drop the chrome.
--}
-syncChrome : Maybe Route -> Model -> ( Maybe ChromeModel, Cmd Msg )
-syncChrome route model =
-    case route |> Maybe.andThen Route.workspaceSlug of
-        Nothing ->
-            ( Nothing, Cmd.none )
-
-        Just slug ->
-            case model.chrome of
-                Just chrome ->
-                    if chrome.slug == slug then
-                        -- Same workspace: keep the fetched data, but the
-                        -- switcher never survives a navigation.
-                        ( Just { chrome | switcherOpen = False }, Cmd.none )
-
-                    else
-                        enterWorkspace model.session slug
-
-                Nothing ->
-                    enterWorkspace model.session slug
-
-
-enterWorkspace : Session -> String -> ( Maybe ChromeModel, Cmd Msg )
-enterWorkspace session slug =
-    ( Just { slug = slug, workspaces = [], sections = Nothing, switcherOpen = False }
-    , Cmd.batch
-        [ Api.Workspaces.fetch session GotChromeWorkspaces
-        , Api.Docs.fetchViews session slug (GotChromeViews slug)
-        ]
+    ( { key = key
+      , session = flags.session
+      , route = route
+      , page = page
+      , menu = Nothing
+      , dialog = Nothing
+      , loginFlags = flags.login
+      }
+    , Cmd.batch [ pageCmd, Auth.fetchMe flags.session GotMe ]
     )
+
+
+{-| The page a route draws, and what it asks for as it opens.
+-}
+enter : Session -> Maybe String -> Route -> ( Page, Cmd Msg )
+enter session loginFlags route =
+    case route of
+        Route.Home ->
+            Home.init session |> Tuple.mapBoth HomePage (Cmd.map HomeMsg)
+
+        Route.NewWorkspace ->
+            NewWorkspace.init session |> Tuple.mapBoth NewPage (Cmd.map NewMsg)
+
+        Route.Workspace slug ->
+            Workspace.init session slug |> Tuple.mapBoth WorkspacePage (Cmd.map WorkspaceMsg)
+
+        Route.Login token ->
+            Login.init { token = token, flags = loginFlags } |> Tuple.mapBoth LoginPage (Cmd.map LoginMsg)
+
+        Route.NotFound ->
+            ( NotFoundPage, Cmd.none )
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
-    let
-        step toPage toMsg pageUpdate pageMsg pageModel =
+    case msg of
+        UrlRequested (Browser.Internal url) ->
+            ( { model | menu = Nothing }, Nav.pushUrl model.key (Url.toString url) )
+
+        UrlRequested (Browser.External href) ->
+            ( model, Nav.load href )
+
+        UrlChanged url ->
             let
-                ( newPageModel, cmd ) =
-                    pageUpdate pageMsg pageModel
+                route =
+                    Route.fromUrl url
+
+                ( page, cmd ) =
+                    enter model.session Nothing route
             in
-            ( { model | page = toPage newPageModel }, Cmd.map toMsg cmd )
-    in
-    case ( msg, model.page ) of
-        ( LinkClicked (Browser.Internal url), _ ) ->
-            -- Any link click dismisses the switcher, including one to
-            -- the URL we are already on (which yields no UrlChanged).
-            case Route.fromUrl url of
-                Just _ ->
-                    ( setSwitcherOpen False model, Nav.pushUrl model.key (Url.toString url) )
+            ( { model | route = route, page = page, menu = Nothing }, cmd )
+
+        GotMe (Ok me) ->
+            ( { model | session = model.session |> Session.withUser me.user |> Session.withCsrf me.csrf }, Cmd.none )
+
+        GotMe (Err _) ->
+            ( model, Cmd.none )
+
+        ToggledMenu menu ->
+            if model.menu == Just menu then
+                ( { model | menu = Nothing }, Cmd.none )
+
+            else
+                ( { model | menu = Just menu }, Focus.after (Shell.menuId menu) Focused )
+
+        ClosedMenus ->
+            ( { model | menu = Nothing }, Cmd.none )
+
+        PickedScheme scheme ->
+            ( { model | session = Session.withScheme scheme model.session }, applyScheme (Scheme.toString scheme) )
+
+        PressedLogIn ->
+            let
+                ( signIn, cmd ) =
+                    SignIn.init { next = currentPath model, email = "" }
+            in
+            ( { model | menu = Nothing, dialog = Just signIn }, Cmd.map DialogMsg cmd )
+
+        PressedLogOut ->
+            ( { model | menu = Nothing }, Auth.logout model.session GotLogout )
+
+        GotLogout (Ok csrf) ->
+            ( { model | session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
+            , Nav.pushUrl model.key "/"
+            )
+
+        GotLogout (Err _) ->
+            ( model, Cmd.none )
+
+        DialogMsg sub ->
+            case model.dialog of
+                Just signIn ->
+                    let
+                        ( next, cmd, out ) =
+                            SignIn.update model.session sub signIn
+
+                        withDialog =
+                            { model | dialog = Just next }
+                    in
+                    case out of
+                        SignIn.Continue path ->
+                            ( { model | dialog = Nothing }, Nav.pushUrl model.key path )
+
+                        _ ->
+                            ( signedIn (signInOut out) withDialog, Cmd.map DialogMsg cmd )
 
                 Nothing ->
-                    -- Same-origin but not an SPA route (e.g. /logout):
-                    -- hand it to the server like the LV's plain <a>.
-                    ( setSwitcherOpen False model, Nav.load (Url.toString url) )
-
-        ( LinkClicked (Browser.External href), _ ) ->
-            ( setSwitcherOpen False model, Nav.load href )
-
-        ( UrlChanged url, _ ) ->
-            routeTo url model
-
-        ( SignupMsg m, Signup pm ) ->
-            step Signup SignupMsg Page.Signup.update m pm
-
-        ( LoginMsg m, Login pm ) ->
-            step Login LoginMsg Page.Login.update m pm
-
-        ( InviteMsg m, Invite pm ) ->
-            step Invite InviteMsg Page.Invite.update m pm
-
-        ( WorkspaceNewMsg m, WorkspaceNew pm ) ->
-            step WorkspaceNew WorkspaceNewMsg Page.WorkspaceNew.update m pm
-
-        ( HomeMsg m, Home pm ) ->
-            step Home HomeMsg Page.Home.update m pm
-
-        ( WelcomeMsg m, Welcome pm ) ->
-            step Welcome WelcomeMsg Page.Welcome.update m pm
-
-        ( DocsMsg m, Docs pm ) ->
-            step Docs DocsMsg Page.Docs.update m pm
-
-        ( DocShowMsg m, DocShow pm ) ->
-            step DocShow DocShowMsg Page.DocShow.update m pm
-
-        ( ActivityMsg m, Activity pm ) ->
-            step Activity ActivityMsg Page.Activity.update m pm
-
-        ( DataSourcesMsg m, DataSources pm ) ->
-            step DataSources DataSourcesMsg Page.DataSources.update m pm
-
-        ( TeamMsg m, Team pm ) ->
-            step Team TeamMsg Page.Team.update m pm
-
-        ( SettingsMsg m, Settings pm ) ->
-            step Settings SettingsMsg Page.Settings.update m pm
-
-        ( GuideMsg m, Guide pm ) ->
-            step Guide GuideMsg Page.Guide.update m pm
-
-        ( GotChromeWorkspaces result, _ ) ->
-            case ( result, model.chrome ) of
-                ( Ok workspaces, Just chrome ) ->
-                    ( { model | chrome = Just { chrome | workspaces = workspaces } }
-                    , Cmd.none
-                    )
-
-                _ ->
-                    -- Load failure (or chrome already dropped): keep the
-                    -- shell rendering with what it has.
                     ( model, Cmd.none )
 
-        ( GotChromeViews slug result, _ ) ->
-            case ( result, model.chrome ) of
-                ( Ok views, Just chrome ) ->
-                    if chrome.slug == slug then
-                        ( { model
-                            | chrome =
-                                Just { chrome | sections = Just (Chrome.sectionsFromViews views) }
-                          }
-                        , Cmd.none
-                        )
+        ClosedDialog ->
+            ( { model | dialog = Nothing }, Cmd.none )
 
-                    else
-                        -- Stale response from a workspace we've left.
-                        ( model, Cmd.none )
+        PressedEscape ->
+            ( { model | dialog = Nothing, menu = Nothing }, Cmd.none )
+
+        HomeMsg sub ->
+            case model.page of
+                HomePage home ->
+                    let
+                        ( next, cmd, out ) =
+                            Home.update model.session sub home
+
+                        withPage =
+                            { model | page = HomePage next }
+                    in
+                    case out of
+                        Home.Go path ->
+                            ( withPage, Nav.pushUrl model.key path )
+
+                        Home.SignedIn user csrf ->
+                            ( signedIn (Just ( user, Just csrf )) withPage, Cmd.map HomeMsg cmd )
+
+                        Home.Renamed user ->
+                            ( signedIn (Just ( user, Nothing )) withPage, Cmd.map HomeMsg cmd )
+
+                        Home.NoOut ->
+                            ( withPage, Cmd.map HomeMsg cmd )
 
                 _ ->
                     ( model, Cmd.none )
 
-        ( SwitcherToggled open, _ ) ->
-            -- The <details> element opened/closed itself (summary click,
-            -- Enter/Space); mirror that back into the model so the two
-            -- stay in step.
-            ( setSwitcherOpen open model, Cmd.none )
+        NewMsg sub ->
+            case model.page of
+                NewPage page ->
+                    let
+                        ( next, cmd, out ) =
+                            NewWorkspace.update model.session sub page
 
-        ( DismissSwitcher, _ ) ->
-            ( setSwitcherOpen False model, Cmd.none )
+                        withPage =
+                            { model | page = NewPage next }
+                    in
+                    case out of
+                        NewWorkspace.Made place ->
+                            ( { withPage | session = Session.addPlace place model.session }
+                            , Nav.pushUrl model.key ("/w/" ++ place.slug)
+                            )
 
-        _ ->
+                        NewWorkspace.SignedIn user csrf ->
+                            ( signedIn (Just ( user, Just csrf )) withPage, Cmd.map NewMsg cmd )
+
+                        NewWorkspace.Go path ->
+                            ( withPage, Nav.pushUrl model.key path )
+
+                        NewWorkspace.Renamed user ->
+                            ( signedIn (Just ( user, Nothing )) withPage, Cmd.map NewMsg cmd )
+
+                        NewWorkspace.NoOut ->
+                            ( withPage, Cmd.map NewMsg cmd )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        WorkspaceMsg sub ->
+            case model.page of
+                WorkspacePage page ->
+                    let
+                        next =
+                            Workspace.update sub page
+                    in
+                    ( { model | page = WorkspacePage next }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        LoginMsg sub ->
+            case model.page of
+                LoginPage page ->
+                    let
+                        ( next, cmd, out ) =
+                            Login.update model.session sub page
+
+                        withPage =
+                            { model | page = LoginPage next }
+                    in
+                    case out of
+                        Login.Go path ->
+                            ( withPage, Nav.pushUrl model.key path )
+
+                        Login.SignedIn user csrf ->
+                            ( signedIn (Just ( user, Just csrf )) withPage, Cmd.map LoginMsg cmd )
+
+                        Login.Renamed user ->
+                            ( signedIn (Just ( user, Nothing )) withPage, Cmd.map LoginMsg cmd )
+
+                        Login.NoOut ->
+                            ( withPage, Cmd.map LoginMsg cmd )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        Focused ->
             ( model, Cmd.none )
 
 
-setSwitcherOpen : Bool -> Model -> Model
-setSwitcherOpen open model =
-    case model.chrome of
-        Just chrome ->
-            if chrome.switcherOpen == open then
-                model
+signInOut : SignIn.Out -> Maybe ( Session.User, Maybe String )
+signInOut out =
+    case out of
+        SignIn.SignedIn user csrf ->
+            Just ( user, Just csrf )
 
-            else
-                { model | chrome = Just { chrome | switcherOpen = open } }
+        SignIn.Renamed user ->
+            Just ( user, Nothing )
+
+        _ ->
+            Nothing
+
+
+{-| The account a sign-in (or a rename) just named, and the fresh
+session's CSRF token when a sign-in brought one.
+-}
+signedIn : Maybe ( Session.User, Maybe String ) -> Model -> Model
+signedIn account model =
+    case account of
+        Just ( user, csrf ) ->
+            { model | session = model.session |> Session.withUser (Just user) |> Session.withCsrf (Maybe.withDefault "" csrf) }
 
         Nothing ->
             model
 
 
-{-| While the switcher is open, a click anywhere outside it or an Esc
-press closes it — what every other dropdown does, and what a bare
-`<details>` does not do on its own.
--}
+currentPath : Model -> String
+currentPath model =
+    case model.route of
+        Route.Workspace slug ->
+            "/w/" ++ slug
+
+        Route.NewWorkspace ->
+            "/new"
+
+        _ ->
+            "/"
+
+
 subscriptions : Model -> Sub Msg
 subscriptions model =
-    if Maybe.map .switcherOpen model.chrome == Just True then
-        Sub.batch
-            [ Browser.Events.onClick (outsideSwitcher DismissSwitcher)
-            , Browser.Events.onKeyDown
-                (Decode.field "key" Decode.string
-                    |> Decode.andThen
-                        (\key ->
-                            if key == "Escape" then
-                                Decode.succeed DismissSwitcher
+    if model.dialog /= Nothing || model.menu /= Nothing then
+        Browser.Events.onKeyDown
+            (D.field "key" D.string
+                |> D.andThen
+                    (\key ->
+                        if key == "Escape" then
+                            D.succeed PressedEscape
 
-                            else
-                                Decode.fail "ignored key"
-                        )
-                )
-            ]
+                        else
+                            D.fail "not escape"
+                    )
+            )
 
     else
         Sub.none
 
 
-{-| Succeeds with `msg` only when the event target is outside the
-switcher, by walking up `parentNode` looking for its class. `className`
-is decoded leniently because on SVG elements it is not a string.
--}
-outsideSwitcher : Msg -> Decode.Decoder Msg
-outsideSwitcher msg =
-    Decode.field "target" (inSwitcher ())
-        |> Decode.andThen
-            (\inside ->
-                if inside then
-                    Decode.fail "click inside the switcher"
-
-                else
-                    Decode.succeed msg
-            )
-
-
-{-| True when this DOM node, or any ancestor of it, is the switcher.
--}
-inSwitcher : () -> Decode.Decoder Bool
-inSwitcher () =
-    let
-        isSwitcher =
-            Decode.oneOf
-                [ Decode.field "className" Decode.string
-                    |> Decode.map (\c -> List.member Chrome.switcherClass (String.words c))
-                , Decode.succeed False
-                ]
-    in
-    Decode.oneOf
-        [ isSwitcher
-            |> Decode.andThen
-                (\hit ->
-                    if hit then
-                        Decode.succeed True
-
-                    else
-                        Decode.field "parentNode" (Decode.lazy inSwitcher)
-                )
-        , Decode.succeed False
-        ]
-
-
-view : Model -> Document Msg
+view : Model -> Browser.Document Msg
 view model =
     { title =
-        case model.route of
-            Just route ->
-                Chrome.documentTitle route (workspaceName model)
+        case model.page of
+            WorkspacePage workspace ->
+                Workspace.title workspace |> Maybe.withDefault (Route.title model.route)
 
-            Nothing ->
-                "Aveline"
+            _ ->
+                Route.title model.route
     , body =
-        [ case model.chrome of
-            Just chrome ->
-                Chrome.view (chromeConfig model chrome) (viewPage model)
+        [ Shell.view
+            { session = model.session
+            , current =
+                case model.route of
+                    Route.Workspace slug ->
+                        Just slug
+
+                    _ ->
+                        Nothing
+            , open = model.menu
+            , onToggle = ToggledMenu
+            , onClose = ClosedMenus
+            , onPickScheme = PickedScheme
+            , onLogIn = PressedLogIn
+            , onLogOut = PressedLogOut
+            }
+            [ viewPage model ]
+        , case model.dialog of
+            Just signIn ->
+                Dialog.view
+                    { id = "signin-dialog", closeId = "signin-close", label = "Log in", heading = "LOG IN", onClose = ClosedDialog }
+                    [ Html.map DialogMsg (SignIn.view signIn) ]
 
             Nothing ->
-                viewPage model
+                Html.text ""
         ]
-    }
-
-
-{-| The current workspace's display name, once GET /papi/workspaces has
-answered.
--}
-workspaceName : Model -> Maybe String
-workspaceName model =
-    model.chrome
-        |> Maybe.andThen
-            (\chrome ->
-                chrome.workspaces
-                    |> List.filter (\w -> w.slug == chrome.slug)
-                    |> List.head
-                    |> Maybe.map .name
-            )
-
-
-chromeConfig : Model -> ChromeModel -> Chrome.Config Msg
-chromeConfig model chrome =
-    { slug = chrome.slug
-    , workspaceName = Maybe.withDefault chrome.slug (workspaceName model)
-    , workspaces = chrome.workspaces
-    , sections = chrome.sections
-    , navActive =
-        model.route
-            |> Maybe.map Chrome.navActiveFor
-            |> Maybe.withDefault Chrome.NavNone
-    , user = model.session.user
-    , switcherOpen = chrome.switcherOpen
-    , onSwitcherToggle = SwitcherToggled
     }
 
 
 viewPage : Model -> Html Msg
 viewPage model =
     case model.page of
-        NotFound ->
-            Html.text "Not found"
+        HomePage home ->
+            Html.map HomeMsg (Home.view model.session home)
 
-        Signup pm ->
-            Html.map SignupMsg (Page.Signup.view pm)
+        NewPage new ->
+            Html.map NewMsg (NewWorkspace.view model.session new)
 
-        Login pm ->
-            Html.map LoginMsg (Page.Login.view pm)
+        WorkspacePage workspace ->
+            Workspace.view workspace
 
-        Invite pm ->
-            Html.map InviteMsg (Page.Invite.view pm)
+        LoginPage login ->
+            Html.map LoginMsg (Login.view login)
 
-        WorkspaceNew pm ->
-            Html.map WorkspaceNewMsg (Page.WorkspaceNew.view pm)
-
-        Home pm ->
-            Html.map HomeMsg (Page.Home.view pm)
-
-        Welcome pm ->
-            Html.map WelcomeMsg (Page.Welcome.view pm)
-
-        Docs pm ->
-            Html.map DocsMsg (Page.Docs.view pm)
-
-        DocShow pm ->
-            Html.map DocShowMsg (Page.DocShow.view pm)
-
-        Activity pm ->
-            Html.map ActivityMsg (Page.Activity.view pm)
-
-        DataSources pm ->
-            Html.map DataSourcesMsg (Page.DataSources.view pm)
-
-        Team pm ->
-            Html.map TeamMsg (Page.Team.view pm)
-
-        Settings pm ->
-            Html.map SettingsMsg (Page.Settings.view pm)
-
-        Guide pm ->
-            Html.map GuideMsg (Page.Guide.view pm)
+        NotFoundPage ->
+            Html.p [ id "not-found", class "av-missing" ] [ Html.text "Nothing is here." ]

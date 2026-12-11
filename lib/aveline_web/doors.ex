@@ -1,0 +1,41 @@
+defmodule AvelineWeb.Doors do
+  @moduledoc """
+  What the doors share at the edge: a sign-in's context built from a
+  request (`sign_in_context/1`, reading the session's browser key, the
+  client source and the instance's settings), the time, and writing an
+  envelope.
+  """
+  import Plug.Conn
+
+  alias Aveline.SignIn.Context
+  alias AvelineWeb.Envelope
+
+  @browser_key "browser"
+
+  @spec browser_key() :: String.t()
+  def browser_key, do: @browser_key
+
+  @spec sign_in_context(Plug.Conn.t()) :: Context.t()
+  def sign_in_context(conn) do
+    %Context{
+      now: DateTime.utc_now(),
+      browser: get_session(conn, @browser_key),
+      source: AvelineWeb.ClientSource.key(conn),
+      signup_mode: Aveline.Settings.signup_mode(),
+      budget: Aveline.Settings.sign_in_mail_budget(),
+      base_url: Aveline.Settings.base_url(),
+      mail: Aveline.Settings.mail()
+    }
+  end
+
+  @doc "Send an envelope: a success's payload, or a refusal's reason."
+  @spec send_envelope(Plug.Conn.t(), {:ok, map()} | {:error, Envelope.reason()}) :: Plug.Conn.t()
+  def send_envelope(conn, {:ok, payload}), do: send_json(conn, Envelope.ok(payload))
+  def send_envelope(conn, {:error, reason}), do: send_json(conn, Envelope.error(reason))
+
+  defp send_json(conn, {status, body}) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(status, body)
+  end
+end

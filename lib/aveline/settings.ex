@@ -1,0 +1,40 @@
+defmodule Aveline.Settings do
+  @moduledoc """
+  The instance's settings, read from the application environment (set at
+  boot in config/runtime.exs). Read only at the edge, by the code that
+  builds a door's context: pure modules are handed these values.
+  """
+  alias Aveline.SignIn.{Context, SignupMode}
+
+  @spec signup_mode() :: SignupMode.t()
+  def signup_mode, do: Application.get_env(:aveline, :signup, :open)
+
+  @spec sign_in_mail_budget() :: keyword()
+  def sign_in_mail_budget, do: Application.fetch_env!(:aveline, :sign_in_mail_budget)
+
+  @spec mail() :: %{from: String.t(), stream: String.t() | nil}
+  def mail do
+    %{
+      from: Application.get_env(:aveline, :mail_from, "aveline@localhost"),
+      stream: Application.get_env(:aveline, :postmark_stream)
+    }
+  end
+
+  @doc "This instance's public address, e.g. https://aveline.example.com."
+  @spec base_url() :: String.t()
+  def base_url, do: AvelineWeb.Endpoint.url()
+
+  @doc "A sign-in context for a caller with no browser (an operator's task)."
+  @spec operator_context(DateTime.t()) :: Context.t()
+  def operator_context(now) do
+    %Context{
+      now: now,
+      browser: nil,
+      source: nil,
+      signup_mode: signup_mode(),
+      budget: sign_in_mail_budget(),
+      base_url: base_url(),
+      mail: mail()
+    }
+  end
+end

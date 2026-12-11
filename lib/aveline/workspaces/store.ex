@@ -1,0 +1,91 @@
+defmodule Aveline.Workspaces.Store do
+  @moduledoc """
+  The store of workspaces and who holds a role in each (`workspaces`,
+  `memberships`). Decides nothing: the names, the slug and the door are
+  `Aveline.Workspaces.Rules`. Speaks `Aveline.Workspaces.Place`, never an
+  Ecto struct, to the doors.
+  """
+  import Ecto.Query
+
+  alias Aveline.Repo
+  alias Aveline.Workspaces.{Membership, NewWorkspace, Place, Rules, Workspace}
+
+  @doc """
+  Make the workspace and make its creator its owner, in one transaction.
+  `{:error, :slug_taken}` when the address is someone else's already
+  (the unique index decides a race).
+  """
+  @spec create(NewWorkspace.t(), Ecto.UUID.t(), DateTime.t()) :: {:ok, Place.t()} | {:error, :slug_taken}
+  def create(%NewWorkspace{name: name, slug: slug}, user_id, now) do
+    Repo.transaction(fn ->
+      workspace =
+        %Workspace{slug: slug, name: name, created_by: user_id, inserted_at: now, updated_at: now}
+        |> Ecto.Changeset.change()
+        |> Ecto.Changeset.unique_constraint(:slug, name: :workspaces_slug_index)
+        |> Repo.insert()
+
+      case workspace do
+        {:ok, %Workspace{} = row} ->
+          Repo.insert!(%Membership{
+            workspace_id: row.id,
+            user_id: user_id,
+            role: Rules.role_name(:owner),
+            inserted_at: now,
+            updated_at: now
+          })
+
+          %Place{id: row.id, slug: row.slug, name: row.name, role: :owner}
+
+        {:error, _changeset} ->
+          Repo.rollback(:slug_taken)
+      end
+    end)
+  end
+
+  @doc "Every workspace this account holds a role in, by name."
+  @spec places_for(Ecto.UUID.t()) :: [Place.t()]
+  def places_for(user_id) do
+    from(w in Workspace,
+      join: m in Membership,
+      on: m.workspace_id == w.id,
+      where: m.user_id == ^user_id and is_nil(w.deleted_at),
+      order_by: [asc: fragment("lower(?)", w.name), asc: w.slug],
+      select: {w.id, w.slug, w.name, m.role}
+    )
+    |> Repo.all()
+    |> Enum.map(&to_place/1)
+  end
+
+  @doc """
+  What the door needs, in one read: whether `slug` names a live
+  workspace, and the reader's role there (nil for none, or for nobody
+  signed in). Returns the place when the reader holds a role.
+  """
+  @spec lookup(String.t(), Ecto.UUID.t() | nil) :: {:found, Place.t() | nil} | :none
+  def lookup(slug, nil) do
+    live? = Repo.exists?(from(w in Workspace, where: w.slug == ^slug and is_nil(w.deleted_at)))
+    if live?, do: {:found, nil}, else: :none
+  end
+
+  def lookup(slug, user_id) do
+    row =
+      from(w in Workspace,
+        left_join: m in Membership,
+        on: m.workspace_id == w.id and m.user_id == ^user_id,
+        where: w.slug == ^slug and is_nil(w.deleted_at),
+        select: {w.id, w.slug, w.name, m.role}
+      )
+      |> Repo.one()
+
+    case row do
+      nil -> :none
+      {_id, _slug, _name, nil} -> {:found, nil}
+      found -> {:found, to_place(found)}
+    end
+  end
+
+  defp to_place({id, slug, name, role}) do
+    {:ok, role} = Rules.parse_role(role)
+    %Place{id: id, slug: slug, name: name, role: role}
+  end
+end

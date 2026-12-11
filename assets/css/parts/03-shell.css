@@ -1,0 +1,97 @@
+/* ========== shell ==========
+   The bar, its menus and the tips (`Ui.Shell`, tips.js). Rule of the
+   shell: nothing moves when a control changes. The bar is one fixed
+   height; the sun and the moon share one slot; the menus float over the
+   page; a held place keeps its box while who is reading is not known. */
+
+.av-paper { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; color: var(--fg); }
+.av-page { flex: 1; width: 100%; }
+
+.av-bar {
+  position: sticky; top: 0; z-index: var(--z-bar); flex: none;
+  display: flex; align-items: center; gap: var(--space-2);
+  box-sizing: border-box; height: var(--bar-h); padding: 0 var(--space-4);
+  background-color: var(--surface-page-top); border-bottom: 1px solid var(--border);
+}
+.av-bar button { font-family: inherit; }
+.av-mark {
+  flex: none; display: inline-flex; align-items: center; gap: var(--space-2); height: 38px; padding: 0 var(--space-2); margin-left: calc(-1 * var(--space-2));
+  border-radius: var(--round-lg); color: var(--fg-strong); text-decoration: none; font-weight: var(--weight-semibold); font-size: var(--fs-lg);
+}
+.av-mark img { display: block; flex: none; }
+.av-mark:hover { background: var(--surface-hover); }
+.av-mark:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+@media (max-width: 400px) { .av-mark-word { display: none; } }
+.av-spacer { flex: 1; }
+
+/* The workspace menu's button: its width capped, the name cut short with
+   an ellipsis, so a long name never pushes the rest of the bar. */
+.av-ws { position: relative; flex: 0 1 auto; min-width: 0; height: 38px; }
+.av-ws.is-held { width: 120px; visibility: hidden; }
+.av-ws-btn {
+  display: inline-flex; align-items: center; gap: var(--space-1); box-sizing: border-box; height: 38px; max-width: min(240px, 42vw); padding: 0 var(--space-2) 0 var(--space-3);
+  border: 1px solid var(--border-strong); border-radius: var(--round-lg); background: var(--surface-raised); color: var(--fg); cursor: pointer;
+  font-size: var(--fs-md); font-weight: var(--weight-medium);
+}
+.av-ws-btn:hover { background: var(--surface-hover); }
+.av-ws-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.av-scheme { flex: none; display: grid; width: 38px; height: 38px; }
+.av-icon-btn {
+  grid-area: 1 / 1; display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
+  border: 0; border-radius: var(--round-pill); background: transparent; color: var(--fg); cursor: pointer;
+}
+.av-icon-btn:hover, .av-icon-btn:focus-visible { background: var(--surface-hover); outline: none; }
+.av-icon-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+
+/* What follows the theme on screen: the sun or the moon. Both are drawn;
+   the sheet shows one. */
+.is-for-dark { display: none !important; }
+:root[data-theme="dark"] .is-for-light { display: none !important; }
+:root[data-theme="dark"] .is-for-dark { display: grid !important; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="device"] .is-for-light { display: none !important; }
+  :root[data-theme="device"] .is-for-dark { display: grid !important; }
+}
+
+.av-account { position: relative; flex: none; width: 38px; height: 38px; }
+.av-account.is-held { visibility: hidden; }
+.av-account-btn { border: 1px solid var(--border-strong); background: var(--surface-raised); }
+
+/* The menus: float under their button, over the page, so opening one
+   moves nothing; a short screen scrolls inside it. */
+.av-menu {
+  position: absolute; top: calc(100% + 8px); z-index: var(--z-menu); box-sizing: border-box; min-width: 14rem; max-width: min(22rem, calc(100vw - 32px)); padding: 6px;
+  max-height: calc(100dvh - 80px); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-float);
+}
+.av-menu:focus { outline: none; }
+.av-menu-left { left: 0; }
+.av-menu-right { right: 0; }
+.av-menu-row, .av-menu-who {
+  display: flex; width: 100%; align-items: center; gap: var(--space-3); box-sizing: border-box; height: 42px; padding: 0 var(--space-3);
+  border: 0; border-radius: 9px; background: none; text-align: left; text-decoration: none;
+  font-size: var(--fs-lg); font-weight: var(--weight-medium); line-height: 1.2; color: var(--fg); white-space: nowrap;
+}
+.av-menu-row { cursor: pointer; }
+.av-menu-row:hover, .av-menu-row:focus-visible { background: var(--surface-hover); outline: none; }
+.av-menu-who { font-weight: var(--weight-semibold); color: var(--fg-strong); }
+.av-menu-icon { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; color: var(--fg-muted); }
+.av-menu-grow { flex: 1 1 auto; min-width: 0; }
+.av-menu-name { overflow: hidden; text-overflow: ellipsis; }
+.av-menu-role { flex: none; font-size: var(--fs-sm); color: var(--fg-hint); }
+.av-menu-rule { height: 1px; margin: 6px 4px; background: var(--border); }
+.av-scrim { position: fixed; inset: 0; z-index: calc(var(--z-bar) - 1); }
+
+/* The unknown page: one quiet line under the bar. */
+.av-missing { margin: 0; padding: var(--space-12) var(--space-4); text-align: center; color: var(--fg-muted); font-size: var(--fs-lg); }
+
+/* Tips (`assets/js/tips.js`; `data-tip` on the element, never `title`). */
+.av-tip { position: fixed; top: 0; left: 0; z-index: var(--z-tip); box-sizing: border-box; width: max-content; max-width: min(260px, calc(100vw - 16px)); padding: 8px 11px; background: var(--surface-inverse); color: var(--fg-on-inverse); border-radius: var(--round-md); font-size: 13px; font-weight: 500; line-height: 1.4; white-space: normal; overflow-wrap: break-word; box-shadow: var(--elev-float); opacity: 0; visibility: hidden; transition: opacity 0.12s ease, visibility 0s linear 0.12s; pointer-events: none; }
+.av-tip.is-open { opacity: 1; visibility: visible; transition: opacity 0.12s ease; }
+.av-tip b { font-weight: 700; }
+.av-tip-arrow { position: absolute; width: 8px; height: 8px; background: var(--surface-inverse); transform: rotate(45deg); }
+.av-tip[data-side="top"] .av-tip-arrow { bottom: -4px; }
+.av-tip[data-side="bottom"] .av-tip-arrow { top: -4px; }
+@media (prefers-reduced-motion: reduce) { .av-tip, .av-tip.is-open { transition: none; } }

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Every suite, one command. Stops at the first failure.
+#
+#   bin/check            compile (warnings are errors), the formatters,
+#                        the test lint, Elm (typecheck and tests), the asset
+#                        build, the Elixir tests without the `slow` ones
+#   bin/check --changed  only the suites your diff touches (against
+#                        origin/v2, plus the working tree): what you run
+#                        while you work
+#   bin/check --all      everything, with the slow tests, the production
+#                        release check (bin/check-prod-release) and the
+#                        advisory audits (mix hex.audit, npm audit of what
+#                        ships): what you run before you push
+#
+# The tests use AVELINE_TEST_DATABASE (default aveline_v2_test): set it to
+# a database of yours on a shared machine.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mode="${1:-}"
+case "$mode" in
+  ""|--changed|--all) ;;
+  *) echo "usage: bin/check [--changed|--all]" >&2; exit 2 ;;
+esac
+
+say() { printf '\033[1m== %s\033[0m\n' "$1"; }
+elm() { (cd assets && ../node_modules/.bin/elm "$@"); }
+
+elixir=1; elm_suite=1; assets=1
+if [[ "$mode" == "--changed" ]]; then
+  base="$(git merge-base HEAD origin/v2 2>/dev/null || echo HEAD)"
+  changed="$( (git diff --name-only "$base"; git diff --name-only; git ls-files --others --exclude-standard) | sort -u)"
+  elixir=0; elm_suite=0; assets=0
+  grep -qE '^(lib|test|test_support|config|priv/repo|mix\.(exs|lock))/?' <<<"$changed" && elixir=1
+  grep -qE '^assets/(src|tests|elm\.json)' <<<"$changed" && { elm_suite=1; assets=1; }
+  grep -qE '^assets/(css|js|build\.js)' <<<"$changed" && { assets=1; elixir=1; }
+  if (( !elixir && !elm_suite && !assets )); then echo "nothing your diff touches has a suite"; exit 0; fi
+fi
+
+if (( elixir )); then
+  say "compile (warnings are errors)"
+  MIX_ENV=test mix compile --warnings-as-errors
+  say "mix format"
+  mix format --check-formatted
+  bin/test-lint
+fi
+
+if (( elm_suite )); then
+  say "elm-format"
+  node_modules/.bin/elm-format assets/src assets/tests --validate >/dev/null
+  say "elm make"
+  elm make src/Main.elm --output=/dev/null >/dev/null
+  say "elm-test"
+  (cd assets && ../node_modules/.bin/elm-test --compiler ../node_modules/.bin/elm >/dev/null)
+fi
+
+if (( assets )); then
+  say "asset build"
+  mix assets.build >/dev/null
+fi
+
+if (( elixir )); then
+  if [[ "$mode" == "--all" ]]; then
+    say "mix test (with the slow tests)"
+    mix test --include slow
+  else
+    say "mix test"
+    mix test
+  fi
+fi
+
+if [[ "$mode" == "--all" ]]; then
+  say "production release"
+  bin/check-prod-release
+  say "advisories"
+  bin/check-hex-advisories
+  npm run --silent audit:production
+fi
+
+printf '\033[1;32mall green\033[0m\n'

@@ -1,4 +1,5 @@
-# Self-hosted deployment: app + Postgres, configured via .env.
+# Self-hosting: the app and Postgres, configured by .env (from
+# .env.docker.example).
 # Start with: docker compose up -d --build
 services:
   app:

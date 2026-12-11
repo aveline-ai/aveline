@@ -1,26 +1,30 @@
 module Api exposing
     ( Error(..)
-    , delete
+    , errorCode
     , errorMessage
     , get
-    , patch
     , post
-    , put
+    , refusedAsForged
     )
 
-{-| HTTP core for the /papi endpoints (session-cookie auth + CSRF header).
-Every response uses the envelope: {ok: true, ...payload} on success,
-{ok: false, error: {code, message}} on failure — including non-2xx
-statuses, which is why we parse bodies ourselves instead of relying on
-Http.BadStatus.
+{-| HTTP core for the /papi endpoints.
 
-STABLE shared surface — page agents must not edit this file.
+Every response uses one envelope: `{ok: true, ...payload}` on success,
+`{ok: false, error: {code, message}}` on failure -- including non-2xx
+statuses, which is why the body is parsed here rather than leaning on
+`Http.BadStatus`.
+
+Requests go same-origin, so the session cookie rides along with every one
+of them and identity needs nothing from the client. Writes carry the
+page's CSRF token in `x-csrf-token`.
+
 -}
 
 import Http
-import Json.Decode as Decode exposing (Decoder)
-import Json.Encode as Encode
+import Json.Decode as D exposing (Decoder)
+import Json.Encode as E
 import Session exposing (Session)
+import Task exposing (Task)
 
 
 type Error
@@ -29,6 +33,8 @@ type Error
     | DecodeError String
 
 
+{-| What to show a visitor. An API error is already a sentence.
+-}
 errorMessage : Error -> String
 errorMessage err =
     case err of
@@ -36,42 +42,68 @@ errorMessage err =
             e.message
 
         NetworkError ->
-            "Network error — check your connection and retry."
+            "Lost the connection. Try again."
 
         DecodeError _ ->
             "Unexpected response from the server."
 
 
+{-| The machine-readable half, for the few places that branch on it
+(`validation_failed` is the server's refusal; anything else spent nothing).
+-}
+errorCode : Error -> String
+errorCode err =
+    case err of
+        ApiError e ->
+            e.code
+
+        NetworkError ->
+            "network_error"
+
+        DecodeError _ ->
+            "decode_error"
+
+
 get : Session -> String -> Decoder a -> (Result Error a -> msg) -> Cmd msg
 get session path decoder toMsg =
-    request session "GET" path Nothing decoder toMsg
+    send session "GET" path Nothing decoder toMsg
 
 
-post : Session -> String -> Encode.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
+post : Session -> String -> E.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
 post session path body decoder toMsg =
-    request session "POST" path (Just body) decoder toMsg
+    send session "POST" path (Just body) decoder toMsg
 
 
-patch : Session -> String -> Encode.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
-patch session path body decoder toMsg =
-    request session "PATCH" path (Just body) decoder toMsg
+{-| A request with the session's CSRF token and the usual timeout.
+
+A write the server refuses as forged (403, code `csrf`) is not one: the
+token it carried is older than the session (a phone dropped the session
+cookie under a tab left open). It asks `/papi/me` for the token the session
+has now and sends the write once more with it; the reader sees nothing.
+The shell's next `/papi/me` puts that token in the session for every write
+after.
+
+-}
+send : Session -> String -> String -> Maybe E.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
+send session method path maybeBody decoder toMsg =
+    attempt session.csrf method path maybeBody
+        |> Task.andThen
+            (\response ->
+                if refusedAsForged response then
+                    currentCsrf session.csrf
+                        |> Task.andThen (\csrf -> attempt csrf method path maybeBody)
+
+                else
+                    Task.succeed response
+            )
+        |> Task.perform (readEnvelope decoder >> toMsg)
 
 
-put : Session -> String -> Encode.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
-put session path body decoder toMsg =
-    request session "PUT" path (Just body) decoder toMsg
-
-
-delete : Session -> String -> Decoder a -> (Result Error a -> msg) -> Cmd msg
-delete session path decoder toMsg =
-    request session "DELETE" path Nothing decoder toMsg
-
-
-request : Session -> String -> String -> Maybe Encode.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
-request session method path maybeBody decoder toMsg =
-    Http.request
+attempt : String -> String -> String -> Maybe E.Value -> Task Never (Http.Response String)
+attempt csrf method path maybeBody =
+    Http.task
         { method = method
-        , headers = [ Http.header "x-csrf-token" session.csrf ]
+        , headers = [ Http.header "x-csrf-token" csrf, Http.header "accept" "application/json" ]
         , url = path
         , body =
             case maybeBody of
@@ -80,56 +112,83 @@ request session method path maybeBody decoder toMsg =
 
                 Nothing ->
                     Http.emptyBody
-        , expect = expectEnvelope decoder toMsg
+        , resolver = Http.stringResolver Ok
         , timeout = Just 30000
-        , tracker = Nothing
         }
 
 
-expectEnvelope : Decoder a -> (Result Error a -> msg) -> Http.Expect msg
-expectEnvelope decoder toMsg =
-    Http.expectStringResponse toMsg <|
-        \response ->
-            case response of
-                Http.GoodStatus_ _ body ->
-                    parseBody decoder body
+{-| The server's answer to a write whose token matches no session.
+-}
+refusedAsForged : Http.Response String -> Bool
+refusedAsForged response =
+    case response of
+        Http.BadStatus_ metadata body ->
+            metadata.statusCode == 403 && (D.decodeString (D.at [ "error", "code" ] D.string) body == Ok "csrf")
 
-                Http.BadStatus_ _ body ->
-                    parseBody decoder body
-
-                Http.NetworkError_ ->
-                    Err NetworkError
-
-                Http.Timeout_ ->
-                    Err NetworkError
-
-                Http.BadUrl_ url ->
-                    Err (DecodeError ("bad url: " ++ url))
+        _ ->
+            False
 
 
-parseBody : Decoder a -> String -> Result Error a
-parseBody decoder body =
-    case Decode.decodeString (Decode.field "ok" Decode.bool) body of
+{-| The session's CSRF token as the server has it now, or the one we had
+when it cannot say.
+-}
+currentCsrf : String -> Task Never String
+currentCsrf fallback =
+    Http.task
+        { method = "GET"
+        , headers = [ Http.header "accept" "application/json" ]
+        , url = "/papi/me"
+        , body = Http.emptyBody
+        , resolver =
+            Http.stringResolver
+                (\response ->
+                    case response of
+                        Http.GoodStatus_ _ body ->
+                            Ok (D.decodeString (D.field "csrf" D.string) body |> Result.withDefault fallback)
+
+                        _ ->
+                            Ok fallback
+                )
+        , timeout = Just 30000
+        }
+
+
+readEnvelope : Decoder a -> Http.Response String -> Result Error a
+readEnvelope decoder response =
+    case response of
+        Http.GoodStatus_ _ body ->
+            parse decoder body
+
+        Http.BadStatus_ _ body ->
+            parse decoder body
+
+        Http.NetworkError_ ->
+            Err NetworkError
+
+        Http.Timeout_ ->
+            Err NetworkError
+
+        Http.BadUrl_ url ->
+            Err (DecodeError ("bad url: " ++ url))
+
+
+parse : Decoder a -> String -> Result Error a
+parse decoder body =
+    case D.decodeString (D.field "ok" D.bool) body of
         Ok True ->
-            Decode.decodeString decoder body
-                |> Result.mapError (Decode.errorToString >> DecodeError)
+            D.decodeString decoder body |> Result.mapError (D.errorToString >> DecodeError)
 
         Ok False ->
-            case Decode.decodeString envelopeErrorDecoder body of
-                Ok e ->
-                    Err (ApiError e)
-
-                Err _ ->
-                    Err (DecodeError "malformed error envelope")
+            D.decodeString (D.field "error" errorDecoder) body
+                |> Result.mapError (D.errorToString >> DecodeError)
+                |> Result.andThen (ApiError >> Err)
 
         Err e ->
-            Err (DecodeError (Decode.errorToString e))
+            Err (DecodeError (D.errorToString e))
 
 
-envelopeErrorDecoder : Decoder { code : String, message : String }
-envelopeErrorDecoder =
-    Decode.field "error"
-        (Decode.map2 (\c m -> { code = c, message = m })
-            (Decode.field "code" Decode.string)
-            (Decode.field "message" Decode.string)
-        )
+errorDecoder : Decoder { code : String, message : String }
+errorDecoder =
+    D.map2 (\code message -> { code = code, message = message })
+        (D.field "code" D.string)
+        (D.field "message" D.string)

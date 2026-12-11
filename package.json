@@ -1,9 +1,12 @@
 {
+  "name": "aveline",
+  "private": true,
   "scripts": {
-    "format": "npm run format:elm && npm run format:gleam && npm run format:elixir",
-    "format:elm": "elm-format assets/src --yes",
-    "format:gleam": "gleam format",
-    "format:elixir": "mix format"
+    "audit:production": "npm audit --omit=dev --audit-level=high",
+    "format:elm": "elm-format assets/src assets/tests --yes"
+  },
+  "dependencies": {
+    "@floating-ui/dom": "1.8.0"
   },
   "devDependencies": {
     "elm": "^0.19.1-6",
@@ -11,6 +14,6 @@
     "elm-test": "^0.19.1-revision16",
     "esbuild": "^0.25.0",
     "esbuild-plugin-elm": "^0.0.12",
-    "playwright": "^1.63.0"
+    "playwright": "1.57.0"
   }
 }

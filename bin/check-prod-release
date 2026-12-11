@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Build the production release the Dockerfile packages, then prove what
+# it must and must not hold: no test support and no dev-only code (the
+# dev routes' controller, the last-login agent's routes), no LiveView, and
+# that it loads and runs the app's own code.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+MIX_ENV=prod mix compile --warnings-as-errors >/dev/null
+MIX_ENV=prod mix release --overwrite >/dev/null
+release="_build/prod/rel/aveline"
+
+for forbidden in Elixir.AvelineWeb.ConnCase.beam Elixir.Aveline.DataCase.beam; do
+  if [[ -n "$(find "$release" -name "$forbidden" -print -quit)" ]]; then
+    echo "test support entered the production release: $forbidden" >&2
+    exit 1
+  fi
+done
+
+if [[ -n "$(find "$release/lib" -maxdepth 1 -name 'phoenix_live_view-*' -print -quit)" ]]; then
+  echo "LiveView entered the production release" >&2
+  exit 1
+fi
+
+# `eval` starts no application, so runtime.exs only has to load:
+# placeholder values, never a connection.
+answer="$(
+  env \
+    DATABASE_URL='ecto://release:release@localhost/aveline_release_check' \
+    SECRET_KEY_BASE='release-check-only-release-check-only-release-check-only-release-check-only' \
+    PHX_HOST='release-check.invalid' \
+    "$release/bin/aveline" eval '
+      routes = Enum.map(AvelineWeb.Router.__routes__(), & &1.path)
+      IO.inspect({Aveline.SignIn.Rules.parse_address(" A@B.co "), Enum.any?(routes, &String.starts_with?(&1, "/dev"))})'
+)"
+
+if [[ "$answer" != '{{:ok, "a@b.co"}, false}' ]]; then
+  echo "production release: could not run its code, or it has dev routes: $answer" >&2
+  exit 1
+fi
+
+echo "production release: no test support, no LiveView, no dev routes; runs its own code"

@@ -1,0 +1,102 @@
+/* ========== signin ==========
+   Signing in: the dialog, the form, the win (`Ui.Dialog`, `Ui.SignIn`,
+   `Ui.Username`, `Page.Login`), lifted from ermwut. Rule of the shell,
+   kept: nothing moves when a control changes. Fields and buttons are one
+   fixed height; a busy word takes the same full-width button; the line an
+   error goes on is always laid out (two lines' room, empty until there is
+   a refusal); "Send again" has its place before it shows; the username
+   reads and edits in one box. */
+
+/* The dialog: a layer over the page, the dimmed page under the sheet, the
+   layer scrolling inside itself when the sheet is taller than the screen
+   (a phone on its side). */
+.dlg {
+  position: fixed; inset: 0; z-index: var(--z-sheet); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; align-items: flex-start; justify-content: center;
+  box-sizing: border-box; padding: max(12vh, 16px) 16px 16px;
+}
+.dlg-scrim { position: fixed; inset: 0; background: var(--surface-scrim); }
+.dlg-sheet {
+  position: relative; box-sizing: border-box; width: 100%; max-width: 400px; padding: var(--space-5);
+  background: var(--surface-float); color: var(--fg);
+  border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-sheet);
+}
+.dlg-head { display: flex; align-items: center; justify-content: space-between; height: 32px; margin-bottom: var(--space-3); }
+.dlg-eyebrow {
+  margin: 0; font-size: var(--fs-sm); font-weight: var(--weight-semibold); letter-spacing: 0.08em; color: var(--fg-muted);
+}
+.dlg-x {
+  display: grid; place-items: center; width: 32px; height: 32px; margin-right: -6px; padding: 0;
+  border: 0; border-radius: var(--round-pill); background: transparent; color: var(--fg-muted); cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.dlg-x:hover, .dlg-x:focus-visible { background: var(--surface-hover); color: var(--fg); outline: none; }
+.dlg-x:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+
+/* The form's pieces. 16px text in a field, so a phone never zooms in. */
+.fm-field {
+  display: block; box-sizing: border-box; width: 100%; height: 48px; padding: 0 14px; margin: 0;
+  font: inherit; font-size: 16px; color: var(--fg-strong);
+  background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--round-md);
+  box-shadow: none; transition: border-color var(--motion-fast) var(--motion-ease);
+}
+.fm-field::placeholder { color: var(--fg-hint); }
+.fm-field:focus { outline: none; border-color: var(--focus-ring); box-shadow: 0 0 0 1px var(--focus-ring); }
+.fm-field:disabled { color: var(--fg-disabled); background: var(--surface-disabled); }
+.fm-btn {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 48px; padding: 0 18px;
+  font: inherit; font-size: var(--fs-lg); font-weight: var(--weight-semibold); white-space: nowrap; text-decoration: none;
+  color: var(--fg-on-primary); background: var(--surface-primary); border: 0; border-radius: var(--round-md); cursor: pointer;
+  transition: filter var(--motion-fast) var(--motion-ease);
+}
+.fm-btn:hover { filter: brightness(1.08); }
+.fm-btn:active { filter: brightness(0.92); }
+.fm-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--surface-float), 0 0 0 4px var(--focus-ring); }
+.fm-btn:disabled { background: var(--surface-idle); cursor: default; filter: none; }
+.fm-btn-wide { width: 100%; }
+.fm-link {
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--fs-body); font-weight: var(--weight-semibold); color: var(--link);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.fm-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); border-radius: var(--round-xs); }
+/* Two lines' room, always: a refusal that wraps on a narrow phone still
+   moves nothing under it. */
+.fm-error {
+  box-sizing: border-box; min-height: 36px; margin: 0; padding-top: 4px;
+  font-size: var(--fs-body); line-height: 16px; font-weight: var(--weight-semibold); color: var(--fg-error);
+}
+.fm-status { color: var(--fg-muted); font-weight: var(--weight-medium); }
+
+/* The sign-in. */
+.si-title { margin: 0 0 var(--space-3); font-size: var(--fs-2xl); font-weight: var(--weight-semibold); line-height: 1.25; color: var(--fg-strong); }
+.si-form { margin: 0; }
+.si-note { margin: var(--space-3) 0 0; font-size: var(--fs-body); line-height: 1.45; color: var(--fg-muted); }
+.si-sent { margin: 0 0 var(--space-3); }
+.si-address { font-weight: var(--weight-semibold); color: var(--fg-strong); overflow-wrap: anywhere; }
+.si-code { text-align: center; font-size: 22px; letter-spacing: 0.3em; font-variant-numeric: tabular-nums; }
+.si-links { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); height: 28px; }
+.si-links .is-waiting { visibility: hidden; }
+.si-win { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); text-align: center; }
+.si-win-title { margin: var(--space-2) 0 0; font-size: var(--fs-3xl); font-weight: var(--weight-semibold); color: var(--fg-strong); }
+
+/* The username on the win: one box of one height, reading or editing. */
+.un { text-align: left; }
+.un-box { display: flex; align-items: center; gap: var(--space-2); box-sizing: border-box; height: 44px; margin: 0; }
+.un-line { flex-wrap: wrap; align-content: center; row-gap: 0; column-gap: 6px; font-size: var(--fs-md); line-height: 18px; color: var(--fg); }
+.un-says { color: var(--fg-muted); }
+.un-name { font-weight: var(--weight-semibold); color: var(--fg-strong); overflow-wrap: anywhere; }
+.un-dot { color: var(--fg-hint); }
+.un-field { flex: 1 1 auto; min-width: 0; height: 40px; }
+.un-save { flex: none; height: 40px; padding: 0 14px; font-size: var(--fs-md); }
+.un-cancel { flex: none; }
+
+/* The page a mailed link opens: the sheet's card, on the page. */
+.lg {
+  box-sizing: border-box; width: auto; max-width: 400px; margin: var(--space-8) auto; padding: var(--space-6) var(--space-5);
+  background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-float);
+}
+@media (max-width: 440px) { .lg { margin: var(--space-4); } }
+.lg > .dlg-eyebrow { margin-bottom: var(--space-3); }
+.lg-as { margin-bottom: var(--space-5); }
+.lg-expired { margin: 0 0 var(--space-4); color: var(--fg); }

@@ -1,34 +1,26 @@
-module Api.Workspaces exposing (Workspace, fetch)
+module Api.Workspaces exposing (create, fetch)
 
-{-| GET /papi/workspaces — the viewer's workspaces, for the sidebar
-workspace switcher (fe-chrome). Mirrors `Workspaces.list_for_user/1`
-as serialized by `WorkspaceController.index`.
+{-| Workspaces: making one (`POST /papi/workspaces`; its maker is its
+owner), and reading one behind its door (`GET /papi/workspaces/<slug>`,
+the unknown answer for anyone who is not a member).
 -}
 
-import Api
-import Json.Decode as Decode exposing (Decoder)
-import Session exposing (Session)
+import Api exposing (Error)
+import Json.Decode as D
+import Json.Encode as E
+import Session exposing (Place, Session)
+import Url
 
 
-type alias Workspace =
-    { id : String
-    , slug : String
-    , name : String
-    }
+create : Session -> { name : String, slug : String } -> (Result Error Place -> msg) -> Cmd msg
+create session { name, slug } toMsg =
+    Api.post session
+        "/papi/workspaces"
+        (E.object [ ( "name", E.string name ), ( "slug", E.string slug ) ])
+        (D.field "workspace" Session.placeDecoder)
+        toMsg
 
 
-decoder : Decoder (List Workspace)
-decoder =
-    Decode.field "workspaces"
-        (Decode.list
-            (Decode.map3 Workspace
-                (Decode.field "id" Decode.string)
-                (Decode.field "slug" Decode.string)
-                (Decode.field "name" Decode.string)
-            )
-        )
-
-
-fetch : Session -> (Result Api.Error (List Workspace) -> msg) -> Cmd msg
-fetch session toMsg =
-    Api.get session "/papi/workspaces" decoder toMsg
+fetch : Session -> String -> (Result Error Place -> msg) -> Cmd msg
+fetch session slug toMsg =
+    Api.get session ("/papi/workspaces/" ++ Url.percentEncode slug) (D.field "workspace" Session.placeDecoder) toMsg

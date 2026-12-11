@@ -1,17 +1,184 @@
 # Agent instructions
 
-## Team knowledge lives in Aveline
+This file is loaded into every agent session (`CLAUDE.md` is a symlink to
+it), so it holds only what every task needs: rules, commands and pointers.
+Detail lives in `docs/` and stays there.
 
-We keep shared knowledge (product docs, architecture, tickets, runbooks, feedback, etc.) in the `aveline` Aveline workspace, not in this repo. This workspace is the product's own knowledge base; dogfooding is the point. Read and write it through the `aveline` CLI (`aveline --help` lists every operation).
+## What Aveline v2 is
 
-Start every session by running:
+One standalone, self-hosted app: a person runs an instance; an instance
+holds many **workspaces**; a workspace is one project with its own people
+(roles `owner` or `member`), its agents, its chat, approval cards,
+releases, docs, views and saved queries. People sign in by email (a mailed
+link and the same sign-in as a six-digit code); **only agents hold keys**.
+v2 is built on the branch `v2` in pull requests, and nothing ships until
+the owner says.
+
+Built so far (PR 1, the skeleton): sign-in by email with sessions, the
+username at first sign-in, `SIGNUP` (open, invite, closed), the operator's
+printed sign-in link for an instance with no mail, workspaces (make one:
+you are its owner), the workspace door and its unknown answer, and the Elm
+shell: sign-in, home, new workspace, an empty workspace page, the unknown
+page. See "Not built yet".
+
+Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
+Tailwind CSS v4. **No Gleam.**
+
+## Architecture
 
 ```
-aveline -w aveline get-orientation
+Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin)
+                                                               │
+                         controller: parse -> door -> render   │
+                                          │                    │
+              Aveline.<Door> (IO orchestration: load, write) ──┤
+                          │                                    │
+              pure rules (decide)          stores (Repo)  ─────┘
 ```
 
-That doc explains how the workspace organizes its knowledge. Read it before touching any doc. New to Aveline itself? `aveline guide` explains the product; the orientation doc wins where they differ. Run `aveline contract` before your first doc write: it shows every block type and edit op with a valid example.
+1. **A door is `parse -> load -> decide -> write -> render`.** The
+   controller hands the request to one door function (`Aveline.SignIn`,
+   `Aveline.Workspaces`), which parses the params into typed values with a
+   rules module, loads through stores, decides with a **pure** rules module
+   (which returns a tagged result describing what should happen, never
+   doing it), writes through stores, and returns a value; the controller
+   renders it through `AvelineWeb.Envelope` (JSON) or `AvelineWeb.Shell`
+   (the one HTML document) and writes the cookie.
+2. **Pure modules** (`lib/aveline/**/rules.ex`, `Aveline.SignIn.SignupMode`,
+   `AvelineWeb.Envelope`, `AvelineWeb.Shell`, `AvelineWeb.Who`) open their
+   moduledoc with "Pure: data in, data out." and reach for no `Repo`,
+   `Req`, `Ecto.Query`, `System`, `Application`, clock, randomness or
+   process state (`test/aveline/guards_test.exs`).
+3. **Stores** (`*/store.ex`, `Aveline.Accounts.Users`, `.Sessions`,
+   `Aveline.SignIn.LoginTokens`) are the only code that touches the
+   database; they speak structs (`Place`, `Reader`, `Pending`), decide
+   nothing, and from PR 2 every scoped store function takes the workspace
+   as its first argument.
+4. **Elm owns the client** (`assets/src/`): one `Browser.application` owns
+   every URL. The shell carries who is reading (`<meta name="me">`: signed
+   in, username, workspaces; **never the email**) and is `private,
+   no-store`.
 
-New docs are born private and new views land in your personal bucket. Publish deliberately: pass `--visibility workspace` on create-doc (or run `set-doc-visibility` after) for anything the team should see, and `--bucket team` on create-view for shared views.
+## Rules that bite
 
-To make `aveline` the default workspace so the `-w` flag is unnecessary, run `aveline use-workspace aveline` once.
+- **Functional Elixir** (the owner's decision 13: "elixir code that feels
+  like practical haskell and gleam in its spirit"):
+  - Functional core, thin shell: the door shape above; decide is pure.
+  - Model data with structs (`@enforce_keys` on every one) and tagged
+    tuples used as sum types; reasons are atoms or tagged tuples, never
+    free strings (the sentence a person reads is decided once, in
+    `AvelineWeb.Envelope.explain/1`); states are atoms in a closed set.
+    `@spec` on every public function (`guards_test.exs` checks both).
+  - Parse at the edge into a typed value and trust it inside.
+  - Exhaustive pattern-matched clauses; no catch-all that hides a missed
+    case in a decision module. `with` for happy paths. No exceptions for
+    product behaviour: a failure that is product behaviour is a value;
+    anything else raises and is a 500.
+  - No hidden inputs: the clock, randomness, config and the actor are
+    arguments (`Aveline.SignIn.Context`). No process dictionary, no
+    `Application.get_env` in a pure module.
+  - Small modules named for what they decide; pipelines over nesting; no
+    macros or metaprogramming beyond Phoenix's and Ecto's. Processes only
+    for runtime concerns (the limiter, the sweeper), never product state.
+  - Tests for everything: every pure function unit-tested, table-driven
+    over its state space; a rule comes from what the product should do,
+    not from the code.
+- **Sign-in is the security surface** (docs/identity.md). A GET never
+  signs anyone in (only the dev-only `/dev/login-as`, compiled out of
+  prod); tokens and codes are sha256 at rest, never logged, single use, 15
+  minutes, five tries, compared in constant time; a code redeems only
+  from the browser that asked; starting a sign-in answers the same for
+  every address and every SIGNUP mode; `next` is a local path or nothing;
+  a sign-in starts a fresh session; sign-out revokes the session's row; the
+  shell never carries the email. Keep every one of these when you touch
+  it, and say so in the PR if you change one.
+- **The unknown answer.** Anyone who may not see a workspace (signed out,
+  not a member; from PR 2 a key for another workspace, a revoked key) gets
+  a response byte-for-byte equal to an address that names nothing
+  (`AvelineWeb.Unknown`), for pages and JSON. The workspace door runs
+  before forgery protection so a stranger never sees a 403.
+- **Dev routes** (`/dev/*`) exist only under `:dev_routes`, read at compile
+  time; only `config/dev.exs` turns it on (`dev_routes_test.exs`).
+- **One migration** (`priv/repo/migrations/20261215000000_create_aveline.exs`),
+  edited in place by every v2 PR until the owner ships; never a second.
+- **No LiveView, no Gleam** anywhere (`guards_test.exs`). No
+  `Phoenix.Component`; the shell is `AvelineWeb.Shell`, plain functions.
+- **UI**: phone first. Screenshots at 390 and 320 portrait and 844x390
+  landscape before you say a page fits. **Nothing may move or wobble when
+  a control changes** (fixed heights, reserved widths, menus that float).
+- **Tooltips** are `data-tip="..."` (`assets/js/tips.js`); never `title`.
+- **Colours only through the semantic tokens**
+  (`assets/css/parts/01-tokens.css`, light and dark), never a literal in a
+  rule or an Elm view (`design_tokens_test.exs`; docs/design-system.md).
+- **CSS/JS**: Tailwind v4 (`@import "tailwindcss" source(none);` plus
+  `@source` lines; no `tailwind.config.js`); never `@apply`. Only the
+  `app.js` and `app.css` bundles; vendor code is imported into them, never
+  linked; no inline `<script>`. Fonts are self-hosted (`priv/static/fonts`).
+- **Elixir**: HTTP is `Req`; no index access on lists; bind the result of
+  `if`/`case`; one module per file; no map access on structs; no
+  `String.to_atom/1` on input; predicates end in `?`; no new deps without
+  the owner. Test helpers live in `test_support/`.
+- **Tests**: no fixed sleep before an assertion (`bin/test-lint`); a test
+  that waits is `@tag :slow`.
+- **This machine is shared.** Use only the port and databases your brief
+  gives you; never `pkill`/`killall`; kill only the listener on your port
+  or a PID you started. No emojis; no new files a task does not need.
+
+## Commands
+
+```bash
+bin/check --changed   # while you work: only the suites your diff touches
+bin/check             # compile (warnings are errors), formatters, test lint, Elm, assets, mix test
+bin/check --all       # plus slow tests, the production release check, the advisory audits
+mix setup             # deps, npm ci, Tailwind, a first asset build
+AVELINE_DEV_DATABASE=aveline_v2_dev mix ecto.setup
+PORT=4780 AVELINE_DEV_DATABASE=aveline_v2_dev mix phx.server
+AVELINE_TEST_DATABASE=aveline_v2_test mix test   # MIX_TEST_PARTITION suffixes the name
+cd assets && ../node_modules/.bin/elm make src/Main.elm --output=/dev/null
+PORT=4780 node playwright/walk/test.js            # the browser walk, against a dev server of yours
+mix aveline.sign_in_link you@example.com [--create]   # a one-time sign-in link (no mail)
+```
+
+Dev mail is at `/dev/mailbox` (and `GET /dev/last-login` for a script);
+`/dev/login-as/<username or email>?to=/path` signs this browser in.
+
+Branches: `v2` is the trunk for this work; branch off it, open a pull
+request into it. Never push to `main`, `v1` or `v2`; never merge; never
+deploy.
+
+## Where things are
+
+```
+lib/aveline/sign_in.ex           the sign-in doors (start, link, code, logout, rename, operator_link)
+lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens (store), secrets,
+                                 context, pending, signed_in, login_token (schema)
+lib/aveline/accounts/            username_rules (pure), users and sessions (stores), reader, schemas
+lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
+lib/aveline/workspaces/          rules (pure), store, place, new_workspace, schemas
+lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
+lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
+lib/aveline/release.ex           migrate, sign_in_link (operator); lib/mix/tasks/aveline.sign_in_link.ex
+lib/aveline/settings.ex          the instance's settings, read at the edge
+lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
+lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM), for PR 6
+lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent
+lib/aveline_web/                 envelope, unknown, shell, who, doors, client_source, endpoint,
+                                 plugs/{reader,workspace_door}, controllers/
+assets/src/                      Main, Route, Session, Scheme, Api, Api/{Auth,Workspaces},
+                                 Page/{Home,NewWorkspace,Workspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
+assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-pages
+assets/js/                       app.js (the Elm boot, the scheme), tips.js
+test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
+playwright/walk/test.js          the browser walk of PR 1 (PR 8 brings the smoke suite)
+bin/                             check, test-lint, check-prod-release, check-hex-advisories
+docs/                            identity, api, testing, design-system
+```
+
+## Not built yet
+
+PR 2 the server lift (chat, cards, releases, forms, grids, the deployer
+agent, the socket, the agents' API, the tenancy tests); PR 3 the client
+lift (the workspace page, the bell); PR 4 docs; PR 5 builder agents; PR 6
+connections, saved queries, charts; PR 7 members and invites (until then
+`SIGNUP=invite` is closed); PR 8 smokes and the merge/gate/deploy
+tooling; PR 9 the first instance.
