@@ -1,0 +1,17 @@
+# The browser smokes, and which lane each runs in. bin/check reads this
+# file: it is the only list of the smokes, so one cannot be added here and
+# forgotten there. A smoke folder on disk (playwright/test-*/) in no lane,
+# or a row naming no folder, fails the run.
+#
+#   <lane> <smoke>  # <seconds, and how they were measured>
+#
+# One lane: one server (PORT), one fresh database (bin/smoke-dbs: BASE_l1),
+# the smokes top to bottom in this file's order, sharing that database.
+# More lanes (ermwut runs six) come back when the smokes take long enough
+# to be worth splitting (docs/testing.md, "Left out, and when to add it").
+
+# ---- lane 1
+# Sign-in end to end at 390 and 1280, light and dark, with stills at 320
+# and 844x390: code, link, the username, the session cookie, a workspace,
+# log out, log out everywhere, a stranger meets the unknown page.
+1 test-signin  # 8s (bin/check --smokes on port 4786, a fresh database, alone, 2026-12-11)

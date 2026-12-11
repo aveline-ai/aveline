@@ -1,0 +1,101 @@
+# shellcheck shell=bash
+# What bin/gate, bin/merge and bin/deploy share: where their state lives,
+# the worktrees beside the repo they run checks and deploys in, and a lock.
+# Sourced after `cd` to the repo root.
+#
+#   $state   <git common dir>/aveline-gate: pass/<tree> (a full gate's
+#            pass), merge-pass/<tree> (a merge check's), logs/, the locks.
+#            In the shared git directory, so every worktree of this clone
+#            sees the same passes.
+#   $beside  the directory the main checkout sits in: ../aveline-gate,
+#            ../aveline-gate-merge and ../aveline-deploy are made there.
+
+common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+state="$common/aveline-gate"
+beside="$(cd "$common/../.." && pwd)"
+mkdir -p "$state/pass" "$state/merge-pass" "$state/logs"
+export common state beside
+
+# A tree that passed the full gate: exit 0.
+passed() { [[ -f "$state/pass/$(git rev-parse "$1^{tree}")" ]]; }
+
+# One of each kind at a time: mkdir is the lock, the pid inside says whose.
+# A lock whose pid is gone is stale and taken over.
+take_lock() {
+  local lock="$1" what="$2" holder
+  until mkdir "$lock" 2>/dev/null; do
+    holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+      echo "removing a stale lock $lock (pid $holder is gone)" >&2
+      rm -rf "$lock"
+      continue
+    fi
+    echo "waiting: $(basename "$lock") is held by pid ${holder:-?} ($(cat "$lock/what" 2>/dev/null || echo '?'))" >&2
+    sleep "${LOCK_WAIT_S:-15}"
+  done
+  echo $$ >"$lock/pid"
+  echo "$what" >"$lock/what"
+}
+
+# A worktree of our own at a commit, detached. Ignored build output (deps,
+# _build, node_modules, elm-stuff) is kept so a run starts warm, unless
+# `pristine` is given: then nothing but the commit's files is left (what
+# bin/deploy ships from).
+checkout() {
+  local dir="$1" sha="$2" pristine="${3:-}"
+  git worktree prune
+  if [[ -e "$dir" && ! -e "$dir/.git" ]]; then
+    echo "$dir exists but is not a worktree; remove it and run again" >&2
+    return 1
+  fi
+  [[ -e "$dir/.git" ]] || git worktree add --quiet --detach "$dir" "$sha"
+  git -C "$dir" merge --abort >/dev/null 2>&1 || true
+  git -C "$dir" checkout --quiet --detach --force "$sha"
+  if [[ -n "$pristine" ]]; then
+    git -C "$dir" clean -ffdxq
+  else
+    git -C "$dir" clean -fdq
+  fi
+}
+
+# In a worktree: deps and node packages when their lockfiles moved (a
+# fresh worktree's first run fetches both and Tailwind's binary), then the
+# command given.
+in_worktree() {
+  local dir="$1"
+  shift
+  (
+    set -e
+    cd "$dir"
+    local sum
+    if [[ -f mix.lock ]]; then
+      sum="$(shasum mix.lock | cut -d' ' -f1)"
+      if [[ ! -d deps || "$(cat deps/.gate-lock 2>/dev/null)" != "$sum" ]]; then
+        mix deps.get >/dev/null
+        mix assets.setup >/dev/null
+        echo "$sum" >deps/.gate-lock
+      fi
+    fi
+    if [[ -f package-lock.json ]]; then
+      sum="$(shasum package-lock.json | cut -d' ' -f1)"
+      if [[ ! -d node_modules || "$(cat node_modules/.gate-lock 2>/dev/null)" != "$sum" ]]; then
+        npm ci --silent
+        echo "$sum" >node_modules/.gate-lock
+      fi
+    fi
+    "$@"
+  )
+}
+
+# A rerun must not destroy the evidence of the run before it: an earlier
+# <name>.log moves aside as <name>.run<N>.log.
+keep_previous() {
+  local log="$1" base="${1%.log}" n=1
+  [[ -f "$log" ]] || return 0
+  while [[ -e "$base.run$n.log" ]]; do n=$((n + 1)); done
+  mv "$log" "$base.run$n.log"
+}
+
+# A full 40-character lowercase sha, spelled out (a range like a-f follows
+# the locale's collation).
+is_full_sha() { [[ "$1" =~ ^[0123456789abcdef]{40}$ ]]; }

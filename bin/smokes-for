@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# The browser smokes a diff touches, one per line: what bin/merge runs
+# beside bin/check, so a change that breaks its own smoke is told at merge
+# time and not at deploy time (in ermwut, nine of twelve red gates were a
+# pull request that changed a page without running the smoke watching it).
+#
+#   bin/smokes-for [BASE]      against BASE (default: the merge base with
+#                              origin/<trunk>, bin/lib/trunk), plus the
+#                              working tree
+#   bin/smokes-for -v [BASE]   the same, each smoke's reason on stderr
+#
+# Four rules, ermwut's, in this order:
+#
+#   1. a smoke's own folder changed            -> that smoke
+#   2. a changed Elm line (with three lines of context) carries a string a
+#      smoke selects by id (`#signin-email` in the smoke, `"signin-email"`
+#      in the view)                            -> that smoke
+#   3. a page changed (assets/src/Page/<X>.elm): every smoke that selects
+#      three or more of that page's ids        -> those smokes
+#   4. something every page or every smoke stands on changed (the shell,
+#      the client's session and API, the sheet, the JS, the router, the
+#      endpoint, the plugs and controllers, sign-in, accounts, workspaces,
+#      the migration, config, the lockfiles, the smokes' lib and lanes,
+#      bin/check, bin/smoke-dbs)               -> the sentinel set (test-signin)
+#
+# Only the smokes in playwright/lanes.txt count: it is the list the gate
+# runs.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=bin/lib/trunk
+. bin/lib/trunk
+
+verbose=0
+if [[ "${1:-}" == -v ]]; then
+  verbose=1
+  shift
+fi
+base="${1:-$(git merge-base HEAD "origin/$trunk" 2>/dev/null || git rev-parse HEAD)}"
+
+why() {
+  if ((verbose)); then printf '  %-20s %s\n' "$1" "$2" >&2; fi
+  return 0
+}
+
+smokes="$(grep -vE '^[[:space:]]*(#|$)' playwright/lanes.txt | awk '{ print $2 }' | sort -u)"
+changed="$({
+  git diff --name-only "$base"
+  git diff --name-only
+  git ls-files --others --exclude-standard
+} | sort -u)"
+picked=""
+pick() {
+  picked="$picked $1"
+  why "$1" "$2"
+}
+
+# The ids a smoke selects: `#some-id` in its scripts.
+ids_of() { { grep -ohE '#[a-z][a-z0-9_-]+' playwright/"$1"/*.js 2>/dev/null || true; } | cut -c2- | sort -u; }
+
+# 1. The smoke's own folder.
+for s in $smokes; do
+  if grep -q "^playwright/$s/" <<<"$changed"; then pick "$s" "its own folder changed"; fi
+done
+
+# 2. Ids on the changed Elm lines.
+hunk_ids="$({
+  git diff -U3 "$base" -- 'assets/src/*.elm' 'assets/src/**/*.elm'
+  git diff -U3 -- 'assets/src/*.elm' 'assets/src/**/*.elm'
+} | grep -E '^[ +-]' | grep -vE '^(\+\+\+|---)' |
+  grep -oE '"[a-z][a-z0-9_-]+"' | tr -d '"' | sort -u || true)"
+if [[ -n "$hunk_ids" ]]; then
+  for s in $smokes; do
+    hit="$({ comm -12 <(ids_of "$s") <(echo "$hunk_ids") || true; } | awk 'NR <= 3' | tr '\n' ' ')"
+    if [[ -n "$hit" ]]; then pick "$s" "a changed Elm line has #$hit"; fi
+  done
+fi
+
+# 3. A page module changed: every smoke that selects three or more of its
+# ids, whatever the changed lines carry (a layout change moves boxes
+# without touching an id).
+for page in $({ grep -oE '^assets/src/Page/[A-Za-z]+\.elm$' <<<"$changed" || true; } | sed 's|.*/||; s|\.elm$||'); do
+  [[ -f "assets/src/Page/$page.elm" ]] || continue # a page this diff deleted
+  page_ids="$({ grep -oE '"[a-z][a-z0-9_-]+"' "assets/src/Page/$page.elm" || true; } | tr -d '"' | sort -u)"
+  for s in $smokes; do
+    n="$(comm -12 <(ids_of "$s") <(echo "$page_ids") | wc -l | tr -d ' ')"
+    if ((n >= 3)); then pick "$s" "Page/$page.elm changed ($n of its ids)"; fi
+  done
+done
+
+# 4. What every page and every smoke stands on.
+shared='^(assets/src/(Main|Route|Session|Api|Scheme)\.elm$|assets/src/(Api|Ui)/|assets/css/|assets/js/|assets/build\.js$|assets/elm\.json$|lib/aveline_web/(router|endpoint|shell|who|session_cookie|envelope|unknown|client_source)\.ex$|lib/aveline_web/(plugs|controllers)/|lib/aveline/(sign_in|accounts|workspaces)(\.ex$|/)|lib/aveline/(mail|mailer|limiter|settings)\.ex$|priv/repo/migrations/|config/|mix\.(exs|lock)$|package(-lock)?\.json$|playwright/lib/|playwright/lanes\.txt$|bin/check$|bin/smoke-dbs$)'
+if grep -qE "$shared" <<<"$changed"; then
+  for s in test-signin; do
+    if grep -qx "$s" <<<"$smokes"; then pick "$s" "a shared file changed ($(grep -E "$shared" <<<"$changed" | head -1))"; fi
+  done
+fi
+
+# In the order picked, each once.
+tr ' ' '\n' <<<"$picked" | grep -v '^$' | awk '!seen[$0]++' || true

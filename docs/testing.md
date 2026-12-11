@@ -10,11 +10,19 @@
 3. the asset build (`mix assets.build`: Tailwind, esbuild with Elm);
 4. `mix test` (without `@tag :slow`).
 
+The scripts are parsed (`bash -n`) and, where shellcheck is installed,
+linted with it (it is not a dependency: without it bin/check says so).
+The scripts' own tests (`test/tooling`, tagged `tooling`) run when the
+diff touches `bin/`, `playwright/` or them, and always under `--all`.
+
 `bin/check --changed` runs only the parts your diff touches (against
-`origin/v2` and the working tree). `bin/check --all` adds the slow tests,
-`bin/check-prod-release` (builds the release; no test support, no LiveView,
-no dev routes; runs its own code) and the advisory audits (`mix hex.audit`,
-with each ignored advisory's reason in mix.exs; `npm audit` of what ships).
+`origin/<trunk>` and the working tree; the trunk is named in
+`bin/lib/trunk`). `bin/check --all` adds the slow tests, the scripts' own
+tests, `bin/check-prod-release` (builds the release; no test support, no
+LiveView, no dev routes; runs its own code) and the advisory audits (`mix
+hex.audit`, with each ignored advisory's reason in mix.exs; `npm audit` of
+what ships). `bin/check --browser` is `--all` and then the browser smokes
+(below): the full gate's suite. `bin/check --smokes` runs the smokes alone.
 
 ## What the Elixir tests hold
 
@@ -95,16 +103,173 @@ The machine is shared. Dev and test read their database from
 `MIX_TEST_PARTITION`); the dev server's port is `PORT` (default 4780).
 Use the port and databases your brief gives you.
 
-## The browser walk
+| Who | Port | Databases |
+| --- | --- | --- |
+| the owner's dev server | 4780 | `aveline_v2_dev` |
+| the smokes, by hand or `bin/check --browser`/`--smokes` | yours, 4786-4789 | `<base>_tmpl`, `<base>_l1` |
+| the full gate (`bin/gate`) | 4788 (`GATE_PORT`) | `aveline_gate_tmpl`, `aveline_gate_l1`, `aveline_gate_test` (`GATE_DB`) |
+| the merge check (`bin/merge`) | 4789 (`MERGE_PORT`) | `aveline_merge_tmpl`, `aveline_merge_l1`, `aveline_merge_test` (`MERGE_DB`) |
 
-`playwright/walk/test.js` walks PR 1 in Chromium against a dev server of
-yours: sign in by code and by link through the dev mailbox, the username
-at first sign-in, a workspace made, a reload, log out, the scheme flip, a
-stranger at the workspace's address; at 390 and 1280 wide, light and
-dark, with stills at 320 and 844x390. It checks that nothing moves when a
-menu opens or a control changes and that no page scrolls sideways.
+A smoke refuses 4780 always, and any port outside 4786-4789 unless
+`AVELINE_SMOKE_PORT_OK=1`; it refuses a database that is not a fresh lane
+(`<base>_l<N>`) or is the owner's.
 
-    PORT=4780 AVELINE_DEV_DATABASE=aveline_v2_dev mix phx.server   # in one shell
-    PORT=4780 node playwright/walk/test.js                           # screenshots in /tmp/aveline-v2-pr1
+## The smokes
 
-PR 8 turns it into the smoke suite (`bin/check --browser`).
+The browser smokes are Playwright scripts, `playwright/test-*/test.js`,
+listed in `playwright/lanes.txt`, the only list of them (a folder in no
+lane, or a row naming no folder, fails the run). They run in **one lane**:
+
+1. `bin/smoke-dbs <base>`: `<base>_tmpl` dropped and migrated from empty,
+   then `<base>_l1` copied from it (`CREATE DATABASE ... TEMPLATE`). Fresh
+   every run, so a smoke never meets rows an earlier run left, and a
+   migration only ever meets the rows the migrations write. `<base>`
+   itself is never touched.
+2. A dev server (the dev routes read the mailed sign-in; SIGNUP defaults
+   to open in dev, so the smokes make their own accounts) on `PORT`, on
+   `<base>_l1`, without asset watchers, in a process group of its own that
+   is stopped when the run ends.
+3. Each smoke in the file's order, against that server. The first red
+   stops the run with `FAILED  <smoke>  (lane 1, port, exit)`, its first
+   error line, its output and the server's log; screenshots are in
+   `playwright/screenshots/<smoke>/` (ignored by git).
+
+`playwright/lib/` is what every smoke starts with: `guard.js` (above,
+"Ports and databases": it stops the smoke before any page) and
+`browser.js` (`BASE`, `launch()`, `serverUp()`: polls the home page until
+it answers 200).
+
+    PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test bin/check --browser
+    PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> bin/check --smokes      # the smokes alone
+    bin/smokes-for -v                                                    # the smokes your diff touches, and why
+
+By hand, against a server of yours:
+
+    bin/smoke-dbs aveline_<you>
+    PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 mix phx.server
+    PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-signin/test.js
+
+`test-signin` (the first smoke; it was PR 1's browser walk) signs in by
+code and by link through the dev mailbox, picks a username, checks the
+session cookie (`avl_session` over plain http, HttpOnly, SameSite=Lax; no
+cookie and no page carries the email), makes a workspace, reloads, logs
+out and out everywhere, and meets a stranger with the unknown page; at
+390 and 1280 wide, light and dark, with stills at 320 and 844x390; it
+checks that nothing moves when a menu opens or a control changes and that
+no page scrolls sideways.
+
+A new smoke is a folder `playwright/test-<name>/test.js` that requires
+`../lib/browser` first, and a row in `playwright/lanes.txt`; if it should
+run when some file changes, teach `bin/smokes-for` (its rules are at its
+top).
+
+## Merging, gating, deploying
+
+There is no hosted CI: these scripts are the checks. The branch they work
+on is the trunk, named once in `bin/lib/trunk`: `v2` while v2 is built
+beside v1. When v2 replaces v1, that line becomes `trunk=dev`, and `main`
+becomes the shipped branch that only `bin/deploy` moves (fast-forwarded to
+the commit it ships), as in the owner's other apps.
+
+**`bin/merge N [--expect SHA] [--smokes | --no-smokes]`**: the only way a
+pull request enters the trunk. It guarantees:
+
+- with `--expect`, N's head is exactly SHA (a full lowercase sha), checked
+  before anything runs and again just before the merge;
+- N is open and targets the trunk;
+- one merge at a time on this machine (a lock held from the check through
+  the merge);
+- what is checked is N's head merged with origin/<trunk>, in its own
+  worktree (`../aveline-gate-merge`), never your checkout; a conflict is
+  refused;
+- `bin/check` passed there, and `bin/check --smokes` too when
+  `bin/smokes-for` says the diff touches a smoke (or `--smokes`); a merged
+  tree that already passed is not checked again;
+- if the trunk moved during the check, the check runs again on the new
+  trunk;
+- the merge is a merge commit on the head that was checked (`gh pr merge
+  --merge --match-head-commit`: GitHub refuses it if the branch moved).
+
+Nothing on GitHub enforces this: never the web button, never a bare `gh pr
+merge`.
+
+**`bin/gate`**: the full gate, `bin/check --browser`, in its own worktree
+(`../aveline-gate`) at a commit. It guarantees that a pass is recorded only
+for a tree that passed every suite and every smoke, keyed by the tree hash
+(`<git common dir>/aveline-gate/pass/<tree>`), so the same tree (a merge
+commit, an empty commit) is never gated twice and a red run leaves no
+pass; one gate at a time; every run's log kept (`aveline-gate/logs/`, an
+earlier one moved aside, screenshots beside a red one).
+
+    bin/gate                 # HEAD, by hand: clean, and containing origin/<trunk>; --force reruns
+    bin/gate --commit SHA    # SHA (what bin/deploy asks); GATE_FORCE=1 reruns
+    bin/gate --check SHA     # exit 0 when SHA's tree passed
+    bin/gate --tip           # origin/<trunk>, freshly fetched, verified, as a full sha
+
+**`bin/deploy [--expect SHA] [--dry-run]`**: the only way a commit reaches
+a Fly instance of v2. The app is `AVELINE_FLY_APP`, or `AVELINE_FLY_APP=<app>`
+in `.aveline-deploy` at the top of your checkout (ignored by git): there is
+no default, and the repo names nobody's instance. It refuses, before
+anything reaches Fly, when the app is unset, is not a Fly app name, or is
+`aveline` (the v1 instance: v2 never deploys there); when your checkout is
+dirty or its `bin/deploy`, `bin/gate` or `bin/lib` differ from the trunk's;
+when `--expect` is not the trunk's tip (before the gate and again after
+it); when the tip did not pass the full gate (it runs `bin/gate --commit`,
+skipped when that tree passed); when the deploy worktree is not a clean
+checkout of exactly that commit; and on any other argument (nothing passes
+through to Fly). It ships from `../aveline-deploy` (a worktree with nothing
+but the commit's files):
+
+    fly deploy --app <app> --ha=false --remote-only --image-label git-<sha>
+
+then verifies that exactly one machine is started, that it runs the image
+`git-<sha>` with its checks (if any) passing, and that the home page
+answers 200 (`AVELINE_HEALTH_URL`, default `https://<app>.fly.dev/`: v2 has
+no health path yet; the home page reads the database for who is reading,
+so it stands in). A rollout that fails verification exits 1 and prints the
+machines. `--dry-run` runs every guard, prints what it would do, and does
+nothing (no gate, no push, no Fly). Its guards are tested against a fake
+`fly` on PATH (`test/tooling/deploy_guards_test.exs`, `deploy_test.exs`).
+
+## The scripts' own tests
+
+`test/tooling/*_test.exs` (tag `tooling`) run the real scripts in a scratch
+world (`Aveline.ToolingScratch`, test_support/tooling_scratch.ex): a bare
+`origin.git` with the trunk, a clone with copies of the scripts and a fake
+`bin/check`, and a fake `gh`, `fly` and `curl` first on PATH, each noting
+what it was asked. They cover the arguments and refusals of `bin/merge` and
+`bin/deploy`, a merge and a deploy end to end, the tree-hash pass file,
+`bin/gate --tip`, `bin/smokes-for`'s rules, `bin/smoke-dbs` (on real
+Postgres, databases named after the suite's own and dropped after), and the
+smokes' guard (`playwright/lib/guard.js`, and bin/check's copy of it).
+
+## Left out, and when to add it
+
+Simplified from ermwut's tooling on purpose; each comes back when its
+reason does:
+
+- **More lanes.** One lane, one server. Split when the smokes take long
+  enough that running them in parallel pays for the extra servers
+  (ermwut split at about five minutes): lanes.txt already has the lane
+  column, `bin/smoke-dbs` already takes LANES.
+- **bin/gate-report** (reading red runs across the gate's logs). Add when
+  there are enough gate runs that finding the last red one by hand costs
+  time; the logs are already kept per run.
+- **The load check** (ermwut's gate refuses to start on a busy machine,
+  because its smokes' timings measured the load). Add when a smoke goes red
+  under load and green alone.
+- **The smoke budget** (ermwut caps the touched smokes a merge runs by
+  their measured seconds). Add when the touched smokes make a merge check
+  slow.
+- **Test partitioning** (`bin/test-par`). Add when `mix test` takes long
+  enough to be worth splitting across databases.
+- **Detached runs.** ermwut runs its gate and deploy in a session of their
+  own, so a Ctrl-C stops the waiting and not the run. Here a Ctrl-C stops
+  the run (a gate records no pass; a deploy may stop mid-rollout of its one
+  machine: run it again). Add when a deploy runs more than one machine.
+- **GitHub statuses** (ermwut posts `local-ci` on the commit). Add when
+  someone reads them.
+- **The cluster check** (ermwut verifies its machines form one Erlang
+  cluster). v2 runs one machine (`--ha=false`); add with a second one.
+- **Promotion and the shipped branch.** Written (`bin/lib/trunk`), switched
+  off while the trunk is `v2`.

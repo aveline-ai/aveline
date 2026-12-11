@@ -2,40 +2,108 @@
 # Every suite, one command. Stops at the first failure.
 #
 #   bin/check            compile (warnings are errors), the formatters,
-#                        the test lint, Elm (typecheck and tests), the asset
-#                        build, the Elixir tests without the `slow` ones
+#                        the test lint, the scripts' lint, Elm (typecheck
+#                        and tests), the asset build, the Elixir tests
+#                        without the `slow` ones (the scripts' own tests,
+#                        test/tooling, among them)
 #   bin/check --changed  only the suites your diff touches (against
-#                        origin/v2, plus the working tree): what you run
-#                        while you work
+#                        origin/<trunk>, bin/lib/trunk, plus the working
+#                        tree): what you run while you work
 #   bin/check --all      everything, with the slow tests, the production
 #                        release check (bin/check-prod-release) and the
 #                        advisory audits (mix hex.audit, npm audit of what
 #                        ships): what you run before you push
+#   bin/check --browser  --all, then the browser smokes (playwright/lanes.txt):
+#                        the full gate's suite (bin/gate)
+#   bin/check --smokes   the browser smokes alone (what bin/merge adds to
+#                        bin/check when the diff touches a smoke)
+#
+# The smokes run in one lane: a dev server of their own on PORT, on a
+# fresh database (bin/smoke-dbs: AVELINE_DEV_DATABASE_tmpl migrated from
+# empty, then AVELINE_DEV_DATABASE_l1 copied from it; the base itself is
+# never touched). Both must be given and yours: PORT one of 4786-4789
+# (never 4780, the owner's; AVELINE_SMOKE_PORT_OK=1 for another port of
+# yours), AVELINE_DEV_DATABASE a base name of yours:
+#
+#   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test bin/check --browser
 #
 # The tests use AVELINE_TEST_DATABASE (default aveline_v2_test): set it to
 # a database of yours on a shared machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=bin/lib/trunk
+. bin/lib/trunk
 
 mode="${1:-}"
 case "$mode" in
-  ""|--changed|--all) ;;
-  *) echo "usage: bin/check [--changed|--all]" >&2; exit 2 ;;
+  ""|--changed|--all|--browser|--smokes) ;;
+  *) echo "usage: bin/check [--changed|--all|--browser|--smokes]" >&2; exit 2 ;;
 esac
 
 say() { printf '\033[1m== %s\033[0m\n' "$1"; }
 elm() { (cd assets && ../node_modules/.bin/elm "$@"); }
 
-elixir=1; elm_suite=1; assets=1
+# The smokes' footing, asked before anything runs so a wrong port or
+# database fails in a second, not after the suites (the same rules as
+# playwright/lib/guard.js, which every smoke asks again).
+smoke_env_refusal() {
+  local p="${PORT:-}" db="${AVELINE_DEV_DATABASE:-}"
+  if [[ -z "$p" ]]; then echo "PORT is unset (it would mean 4780, the owner's server); give one of yours, 4786-4789"; return; fi
+  if ! [[ "$p" =~ ^[0-9]+$ ]]; then echo "PORT is not a port: $p"; return; fi
+  if [[ "$p" == 4780 ]]; then echo "PORT 4780 is the owner's server"; return; fi
+  if (( p < 4786 || p > 4789 )) && [[ "${AVELINE_SMOKE_PORT_OK:-}" != 1 ]]; then
+    echo "PORT $p is outside the smokes' ports, 4786-4789 (AVELINE_SMOKE_PORT_OK=1 if it is yours on purpose)"; return
+  fi
+  if [[ -z "$db" ]]; then echo "AVELINE_DEV_DATABASE is unset (it would mean aveline_v2_dev, the owner's); give a base name of yours"; return; fi
+  case "$db" in
+    aveline_dev|aveline_v2_dev|aveline_test|aveline_v2_test) echo "AVELINE_DEV_DATABASE is $db, the owner's own"; return ;;
+  esac
+}
+
+if [[ "$mode" == --browser || "$mode" == --smokes ]]; then
+  refused="$(smoke_env_refusal)"
+  if [[ -n "$refused" ]]; then
+    echo "bin/check $mode: $refused" >&2
+    exit 2
+  fi
+fi
+
+elixir=1; elm_suite=1; assets=1; scripts=1
+if [[ "$mode" == "--smokes" ]]; then
+  elixir=0; elm_suite=0; scripts=0
+fi
 if [[ "$mode" == "--changed" ]]; then
-  base="$(git merge-base HEAD origin/v2 2>/dev/null || echo HEAD)"
+  base="$(git merge-base HEAD "origin/$trunk" 2>/dev/null || echo HEAD)"
   changed="$( (git diff --name-only "$base"; git diff --name-only; git ls-files --others --exclude-standard) | sort -u)"
-  elixir=0; elm_suite=0; assets=0
+  elixir=0; elm_suite=0; assets=0; scripts=0
   grep -qE '^(lib|test|test_support|config|priv/repo|mix\.(exs|lock))/?' <<<"$changed" && elixir=1
   grep -qE '^assets/(src|tests|elm\.json)' <<<"$changed" && { elm_suite=1; assets=1; }
   grep -qE '^assets/(css|js|build\.js)' <<<"$changed" && { assets=1; elixir=1; }
-  if (( !elixir && !elm_suite && !assets )); then echo "nothing your diff touches has a suite"; exit 0; fi
+  # The scripts' own tests are Elixir (test/tooling).
+  grep -qE '^(bin/|playwright/)' <<<"$changed" && { scripts=1; elixir=1; }
+  if (( !elixir && !elm_suite && !assets && !scripts )); then echo "nothing your diff touches has a suite"; exit 0; fi
 fi
+
+# The shell scripts parse, and are shellcheck-clean where shellcheck is
+# installed (it is not a dependency: without it this says so and goes on).
+lint_scripts() {
+  local f files=()
+  for f in bin/* bin/lib/*; do
+    [[ -f "$f" ]] || continue
+    head -1 "$f" | grep -qE '^#!.*(ba)?sh|shellcheck shell=' && files+=("$f")
+  done
+  for f in "${files[@]}"; do
+    case "$(head -1 "$f")" in
+      *bash*|*shellcheck*) bash -n "$f" ;;
+      *) sh -n "$f" ;;
+    esac
+  done
+  if command -v shellcheck >/dev/null; then
+    shellcheck -x "${files[@]}"
+  else
+    printf '\033[2m-- shellcheck is not installed: the scripts were parsed, not linted\033[0m\n'
+  fi
+}
 
 if (( elixir )); then
   say "compile (warnings are errors)"
@@ -43,6 +111,11 @@ if (( elixir )); then
   say "mix format"
   mix format --check-formatted
   bin/test-lint
+fi
+
+if (( scripts )); then
+  say "scripts (bash -n, shellcheck)"
+  lint_scripts
 fi
 
 if (( elm_suite )); then
@@ -60,21 +133,137 @@ if (( assets )); then
 fi
 
 if (( elixir )); then
-  if [[ "$mode" == "--all" ]]; then
+  if [[ "$mode" == "--all" || "$mode" == "--browser" ]]; then
     say "mix test (with the slow tests)"
     mix test --include slow
-  else
-    say "mix test"
+  elif [[ -n "$(git status --porcelain -- bin playwright test/tooling test_support/tooling_scratch.ex)" ]] ||
+    ! git diff --quiet "$(git merge-base HEAD "origin/$trunk" 2>/dev/null || echo HEAD)" -- \
+      bin playwright test/tooling test_support/tooling_scratch.ex; then
+    say "mix test (with the scripts' own tests: the diff touches bin/ or playwright/)"
     mix test
+  else
+    # The scripts' own tests (test/tooling, ten seconds of git and bash)
+    # run when the diff touches what they test, and always under --all.
+    say "mix test (the scripts' own tests left out: the diff does not touch them)"
+    mix test --exclude tooling
   fi
 fi
 
-if [[ "$mode" == "--all" ]]; then
+if [[ "$mode" == "--all" || "$mode" == "--browser" ]]; then
   say "production release"
   bin/check-prod-release
   say "advisories"
   bin/check-hex-advisories
   npm run --silent audit:production
+fi
+
+# The smokes, one lane (playwright/lanes.txt): fresh databases, a dev
+# server of their own, every smoke in the file's order against it.
+run_smokes() {
+  local port="$PORT" base_db="$AVELINE_DEV_DATABASE" lane_db="${AVELINE_DEV_DATABASE}_l1"
+  local listed on_disk s log_dir server_pid start status lock
+
+  say "the smokes' lanes"
+  listed="$(grep -vE '^[[:space:]]*(#|$)' playwright/lanes.txt | awk '{ print $2 }')"
+  if grep -vE '^[[:space:]]*(#|$)' playwright/lanes.txt | awk '$1 != 1 { bad = 1 } END { exit !bad }'; then
+    echo "playwright/lanes.txt: one lane (1) is all bin/check runs; a row names another" >&2
+    return 1
+  fi
+  on_disk="$(find playwright -mindepth 1 -maxdepth 1 -type d -name 'test-*' | sed 's|^playwright/||' | sort)"
+  for s in $on_disk; do
+    grep -qx "$s" <<<"$listed" || { echo "playwright/$s is in no lane (playwright/lanes.txt)" >&2; return 1; }
+  done
+  for s in $listed; do
+    [[ -f "playwright/$s/test.js" ]] || { echo "playwright/lanes.txt names $s, which has no playwright/$s/test.js" >&2; return 1; }
+  done
+  if [[ "$(sort <<<"$listed" | uniq -d)" != "" ]]; then
+    echo "playwright/lanes.txt lists a smoke twice: $(sort <<<"$listed" | uniq -d | tr '\n' ' ')" >&2
+    return 1
+  fi
+
+  # Two runs from two checkouts on one base would drop each other's
+  # databases mid-run.
+  lock="${TMPDIR:-/tmp}/aveline-smokes-${base_db}.lock"
+  if ! mkdir "$lock" 2>/dev/null; then
+    local holder
+    holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then
+      echo "another bin/check (pid $holder) is running smokes on ${base_db}_tmpl and $lane_db" >&2
+      return 1
+    fi
+    rm -rf "$lock"
+    mkdir "$lock"
+  fi
+  echo $$ >"$lock/pid"
+  # shellcheck disable=SC2064 # the value now, not at exit
+  trap "rm -rf '$lock'" EXIT
+
+  if curl -s -o /dev/null "http://localhost:$port/" || lsof -ti "tcp:$port" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "something already listens on port $port; stop it (if it is yours) or give another PORT" >&2
+    return 1
+  fi
+
+  say "compile (dev, for the smokes' server)"
+  MIX_ENV=dev mix compile >/dev/null
+
+  say "fresh databases: ${base_db}_tmpl from empty, $lane_db a copy"
+  bin/smoke-dbs "$base_db" 1
+
+  say "a dev server on $port ($lane_db)"
+  log_dir="$(mktemp -d "${TMPDIR:-/tmp}/aveline-smokes.XXXXXX")"
+  # The dev server without its asset watchers (the assets were built above;
+  # a watcher outlives the server it was started by), in a session of its
+  # own (perl: macOS has no setsid) so stopping its group stops it all and
+  # nothing else.
+  env PORT="$port" AVELINE_DEV_DATABASE="$lane_db" MIX_ENV=dev \
+    perl -MPOSIX -e 'defined(POSIX::setsid()) or die "setsid: $!\n"; exec @ARGV or die "exec: $!\n"' \
+    mix run --no-compile --no-deps-check --no-start --no-halt -e '
+      endpoint = Application.get_env(:aveline, AvelineWeb.Endpoint)
+      Application.put_env(:aveline, AvelineWeb.Endpoint, Keyword.merge(endpoint, server: true, watchers: []))
+      {:ok, _} = Application.ensure_all_started(:aveline)' >"$log_dir/server.log" 2>&1 &
+  server_pid=$!
+  # shellcheck disable=SC2064 # the values now, not at exit
+  trap "kill -TERM -- -$server_pid 2>/dev/null || true; rm -rf '$lock'" EXIT
+
+  local up=0
+  for _ in $(seq 1 240); do
+    if curl -sf -o /dev/null "http://localhost:$port/"; then up=1; break; fi
+    kill -0 "$server_pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  if (( !up )); then
+    echo "FAILED  the smokes' server did not start on $port; its log: $log_dir/server.log" >&2
+    tail -20 "$log_dir/server.log" >&2
+    return 1
+  fi
+
+  say "browser smokes (lane 1, port $port)"
+  for s in $listed; do
+    start=$SECONDS
+    set +e
+    env PORT="$port" AVELINE_DEV_DATABASE="$lane_db" node "playwright/$s/test.js" 2>&1 | tee "$log_dir/$s.out"
+    status=${PIPESTATUS[0]}
+    set -e
+    if (( status != 0 )); then
+      echo "FAILED  $s  (lane 1, port $port, exit $status)" >&2
+      echo "  error:      $(grep -m1 -E 'Error|FAILED' "$log_dir/$s.out" || echo '(see its output)')" >&2
+      echo "  output:     $log_dir/$s.out   server log: $log_dir/server.log" >&2
+      echo "  screenshots: playwright/screenshots/$s/" >&2
+      return 1
+    fi
+    printf '\033[2m[timing] smoke %ss %s\033[0m\n' "$((SECONDS - start))" "$s"
+  done
+
+  kill -TERM -- "-$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  trap - EXIT
+  rm -rf "$lock" "$log_dir"
+  # The lane's database stays until the next run makes it fresh; drop it
+  # with: psql -d postgres -c 'DROP DATABASE "<base>_l1"' (and _tmpl).
+}
+
+if [[ "$mode" == "--browser" || "$mode" == "--smokes" ]]; then
+  run_smokes
 fi
 
 printf '\033[1;32mall green\033[0m\n'
