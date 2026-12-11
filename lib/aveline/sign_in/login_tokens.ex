@@ -61,11 +61,12 @@ defmodule Aveline.SignIn.LoginTokens do
 
   @doc """
   One try of a code: the newest live row for this address and this
-  browser with tries left. `{:ok, pending}` spends it; `:wrong` and
-  `:dead` count the try on the row (`Rules.code_verdict/3`); no row is
-  `:dead`.
+  browser with tries left and a code. `{:ok, pending}` spends it; a miss
+  counts on the row (`Rules.code_verdict/3`): `:wrong`, or `:exhausted`
+  when that was its last try; no such row is `:dead`.
   """
-  @spec check_code(String.t(), binary(), binary(), DateTime.t()) :: {:ok, Pending.t()} | :wrong | :dead
+  @spec check_code(String.t(), binary(), binary(), DateTime.t()) ::
+          {:ok, Pending.t()} | :wrong | :exhausted | :dead
   def check_code(email, browser_hash, code_hash, now) do
     max = Rules.code_attempts()
 
@@ -97,8 +98,18 @@ defmodule Aveline.SignIn.LoginTokens do
 
       {:dead, tried} ->
         row |> Ecto.Changeset.change(attempts: tried) |> Repo.update!()
-        :dead
+        :exhausted
     end
+  end
+
+  @doc """
+  Every live code for this address is dead from `now` (too many wrong
+  codes): its code is dropped, its link still works.
+  """
+  @spec kill_codes(String.t(), DateTime.t()) :: :ok
+  def kill_codes(email, now) do
+    live(now) |> where([t], t.email == ^email) |> Repo.update_all(set: [code_hash: nil])
+    :ok
   end
 
   @doc """

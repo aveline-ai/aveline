@@ -12,12 +12,23 @@ defmodule Aveline.Workspaces.Store do
 
   @doc """
   Make the workspace and make its creator its owner, in one transaction.
+  The account's row is locked first and its live workspaces counted, so
+  two requests at once cannot pass the cap (`Rules.decide_create/1`).
   `{:error, :slug_taken}` when the address is someone else's already
   (the unique index decides a race).
   """
-  @spec create(NewWorkspace.t(), Ecto.UUID.t(), DateTime.t()) :: {:ok, Place.t()} | {:error, :slug_taken}
+  @spec create(NewWorkspace.t(), Ecto.UUID.t(), DateTime.t()) ::
+          {:ok, Place.t()} | {:error, :slug_taken | :workspace_cap}
   def create(%NewWorkspace{name: name, slug: slug}, user_id, now) do
     Repo.transaction(fn ->
+      Repo.one!(from(u in Aveline.Accounts.User, where: u.id == ^user_id, select: u.id, lock: "FOR UPDATE"))
+      made = Repo.aggregate(from(w in Workspace, where: w.created_by == ^user_id and is_nil(w.deleted_at)), :count)
+
+      case Rules.decide_create(made) do
+        :create -> :ok
+        {:error, :workspace_cap} -> Repo.rollback(:workspace_cap)
+      end
+
       workspace =
         %Workspace{slug: slug, name: name, created_by: user_id, inserted_at: now, updated_at: now}
         |> Ecto.Changeset.change()

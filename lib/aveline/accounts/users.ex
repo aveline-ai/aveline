@@ -33,13 +33,16 @@ defmodule Aveline.Accounts.Users do
     id = Ecto.UUID.generate()
 
     Enum.reduce_while(UsernameRules.candidates_for(id), nil, fn name, nil ->
-      row = %User{id: id, email: email, username: name, last_login_at: now, inserted_at: now}
+      row = %{id: id, email: email, username: name, last_login_at: now, inserted_at: now}
 
-      case Repo.insert(row, on_conflict: :nothing, returning: true) do
-        {:ok, %User{id: ^id} = user} ->
-          {:halt, {:created, user}}
+      # insert_all says how many rows it wrote: a conflict on the email or
+      # the username writes none (a struct insert would hand back the id
+      # it was given either way).
+      case Repo.insert_all(User, [row], on_conflict: :nothing) do
+        {1, _} ->
+          {:halt, {:created, get(id)}}
 
-        {:ok, _not_written} ->
+        {0, _} ->
           case by_email(email) do
             %User{} = user -> {:halt, {:existing, user}}
             nil -> {:cont, nil}

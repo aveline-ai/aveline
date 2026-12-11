@@ -40,11 +40,17 @@ bin/check                       # every suite
 ## Self-hosting v2 (when it is ready)
 
 `docker compose up -d --build` with a `.env` from `.env.docker.example`.
-Without mail configured, sign in with a link the operator prints:
+A production instance starts with `SIGNUP=closed`, so nobody can make an
+account until you say so: make your own first account with a one-time
+link the operator prints (this is also how anyone signs in when no mail
+is configured):
 
 ```bash
 docker compose exec app bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com", create: true)'
 ```
+
+Open it, press Log in, and set `SIGNUP=open` only if strangers should be
+able to make accounts.
 
 ## License
 

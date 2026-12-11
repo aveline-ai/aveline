@@ -11,15 +11,22 @@ defmodule AvelineWeb.Doors do
   alias AvelineWeb.Envelope
 
   @browser_key "browser"
+  @limit_tag "limit_tag"
 
+  @doc "Where the session keeps the key of the browser's newest sign-in."
   @spec browser_key() :: String.t()
   def browser_key, do: @browser_key
+
+  @doc "Where the session keeps the browser's limiter tag (stable across starts; not a credential)."
+  @spec limit_tag() :: String.t()
+  def limit_tag, do: @limit_tag
 
   @spec sign_in_context(Plug.Conn.t()) :: Context.t()
   def sign_in_context(conn) do
     %Context{
       now: DateTime.utc_now(),
       browser: get_session(conn, @browser_key),
+      tag: get_session(conn, @limit_tag),
       source: AvelineWeb.ClientSource.key(conn),
       signup_mode: Aveline.Settings.signup_mode(),
       budget: Aveline.Settings.sign_in_mail_budget(),

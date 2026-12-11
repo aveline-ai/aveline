@@ -40,6 +40,11 @@ defmodule AvelineWeb.AuthApiTest do
     global: [limit: 200, window_s: 86_400]
   ]
 
+  defp with_client_ip_header(header) do
+    Application.put_env(:aveline, :client_ip_header, header)
+    on_exit(fn -> Application.delete_env(:aveline, :client_ip_header) end)
+  end
+
   defp count(schema), do: Repo.aggregate(schema, :count)
 
   describe "POST /papi/auth/start" do
@@ -109,8 +114,9 @@ defmodule AvelineWeb.AuthApiTest do
       assert count(LoginToken) == 2
     end
 
-    test "fresh cookies cannot outsend one source, and every answer stays identical" do
+    test "with a trusted header named, fresh cookies cannot outsend one source" do
       with_budget(Keyword.put(@roomy, :source, limit: 2, window_s: 3_600))
+      with_client_ip_header("fly-client-ip")
 
       bodies =
         for n <- 1..3 do
@@ -125,12 +131,13 @@ defmodule AvelineWeb.AuthApiTest do
       assert count(LoginToken) == 2
     end
 
-    test "without the trusted header the source bucket is left out" do
+    test "with no header named (the default), a visitor's own header is not believed" do
       with_budget(Keyword.put(@roomy, :source, limit: 1, window_s: 3_600))
 
       for n <- 1..2 do
         build_conn()
         |> with_csrf()
+        |> put_req_header("fly-client-ip", "203.0.113.9")
         |> post("/papi/auth/start", %{"email" => "nohdr#{n}@example.com"})
         |> json_response(200)
       end
@@ -138,14 +145,17 @@ defmodule AvelineWeb.AuthApiTest do
       assert count(LoginToken) == 2
     end
 
-    test "everybody's ceiling holds across browsers and addresses" do
+    test "everybody's ceiling caps the mail to strangers, not their rows" do
       with_budget(Keyword.put(@roomy, :global, limit: 2, window_s: 86_400))
 
       for n <- 1..3 do
         build_conn() |> with_csrf() |> post("/papi/auth/start", %{"email" => "g#{n}@example.com"}) |> json_response(200)
       end
 
-      assert count(LoginToken) == 2
+      assert count(LoginToken) == 3
+      assert_receive {:email, _}
+      assert_receive {:email, _}
+      refute_receive {:email, _}, 200
     end
 
     test "a write with no CSRF token is refused, as JSON the client reads", %{conn: conn} do
@@ -156,7 +166,7 @@ defmodule AvelineWeb.AuthApiTest do
 
     test "a stale page token is refused, and /papi/me hands over a good one", %{conn: conn} do
       page = with_csrf(conn)
-      lost = delete_req_cookie(page, "_avl_session")
+      lost = delete_req_cookie(page, session_cookie())
       refused = post(lost, "/papi/auth/start", %{"email" => "her@example.com"})
       assert %{"error" => %{"code" => "csrf"}} = json_response(refused, 403)
 
@@ -220,7 +230,7 @@ defmodule AvelineWeb.AuthApiTest do
              } = json_response(answer, 200)
 
       assert is_binary(csrf)
-      assert answer.resp_cookies["_avl_session"].value
+      assert answer.resp_cookies[session_cookie()].value
       assert count(Aveline.Accounts.Session) == 1
 
       # Spent: opening the mail twice signs in once.

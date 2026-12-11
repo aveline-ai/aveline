@@ -1,6 +1,7 @@
 // A walk through PR 1 in a real browser, against a dev server of yours
 // (the dev routes read the mailed sign-in): sign in by code and by link,
-// the username at first sign-in, a workspace made, a reload, log out; at
+// the username at first sign-in, a workspace made, a reload, log out, log
+// out everywhere; at
 // 390 and 1280 wide, light and dark; plus stills at 320 and 844x390.
 //
 //   PORT=4780 node playwright/walk/test.js
@@ -157,6 +158,13 @@ async function walk(browser, { width, height, scheme }) {
   await fresh.waitForSelector("#home-workspaces");
   check((await fresh.textContent("#home-workspaces")).includes(`Walk ${tag} ${run}`), `${tag}: home lists the workspace`);
   await shoot(fresh, `${tag}-12-home-with-workspace`);
+
+  // Log out everywhere, from the account menu: this browser is signed out.
+  await fresh.click("#account-button");
+  await fresh.click("#account-logout-everywhere");
+  await fresh.waitForSelector("#signin-email");
+  const me = await (await fresh.request.get(`${base}/papi/me`)).json();
+  check(me.user === null, `${tag}: Log out everywhere signs this browser out`);
 
   // A stranger at the workspace's address meets the unknown page.
   const stranger = await (await context(browser, { width, height, scheme })).newPage();

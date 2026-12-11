@@ -79,6 +79,7 @@ type Msg
     | PickedScheme Scheme
     | PressedLogIn
     | PressedLogOut
+    | PressedLogOutEverywhere
     | GotLogout (Result Api.Error String)
     | DialogMsg SignIn.Msg
     | ClosedDialog
@@ -195,6 +196,9 @@ update msg model =
 
         PressedLogOut ->
             ( { model | menu = Nothing }, Auth.logout model.session GotLogout )
+
+        PressedLogOutEverywhere ->
+            ( { model | menu = Nothing }, Auth.logoutEverywhere model.session GotLogout )
 
         GotLogout (Ok csrf) ->
             ( { model | session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
@@ -412,6 +416,7 @@ view model =
             , onPickScheme = PickedScheme
             , onLogIn = PressedLogIn
             , onLogOut = PressedLogOut
+            , onLogOutEverywhere = PressedLogOutEverywhere
             }
             [ viewPage model ]
         , case model.dialog of

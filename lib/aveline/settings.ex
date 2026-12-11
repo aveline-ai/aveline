@@ -30,6 +30,7 @@ defmodule Aveline.Settings do
     %Context{
       now: now,
       browser: nil,
+      tag: nil,
       source: nil,
       signup_mode: signup_mode(),
       budget: sign_in_mail_budget(),

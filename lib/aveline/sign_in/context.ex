@@ -7,12 +7,13 @@ defmodule Aveline.SignIn.Context do
   its public address and its mail settings. `AvelineWeb.Doors` builds it
   for a request; the operator's tasks build their own.
   """
-  @enforce_keys [:now, :browser, :source, :signup_mode, :budget, :base_url, :mail]
-  defstruct [:now, :browser, :source, :signup_mode, :budget, :base_url, :mail]
+  @enforce_keys [:now, :browser, :tag, :source, :signup_mode, :budget, :base_url, :mail]
+  defstruct [:now, :browser, :tag, :source, :signup_mode, :budget, :base_url, :mail]
 
   @type t :: %__MODULE__{
           now: DateTime.t(),
           browser: String.t() | nil,
+          tag: String.t() | nil,
           source: String.t() | nil,
           signup_mode: Aveline.SignIn.SignupMode.t(),
           budget: keyword(),

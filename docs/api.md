@@ -27,6 +27,7 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `POST /papi/auth/link` | `{token}` | `{next, new, csrf, user}` |
 | `POST /papi/auth/code` | `{email, code}` | `{next, new, csrf, user}` |
 | `POST /papi/auth/logout` | | `{csrf}` |
+| `POST /papi/auth/logout-everywhere` | | `{csrf}`; every session of the account ends (`401 signed_out` for a stranger) |
 | `GET /papi/me` | | `{csrf, user: null | {email, username, workspaces}}` (`no-store`) |
 | `POST /papi/me/username` | `{username}` | `{user}` |
 | `POST /papi/workspaces` | `{name, slug?}` | `{workspace: {id, slug, name, role: "owner"}}` |
@@ -34,7 +35,9 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 `workspaces` are `[{id, slug, name, role}]`, role `owner` or `member`, by
 name. A workspace's slug is v1's rule (`[a-z0-9][a-z0-9-]*`, 1 to 60),
 derived from the name when none is given, and never changes (a database
-trigger refuses). A taken slug is `409 slug_taken`. A signed-out caller of
+trigger refuses). A taken slug is `409 slug_taken`. An account makes at
+most 20 workspaces (`422 workspace_cap`) and 5 an hour (`429
+rate_limited`). A signed-out caller of
 a door that needs an account is `401 signed_out`.
 
 ## A workspace's API (`/papi/workspaces/<slug>/...`, pipeline `:papi_workspace`)

@@ -6,8 +6,6 @@ defmodule AvelineWeb.SignupModeApiTest do
   """
   use AvelineWeb.ConnCase, async: false
 
-  import Swoosh.TestAssertions
-
   alias Aveline.Accounts.User
   alias Aveline.Repo
   alias Aveline.SignIn.LoginToken
@@ -18,12 +16,12 @@ defmodule AvelineWeb.SignupModeApiTest do
   end
 
   for mode <- [:closed, :invite] do
-    test "#{mode}: an unknown address is answered the same and sent nothing" do
+    test "#{mode}: an unknown address is answered the same, gets its row like any other, and no mail" do
       with_signup(unquote(mode))
       body = build_conn() |> with_csrf() |> post("/papi/auth/start", %{"email" => "new@example.com"}) |> response(200)
       assert body == ~s({"ok":true})
-      assert_no_email_sent()
-      assert Repo.aggregate(LoginToken, :count) == 0
+      refute_receive {:email, _}, 200
+      assert Repo.aggregate(LoginToken, :count) == 1
     end
 
     test "#{mode}: an existing account still signs in" do

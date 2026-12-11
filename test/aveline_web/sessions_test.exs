@@ -15,7 +15,7 @@ defmodule AvelineWeb.SessionsTest do
     :ok
   end
 
-  defp cookie(conn), do: Plug.Conn.fetch_cookies(conn).req_cookies["_avl_session"]
+  defp cookie(conn), do: Plug.Conn.fetch_cookies(conn).req_cookies[session_cookie()]
 
   defp user(conn), do: conn |> get("/papi/me") |> json_response(200) |> Map.get("user")
 
@@ -30,7 +30,7 @@ defmodule AvelineWeb.SessionsTest do
     assert %Session{revoked_at: %DateTime{}} = Repo.one(Session)
 
     # The cookie as it was before signing out (a copy someone kept) opens nothing.
-    replayed = build_conn() |> put_req_cookie("_avl_session", stolen) |> get("/papi/me")
+    replayed = build_conn() |> put_req_cookie(session_cookie(), stolen) |> get("/papi/me")
     assert json_response(replayed, 200)["user"] == nil
   end
 
@@ -62,11 +62,11 @@ defmodule AvelineWeb.SessionsTest do
     browser = carry_on(asked)
     before = cookie(browser)
     answer = post(browser, "/papi/auth/link", %{"token" => token})
-    after_cookie = answer.resp_cookies["_avl_session"].value
+    after_cookie = answer.resp_cookies[session_cookie()].value
 
     assert after_cookie != before
     # The cookie from before the sign-in reads as nobody.
-    assert build_conn() |> put_req_cookie("_avl_session", before) |> user() == nil
+    assert build_conn() |> put_req_cookie(session_cookie(), before) |> user() == nil
   end
 
   test "logging out having never logged in is fine", %{conn: conn} do
@@ -78,7 +78,7 @@ defmodule AvelineWeb.SessionsTest do
     out = get(browser, "/papi/me")
     _ = out
     options = AvelineWeb.Endpoint.session_options()
-    assert options[:key] == "_avl_session"
+    assert options[:key] == session_cookie()
     assert options[:same_site] == "Lax"
     assert options[:http_only]
     assert options[:encryption_salt]

@@ -83,23 +83,26 @@ defmodule Aveline.SignIn.RulesTest do
       global: [limit: 200, window_s: 86_400]
     ]
 
-    test "browser, address, source and everybody's, each with its own ceiling" do
-      assert Rules.buckets("her@example.com", "b1", "s1", @budget) == [
+    test "the caller's buckets: browser, address and source, each with its own ceiling" do
+      assert Rules.caller_buckets("her@example.com", "b1", "s1", @budget) == [
                %Bucket{key: "start:browser:b1", limit: 10, window_s: 3_600},
                %Bucket{key: "start:address:her@example.com", limit: 30, window_s: 3_600},
-               %Bucket{key: "start:source:s1", limit: 20, window_s: 3_600},
-               %Bucket{key: "start:global", limit: 200, window_s: 86_400}
+               %Bucket{key: "start:source:s1", limit: 20, window_s: 3_600}
              ]
     end
 
-    test "no trusted source header: that bucket is left out, not shared by everyone" do
-      keys = "her@example.com" |> Rules.buckets("b1", nil, @budget) |> Enum.map(& &1.key)
-      assert keys == ["start:browser:b1", "start:address:her@example.com", "start:global"]
+    test "no trusted source header and no browser tag: those buckets are left out" do
+      keys = "her@example.com" |> Rules.caller_buckets(nil, nil, @budget) |> Enum.map(& &1.key)
+      assert keys == ["start:address:her@example.com"]
+    end
+
+    test "everybody's bucket is its own, asked only for a stranger's mail" do
+      assert Rules.global_bucket(@budget) == %Bucket{key: "start:global", limit: 200, window_s: 86_400}
     end
   end
 
-  describe "whether a start mails" do
-    test "every allowance, account and mode" do
+  describe "what a start does" do
+    test "every caller allowance, account and mode" do
       table = [
         {:limited, :exists, :open, :silent},
         {:limited, :exists, :invite, :silent},
@@ -107,18 +110,47 @@ defmodule Aveline.SignIn.RulesTest do
         {:limited, :none, :open, :silent},
         {:limited, :none, :invite, :silent},
         {:limited, :none, :closed, :silent},
-        {:allowed, :exists, :open, :send},
-        {:allowed, :exists, :invite, :send},
-        {:allowed, :exists, :closed, :send},
-        {:allowed, :none, :open, :send},
-        # invite is closed until invites exist (PR 7)
-        {:allowed, :none, :invite, :silent},
-        {:allowed, :none, :closed, :silent}
+        {:allowed, :exists, :open, {:issue, :mail}},
+        {:allowed, :exists, :invite, {:issue, :mail}},
+        {:allowed, :exists, :closed, {:issue, :mail}},
+        {:allowed, :none, :open, {:issue, :mail_within_global}},
+        # invite is closed until invites exist (PR 7): a row, no mail
+        {:allowed, :none, :invite, {:issue, :no_mail}},
+        {:allowed, :none, :closed, {:issue, :no_mail}}
       ]
 
       for {allowance, account, mode, expected} <- table do
         assert Rules.decide_start(allowance, account, mode) == expected, inspect({allowance, account, mode})
       end
+    end
+
+    test "within the caller's limits every address gets a row: only the mail differs" do
+      for account <- [:exists, :none], mode <- [:open, :invite, :closed] do
+        assert {:issue, _mail} = Rules.decide_start(:allowed, account, mode)
+      end
+    end
+
+    test "whether the mail goes, once everybody's bucket has answered" do
+      table = [
+        {:mail, :not_asked, :send},
+        {:mail, :allowed, :send},
+        {:mail, :limited, :send},
+        {:mail_within_global, :allowed, :send},
+        {:mail_within_global, :limited, :skip},
+        {:no_mail, :not_asked, :skip},
+        {:no_mail, :allowed, :skip}
+      ]
+
+      for {mail, global, expected} <- table, do: assert(Rules.decide_mail(mail, global) == expected)
+      assert_raise FunctionClauseError, fn -> apply(Rules, :decide_mail, [:mail_within_global, :not_asked]) end
+    end
+  end
+
+  describe "wrong codes across sign-ins" do
+    test "the tenth in an hour kills every live code for the address" do
+      assert Rules.strikes() == {10, 3_600}
+      for n <- 1..9, do: assert(Rules.strike_verdict(n) == :counted)
+      for n <- [10, 11, 50], do: assert(Rules.strike_verdict(n) == :kill_codes)
     end
   end
 

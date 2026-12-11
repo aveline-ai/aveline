@@ -7,7 +7,7 @@ defmodule Aveline.GuardsTest do
     * a module marked pure (its moduledoc opens "Pure: data in, data
       out.") reaches for no IO and no hidden input: no `Repo`, `Req`,
       `Ecto.Query`, `System`, `DateTime.utc_now`, `Application` env,
-      randomness or the process dictionary. Every `rules.ex` is marked.
+      randomness or the process dictionary. Every `*rules.ex` is marked; none calls a store or a process module, by any name.
   """
   use ExUnit.Case, async: true
 
@@ -33,7 +33,7 @@ defmodule Aveline.GuardsTest do
   end
 
   test "every rules module is marked pure" do
-    for file <- Path.wildcard("lib/**/rules.ex") do
+    for file <- Path.wildcard("lib/**/*rules.ex") do
       assert File.read!(file) =~ @marker, "#{file} is a rules module and must say it is pure"
     end
   end
@@ -72,6 +72,10 @@ defmodule Aveline.GuardsTest do
 
   @forbidden_erlang [:rand, :crypto, :os, :ets, :persistent_term, :erlang]
 
+  # The stores and processes: a pure module never calls one, by any name
+  # (a full alias, a multi-alias `{Users}`, or an `alias ..., as:`).
+  @impure_last_segments [:Repo, :Users, :Sessions, :LoginTokens, :CodeStrikes, :Store, :Limiter, :Mailer, :Endpoint]
+
   defp offences(ast) do
     {_ast, found} =
       Macro.prewalk(ast, [], fn
@@ -79,7 +83,12 @@ defmodule Aveline.GuardsTest do
           if {mod, fun} in @forbidden_calls, do: {node, ["#{Enum.join(mod, ".")}.#{fun}" | acc]}, else: {node, acc}
 
         {:__aliases__, _, mod} = node, acc ->
-          if mod in @forbidden_aliases, do: {node, [Enum.join(mod, ".") | acc]}, else: {node, acc}
+          if mod in @forbidden_aliases or List.last(mod) in @impure_last_segments,
+            do: {node, [Enum.join(mod, ".") | acc]},
+            else: {node, acc}
+
+        {:alias, _, [erlang_mod | _]} = node, acc when is_atom(erlang_mod) ->
+          if erlang_mod in @forbidden_erlang, do: {node, ["alias :#{erlang_mod}" | acc]}, else: {node, acc}
 
         {{:., _, [erlang_mod, _fun]}, _, _} = node, acc when is_atom(erlang_mod) ->
           if erlang_mod in @forbidden_erlang, do: {node, [":#{erlang_mod}" | acc]}, else: {node, acc}
@@ -106,6 +115,37 @@ defmodule Aveline.GuardsTest do
       def e, do: Application.get_env(:a, :b)
     end
     """
+
+    aliased = """
+    defmodule AlsoBad do
+      @moduledoc "#{@marker}"
+      alias Aveline.Accounts.Users, as: People
+      alias Aveline.Workspaces.{Store}
+      alias Aveline.SignIn.LoginTokens
+      alias :crypto, as: C
+      def a, do: People.get("x")
+      def b, do: Store.lookup("x", nil)
+      def c, do: C.strong_rand_bytes(4)
+      def d, do: Aveline.Accounts.Sessions.lookup("x")
+    end
+    """
+
+    found_aliased = aliased |> Code.string_to_quoted!() |> offences() |> Enum.uniq()
+    assert "Aveline.Accounts.Users" in found_aliased
+    assert "Store" in found_aliased
+    assert "Aveline.SignIn.LoginTokens" in found_aliased
+    assert "alias :crypto" in found_aliased
+    assert "Aveline.Accounts.Sessions" in found_aliased
+
+    clean = """
+    defmodule Fine do
+      @moduledoc "#{@marker}"
+      alias Aveline.SignIn.{Pending, SignupMode}
+      def a(p), do: {Pending, SignupMode.may_create?(p)}
+    end
+    """
+
+    assert clean |> Code.string_to_quoted!() |> offences() == []
 
     found = bad |> Code.string_to_quoted!() |> offences() |> Enum.uniq() |> Enum.sort()
     assert "Aveline.Repo" in found
