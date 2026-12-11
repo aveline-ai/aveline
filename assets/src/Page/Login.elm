@@ -144,10 +144,14 @@ view model =
                             , button [ type_ "submit", class "auth-submit" ] [ text "Log in" ]
                             , Auth.Ui.errorLine model.error
                             ]
-                        , div [ class "auth-footer" ]
-                            [ text "New here? "
-                            , a [ href (Route.href Route.Signup), class "auth-link" ] [ text "Sign up" ]
-                            ]
+                        , if model.session.signup == Session.SignupOpen then
+                            div [ class "auth-footer" ]
+                                [ text "New here? "
+                                , a [ href (Route.href Route.Signup), class "auth-link" ] [ text "Sign up" ]
+                                ]
+
+                          else
+                            text ""
                         ]
                    ]
             )

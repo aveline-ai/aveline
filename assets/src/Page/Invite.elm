@@ -133,11 +133,17 @@ update msg model =
                         )
 
                     Nothing ->
+                        let
+                            -- A closed instance creates no accounts, invites
+                            -- included: only the sign-in form is offered.
+                            closed =
+                                model.session.signup == Session.SignupClosed
+                        in
                         ( { model
                             | state =
                                 SignupForm
                                     { workspace = invite.workspace
-                                    , hasToken = False
+                                    , hasToken = closed
                                     , username = ""
                                     , loginToken = ""
                                     , previewToken = Nothing
@@ -147,10 +153,14 @@ update msg model =
                                     , submitting = False
                                     }
                           }
-                        , Api.get model.session
-                            "/papi/signup/preview-token"
-                            (Decode.field "token" Decode.string)
-                            GotPreviewToken
+                        , if closed then
+                            Cmd.none
+
+                          else
+                            Api.get model.session
+                                "/papi/signup/preview-token"
+                                (Decode.field "token" Decode.string)
+                                GotPreviewToken
                         )
 
         GotInvite (Err _) ->
@@ -369,7 +379,7 @@ view model =
             viewSignedIn model.session signedIn
 
         SignupForm fs ->
-            viewSignup fs
+            viewSignup (model.session.signup == Session.SignupClosed) fs
 
 
 shell : List (Html Msg) -> Html Msg
@@ -409,8 +419,8 @@ viewSignedIn session signedIn =
         ]
 
 
-viewSignup : FormState -> Html Msg
-viewSignup fs =
+viewSignup : Bool -> FormState -> Html Msg
+viewSignup closed fs =
     shell
         [ p [ class "auth-subtitle", style "text-align" "center", style "margin-bottom" "24px" ]
             [ text "You've been invited to "
@@ -430,7 +440,10 @@ viewSignup fs =
           else
             viewSignupForm fs
         , div [ class "auth-footer" ]
-            (if fs.hasToken then
+            (if closed then
+                [ text "Sign-up is closed on this instance: only existing accounts can join." ]
+
+             else if fs.hasToken then
                 [ text "New to Aveline? "
                 , button [ type_ "button", onClick ToggleHasToken, class "auth-link" ]
                     [ text "Create an account" ]

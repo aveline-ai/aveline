@@ -14,6 +14,11 @@ defmodule AvelineWeb.Api.SignupApiController do
 
   `GET /papi/signup/username-status` backs InviteLive's live "Username
   taken." check; format-level messages are computed client-side.
+
+  The instance's signup mode (`Aveline.Config.signup_mode/0`, env
+  `SIGNUP`) is checked first at both doors that lead to an account:
+  `closed` refuses the preview token and every signup, `invite` refuses
+  a signup without an invite code. A refusal is a 403 `signup_closed`.
   """
   use AvelineWeb, :controller
 
@@ -26,7 +31,14 @@ defmodule AvelineWeb.Api.SignupApiController do
   @username_regex ~r/^[a-z0-9][a-z0-9-]*$/
 
   def preview_token(conn, _params) do
-    Envelope.ok(conn, %{token: Tokens.generate_plaintext()})
+    # `invite` mode still hands one out: the invite signup form needs it,
+    # and it is only random bytes until a signup that passes the mode
+    # check stores it.
+    if Aveline.Config.signup_mode() == :closed do
+      signup_closed(conn)
+    else
+      Envelope.ok(conn, %{token: Tokens.generate_plaintext()})
+    end
   end
 
   def username_status(conn, params) do
@@ -36,8 +48,21 @@ defmodule AvelineWeb.Api.SignupApiController do
   end
 
   def create(conn, params) do
-    username = normalize_username(params["username"])
     invite_code = presence(params["invite_code"])
+
+    if Accounts.signup_allowed?(if invite_code, do: :invite, else: :plain) do
+      do_create(conn, params, invite_code)
+    else
+      signup_closed(conn)
+    end
+  end
+
+  defp signup_closed(conn) do
+    Envelope.err(conn, 403, "signup_closed", Aveline.Config.signup_closed_message())
+  end
+
+  defp do_create(conn, params, invite_code) do
+    username = normalize_username(params["username"])
     workspace_name = params["workspace_name"] |> to_string() |> String.trim()
     template = presence(params["template"])
     copied = params["copied"] in [true, "true"]
@@ -105,6 +130,9 @@ defmodule AvelineWeb.Api.SignupApiController do
 
           {:error, %Ecto.Changeset{} = cs} ->
             Envelope.err(conn, 422, "validation_failed", format_changeset(cs))
+
+          {:error, :signup_closed} ->
+            signup_closed(conn)
 
           {:error, other} ->
             Envelope.err(conn, 422, "validation_failed", "Signup failed: #{inspect(other)}")

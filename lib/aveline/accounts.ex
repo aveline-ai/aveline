@@ -60,17 +60,42 @@ defmodule Aveline.Accounts do
   end
 
   @doc """
+  Whether this instance lets a new account be created. `kind` is
+  `:invite` for a signup carrying a workspace invite code, `:plain`
+  otherwise (a new user with a new workspace). See
+  `Aveline.Config.signup_mode/0`.
+  """
+  def signup_allowed?(kind), do: signup_allowed?(Aveline.Config.signup_mode(), kind)
+
+  def signup_allowed?(:open, _kind), do: true
+  def signup_allowed?(:invite, :invite), do: true
+  def signup_allowed?(_mode, _kind), do: false
+
+  @doc """
   Single-shot signup. Creates the user, a personal workspace, the
   workspace membership, and mints an initial API token — all in one
   transaction. Returns `{:ok, %{user, workspace, token: plaintext}}` or
-  `{:error, %Ecto.Changeset{}}` if the username is taken / invalid.
+  `{:error, %Ecto.Changeset{}}` if the username is taken / invalid, or
+  `{:error, :signup_closed}` if this instance's signup mode refuses it
+  (in `:invite` mode an invite code must also resolve to a live invite).
 
   The plaintext token is returned ONCE and never reconstructible
   afterwards. The caller is responsible for showing it to the user.
   """
   def signup(attrs) when is_map(attrs) do
-    normalized = normalize_signup_attrs(attrs)
     invite_code = Map.get(attrs, :invite_code) || Map.get(attrs, "invite_code")
+    kind = if invite_code in [nil, ""], do: :plain, else: :invite
+
+    allowed =
+      signup_allowed?(kind) and
+        (kind == :plain or Aveline.Config.signup_mode() == :open or
+           Workspaces.get_active_invite_by_code(invite_code) != nil)
+
+    if allowed, do: do_signup(attrs, invite_code), else: {:error, :signup_closed}
+  end
+
+  defp do_signup(attrs, invite_code) do
+    normalized = normalize_signup_attrs(attrs)
     workspace_name = Map.get(attrs, :workspace_name) || Map.get(attrs, "workspace_name")
     template = Map.get(attrs, :template) || Map.get(attrs, "template")
 

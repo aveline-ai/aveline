@@ -1,4 +1,4 @@
-module Session exposing (Session, User, decoder)
+module Session exposing (Session, SignupMode(..), User, closedMessage, decoder, repoUrl)
 
 {-| Server-injected bootstrap state. STABLE shared surface — page agents
 must not edit this file; report needs instead.
@@ -16,14 +16,55 @@ type alias User =
 type alias Session =
     { csrf : String
     , user : Maybe User
+    , signup : SignupMode
     }
+
+
+{-| Who may create an account on this instance (env `SIGNUP`). The pages
+only use it to hide sign-up links; the server enforces it.
+-}
+type SignupMode
+    = SignupOpen
+    | SignupInvite
+    | SignupClosed
+
+
+{-| The sentence shown wherever sign-up is refused (the server's
+`Aveline.Config.signup_closed_message/0` says the same).
+-}
+closedMessage : String
+closedMessage =
+    "Sign-up is closed on this instance. Aveline is self-hosted:"
+
+
+repoUrl : String
+repoUrl =
+    "https://github.com/aveline-ai/aveline"
 
 
 decoder : Decoder Session
 decoder =
-    Decode.map2 Session
+    Decode.map3 Session
         (Decode.field "csrf" Decode.string)
         (Decode.field "user" (Decode.nullable userDecoder))
+        (Decode.oneOf [ Decode.field "signup" signupDecoder, Decode.succeed SignupOpen ])
+
+
+signupDecoder : Decoder SignupMode
+signupDecoder =
+    Decode.string
+        |> Decode.map
+            (\s ->
+                case s of
+                    "invite" ->
+                        SignupInvite
+
+                    "closed" ->
+                        SignupClosed
+
+                    _ ->
+                        SignupOpen
+            )
 
 
 userDecoder : Decoder User
