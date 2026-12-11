@@ -13,6 +13,7 @@ defmodule AvelineWeb.Api.ErrorCodes do
   | -------------------------- | ---- | ----------------------------------------------------------------------------------- |
   | unauthorized               | 401  | missing / invalid `Authorization: Bearer ...` header                                 |
   | forbidden                  | 403  | authed but not allowed (e.g. delete someone else's comment, kudos own doc)          |
+  | signup_closed              | 403  | this instance does not let that account be created (env SIGNUP: invite or closed)    |
   | workspace_not_found        | 404  | workspace slug doesn't resolve                                                       |
   | not_found                  | 404  | resource not found (doc, comment, tag, version)                                      |
   | validation_failed          | 422  | request body shape / field validation failed                                         |
@@ -54,6 +55,7 @@ defmodule AvelineWeb.Api.ErrorCodes do
     ~w(
       unauthorized
       forbidden
+      signup_closed
       workspace_not_found
       not_found
       validation_failed

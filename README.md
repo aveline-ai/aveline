@@ -68,6 +68,20 @@ The app is at `http://localhost:7151` (Postgres at `127.0.0.1:7152`). Set
 from other machines. Migrations run automatically on boot; `pgdata/` holds the
 database (gitignored, a plain bind-mount folder).
 
+### Who can sign up
+
+`SIGNUP` in `.env` decides who may create an account on your instance:
+
+| value    | who may create an account                                  |
+| -------- | ---------------------------------------------------------- |
+| `open`   | anyone who reaches the app (the default)                   |
+| `invite` | only someone holding a workspace invite link               |
+| `closed` | nobody; existing accounts still sign in                    |
+
+Start with `open` to make your own account, then switch to `invite` (or
+`closed`) and restart (`docker compose up -d`). The server enforces it;
+the sign-up links disappear from the pages to match.
+
 ## License
 
 AGPL-3.0. See [LICENSE](./LICENSE).

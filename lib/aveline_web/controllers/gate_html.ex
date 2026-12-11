@@ -24,7 +24,7 @@ defmodule AvelineWeb.GateHTML do
             </div>
             <p class="gate-copy">Log in to view it.</p>
             <a href={~p"/login?next=#{@next}"} class="auth-submit gate-btn">Log in</a>
-            <p class="gate-fine">
+            <p :if={Aveline.Config.signup_mode() != :closed} class="gate-fine">
               New to Aveline? You'll need an invite to this workspace either way — ask whoever shared the link.
             </p>
           </div>

@@ -110,7 +110,7 @@ init flags url key =
     let
         session =
             Decode.decodeValue Session.decoder flags
-                |> Result.withDefault { csrf = "", user = Nothing }
+                |> Result.withDefault { csrf = "", user = Nothing, signup = Session.SignupOpen }
     in
     routeTo url
         { key = key

@@ -1,5 +1,6 @@
 module Auth.Ui exposing
     ( brand
+    , closedNotice
     , copyHint
     , errorLine
     , tokenField
@@ -15,10 +16,11 @@ Owned by the fe-auth page agent.
 
 -}
 
-import Html exposing (Html, button, div, input, span, text)
-import Html.Attributes exposing (attribute, class, id, readonly, style, title, type_, value)
+import Html exposing (Html, a, button, div, input, p, span, text)
+import Html.Attributes exposing (attribute, class, href, id, readonly, style, title, type_, value)
 import Html.Events exposing (on, onClick)
 import Json.Decode as Decode
+import Session
 import Svg
 import Svg.Attributes as SvgA
 
@@ -30,6 +32,18 @@ brand =
     div [ class "auth-brand auth-brand-hero" ]
         [ span [ class "nav-brand-mark", style "width" "36px", style "height" "36px" ] [ text "A" ]
         , span [ class "auth-brand-name", style "font-size" "26px" ] [ text "aveline" ]
+        ]
+
+
+{-| "Sign-up is closed on this instance", with the repository link: the
+line every auth page shows instead of a sign-up form when this
+instance's signup mode refuses one.
+-}
+closedNotice : Html msg
+closedNotice =
+    p [ class "auth-subtitle", id "signup-closed", style "text-align" "center" ]
+        [ text (Session.closedMessage ++ " ")
+        , a [ href Session.repoUrl, class "auth-link" ] [ text "github.com/aveline-ai/aveline" ]
         ]
 
 

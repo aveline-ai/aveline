@@ -7,6 +7,24 @@ if System.get_env("PHX_SERVER") do
   config :aveline, AvelineWeb.Endpoint, server: true
 end
 
+# SIGNUP: who may create an account on this instance.
+#   open    anyone (the default, so a fresh self-hosted instance can make
+#           its first account)
+#   invite  only someone holding a valid workspace invite link
+#   closed  nobody; existing accounts still sign in
+# Tests set the mode per case, so the shell's SIGNUP is ignored there.
+if config_env() != :test do
+  signup =
+    case System.get_env("SIGNUP", "open") do
+      "open" -> :open
+      "invite" -> :invite
+      "closed" -> :closed
+      other -> raise "SIGNUP must be open, invite or closed, got: #{inspect(other)}"
+    end
+
+  config :aveline, :signup, signup
+end
+
 # Logging — stdout, captured by Fly. Sentry handles errors + Logs.
 if config_env() == :prod do
   config :logger, level: :info

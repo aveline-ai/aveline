@@ -14,6 +14,11 @@ the LiveView's validation order and messages), then logs in via
 POST /papi/session and does a full page load to /w/:slug/welcome so the
 fresh session cookie applies everywhere.
 
+When this instance's signup mode is not `open` (env `SIGNUP`), the page
+shows the closed sentence and a link to log in instead of the form, and
+asks for no preview token (the server refuses it anyway). Invite signups
+in `invite` mode go through Page.Invite.
+
 Already-signed-in visitors bounce into their first workspace (or
 /new-workspace), mirroring the LiveView mount. A stale cookie (401 from
 /papi/workspaces) drops back to the form instead of looping.
@@ -88,15 +93,28 @@ init session =
             )
 
         Nothing ->
-            ( model, Cmd.batch [ fetchPreviewToken session, Cmd.map PickerMsg pickerCmd ] )
+            if isOpen session then
+                ( model, Cmd.batch [ fetchPreviewToken session, Cmd.map PickerMsg pickerCmd ] )
+
+            else
+                ( model, Cmd.none )
+
+
+isOpen : Session -> Bool
+isOpen session =
+    session.signup == Session.SignupOpen
 
 
 fetchPreviewToken : Session -> Cmd Msg
 fetchPreviewToken session =
-    Api.get session
-        "/papi/signup/preview-token"
-        (Decode.field "token" Decode.string)
-        GotPreviewToken
+    if isOpen session then
+        Api.get session
+            "/papi/signup/preview-token"
+            (Decode.field "token" Decode.string)
+            GotPreviewToken
+
+    else
+        Cmd.none
 
 
 workspacesDecoder : Decode.Decoder (List String)
@@ -215,8 +233,27 @@ view model =
     if model.redirecting then
         text ""
 
-    else
+    else if isOpen model.session then
         viewForm model
+
+    else
+        viewClosed
+
+
+viewClosed : Html Msg
+viewClosed =
+    div [ class "auth-shell" ]
+        (Ui.AuthBg.split
+            ++ [ div [ class "auth-card auth-card-spare" ]
+                    [ Auth.Ui.brand
+                    , Auth.Ui.closedNotice
+                    , div [ class "auth-footer" ]
+                        [ text "Already have an account? "
+                        , a [ href (Route.href Route.Login), class "auth-link" ] [ text "Log in" ]
+                        ]
+                    ]
+               ]
+        )
 
 
 viewForm : Model -> Html Msg

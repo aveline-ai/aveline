@@ -546,7 +546,13 @@ viewInvite model invite =
         [ p [ class "auth-hint", attribute "style" "margin-bottom:10px" ]
             [ text "Anyone with this link can join "
             , strong [] [ text (Maybe.withDefault model.slug model.workspaceName) ]
-            , text ". New users get a signup screen; existing users join with one click."
+            , text
+                (if model.session.signup == Session.SignupClosed then
+                    ". Sign-up is closed on this instance, so only people who already have an account can use it."
+
+                 else
+                    ". New users get a signup screen; existing users join with one click."
+                )
             ]
         , div [ class "invite-url-row" ]
             [ code [ id "invite-url-value", class "invite-url" ] [ text invite.url ]

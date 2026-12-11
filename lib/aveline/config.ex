@@ -22,4 +22,15 @@ defmodule Aveline.Config do
   Returns the session options for the application.
   """
   def session_options!, do: @session_options
+
+  @doc """
+  Who may create an account on this instance (env `SIGNUP`, read at boot):
+  `:open` (anyone), `:invite` (only with a valid workspace invite code) or
+  `:closed` (nobody). Signing in is never affected.
+  """
+  def signup_mode, do: Application.get_env(:aveline, :signup, :open)
+
+  @doc "The sentence every door shows when it refuses to create an account."
+  def signup_closed_message,
+    do: "Sign-up is closed on this instance. Aveline is self-hosted: https://github.com/aveline-ai/aveline"
 end

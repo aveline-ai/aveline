@@ -12,7 +12,10 @@ config :aveline,
   env: config_env(),
   ecto_repos: [Aveline.Repo],
   generators: [timestamp_type: :utc_datetime_usec, binary_id: true],
-  landing_page_url: "https://aveline.ai"
+  landing_page_url: "https://aveline.ai",
+  # Who may create an account: :open, :invite or :closed. Set at boot
+  # from SIGNUP in config/runtime.exs; see Aveline.Config.signup_mode/0.
+  signup: :open
 
 config :aveline, Aveline.Repo,
   migration_timestamps: [type: :timestamptz],

@@ -17,7 +17,10 @@ defmodule AvelineWeb.SpaController do
 
     bootstrap = %{
       csrf: Plug.CSRFProtection.get_csrf_token(),
-      user: user && %{id: user.id, username: user.username}
+      user: user && %{id: user.id, username: user.username},
+      # "open" | "invite" | "closed": which sign-up links the pages show.
+      # The server enforces it either way (SignupApiController).
+      signup: Atom.to_string(Aveline.Config.signup_mode())
     }
 
     conn
