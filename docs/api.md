@@ -40,21 +40,123 @@ most 20 workspaces (`422 workspace_cap`) and 5 an hour (`429
 rate_limited`). A signed-out caller of
 a door that needs an account is `401 signed_out`.
 
-## A workspace's API (`/papi/workspaces/<slug>/...`, pipeline `:papi_workspace`)
+## A workspace's chat (`/papi/workspaces/<slug>/...`, pipeline `:papi_workspace`)
 
-| door | answer |
-|---|---|
-| `GET /papi/workspaces/<slug>` | `{workspace: {id, slug, name, role}}` |
+The chat is the Workshop's (lifted at 0.15.0): its people's JSON exactly,
+with the prefix `/papi/workspaces/<slug>` where the Workshop had
+`/papi/workshop`. Every door's decisions are `Aveline.Chat.People`'s (and
+`Aveline.Releases`', `Aveline.Agents.Doors`'); the card's are
+`Aveline.Cards.Rules`'.
 
-The door (`AvelineWeb.Plugs.WorkspaceDoor`) runs before forgery
-protection: a signed-out reader, a non-member and a slug that names
-nothing all get **the unknown answer**, `404 {"ok":false,"error":
-{"code":"not_found","message":"Nothing is here."}}`, byte for byte the
-answer of any `/papi` address that names nothing
-(`test/aveline_web/workspaces_api_test.exs`). Pages under `/w/<slug>` do
-the same with the unknown page.
+| door | body | answer |
+|---|---|---|
+| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` |
+| `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
+| `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned}` |
+| `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
+| `POST /threads/:id/title` | `{title}` | `{thread}` (the thread's maker or an owner) |
+| `POST /threads/:id/archive`, `/unarchive` | | `{}`, `{thread}` (the maker or an owner) |
+| `POST /threads/:id/read` | `{message_id}` | `{}` |
+| `POST /threads/:id/pin`, `/unpin` | | `{thread_id, pinned}` |
+| `POST /threads/:id/forms/:form_id/answer` | `{answers: [{choices, other?} \| {skipped: true}]}` | `{message, answer}`: the form's message, now answered, and the answering one |
+| `POST /messages/:id/answer` | `{answer: approve\|decline}` | `{card}`: **an owner only** (a member: the unknown answer) |
+| `POST /messages/:id/react` | `{reaction}` | `{message_id, reactions}` |
+| `GET /files/:id` | | the image (`private, immutable`, `nosniff`, sandboxed) |
+| `GET /releases?before=` | | `{live, releases, more}` |
+| `GET /bell?before=` | | `{unread, items, more}`; an item's `path` is `/w/<slug>/t/<id>` |
+| `POST /bell/read` | `{items: [{subject, at_ms}]}` | `{unread}` |
+| `GET /members` | | `{members: [{id, name, role}]}` by name (whom an aside may tag) |
+| `POST /agents/deployer` | | **an owner only**: `{agent: {id, kind, suffix, minted_by, minted_at_ms}, key, revoked}`; the key is in this answer once, the old key revoked |
 
-## Agents' API (`/api/...`, pipeline `:agent`)
+`GET /papi/workspaces/<slug>` is the chat's list (the Workshop's base
+path), with the workspace itself as `workspace: {id, slug, name, role}`
+in the same envelope: what the page's shell reads for the name and the
+reader's role. (PR 1's `{workspace}`-only answer at this address is gone.)
 
-Not built yet (PR 2: a bearer agent key, no session). Every address under
-`/api` is the unknown answer.
+**The door.** `AvelineWeb.Plugs.WorkspaceDoor` runs before `accepts`,
+forgery protection and the body: a signed-out reader, a non-member and a
+slug that names nothing all get **the unknown answer**, `404
+{"error":{"code":"not_found","message":"Nothing is here."},"ok":false}`,
+byte for byte the answer of any `/papi` address that names nothing.
+Inside, every id a request names is looked up in this workspace alone:
+another workspace's thread, message, card, file or form is "not there",
+and "not there" is the unknown answer too (`AvelineWeb.Chat.Reply`).
+Bodies are read only past the door (`AvelineWeb.Plugs.Parsers` leaves
+them unread; `AvelineWeb.Plugs.ChatBody` reads them: multipart up to 25
+MB on the doors that take images, JSON alone elsewhere, `415` for a form
+body sent to a JSON door). Pages under `/w/<slug>` do the same with the
+unknown page.
+
+Refusals keep the Workshop's codes and sentences: `422
+validation_failed`, `409 answered | withdrawn | closed | named |
+ref_taken | not_pending | not_approved | forms_open`, `429 rate_limited
+| workshop_budget | upload_busy | forms_limited` (with `retry_after_s`
+and `retry-after`), `403 deployer_only | builder_only |
+not_your_thread` (an agent, never a stranger), `400 bad_request`.
+
+### Who wrote it (traceability)
+
+Every line says who wrote it, human or agent, in what role, and when:
+
+* a person's message: `author: {kind: "user", id, name, role}`, `role`
+  their role in the workspace **at the moment they wrote** (stored),
+  `at_ms`;
+* an agent's: `author: {kind: "agent", id: null, name, role: null,
+  agent_id}` as the Workshop's, plus v2's `agent_key_id` (the agent's row:
+  the deployer has one too), `agent_kind` and `minted_by: {id, name} |
+  null` (who minted its key; null for an operator's);
+* a card: `card.answered_by`, v2's `answered_by_id` and `answered_role`
+  (the role at the tap: an answer stands only on `owner`),
+  `answered_at_ms`; its facts (`GET agent/approvals/:id`) also carry
+  `posted_by` and `posted_at_ms`;
+* a release: `recorded_by: {kind: "agent", name, agent_key_id,
+  agent_kind, minted_by}` and the client's short `by: {kind, name}`
+  (`kind` the agent's: `deployer` or `builder`).
+
+### Live (`/socket`)
+
+One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
+`w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
+(`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
+`message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
+`activity`, and to the reader's own lobby `read`, `pinned`, `note`. The
+only event sent up is `typing`. Joining asks a live session, a membership
+in that workspace and (a thread) a thread of it; anyone else is told
+`unmatched topic`. The same is asked every minute and before every push;
+a sign-out drops the account's sockets at once. PubSub topics are per
+workspace (`inbox:<id>`, `reader:<id>:<user>`): one workspace never
+wakes another's agent or rings another's bell.
+
+## Agents' API (`/api/workspaces/<slug>/agent/...`, pipeline `:agent`)
+
+The Workshop's agent API, prefix `/api/workspaces/<slug>/agent` where the
+Workshop had `/papi/workshop/agent`; the Workshop's `bin/workshop` drives
+it with `WORKSHOP_URL=<origin>` and `WORKSHOP_API_PATH=/api/workspaces/<slug>`.
+A bearer key in `Authorization`, no session (docs/agents.md).
+
+| door | kinds | answer |
+|---|---|---|
+| `GET whoami` | both | `{agent: {id, name, kind}, works_for, workspace: {id, slug}, key: {id, kind, minted_by}}` |
+| `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s) |
+| `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
+| `PUT status` | both | `{status}` |
+| `GET threads?before=`, `GET threads/:id?before=` | both | `{threads, more}`, `{thread, messages, more}` |
+| `POST threads/:id/title` | both | `{thread}` (409 `named` once a person named it) |
+| `GET files/:id` | both | the image (never an aside's) |
+| `POST forms`, `POST forms/:id/withdraw` | both | `{form_id, message}`, `{form_id, state}` |
+| `GET releases` | both | `{live, releases, more}` |
+| `POST approvals` | deployer | `{message}`: a card (`thread_id, title, body, ref`, images) |
+| `GET approvals/:id` | deployer | `{approval}`: the card's facts, the only approval check |
+| `POST approvals/:id/spend` | deployer | `{approval}` |
+| `POST approvals/:id/withdraw` | deployer | `{approval}` |
+| `POST releases` | deployer | `{release, live}`: an upsert by version |
+| `POST handover` | builder | builders arrive in PR 5: the deployer is refused, 403 |
+
+No key, a key of another shape, a wrong, revoked or rotated key, and
+another workspace's key all get the unknown answer, byte for byte. A
+builder at a deployer's door is `403 deployer_only`. **No agent door
+answers a card.**
+
+**Live.** A workspace has no running build the instance can see (it
+never deploys), so a release page's `live` is the newest entry: its
+`build_sha` is the newest entry's sha.

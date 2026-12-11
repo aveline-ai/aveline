@@ -33,6 +33,46 @@ with each ignored advisory's reason in mix.exs; `npm audit` of what ships).
   unknown answer's byte-equality for pages and JSON.
 - `test/aveline_web/dev_routes_test.exs`: the dev routes are compiled out.
 - `test/aveline_web/design_tokens_test.exs`, `envelope_test.exs`.
+- `test/aveline/cards_rules_test.exs`: the card state machine, every card
+  (state x spent x recorded role) x every action x every caller kind
+  against the product's rules written out as a table; the verdicts' exit
+  codes; the script's reading of the server's facts.
+- `test/aveline/chat_rules_test.exs`, `releases_rules_test.exs`: the
+  chat's pure rules (ported from the Workshop's rules tests).
+- `test/aveline_web/chat/sequence_test.exs`: the whole loop in one
+  workspace through the doors.
+- `test/aveline_web/workshop/*_test.exs`: the Workshop's web, channel and
+  store tests, ported onto workspace fixtures (`AvelineWeb.WorkshopCase`);
+  each file's moduledoc says what was dropped and why.
+
+## Tenancy
+
+Every store function takes the workspace (`Aveline.Chat.Scope`) first and
+every statement on a workspace table carries `workspace_id` (the stores
+write `$W` where the scope's id goes). Four tests prove it, and grow with
+every door:
+
+1. **The door matrix** (`test/aveline_web/chat/door_matrix_test.exs`):
+   every people's and agents' route under a workspace has a row, and the
+   rows equal the router's routes (a new door without a row fails). Every
+   row is tried by: signed out, an outsider, another workspace's owner and
+   member, another workspace's deployer, a revoked key, no key, a key of a
+   key's shape that names nothing, a signed-in browser at an agent door
+   (all: the unknown answer, byte-equal); a member at an owner's door (the
+   unknown answer); a builder at a deployer's door (403); and A's owner
+   and A's deployer passing B's ids (the same answer as an id that names
+   nothing: the unknown answer for an id in the path). A control row proves
+   A's own callers pass every door, and nothing of B's moves.
+2. **Sockets and wake-ups** (`test/aveline_web/chat/socket_test.exs`):
+   only a member joins a workspace's topics; another workspace's events
+   never reach its page; one workspace's messages never wake another's
+   agent; a sign-out and a role taken end the channel.
+3. **The SQL lint** (`test/aveline/sql_lint_test.exs`): every statement in
+   `lib/` naming a workspace table says `workspace_id` (an allowlist with
+   reasons; empty).
+4. **The schema** (`test/aveline/schema_test.exs`): every table but the
+   global ones has a non-null `workspace_id`, a unique key that holds it,
+   and every foreign key between workspace tables is composite.
 
 A rule comes from what the product should do, not from the code.
 
@@ -44,7 +84,8 @@ A rule comes from what the product should do, not from the code.
 - A test that waits real seconds on purpose is `@tag :slow`.
 - Test helpers live in `test_support/` (`AvelineWeb.ConnCase`:
   `with_csrf/1`, `carry_on/1`, `start_sign_in/3`, `signed_in/2`,
-  `with_signup/1`).
+  `with_signup/1`; `AvelineWeb.ChatCase`: accounts, workspaces, members,
+  sessions, deployer keys and the chat's doors by workspace).
 
 ## Ports and databases
 

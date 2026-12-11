@@ -19,7 +19,12 @@ username at first sign-in, `SIGNUP` (open, invite, closed), the operator's
 printed sign-in link for an instance with no mail, workspaces (make one:
 you are its owner), the workspace door and its unknown answer, and the Elm
 shell: sign-in, home, new workspace, an empty workspace page, the unknown
-page. See "Not built yet".
+page. PR 2 (the server lift): a workspace's Chat on the server, lifted
+from the Workshop (threads, messages with images, asides, reactions, pins,
+archive, read marks, the bell, approval cards, releases, forms, grids),
+the deployer agent and its key, the agents' API (`/api/workspaces/<slug>/agent`,
+drivable by the Workshop's `bin/workshop`), the socket, and the tenancy
+tests. See "Not built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -100,6 +105,20 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
   sessions die at 30 days; the cookie is `__Host-` where Secure; the shell
   never carries the email; production defaults to `SIGNUP=closed`. Keep every one of these when you touch
   it, and say so in the PR if you change one.
+- **Tenancy** (docs/testing.md, "Tenancy"): every store function takes
+  the workspace (`Aveline.Chat.Scope`) first; every SQL statement on a
+  workspace table carries `workspace_id` (`sql_lint_test.exs`); every
+  workspace table has `workspace_id NOT NULL` and composite foreign keys
+  (`schema_test.exs`); every door under a workspace has its row in the
+  door matrix (`door_matrix_test.exs`), or the suite fails.
+- **Approval is a card, by an owner's tap** (docs/agents.md): only
+  `POST /papi/workspaces/<slug>/messages/<id>/answer` from a signed-in
+  owner's browser answers a card, the role at the tap recorded; no agent
+  key reaches it. The state machine is `Aveline.Cards.Rules`, exhaustively
+  tested. A section people read is called **Chat**, never Inbox.
+- **Traceability**: every message, card answer and release records and
+  returns who wrote it (person or agent, the agent's key and who minted
+  it), the role at that moment, and when (docs/api.md, "Who wrote it").
 - **The unknown answer.** Anyone who may not see a workspace (signed out,
   not a member; from PR 2 a key for another workspace, a revoked key) gets
   a response byte-for-byte equal to an address that names nothing
@@ -165,13 +184,22 @@ lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
 lib/aveline/workspaces/          rules (pure), store, place, new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
-lib/aveline/release.ex           migrate, sign_in_link (operator); lib/mix/tasks/aveline.sign_in_link.ex
+lib/aveline/release.ex           migrate, sign_in_link, mint_deployer (operator); lib/mix/tasks/aveline.sign_in_link.ex
+lib/aveline/chat/                the Chat (lifted from the Workshop): store (every query scoped), people
+                                 and agent_doors (the doors), rules, wire, json, text, image (pure),
+                                 forms/ and grids/ (rules + store), bell/rules, limiter, upload_slots,
+                                 presence, scope, member
+lib/aveline/cards/rules.ex       the approval card's state machine (pure)
+lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules (pure), doors, agent
+lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
+lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
 lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM), for PR 6
-lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent
+lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
 lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
-                                 plugs/{reader,workspace_door,force_ssl}, controllers/
+                                 plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
+                                 chat_uploads}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Scheme, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Workspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-pages
@@ -179,13 +207,12 @@ assets/js/                       app.js (the Elm boot, the scheme), tips.js
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
 playwright/walk/test.js          the browser walk of PR 1 (PR 8 brings the smoke suite)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories
-docs/                            identity, api, testing, design-system
+docs/                            identity, api, agents, testing, design-system
 ```
 
 ## Not built yet
 
-PR 2 the server lift (chat, cards, releases, forms, grids, the deployer
-agent, the socket, the agents' API, the tenancy tests); PR 3 the client
+PR 3 the client
 lift (the workspace page, the bell); PR 4 docs; PR 5 builder agents; PR 6
 connections, saved queries, charts; PR 7 members and invites (until then
 `SIGNUP=invite` is closed); PR 8 smokes and the merge/gate/deploy

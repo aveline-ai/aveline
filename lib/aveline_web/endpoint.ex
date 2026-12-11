@@ -28,6 +28,11 @@ defmodule AvelineWeb.Endpoint do
 
   plug AvelineWeb.Plugs.ForceSSL
 
+  # The one socket: the session cookie names who it is (connect info).
+  socket "/socket", AvelineWeb.UserSocket,
+    websocket: [connect_info: [session: @session_options]],
+    longpoll: false
+
   plug Plug.Static,
     at: "/",
     from: :aveline,
@@ -44,7 +49,8 @@ defmodule AvelineWeb.Endpoint do
   # line is never logged (`log_level/1`).
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
-  plug Plug.Parsers,
+  # A workspace's chat bodies are read after its door (AvelineWeb.Plugs.ChatBody).
+  plug AvelineWeb.Plugs.Parsers,
     parsers: [:urlencoded, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()

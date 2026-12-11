@@ -1,0 +1,324 @@
+defmodule AvelineWeb.Chat.DoorMatrixTest do
+  @moduledoc """
+  The tenancy proof's door matrix (the v2 brief, "Tenancy and its proof";
+  docs/testing.md, "Tenancy"). Every people's door under
+  `/papi/workspaces/:slug` and every agent's door under
+  `/api/workspaces/:slug/agent` has a row here, and the rows must equal the
+  router's routes: a new door without a row fails `the matrix is the
+  router`.
+
+  Two workspaces, A and B, each with an owner, a member, a deployer key,
+  a thread, a message with an image, a card and a form. Every door is
+  tried by:
+
+    * a signed-out browser, an outsider (signed in, no role anywhere), an
+      owner of B, a revoked key of A, no key, and B's deployer: all get the
+      unknown answer, byte for byte, as an address that names nothing;
+    * A's member at an owner's door: the unknown answer;
+    * a builder of A at a deployer's door: 403 `deployer_only` (it is no
+      stranger), and A's deployer at the builder's door: 403;
+    * A's owner and A's deployer passing B's ids (thread, message, card,
+      file, form): the same answer as an id that names nothing, which for
+      an id in the path is the unknown answer.
+  """
+  use AvelineWeb.ChatCase, async: false
+
+  # {verb, path under the slug, who: :people | :agent, guard, body}.
+  # guard: :member (any member), :owner (an owner only), :both (either
+  # kind of agent), :deployer, :builder. Ids in a path are written
+  # :thread, :message, :card, :file, :form, and filled in per caller.
+  @people [
+    {"GET", "/", :member, nil},
+    {"POST", "/threads", :member, %{"text" => "hi"}},
+    {"GET", "/threads/:thread", :member, nil},
+    {"POST", "/threads/:thread/messages", :member, %{"text" => "hi"}},
+    {"POST", "/threads/:thread/title", :member, %{"title" => "New"}},
+    {"POST", "/threads/:thread/archive", :member, %{}},
+    {"POST", "/threads/:thread/unarchive", :member, %{}},
+    {"POST", "/threads/:thread/read", :member, %{"message_id" => 1}},
+    {"POST", "/threads/:thread/forms/:form/answer", :member, %{"answers" => [%{"choices" => ["Yes"]}]}},
+    {"POST", "/threads/:thread/pin", :member, %{}},
+    {"POST", "/threads/:thread/unpin", :member, %{}},
+    {"POST", "/messages/:card/answer", :owner, %{"answer" => "approve"}},
+    {"POST", "/messages/:message/react", :member, %{"reaction" => "up"}},
+    {"GET", "/files/:file", :member, nil},
+    {"GET", "/releases", :member, nil},
+    {"GET", "/bell", :member, nil},
+    {"POST", "/bell/read", :member, %{"items" => []}},
+    {"GET", "/members", :member, nil},
+    {"POST", "/agents/deployer", :owner, %{}}
+  ]
+
+  @agents [
+    {"GET", "/whoami", :both, nil},
+    {"GET", "/inbox", :both, nil},
+    {"POST", "/messages", :both, %{"thread_id" => :thread, "text" => "hi"}},
+    {"POST", "/approvals", :deployer, %{"thread_id" => :thread, "title" => "T", "body" => "b", "ref" => "r-x"}},
+    {"PUT", "/status", :both, %{"thread_id" => :thread, "state" => "thinking", "text" => "x"}},
+    {"GET", "/threads", :both, nil},
+    {"GET", "/threads/:thread", :both, nil},
+    {"POST", "/threads/:thread/title", :both, %{"title" => "Agent's"}},
+    {"GET", "/files/:file", :both, nil},
+    {"POST", "/handover", :builder, %{"thread_id" => :thread, "ref" => "pr-1", "text" => "done"}},
+    {"GET", "/approvals/:card", :deployer, nil},
+    {"POST", "/approvals/:card/spend", :deployer, %{}},
+    {"POST", "/approvals/:card/withdraw", :deployer, %{}},
+    {"POST", "/forms", :both,
+     %{
+       "thread_id" => :thread,
+       "questions" => [%{"header" => "Q", "question" => "Ok?", "options" => [%{"label" => "Yes"}, %{"label" => "No"}]}]
+     }},
+    {"POST", "/forms/:form/withdraw", :both, %{}},
+    {"GET", "/releases", :both, nil},
+    {"POST", "/releases", :deployer,
+     %{"version" => "v9", "sha" => String.duplicate("a", 40), "text" => "x", "thread_ids" => [:thread]}}
+  ]
+
+  test "the matrix is the router: every workspace door has a row, every row a door" do
+    routes =
+      for %{verb: verb, path: path} <- AvelineWeb.Router.__routes__(),
+          kind = door_kind(path),
+          kind != nil,
+          into: MapSet.new(),
+          do: {kind, verb |> Atom.to_string() |> String.upcase(), normalize(path)}
+
+    rows =
+      MapSet.new(
+        for({verb, path, _, _} <- @people, do: {:people, verb, normalize(path)}) ++
+          for({verb, path, _, _} <- @agents, do: {:agent, verb, normalize(path)})
+      )
+
+    assert MapSet.difference(routes, rows) == MapSet.new(), "doors without a row"
+    assert MapSet.difference(rows, routes) == MapSet.new(), "rows without a door"
+  end
+
+  defp door_kind("/papi/workspaces/:slug" <> _), do: :people
+  defp door_kind("/api/workspaces/:slug/agent" <> _), do: :agent
+  defp door_kind(_), do: nil
+
+  defp normalize(path) do
+    path
+    |> String.replace(~r{^/papi/workspaces/:slug}, "")
+    |> String.replace(~r{^/api/workspaces/:slug/agent}, "")
+    |> String.replace(~r{:[a-z_]+}, ":x")
+    |> then(&if(&1 == "", do: "/", else: &1))
+  end
+
+  defp side(name) do
+    owner = account("#{name}own")
+    member = account("#{name}mem")
+    ws = workspace(owner, name)
+    member!(ws, member, "member")
+    key = deployer(ws)
+
+    %{"thread" => %{"id" => thread}, "message" => %{"id" => message, "images" => [%{"id" => file}]}} =
+      post(signed_in(owner), papi(ws) <> "/threads", %{"text" => "with an image", "images" => [png_upload()]}) |> ok!()
+
+    card = card(ws, key, thread, "ref-#{name}")
+
+    %{"form_id" => form} =
+      agent_post(ws, key, "/forms", %{
+        "thread_id" => thread,
+        "questions" => [%{"header" => "Q", "question" => "Ok?", "options" => [%{"label" => "Yes"}, %{"label" => "No"}]}]
+      })
+      |> ok!()
+
+    %{
+      ws: ws,
+      owner: owner,
+      member: member,
+      key: key,
+      ids: %{thread: thread, message: message, card: card, file: file, form: form}
+    }
+  end
+
+  defp builder!(side) do
+    key = Aveline.Agents.new_key()
+
+    Aveline.Repo.query!(
+      "INSERT INTO agents (workspace_id, kind, user_id, token_hash, suffix, inserted_at) " <>
+        "VALUES ($1::text::uuid, 'builder', $2::text::uuid, $3, $4, now())",
+      [side.ws.id, side.member.id, Aveline.Agents.hash(key), Aveline.Agents.Rules.suffix(key)]
+    )
+
+    key
+  end
+
+  setup do
+    a = side("a")
+    b = side("b")
+    revoked = a.key
+    a = %{a | key: deployer(a.ws)}
+    outsider = account("out")
+    %{a: a, b: b, revoked: revoked, outsider: outsider, builder: builder!(a)}
+  end
+
+  defp fill(path, ids),
+    do: Regex.replace(~r/:([a-z]+)/, path, fn _, name -> to_string(Map.fetch!(ids, String.to_existing_atom(name))) end)
+
+  defp fill_body(nil, _ids), do: nil
+
+  defp fill_body(body, ids) do
+    Map.new(body, fn
+      {k, :thread} -> {k, ids.thread}
+      {k, [:thread]} -> {k, [ids.thread]}
+      pair -> pair
+    end)
+  end
+
+  defp request(conn, "GET", path, _body), do: Phoenix.ConnTest.dispatch(conn, AvelineWeb.Endpoint, :get, path, nil)
+  defp request(conn, "POST", path, body), do: post(conn, path, body || %{})
+  defp request(conn, "PUT", path, body), do: put(conn, path, body || %{})
+
+  defp answer(conn),
+    do: {conn.status, conn.resp_body, get_resp_header(conn, "content-type"), get_resp_header(conn, "cache-control")}
+
+  defp expected_unknown do
+    Phoenix.ConnTest.build_conn()
+    |> Phoenix.ConnTest.dispatch(AvelineWeb.Endpoint, :get, "/papi/nothing-here", nil)
+    |> answer()
+  end
+
+  defp people(%{a: a}, conn, {verb, path, _, body}, ids \\ nil) do
+    ids = ids || a.ids
+    conn |> request(verb, papi(a.ws) <> fill(path, ids), fill_body(body, ids))
+  end
+
+  defp agents(%{a: a}, key, {verb, path, _, body}, ids \\ nil) do
+    ids = ids || a.ids
+    conn = if key, do: as_agent(key), else: Phoenix.ConnTest.build_conn()
+    conn |> request(verb, api(a.ws) <> fill(path, ids), fill_body(body, ids))
+  end
+
+  # Forgery protection on, no token: a stranger must still meet the door
+  # first (never a 403 saying a route is there).
+  defp csrf_on(conn), do: Plug.Conn.put_private(conn, :plug_skip_csrf_protection, false)
+
+  test "strangers at every people's door get the unknown answer", ctx do
+    unknown = expected_unknown()
+
+    for row <- @people,
+        {who, conn} <- [
+          {"signed out", csrf_on(guest())},
+          {"an outsider", csrf_on(signed_in(ctx.outsider))},
+          {"B's owner", csrf_on(signed_in(ctx.b.owner))},
+          {"B's member", signed_in(ctx.b.member)}
+        ] do
+      assert answer(people(ctx, conn, row)) == unknown, "#{who} at #{elem(row, 0)} #{elem(row, 1)}"
+    end
+  end
+
+  test "strangers at every agent's door get the unknown answer", ctx do
+    unknown = expected_unknown()
+
+    for row <- @agents,
+        {who, key} <- [
+          {"no key", nil},
+          {"a revoked key", ctx.revoked},
+          {"B's deployer", ctx.b.key},
+          {"a key of a key's shape that names nothing", Aveline.Agents.new_key()},
+          {"a person's session token", "not-a-key"}
+        ] do
+      assert answer(agents(ctx, key, row)) == unknown, "#{who} at #{elem(row, 0)} #{elem(row, 1)}"
+    end
+  end
+
+  test "a signed-in browser is nobody at the agents' doors", ctx do
+    unknown = expected_unknown()
+
+    for row <- @agents do
+      {verb, path, _, body} = row
+      conn = signed_in(ctx.a.owner) |> request(verb, api(ctx.a.ws) <> fill(path, ctx.a.ids), fill_body(body, ctx.a.ids))
+      assert answer(conn) == unknown, "#{verb} #{path}"
+    end
+  end
+
+  test "a member at an owner's door gets the unknown answer", ctx do
+    unknown = expected_unknown()
+
+    for {_, _, :owner, _} = row <- @people do
+      assert answer(people(ctx, signed_in(ctx.a.member), row)) == unknown, elem(row, 1)
+    end
+  end
+
+  test "a builder at a deployer's door is refused by name; the deployer at the builder's door too", ctx do
+    for {_, _, :deployer, _} = row <- @agents do
+      assert refused(agents(ctx, ctx.builder, row)) == {403, "deployer_only"}, elem(row, 1)
+    end
+
+    for {_, _, :builder, _} = row <- @agents do
+      assert refused(agents(ctx, ctx.a.key, row)) == {403, "builder_only"}, elem(row, 1)
+    end
+  end
+
+  @nothing %{thread: 999_999_999, message: 999_999_999, card: 999_999_999, file: 999_999_999, form: 999_999_999}
+
+  defp with_ids?(path, body),
+    do: path =~ ":" or (is_map(body) and Enum.any?(Map.values(body), &(&1 in [:thread, [:thread]])))
+
+  test "A's owner passing B's ids reads as an id that names nothing", ctx do
+    unknown = expected_unknown()
+
+    for {verb, path, _, body} = row <- @people, with_ids?(path, body) do
+      # Each try from a fresh minute: the matrix makes many requests.
+      Aveline.Chat.Limiter.reset()
+      crossed = people(ctx, signed_in(ctx.a.owner), row, ctx.b.ids) |> answer()
+      missing = people(ctx, signed_in(ctx.a.owner), row, @nothing) |> answer()
+      assert crossed == missing, "#{verb} #{path}"
+      if path =~ ":", do: assert(crossed == unknown, "#{verb} #{path}")
+    end
+  end
+
+  test "A's deployer passing B's ids reads as an id that names nothing", ctx do
+    unknown = expected_unknown()
+
+    for {verb, path, kinds, body} = row <- @agents, kinds != :builder, with_ids?(path, body) do
+      Aveline.Chat.Limiter.reset()
+      crossed = agents(ctx, ctx.a.key, row, ctx.b.ids) |> answer()
+      missing = agents(ctx, ctx.a.key, row, @nothing) |> answer()
+      assert crossed == missing, "#{verb} #{path}"
+      if path =~ ":", do: assert(crossed == unknown, "#{verb} #{path}")
+    end
+  end
+
+  test "nothing B holds moved while A's callers tried B's ids", ctx do
+    for row <- @people, do: people(ctx, signed_in(ctx.a.owner), row, ctx.b.ids)
+    for row <- @agents, do: agents(ctx, ctx.a.key, row, ctx.b.ids)
+
+    %{"approval" => facts} = agent_get(ctx.b.ws, ctx.b.key, "/approvals/#{ctx.b.ids.card}") |> ok!()
+    assert facts["state"] == "pending"
+
+    %{"thread" => thread} = person_get(ctx.b.ws, ctx.b.owner, "/threads/#{ctx.b.ids.thread}") |> ok!()
+    assert thread["title"] == "with an image"
+    assert thread["archived"] == false
+  end
+
+  test "the members a workspace lists are its own", ctx do
+    %{"members" => members} = person_get(ctx.a.ws, ctx.a.member, "/members") |> ok!()
+    names = Enum.map(members, & &1["name"]) |> Enum.sort()
+    assert names == Enum.sort([ctx.a.owner.name, ctx.a.member.name])
+    assert Enum.find(members, &(&1["name"] == ctx.a.owner.name))["role"] == "owner"
+  end
+
+  test "the control: A's own callers pass every door they may use (so the matrix tests the doors, not a typo)", ctx do
+    unknown = expected_unknown()
+
+    for {verb, path, kinds, _} = row <- @agents, kinds != :builder do
+      Aveline.Chat.Limiter.reset()
+      refute answer(agents(ctx, ctx.a.key, row)) == unknown, "#{verb} #{path}"
+    end
+
+    for {verb, path, kinds, _} = row <- @agents, kinds == :both do
+      refute answer(agents(ctx, ctx.builder, row)) == unknown, "builder #{verb} #{path}"
+    end
+
+    # Last: its `POST /agents/deployer` rotates A's deployer key.
+    # The owner (renaming and archiving are the thread's maker's or an
+    # owner's; the member's rows are the strangers' tests' business).
+    for {verb, path, _guard, _} = row <- @people do
+      Aveline.Chat.Limiter.reset()
+      conn = people(ctx, signed_in(ctx.a.owner), row)
+      refute answer(conn) == unknown, "#{verb} #{path}"
+    end
+  end
+end

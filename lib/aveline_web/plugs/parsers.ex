@@ -1,0 +1,26 @@
+defmodule AvelineWeb.Plugs.Parsers do
+  @moduledoc """
+  The endpoint's body parser, with a workspace's chat bodies left unread
+  (lifted from the Workshop's `Workshop.Web.Parsers`): a request under
+  `/papi/workspaces/<slug>/...` or `/api/...` passes unparsed, so its body
+  is read only after its door has let the caller in
+  (`AvelineWeb.Plugs.ChatBody`): nobody who may not see a workspace makes
+  the server read an upload, and an upload's size says nothing about
+  whether a workspace exists. Every other request is `Plug.Parsers` with
+  the options given.
+  """
+
+  @behaviour Plug
+
+  @impl true
+  def init(opts), do: Plug.Parsers.init(opts)
+
+  @impl true
+  def call(conn, opts), do: if(behind_a_door?(conn), do: conn, else: Plug.Parsers.call(conn, opts))
+
+  @doc "Whether the request's body waits for a workspace's door."
+  @spec behind_a_door?(Plug.Conn.t()) :: boolean()
+  def behind_a_door?(%Plug.Conn{path_info: ["papi", "workspaces", _slug | _]}), do: true
+  def behind_a_door?(%Plug.Conn{path_info: ["api" | _]}), do: true
+  def behind_a_door?(_conn), do: false
+end
