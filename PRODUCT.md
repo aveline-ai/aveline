@@ -222,9 +222,9 @@ cheap future upgrade if specific items need stricter gating.
 aveline.ai                Cloudflare Pages — static landing page
   www.aveline.ai            (alias)
 charlie.aveline.ai        Fly.io — Phoenix backend (SPA + JSON API); the address is PHX_HOST in fly.toml
-app.aveline.ai            same Fly app, LEGACY_HOSTS: pages 301 to charlie, the API is served in place
   /                         LiveView UI (workspaces, items, threads)
   /api/*                    JSON API for CLI (bearer-token auth)
+app.aveline.ai            retired (DNS record and certificate removed; no longer forwards)
 ```
 
 Two repos build the system:
