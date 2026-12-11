@@ -48,4 +48,24 @@ defmodule Aveline.Release do
         {:error, :signup_closed}
     end
   end
+
+  @doc """
+  Mint (or rotate) a workspace's deployer key and print it once (the app
+  must be running: use `rpc`). The old key stops at once. The key is
+  recorded as an operator's (`minted_by` null). docs/agents.md.
+  """
+  @spec mint_deployer(String.t()) :: :ok | {:error, :no_such_workspace}
+  def mint_deployer(slug) when is_binary(slug) do
+    case Aveline.Agents.scope_of(slug) do
+      nil ->
+        IO.puts("No workspace has the address #{slug}.")
+        {:error, :no_such_workspace}
+
+      scope ->
+        {:ok, %{key: key, revoked: revoked}} = Aveline.Agents.mint_deployer(scope, nil, DateTime.utc_now())
+        if revoked, do: IO.puts("The old deployer key is revoked.")
+        IO.puts("The deployer key for #{slug}, shown this once:\n\n  #{key}\n")
+        :ok
+    end
+  end
 end

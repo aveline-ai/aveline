@@ -25,11 +25,15 @@ defmodule AvelineWeb.Router do
   # (signed out, not a member, a slug that names nothing) gets the unknown
   # answer, never a 403 saying a route is there.
   pipeline :papi_workspace do
-    plug :accepts, ["json"]
     plug :fetch_session
     plug AvelineWeb.Plugs.Reader
     plug AvelineWeb.Plugs.WorkspaceDoor, :json
+    plug :accepts, ["json"]
     plug :protect_api_from_forgery
+    # A chat upload's minute and slot are spent before its body is read;
+    # the body is read only now, past the door (AvelineWeb.Plugs.Parsers).
+    plug AvelineWeb.Plugs.ChatUploads
+    plug AvelineWeb.Plugs.ChatBody
   end
 
   # The same plugs as `:papi_workspace` before its door, so an address under
@@ -46,11 +50,18 @@ defmodule AvelineWeb.Router do
     plug AvelineWeb.Plugs.WorkspaceDoor, :page
   end
 
-  # Agents' API (/api/workspaces/<slug>/agent/...): a bearer agent key and
-  # no session. Its key plug and its doors arrive in PR 2; until then every
-  # address here is the unknown answer.
+  # Agents' API (/api/workspaces/<slug>/agent/...): a bearer agent key of
+  # that workspace and no session (so no forgery protection), then the
+  # kind gate, the upload slot and the body (docs/agents.md).
   pipeline :agent do
+    plug AvelineWeb.Plugs.AgentDoor
     plug :accepts, ["json"]
+    plug AvelineWeb.Plugs.ChatUploads, agent: true
+    plug AvelineWeb.Plugs.ChatBody
+  end
+
+  # Everything else under /api: no door to pass, the unknown answer.
+  pipeline :api_unknown do
   end
 
   scope "/papi", AvelineWeb.Api do
@@ -72,7 +83,54 @@ defmodule AvelineWeb.Router do
   scope "/papi/workspaces/:slug", AvelineWeb.Api do
     pipe_through :papi_workspace
 
-    get "/", WorkspaceController, :show
+    # The workspace overview: the Workshop's thread list (`Aveline.Chat.People`),
+    # with the workspace itself.
+    get "/", ChatController, :index
+
+    post "/threads", ChatController, :create, private: %{chat_files: true}
+    get "/threads/:id", ChatController, :show
+    post "/threads/:id/messages", ChatController, :post_message, private: %{chat_files: true}
+    post "/threads/:id/title", ChatController, :rename
+    post "/threads/:id/archive", ChatController, :archive
+    post "/threads/:id/unarchive", ChatController, :unarchive
+    post "/threads/:id/read", ChatController, :read
+    post "/threads/:id/forms/:form_id/answer", ChatController, :answer_form
+    post "/threads/:id/pin", ChatController, :pin
+    post "/threads/:id/unpin", ChatController, :unpin
+    post "/messages/:id/answer", ChatController, :answer
+    post "/messages/:id/react", ChatController, :react
+    get "/files/:id", ChatController, :file
+    get "/releases", ChatController, :releases
+    get "/bell", ChatController, :bell
+    post "/bell/read", ChatController, :bell_read
+    get "/members", ChatController, :members
+    post "/agents/deployer", ChatController, :mint_deployer
+  end
+
+  # The agents' doors (docs/agents.md). Each route says which kinds of
+  # agent it admits (`agent_kinds`: :both or :builder); an unmarked route
+  # is the deployer's alone (AvelineWeb.Plugs.AgentDoor), and the handlers
+  # ask again.
+  scope "/api/workspaces/:slug/agent", AvelineWeb.Api do
+    pipe_through :agent
+
+    get "/whoami", AgentController, :whoami, private: %{agent_kinds: :both}
+    get "/inbox", AgentController, :inbox, private: %{agent_kinds: :both}
+    post "/messages", AgentController, :post_message, private: %{chat_files: true, agent_kinds: :both}
+    post "/approvals", AgentController, :approval, private: %{chat_files: true, agent_kinds: :deployer}
+    put "/status", AgentController, :status, private: %{agent_kinds: :both}
+    get "/threads", AgentController, :threads, private: %{agent_kinds: :both}
+    get "/threads/:id", AgentController, :thread, private: %{agent_kinds: :both}
+    post "/threads/:id/title", AgentController, :rename, private: %{agent_kinds: :both}
+    get "/files/:id", AgentController, :file, private: %{agent_kinds: :both}
+    post "/handover", AgentController, :handover, private: %{agent_kinds: :builder}
+    get "/approvals/:id", AgentController, :card, private: %{agent_kinds: :deployer}
+    post "/approvals/:id/spend", AgentController, :spend, private: %{agent_kinds: :deployer}
+    post "/approvals/:id/withdraw", AgentController, :withdraw, private: %{agent_kinds: :deployer}
+    post "/forms", AgentController, :ask, private: %{agent_kinds: :both}
+    post "/forms/:id/withdraw", AgentController, :withdraw_form, private: %{agent_kinds: :both}
+    get "/releases", AgentController, :releases, private: %{agent_kinds: :both}
+    post "/releases", AgentController, :post_release, private: %{agent_kinds: :deployer}
   end
 
   scope "/papi", AvelineWeb.Api do
@@ -82,7 +140,7 @@ defmodule AvelineWeb.Router do
   end
 
   scope "/api", AvelineWeb.Api do
-    pipe_through :agent
+    pipe_through :api_unknown
 
     match :*, "/*path", WorkspaceController, :unknown
   end

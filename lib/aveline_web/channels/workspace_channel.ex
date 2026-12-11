@@ -1,0 +1,188 @@
+defmodule AvelineWeb.WorkspaceChannel do
+  @moduledoc """
+  A workspace live (lifted from the Workshop's `Workshop.Channel`;
+  docs/api.md, "Live"): `w:<workspace id>:t:<thread id>` pushes a
+  thread's new messages (`message`), its cards' answers and withdrawals
+  (`card`), the agent's status (`status`), a rename (`thread`), reactions
+  and typing; `w:<workspace id>:lobby` pushes `activity`, one line per
+  message anywhere in the workspace (and per archive, status, withdrawal
+  and release), and to the reader's own lobby channels `read`, `pinned`
+  and `note` (`reader:<workspace id>:<user id>` on the PubSub). Every
+  broadcast names its workspace, so one workspace never reaches
+  another's page.
+
+  Joining asks: a live session (`AvelineWeb.UserSocket.reader_now/1`), a
+  membership in that workspace, and for a thread, a thread of that
+  workspace. Anybody else is answered what a topic with no channel is
+  answered (`unmatched topic`). The same is asked again every minute and
+  before every push, and the channel leaves when it no longer holds.
+  The one thing sent up is `typing` on a thread's topic.
+  """
+  use Phoenix.Channel
+
+  alias Aveline.Chat.{Limiter, Scope, Store}
+
+  @recheck_ms 60_000
+  @typing_gap_ms 400
+  @typing_quiet_ms 6_000
+
+  @doc "Typing relays one account may send a minute, over all its sockets."
+  @spec typing_per_minute() :: pos_integer()
+  def typing_per_minute, do: 40
+
+  intercept ["message", "card", "status", "thread", "activity", "reactions", "typing"]
+
+  @impl true
+  def join("w:" <> rest, _params, socket) do
+    with {:ok, workspace_id, topic} <- parse_topic(rest),
+         reader when is_binary(reader) <- AvelineWeb.UserSocket.reader_now(socket),
+         {:ok, scope} <- allowed(workspace_id, reader, topic) do
+      if topic == :lobby,
+        do: Phoenix.PubSub.subscribe(Aveline.PubSub, Store.reader_topic(scope, reader))
+
+      Process.send_after(self(), :recheck, @recheck_ms)
+
+      {:ok,
+       socket
+       |> assign(:chat_scope, scope)
+       |> assign(:chat_topic, topic)
+       |> assign(:chat_reader, reader)}
+    else
+      _ -> {:error, %{reason: "unmatched topic"}}
+    end
+  end
+
+  @doc "A topic's parts: `<workspace uuid>:lobby` or `<workspace uuid>:t:<thread id>`."
+  @spec parse_topic(String.t()) :: {:ok, Ecto.UUID.t(), :lobby | {:thread, pos_integer()}} | :error
+  def parse_topic(rest) do
+    case String.split(rest, ":") do
+      [id, "lobby"] ->
+        with {:ok, id} <- Ecto.UUID.cast(id), do: {:ok, id, :lobby}
+
+      [id, "t", raw] ->
+        with {:ok, id} <- Ecto.UUID.cast(id),
+             {:ok, n} when n > 0 <- Aveline.Chat.Rules.parse_bounded(raw) do
+          {:ok, id, {:thread, n}}
+        else
+          _ -> :error
+        end
+
+      _ ->
+        :error
+    end
+  end
+
+  # A member of the workspace, and for a thread, one of its threads.
+  defp allowed(workspace_id, reader, topic) do
+    case Aveline.Workspaces.Store.place_by_id(workspace_id, reader) do
+      {:found, place} ->
+        scope = Scope.from_place(place)
+
+        case topic do
+          :lobby -> {:ok, scope}
+          {:thread, id} -> if Store.thread(scope, id), do: {:ok, scope}, else: :error
+        end
+
+      :none ->
+        :error
+    end
+  end
+
+  @impl true
+  def handle_in("typing", _payload, socket) do
+    topic = socket.assigns[:chat_topic]
+    now = System.monotonic_time(:millisecond)
+    last = socket.assigns[:chat_typing_at]
+
+    cond do
+      topic in [nil, :lobby] ->
+        {:noreply, socket}
+
+      last != nil and now - last < @typing_gap_ms ->
+        {:noreply, socket}
+
+      not still_in?(socket) ->
+        {:stop, :normal, socket}
+
+      true ->
+        reader = socket.assigns.chat_reader
+        bucket = {"chat_typing:" <> reader <> ":minute", typing_per_minute(), 60}
+
+        case Limiter.allow([bucket]) do
+          :ok ->
+            socket = named(socket)
+            broadcast_from(socket, "typing", typing(socket, true))
+            {:noreply, assign(socket, :chat_typing_at, now)}
+
+          _ ->
+            {:noreply, socket}
+        end
+    end
+  end
+
+  def handle_in(_event, _payload, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_out("typing", payload, socket) do
+    cond do
+      not still_in?(socket) -> {:stop, :normal, socket}
+      payload["user_id"] == socket.assigns[:chat_reader] -> {:noreply, socket}
+      true -> pushed(socket, "typing", payload)
+    end
+  end
+
+  def handle_out(event, payload, socket) do
+    if still_in?(socket), do: pushed(socket, event, payload), else: {:stop, :normal, socket}
+  end
+
+  @impl true
+  def handle_info(:recheck, socket) do
+    if still_in?(socket) do
+      Process.send_after(self(), :recheck, @recheck_ms)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
+  end
+
+  def handle_info({:aveline_reader, event, payload}, socket) do
+    if still_in?(socket), do: pushed(socket, event, payload), else: {:stop, :normal, socket}
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
+
+  @impl true
+  def terminate(_reason, socket) do
+    at = socket.assigns[:chat_typing_at]
+
+    if at != nil and System.monotonic_time(:millisecond) - at < @typing_quiet_ms do
+      Phoenix.Channel.Server.broadcast_from(Aveline.PubSub, self(), socket.topic, "typing", typing(socket, false))
+    end
+
+    :ok
+  end
+
+  defp pushed(socket, event, payload) do
+    push(socket, event, payload)
+    {:noreply, socket}
+  end
+
+  defp named(socket) do
+    if socket.assigns[:chat_name],
+      do: socket,
+      else: assign(socket, :chat_name, Store.name(socket.assigns.chat_reader) || "Someone")
+  end
+
+  defp typing(socket, on?) do
+    %{"user_id" => socket.assigns.chat_reader, "name" => socket.assigns[:chat_name] || "Someone", "typing" => on?}
+  end
+
+  @doc "Whether the socket's reader is still a member of the channel's workspace (and its thread is still there)."
+  @spec still_in?(Phoenix.Socket.t()) :: boolean()
+  def still_in?(socket) do
+    reader = AvelineWeb.UserSocket.reader_now(socket)
+
+    reader != nil and reader == socket.assigns[:chat_reader] and
+      match?({:ok, _}, allowed(socket.assigns.chat_scope.workspace_id, reader, socket.assigns.chat_topic))
+  end
+end

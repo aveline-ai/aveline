@@ -5,6 +5,7 @@ defmodule Aveline.Application do
   @impl true
   def start(_type, _args) do
     AvelineWeb.ClientSource.boot!()
+    AvelineWeb.SourceKey.boot!()
 
     children =
       [
@@ -14,6 +15,10 @@ defmodule Aveline.Application do
         {Phoenix.PubSub, name: Aveline.PubSub},
         {Task.Supervisor, name: Aveline.TaskSupervisor},
         Aveline.Limiter,
+        # The chat's runtime concerns: its rate limits, upload slots, agents' check-ins.
+        Aveline.Chat.Limiter,
+        Aveline.Chat.UploadSlots,
+        Aveline.Chat.Presence,
         Application.get_env(:aveline, :sweeper, true) && Aveline.Sweeper,
         # The last mailed sign-in, for /dev/last-login: only where the dev
         # routes exist.

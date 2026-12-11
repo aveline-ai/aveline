@@ -95,6 +95,28 @@ defmodule Aveline.Workspaces.Store do
     end
   end
 
+  @doc """
+  A live workspace's place for an account, by the workspace's id (the
+  socket's topics name workspaces by id): the place when the account
+  holds a role there, else `:none`.
+  """
+  @spec place_by_id(Ecto.UUID.t(), Ecto.UUID.t()) :: {:found, Place.t()} | :none
+  def place_by_id(workspace_id, user_id) do
+    row =
+      from(w in Workspace,
+        join: m in Membership,
+        on: m.workspace_id == w.id and m.user_id == ^user_id,
+        where: w.id == ^workspace_id and is_nil(w.deleted_at),
+        select: {w.id, w.slug, w.name, m.role}
+      )
+      |> Repo.one()
+
+    case row do
+      nil -> :none
+      found -> {:found, to_place(found)}
+    end
+  end
+
   defp to_place({id, slug, name, role}) do
     {:ok, role} = Rules.parse_role(role)
     %Place{id: id, slug: slug, name: name, role: role}

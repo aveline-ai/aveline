@@ -172,7 +172,7 @@ defmodule AvelineWeb.WorkspacesApiTest do
       end
     end
 
-    test "the agents' API is the unknown answer until PR 2 brings its doors" do
+    test "the agents' API without a key is the unknown answer" do
       expected = build_conn() |> get("/papi/nothing") |> answer()
       assert build_conn() |> get("/api/workspaces/acme/agent/whoami") |> answer() == expected
     end

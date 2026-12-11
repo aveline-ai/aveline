@@ -38,6 +38,8 @@ defmodule AvelineWeb.Api.AuthController do
   @spec logout(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def logout(conn, _params) do
     :ok = SignIn.logout(get_session(conn, Reader.session_key()), DateTime.utc_now())
+    # Its sockets drop now (the account's others reconnect if still live).
+    if conn.assigns.reader, do: AvelineWeb.UserSocket.disconnect(conn.assigns.reader.user_id)
 
     conn
     |> clear_session()
@@ -51,6 +53,8 @@ defmodule AvelineWeb.Api.AuthController do
   def logout_everywhere(conn, _params) do
     case SignIn.logout_everywhere(conn.assigns.reader, DateTime.utc_now()) do
       :ok ->
+        AvelineWeb.UserSocket.disconnect(conn.assigns.reader.user_id)
+
         conn
         |> clear_session()
         |> configure_session(renew: true)

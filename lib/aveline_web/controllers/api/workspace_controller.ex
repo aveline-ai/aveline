@@ -3,11 +3,9 @@ defmodule AvelineWeb.Api.WorkspaceController do
   Workspaces, as JSON (docs/api.md):
 
       POST /papi/workspaces          {name, slug?}   make one; you are its owner
-      GET  /papi/workspaces/<slug>                   one, behind the door
 
-  The second is the first door under `/papi/workspaces/<slug>`: the
-  `:papi_workspace` pipeline's door has already let only a member in
-  (`conn.assigns.place`); everyone else met the unknown answer.
+  `GET /papi/workspaces/<slug>` (the overview, behind the door) is
+  `AvelineWeb.Api.ChatController.index/2`.
   """
   use AvelineWeb, :controller
 
@@ -22,9 +20,6 @@ defmodule AvelineWeb.Api.WorkspaceController do
 
     Doors.send_envelope(conn, result)
   end
-
-  @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def show(conn, _params), do: Doors.send_envelope(conn, {:ok, %{workspace: Who.place(conn.assigns.place)}})
 
   @spec unknown(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def unknown(conn, _params), do: AvelineWeb.Unknown.json(conn)

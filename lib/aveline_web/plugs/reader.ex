@@ -32,6 +32,21 @@ defmodule AvelineWeb.Plugs.Reader do
     assign(conn, :reader, reader)
   end
 
+  @doc """
+  The reader a session token's hash names now, or nil (a revoked, expired
+  or idle session is nobody). Writes nothing: what the socket asks at
+  join, every minute and before every push.
+  """
+  @spec reader_now(binary() | nil, DateTime.t()) :: Aveline.Accounts.Reader.t() | nil
+  def reader_now(nil, _now), do: nil
+
+  def reader_now(hash, now) do
+    case Sessions.lookup(hash) do
+      {reader, times} -> if SessionRules.state(times, now) == :live, do: reader
+      nil -> nil
+    end
+  end
+
   defp live(nil, _now), do: nil
 
   defp live({reader, times}, now) do
