@@ -25,6 +25,14 @@ if config_env() != :test do
   config :aveline, :signup, signup
 end
 
+# LEGACY_HOSTS: host names this instance used to be served at (comma
+# separated, default none). Pages there 301 to PHX_HOST; API calls are
+# served in place so old CLI configs keep working; no cookie is ever set
+# there. See AvelineWeb.Plugs.LegacyHosts.
+if config_env() != :test do
+  config :aveline, :legacy_hosts, Aveline.Config.parse_hosts(System.get_env("LEGACY_HOSTS"))
+end
+
 # Logging — stdout, captured by Fly. Sentry handles errors + Logs.
 if config_env() == :prod do
   config :logger, level: :info
@@ -70,14 +78,10 @@ if config_env() == :prod do
 
   config :aveline, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
-  # Allowed WebSocket origins. CHECK_ORIGIN is a comma-separated list for
-  # deployments served from a host other than the compiled client_base_url
-  # (e.g. self-hosted behind Tailscale); defaults to client_base_url.
-  check_origin =
-    case System.get_env("CHECK_ORIGIN") do
-      nil -> [Aveline.Config.client_base_url!()]
-      origins -> String.split(origins, ",", trim: true)
-    end
+  # PHX_HOST is this instance's public address (https). Allowed WebSocket
+  # origins: only that address, unless CHECK_ORIGIN (comma-separated, scheme
+  # included) says otherwise, e.g. docker compose on http://localhost:7151.
+  check_origin = Aveline.Config.check_origins(host, System.get_env("CHECK_ORIGIN"))
 
   config :aveline, AvelineWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],

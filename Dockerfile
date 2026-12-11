@@ -67,11 +67,9 @@ RUN mix archive.install hex mix_gleam 0.6.2 --force
 # set build ENV
 ENV MIX_ENV="prod"
 
-# Session cookie overrides for self-hosted builds (see config/prod.exs).
-# Defaults preserve the Fly/app.aveline.ai behavior.
-ARG SESSION_COOKIE_DOMAIN=".aveline.ai"
+# Session cookie override for http-only self-hosted builds (see
+# config/prod.exs); the default is a secure cookie.
 ARG SESSION_COOKIE_SECURE="true"
-ENV SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN
 ENV SESSION_COOKIE_SECURE=$SESSION_COOKIE_SECURE
 
 # install mix dependencies (the deps.get alias also runs gleam.deps.get,

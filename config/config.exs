@@ -15,7 +15,9 @@ config :aveline,
   landing_page_url: "https://aveline.ai",
   # Who may create an account: :open, :invite or :closed. Set at boot
   # from SIGNUP in config/runtime.exs; see Aveline.Config.signup_mode/0.
-  signup: :open
+  signup: :open,
+  # Old host names to forward from (env LEGACY_HOSTS, config/runtime.exs).
+  legacy_hosts: []
 
 config :aveline, Aveline.Repo,
   migration_timestamps: [type: :timestamptz],

@@ -32,7 +32,6 @@ config :aveline, AvelineWeb.Endpoint,
   ]
 
 config :aveline,
-  client_base_url: "http://localhost:4000",
   session_options: [
     store: :cookie,
     key: "_aveline_key",
