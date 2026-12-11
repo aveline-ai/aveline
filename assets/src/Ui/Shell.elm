@@ -1,13 +1,11 @@
 module Ui.Shell exposing (Bell(..), Config, Menu(..), menuId, view)
 
 {-| The chrome every page sits in: the bar on top (the mark home, the
-workspace menu, the slack, the bell, the sun and moon, the account menu),
+workspace menu, the slack, the bell, the account menu),
 a menu floating under it, and the page.
 
 Rule of the shell: nothing moves when a control changes. The bar is one
-fixed height (`--bar-h`); the sun and the moon share one slot and the
-sheet shows the one for the theme on screen (`03-shell.css`); the menus
-float over the page; while the server has not said who is reading
+fixed height (`--bar-h`); the menus float over the page; while the server has not said who is reading
 (`Session.me` is Nothing) the workspace menu's and the account's places
 are held, unseen. The bell (`Workspace.Bell`, the workspace on screen's)
 has one slot, held unseen for an account on a page of no workspace.
@@ -22,7 +20,6 @@ account), or a stranger's Log in.
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class, classList, href, id, type_)
 import Html.Events exposing (onClick)
-import Scheme exposing (Scheme)
 import Session exposing (Place, Session)
 import Svg
 import Svg.Attributes as SvgAttr
@@ -51,7 +48,6 @@ type alias Config msg =
     , open : Maybe Menu
     , onToggle : Menu -> msg
     , onClose : msg
-    , onPickScheme : Scheme -> msg
     , onLogIn : msg
     , onLogOut : msg
     , onLogOutEverywhere : msg
@@ -101,7 +97,6 @@ bar config =
 
             Bell bell ->
                 bell
-        , schemeButton config
         , accountSlot config
         ]
 
@@ -179,33 +174,6 @@ placeRow config place =
             ]
         , Html.span [ class "av-menu-grow av-menu-name" ] [ Html.text place.name ]
         , Html.span [ class "av-menu-role" ] [ Html.text (Session.roleLabel place.role) ]
-        ]
-
-
-{-| The sun and the moon: a moon in light (go dark), a sun in dark (go
-light). One slot; the sheet shows the one for the theme on screen.
--}
-schemeButton : Config msg -> Html msg
-schemeButton config =
-    Html.div [ class "av-scheme" ]
-        [ Html.button
-            [ type_ "button"
-            , id "scheme-dark"
-            , class "av-bar-btn is-for-light"
-            , attribute "aria-label" "Dark mode"
-            , attribute "data-tip" "Dark mode"
-            , onClick (config.onPickScheme Scheme.Dark)
-            ]
-            [ moon ]
-        , Html.button
-            [ type_ "button"
-            , id "scheme-light"
-            , class "av-bar-btn is-for-dark"
-            , attribute "aria-label" "Light mode"
-            , attribute "data-tip" "Light mode"
-            , onClick (config.onPickScheme Scheme.Light)
-            ]
-            [ sun ]
         ]
 
 
@@ -296,19 +264,6 @@ chevron =
         , attribute "aria-hidden" "true"
         ]
         [ Svg.path [ SvgAttr.d "M6 9l6 6 6-6" ] [] ]
-
-
-moon : Html msg
-moon =
-    icon [ Svg.path [ SvgAttr.d "M20.5 14.1A8.5 8.5 0 0 1 9.9 3.5a8.5 8.5 0 1 0 10.6 10.6Z" ] [] ]
-
-
-sun : Html msg
-sun =
-    icon
-        [ Svg.circle [ SvgAttr.cx "12", SvgAttr.cy "12", SvgAttr.r "4" ] []
-        , Svg.path [ SvgAttr.d "M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" ] []
-        ]
 
 
 {-| A 20px line icon in the text's colour.

@@ -43,7 +43,6 @@ defmodule AvelineWeb.SpaController do
         title: opts.title,
         me: Who.shell(reader, Aveline.Workspaces.places(reader)),
         csrf: if(Map.get(opts, :csrf, true), do: get_csrf_token()),
-        scheme: Shell.scheme(conn.cookies["avl_scheme"]),
         login: Map.get(opts, :login),
         no_index: Map.get(opts, :no_index, false),
         css: AvelineWeb.Endpoint.static_path("/assets/css/app.css"),

@@ -661,7 +661,7 @@ title model =
                     Docs.title d
 
                 _ ->
-                    "Inbox"
+                    "Chat"
 
 
 {-| Which tab is up: Releases only while nothing of the Inbox's is open
@@ -702,16 +702,13 @@ detailOpen model =
         || (onDocs model && (model.docs |> Maybe.map Docs.detailOpen) == Just True)
 
 
-{-| The sections after Inbox and Releases, each its own list and item:
-Docs, while `Workspace.Sections` shows it.
+{-| The section bar's tabs: the sections `Workspace.Sections` shows, but
+Queries (today a column of Docs) and My agent (the gear).
 -}
-readTabs : Model -> List ( String, String, Route.Route )
-readTabs model =
-    if Sections.isShown model.config.sections Sections.Docs then
-        [ ( "docs", "Docs", Route.Docs Route.DocList ) ]
-
-    else
-        []
+tabEntries : Model -> List Sections.Entry
+tabEntries model =
+    Sections.visible model.config.sections
+        |> List.filter (\e -> e.section /= Sections.Queries && e.section /= Sections.MyAgent)
 
 
 
@@ -3304,11 +3301,12 @@ nameOf model p =
         p.name
 
 
-{-| The two tabs, Inbox and Releases, head the list's column (on a phone,
-the list's screen and the releases'): links, so a reload and Back know
-where you were; the arrows, Home and End move between them. The Inbox
-tab always lands on the fresh page (`InboxTab`). The newest release's
-version rides in the Releases tab.
+{-| The tabs, Chat and Releases (and Docs when shown), head the list's
+column (on a phone, the list's screen and the releases'): links, so a
+reload and Back know where you were; the arrows, Home and End move
+between them. The Chat tab always lands on the fresh page (`InboxTab`).
+The newest release's version rides in the Releases tab. Drawn from
+`Workspace.Sections`' list.
 -}
 tabsView : Model -> Html Msg
 tabsView model =
@@ -3385,25 +3383,31 @@ tabsView model =
                 (Html.span [ class "av-tab-label" ] [ Html.text label ] :: extra)
     in
     Html.div [ class "av-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Workspace" ]
-        ([ tab "inbox" (pathTo model Route.Inbox) (not releases && not reads && not (onAgent model)) "Inbox" []
-         , tab "releases"
-            (pathTo model Route.Releases)
-            releases
-            "Releases"
-            -- The live version rides in the tab: the section bar, which
-            -- holds only the sections and the gear, has room for it at 320.
-            (case ( version, () ) of
-                ( Just v, _ ) ->
-                    [ Html.span [ class "av-ver", id "av-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
+        (List.map
+            (\e ->
+                case e.section of
+                    Sections.Releases ->
+                        tab e.key
+                            (pathTo model e.route)
+                            releases
+                            e.label
+                            -- The live version rides in the tab: the section bar, which
+                            -- holds only the sections and the gear, has room for it at 320.
+                            (case version of
+                                Just v ->
+                                    [ Html.span [ class "av-ver", id "av-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
 
-                _ ->
-                    []
+                                Nothing ->
+                                    []
+                            )
+
+                    Sections.Docs ->
+                        tab e.key (pathTo model e.route) reads e.label []
+
+                    _ ->
+                        tab e.key (pathTo model e.route) (not releases && not reads && not (onAgent model)) e.label []
             )
-         ]
-            -- Docs, while `Workspace.Sections` shows it: a section of its own.
-            ++ List.map
-                (\( key, label, route ) -> tab key (pathTo model route) (onDocs model) label [])
-                (readTabs model)
+            (tabEntries model)
         )
 
 
@@ -3411,8 +3415,7 @@ tabsView model =
 -}
 tabList : Model -> List ( String, Route.Route )
 tabList model =
-    [ ( "inbox", Route.Inbox ), ( "releases", Route.Releases ) ]
-        ++ List.map (\( key, _, route ) -> ( key, route )) (readTabs model)
+    List.map (\e -> ( e.key, e.route )) (tabEntries model)
 
 
 currentTab : Model -> String
@@ -3464,7 +3467,7 @@ sectionBar model =
 
         -- All four sections: under 360px the version leaves the bar (a class,
         -- so it holds where `:has()` does not).
-        , classList [ ( "has-four", List.length (readTabs model) == 2 ) ]
+        , classList [ ( "has-four", List.length (tabEntries model) >= 4 ) ]
         , A.attribute "aria-label" "Workspace"
         ]
         [ Html.h1 [ class "av-sr-only" ] [ Html.text "Workspace" ]

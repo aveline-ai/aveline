@@ -2,14 +2,17 @@ defmodule AvelineWeb.DesignTokensTest do
   @moduledoc """
   Colour goes through the semantic tokens (docs/design-system.md): a rule
   names what a colour is FOR (`var(--surface-raised)`, `var(--fg-muted)`),
-  never the colour, so a theme is one file and dark mode is a set of
-  values. ermwut's design-token test, made simpler (its ratchet of
+  never the colour, so the palette is one file. One scheme: dark, in
+  Aveline v1's palette (decision 15). ermwut's design-token test, made simpler (its ratchet of
   ceilings is not needed while every ceiling is zero):
 
     * every part is imported by app.css and opens with its anchor once;
     * no part but the tokens writes a colour literal or names a primitive;
-    * every semantic colour has a light and a dark value, and its light
-      value is the same in the plain block and in its `light-dark()`;
+    * one scheme: no `light-dark()`, no `data-theme`, no `data-scheme`,
+      no `prefers-color-scheme` anywhere in the sheet, the Elm or the JS;
+    * the pairs that carry words have the contrast they need (WCAG 2.2:
+      4.5 to 1 for text, 7 for body text on its grounds, 3 for the
+      primary button's bold label and the bell's count);
     * every custom property a part reads is defined by a part (the
       workspace's sheet, 05-workspace, lifted from the Workshop, reads the
       tokens by their names: a missing one would draw nothing, silently);
@@ -20,7 +23,7 @@ defmodule AvelineWeb.DesignTokensTest do
   @parts Path.wildcard("assets/css/parts/*.css") |> Enum.sort()
   @tokens "assets/css/parts/01-tokens.css"
   @literal ~r/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch)\(|:\s*(?:white|black|red|blue|green|gray|grey)\s*[;}]/
-  @primitive ~r/var\(--(?:white|black|(?:grey|night|blue|red|yellow|amber|green)-\d+|person-[a-z]+)\)/
+  @primitive ~r/var\(--(?:white|black|ink-[a-z-]+|paper(?:-[a-z-]+)?|hue-[a-z-]+|person-[a-z]+)\)/
 
   defp strip_comments(css), do: Regex.replace(~r{/\*.*?\*/}s, css, "")
 
@@ -44,27 +47,81 @@ defmodule AvelineWeb.DesignTokensTest do
     end
   end
 
-  test "every semantic colour has its light value again as the first half of its light-dark()" do
+  test "one scheme: nothing chooses between light and dark" do
+    sources =
+      @parts ++
+        Path.wildcard("assets/src/**/*.elm") ++ Path.wildcard("assets/js/**/*.js") ++ ["lib/aveline_web/shell.ex"]
+
+    for file <- sources do
+      text = File.read!(file)
+
+      for pattern <- [~r/light-dark\(/, ~r/data-theme/, ~r/data-scheme/, ~r/prefers-color-scheme/] do
+        refute text =~ pattern, "#{file} chooses a scheme: #{inspect(Regex.source(pattern))}"
+      end
+    end
+
+    assert File.read!(@tokens) =~ "color-scheme: dark;"
+  end
+
+  # {words, ground, at least}
+  @pairs [
+    {"--fg", "--surface-page", 7.0},
+    {"--fg", "--surface-raised", 7.0},
+    {"--fg", "--surface-sunken", 7.0},
+    {"--fg-strong", "--surface-page", 7.0},
+    {"--fg-secondary", "--surface-raised", 4.5},
+    {"--fg-muted", "--surface-page", 4.5},
+    {"--fg-muted", "--surface-raised", 4.5},
+    {"--fg-hint", "--surface-page", 4.5},
+    {"--fg-hint", "--surface-raised", 4.5},
+    {"--link", "--surface-page", 4.5},
+    {"--link", "--surface-raised", 4.5},
+    {"--fg-error", "--surface-page", 4.5},
+    {"--success-fg", "--surface-raised", 4.5},
+    {"--warning-fg", "--surface-page", 4.5},
+    {"--fg-on-accent", "--accent", 4.5},
+    {"--fg-on-notice", "--notice", 4.5},
+    {"--fg-on-inverse", "--surface-inverse", 7.0},
+    {"--fg-on-person", "--person-0", 4.5},
+    {"--fg-on-person", "--person-2", 4.5},
+    {"--code-fg", "--code-bg", 7.0},
+    {"--fg-on-primary", "--surface-primary", 3.0},
+    {"--fg-on-danger", "--danger", 3.0}
+  ]
+
+  test "the pairs that carry words have their contrast" do
     css = @tokens |> File.read!() |> strip_comments()
-    [_, light_block] = Regex.run(~r/:root\s*\{\s*color-scheme: light;(.*?)\}/s, css)
-    [_, both_block] = Regex.run(~r/@supports \(color: light-dark\(#000, #fff\)\) \{\s*:root \{(.*?)\}/s, css)
 
-    light =
-      for [_, name, value] <- Regex.scan(~r/(--[a-z0-9-]+):\s*([^;]+);/, light_block),
-          into: %{},
-          do: {name, String.trim(value)}
+    values =
+      for [_, name, value] <- Regex.scan(~r/(--[a-z0-9-]+):\s*([^;]+);/, css), into: %{}, do: {name, String.trim(value)}
 
-    both =
-      for [_, name, first, _second] <-
-            Regex.scan(~r/(--[a-z0-9-]+):\s*light-dark\((.+),\s*(var\(--[a-z0-9-]+\)|rgba\([^)]*\))\);/, both_block),
-          into: %{},
-          do: {name, String.trim(first)}
+    for {words, ground, least} <- @pairs do
+      ratio = contrast(hex(values, words), hex(values, ground))
+      assert ratio >= least, "#{words} on #{ground}: #{Float.round(ratio, 2)} to 1, under #{least}"
+    end
+  end
 
-    assert map_size(light) > 10
-    assert Map.keys(light) |> Enum.sort() == Map.keys(both) |> Enum.sort()
+  defp hex(values, name) do
+    case values[name] do
+      "var(" <> rest -> hex(values, String.trim_trailing(rest, ")"))
+      "#" <> digits when byte_size(digits) == 6 -> digits
+      other -> flunk("#{name} is #{inspect(other)}, not a solid colour")
+    end
+  end
 
-    for {name, value} <- light,
-        do: assert(both[name] == value, "#{name}: light #{value} but light-dark says #{both[name]}")
+  defp contrast(a, b) do
+    [la, lb] = [luminance(a), luminance(b)] |> Enum.sort(:desc)
+    (la + 0.05) / (lb + 0.05)
+  end
+
+  defp luminance(digits) do
+    [r, g, b] =
+      for i <- [0, 2, 4] do
+        c = String.to_integer(binary_part(digits, i, 2), 16) / 255
+        if c <= 0.03928, do: c / 12.92, else: :math.pow((c + 0.055) / 1.055, 2.4)
+      end
+
+    0.2126 * r + 0.7152 * g + 0.0722 * b
   end
 
   # Set by a script, not a sheet: the visual viewport's height

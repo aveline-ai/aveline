@@ -470,14 +470,13 @@ viewerSuite =
                             |> Event.expect (ViewerFocus "av-viewer-orig")
                     ]
                     ()
-        , test "the dialog is modal, labelled, and dark in either theme" <|
+        , test "the dialog is modal and labelled" <|
             \_ ->
                 viewerOf (step (OpenImage 12) gallery)
                     |> Query.has
                         [ Test.Html.Selector.attribute (Html.Attributes.attribute "role" "dialog")
                         , Test.Html.Selector.attribute (Html.Attributes.attribute "aria-modal" "true")
                         , Test.Html.Selector.attribute (Html.Attributes.attribute "aria-label" "Images")
-                        , Test.Html.Selector.attribute (Html.Attributes.attribute "data-scheme" "dark")
                         ]
         , test "a lone image keeps its own shape; a tall sheet is never narrower than 9:16" <|
             \_ ->
@@ -1108,7 +1107,7 @@ suite =
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.hasNot [ id "av-releases" ]
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.find [ id "av-tab-inbox" ] |> Query.has [ selected True ]
                         , \_ -> arrived |> Page.view |> Query.fromHtml |> Query.has [ id "av-input" ]
-                        , \_ -> Page.title arrived |> Expect.equal "Inbox"
+                        , \_ -> Page.title arrived |> Expect.equal "Chat"
                         ]
                         ()
             , test "the camera's new thread while Releases was up is the composer, on the Inbox" <|

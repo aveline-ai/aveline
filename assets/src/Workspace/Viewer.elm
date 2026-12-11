@@ -264,7 +264,6 @@ view config =
                 , A.attribute "role" "dialog"
                 , A.attribute "aria-modal" "true"
                 , A.attribute "aria-label" "Images"
-                , A.attribute "data-scheme" "dark"
                 , A.attribute "data-close" "1"
                 , A.tabindex -1
                 , onGround

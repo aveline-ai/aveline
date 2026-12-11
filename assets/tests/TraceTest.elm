@@ -139,7 +139,14 @@ suite =
                     |> Query.find [ id "av-rel-by" ]
                     |> Query.has [ text "Recorded by Ann", class "av-chip-person" ]
         , describe "the sections bar"
-            [ test "with this build's sections: Inbox and Releases, no Docs, no gear" <|
+            [ test "the chat is called Chat; no word Inbox is drawn" <|
+                \_ ->
+                    opened Config.defaults []
+                        |> Expect.all
+                            [ Query.find [ id "av-tab-inbox" ] >> Query.has [ text "Chat" ]
+                            , Query.hasNot [ text "Inbox" ]
+                            ]
+            , test "with this build's sections: Chat and Releases, no Docs, no gear" <|
                 \_ ->
                     opened { defaultsNamed | sections = Sections.shipped } []
                         |> Expect.all

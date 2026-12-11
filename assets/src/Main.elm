@@ -1,4 +1,4 @@
-port module Main exposing (main)
+module Main exposing (main)
 
 {-| The whole client: one `Browser.application` that owns every URL. The
 shell's flags say who is reading (`Session`), and `/papi/me` is asked on
@@ -9,8 +9,7 @@ Pages: home (`Page.Home`), a new workspace (`Page.NewWorkspace`), a
 workspace's page (`Workspace.Page`, the chat lifted from the Workshop:
 docs/client.md), the page a mailed link opens (`Page.Login`) and the
 unknown page. The bar (`Ui.Shell`) holds the workspace menu, the bell (the
-workspace on screen's, `Workspace.Bell`), the sun and moon and the account
-menu, whose Log in opens the one sign-in (`Ui.SignIn`) in a dialog
+workspace on screen's, `Workspace.Bell`) and the account menu, whose Log in opens the one sign-in (`Ui.SignIn`) in a dialog
 (`Ui.Dialog`).
 
 A workspace's page is shown only to a member of it, as the shell's flags
@@ -36,7 +35,6 @@ import Page.Home as Home
 import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
 import Route exposing (Route)
-import Scheme exposing (Scheme)
 import Session exposing (Session)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
@@ -49,9 +47,6 @@ import Workspace.Menu
 import Workspace.Page as Chat
 import Workspace.Route as WRoute
 import Workspace.Sections as Sections
-
-
-port applyScheme : String -> Cmd msg
 
 
 type alias Flags =
@@ -96,7 +91,6 @@ type Msg
     | GotMe (Result Api.Error Auth.Me)
     | ToggledMenu Shell.Menu
     | ClosedMenus
-    | PickedScheme Scheme
     | PressedLogIn
     | PressedLogOut
     | PressedLogOutEverywhere
@@ -129,7 +123,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing, scheme = Scheme.Light }, login = Nothing }
+                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing }
 
         ( model, cmd ) =
             go flags.login
@@ -250,9 +244,6 @@ update msg model =
 
         ClosedMenus ->
             ( { model | menu = Nothing }, Cmd.none )
-
-        PickedScheme scheme ->
-            ( { model | session = Session.withScheme scheme model.session }, applyScheme (Scheme.toString scheme) )
 
         PressedLogIn ->
             let
@@ -672,7 +663,6 @@ view model =
             , open = model.menu
             , onToggle = ToggledMenu
             , onClose = ClosedMenus
-            , onPickScheme = PickedScheme
             , onLogIn = PressedLogIn
             , onLogOut = PressedLogOut
             , onLogOutEverywhere = PressedLogOutEverywhere

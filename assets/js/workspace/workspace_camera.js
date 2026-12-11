@@ -169,10 +169,9 @@ export const installWorkspacePaste = (send) => {
 // `.av-camera`): the same question, so a hidden one never reads.
 const touchFirst = () => !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
 
-// The theme the reader wears, for the caption: "dark" or "light". By
-// default the root's `data-theme`; a host that marks its theme elsewhere
-// passes `opts.scheme`.
-const rootScheme = () => (document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
+// The theme the reader wears, for the caption: Aveline is dark only
+// (`opts.scheme` may say otherwise).
+const rootScheme = () => "dark";
 
 // installWorkspaceCamera(app, opts): the bar's camera (`#nav-camera`).
 //   opts.scheme  () => "dark" | "light"

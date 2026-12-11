@@ -663,9 +663,8 @@
 }
 
 /* ---- The viewer (Workspace.Viewer, assets/js/workspace_viewer.js) ----
-   Every image of the thread, one at a time, on a dark ground in both
-   themes (the subtree is locked dark with data-scheme, so its tokens are
-   the dark ones). A bar on top (the count, who and when, the first words,
+   Every image of the thread, one at a time, on the sunken ground (Aveline
+   is dark only: no subtree pins a scheme). A bar on top (the count, who and when, the first words,
    the original, close), the stage under it, the arrows at its sides. The
    image is laid out by <av-zoom> from its stored size (fit, zoom, pan),
    so nothing jumps while it loads; a spinner sits under it until it has.

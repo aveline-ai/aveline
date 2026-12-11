@@ -43,7 +43,8 @@ function message(m) {
   );
 }
 
-const state = {
+// The fixtures, fresh: the walk resets them before each pass.
+const fresh = () => ({
   // Per workspace slug: threads (by id) and their messages.
   acme: {
     threads: {
@@ -54,7 +55,7 @@ const state = {
     },
     messages: {
       12: [
-        message({ id: 101, thread_id: 12, author: ann, body: "Can the levels be bigger? The sheet is cramped on a phone.", at_ms: now - 90 * min,
+        message({ id: 101, thread_id: 12, author: bo, body: "Can the levels be bigger? The sheet is cramped on a phone.", at_ms: now - 90 * min,
           reactions: [ { reaction: "up", count: 2, by: people } ] }),
         message({ id: 102, thread_id: 12, author: deployer, body: "Here is the sheet at 390 wide, before and after. `bin/check` is green.", at_ms: now - 80 * min, images: [ img(901, 780, 1688), img(902, 780, 1688) ] }),
         message({ id: 103, thread_id: 12, author: bosAgent, body: "I can take the copy changes in a branch of mine.", at_ms: now - 70 * min }),
@@ -89,7 +90,9 @@ const state = {
     reads: { 12: 101, 13: 205, 14: 302, 15: 401 },
   },
   beta: { threads: {}, messages: {}, reads: {} },
-};
+});
+let state = fresh();
+const reset = () => { state = fresh(); };
 
 const releases = [
   { id: 2, version: "v12", sha: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", body: "Bigger levels on the sheet.\nThe tiles fit five a row on a phone.", threads: [ { id: 13, title: "Ship v12" }, { id: 12, title: "Bigger levels" } ], shipped_at_ms: now - 25 * 60 * min, live: true, links: [] },
@@ -150,16 +153,15 @@ function svg(id, w, h) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="hsl(${hue} 60% 70%)"/><rect x="8%" y="8%" width="84%" height="20%" rx="16" fill="hsl(${hue} 50% 45%)"/><text x="50%" y="60%" font-family="sans-serif" font-size="${Math.round(w / 8)}" text-anchor="middle" fill="hsl(${hue} 40% 20%)">#${id}</text></svg>`;
 }
 
-function shell(theme, me) {
+function shell(me) {
   const css = fs.existsSync(path.join(staticDir, "assets/css/app.css")) ? "/assets/css/app.css" : "";
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   return `<!DOCTYPE html>
-<html lang="en" data-theme="${theme}">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="${CSRF}">
-<meta name="scheme" content="${theme}">
 <meta name="me" content="${esc(JSON.stringify(me))}">
 <title>Aveline</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -251,7 +253,8 @@ async function papi(req, res, url) {
     m.form.answered_at_ms = Date.now();
     const reply = message({ id: nextId++, thread_id: m.thread_id, author: ann, body: "Answered the questions above.", answers_to: m.form.id, at_ms: Date.now() });
     ws.messages[m.thread_id].push(reply);
-    return send(res, 200, { ok: true, message: reply });
+    // the answer is the form's own message, answered (Page.FormSent)
+    return send(res, 200, { ok: true, message: m });
   }
   if (rest[0] === "messages" && rest[2] === "answer") {
     const m = find(rest[1]);
@@ -299,13 +302,12 @@ const server = http.createServer(async (req, res) => {
     return fs.createReadStream(file).pipe(res);
   }
   // The shell, for every page address: the reader as the walk asks
-  // (`?as=guest` a stranger), the theme from the cookie the app writes.
+  // (the `avl_stub=guest` cookie: a stranger).
   const cookie = req.headers.cookie || "";
-  const theme = /avl_scheme=dark/.test(cookie) ? "dark" : "light";
   const me = /avl_stub=guest/.test(cookie)
     ? { signed_in: false, username: null, workspaces: [] }
     : { signed_in: true, username: "ann", workspaces: [ ACME, BETA ] };
-  send(res, 200, shell(theme, me), "text/html; charset=utf-8");
+  send(res, 200, shell(me), "text/html; charset=utf-8");
 });
 
 if (require.main === module) {
@@ -313,4 +315,4 @@ if (require.main === module) {
   server.listen(port, "127.0.0.1", () => console.log(`stub on http://localhost:${port}`));
 }
 
-module.exports = { server, ACME, BETA };
+module.exports = { server, reset, ACME, BETA };

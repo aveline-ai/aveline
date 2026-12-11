@@ -32,8 +32,8 @@ const num = (v) => {
   return null;
 };
 
-// A token's colour as the canvas can take it: a host's tokens may be
-// `light-dark(...)` or `var(...)`, which only the page resolves, so each is
+// A token's colour as the canvas can take it: a token may be a
+// `var(...)`, which only the page resolves, so each is
 // read back through a probe's computed colour (always rgb).
 const colours = (host) => {
   const probe = document.createElement("span");
@@ -114,7 +114,7 @@ class WorkspaceChart extends HTMLElement {
       this._observer.observe(this);
     }
     this._theme = new MutationObserver(() => this.draw());
-    this._theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+    this._theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     this._resize = () => this._chart && this._chart.resize();
     window.addEventListener("resize", this._resize);
     this.draw();

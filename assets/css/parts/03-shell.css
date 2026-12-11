@@ -1,7 +1,7 @@
 /* ========== shell ==========
    The bar, its menus and the tips (`Ui.Shell`, tips.js). Rule of the
    shell: nothing moves when a control changes. The bar is one fixed
-   height; the sun and the moon share one slot; the menus float over the
+   height; the menus float over the
    page; a held place keeps its box while who is reading is not known. */
 
 .av-paper { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; color: var(--fg); }
@@ -37,23 +37,12 @@
 .av-ws-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .av-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.av-scheme { flex: none; display: grid; width: 38px; height: 38px; }
 .av-bar-btn {
   grid-area: 1 / 1; display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
   border: 0; border-radius: var(--round-pill); background: transparent; color: var(--fg); cursor: pointer;
 }
 .av-bar-btn:hover, .av-bar-btn:focus-visible { background: var(--surface-hover); outline: none; }
 .av-bar-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
-
-/* What follows the theme on screen: the sun or the moon. Both are drawn;
-   the sheet shows one. */
-.is-for-dark { display: none !important; }
-:root[data-theme="dark"] .is-for-light { display: none !important; }
-:root[data-theme="dark"] .is-for-dark { display: grid !important; }
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="device"] .is-for-light { display: none !important; }
-  :root[data-theme="device"] .is-for-dark { display: grid !important; }
-}
 
 .av-account { position: relative; flex: none; width: 38px; height: 38px; }
 .av-account.is-held { visibility: hidden; }

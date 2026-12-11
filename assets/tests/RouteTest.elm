@@ -45,8 +45,8 @@ suite =
                 [ routeWith Sections.all "/w/acme/docs"
                 , routeWith Sections.all "/w/acme/docs/queries"
                 , routeWith Sections.all "/w/acme/agent"
-                , routeWith [ Sections.Docs ] "/w/acme/docs/queries"
-                , routeWith [ Sections.Queries ] "/w/acme/docs/queries"
+                , routeWith [ Sections.Chat, Sections.Docs ] "/w/acme/docs/queries"
+                , routeWith [ Sections.Chat, Sections.Queries ] "/w/acme/docs/queries"
                 ]
                     |> Expect.equal
                         [ Workspace "acme" (W.Docs W.DocList)
