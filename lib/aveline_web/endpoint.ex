@@ -46,7 +46,7 @@ defmodule AvelineWeb.Endpoint do
     allow_methods: :all,
     allow_headers: :all
 
-  plug AvelineWeb.Plugs.ExpireDomainCookie, @session_options
+  plug AvelineWeb.Plugs.MigrateSessionCookie, @session_options
   plug Plug.Session, @session_options
   plug AvelineWeb.Router
 end

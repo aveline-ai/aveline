@@ -25,6 +25,11 @@ defmodule AvelineWeb.Plugs.LegacyHostsTest do
 
   defp set_cookies(conn), do: Plug.Conn.get_resp_header(conn, "set-cookie")
 
+  defp session_cookie_value(conn) do
+    "_aveline_key=" <> rest = Enum.find(set_cookies(conn), &String.starts_with?(&1, "_aveline_key=SFM"))
+    rest |> String.split(";") |> hd()
+  end
+
   # ===== pages =====
 
   test "a page GET on a legacy host is a 301 to the same path and query on the app's address", %{conn: conn} do
@@ -159,6 +164,46 @@ defmodule AvelineWeb.Plugs.LegacyHostsTest do
       resp = conn |> post("/papi/session", %{"token" => plaintext})
       [session] = resp |> set_cookies() |> Enum.filter(&String.starts_with?(&1, "_aveline_key=" <> "SFM"))
       refute session =~ ~r/domain=/i
+    end
+
+    test "a session read from the old cookie is carried onto the host-only cookie: still signed in", %{conn: conn} do
+      user = user_fixture()
+      {_t, plaintext} = token_fixture(user)
+      old = conn |> post("/login", %{"token" => plaintext}) |> session_cookie_value()
+
+      # The browser sends only the old (domain) cookie, as right after the switch.
+      resp = build_conn() |> put_req_header("cookie", "_aveline_key=" <> old) |> get("/papi/me")
+      assert json_response(resp, 200)["user"]["username"] == user.username
+      assert Enum.any?(set_cookies(resp), &(&1 =~ "domain=.aveline.ai" and &1 =~ "max-age=0"))
+      carried = session_cookie_value(resp)
+      refute Enum.find(set_cookies(resp), &String.starts_with?(&1, "_aveline_key=SFM")) =~ ~r/domain=/i
+
+      # Next request: only the host-only cookie is left, and it is signed in.
+      resp = build_conn() |> put_req_header("cookie", "_aveline_key=" <> carried) |> get("/papi/me")
+      assert json_response(resp, 200)["user"]["username"] == user.username
+    end
+
+    test "a logout while the old cookie lingers really signs out", %{conn: conn} do
+      user = user_fixture()
+      {_t, plaintext} = token_fixture(user)
+      old = conn |> post("/login", %{"token" => plaintext}) |> session_cookie_value()
+
+      resp = build_conn() |> put_req_header("cookie", "_aveline_key=" <> old) |> get("/logout")
+      cookies = set_cookies(resp)
+      assert Enum.any?(cookies, &(&1 =~ "domain=.aveline.ai" and &1 =~ "max-age=0"))
+      # the host-only cookie is dropped (max-age=0), not rewritten with the old session
+      assert Enum.any?(
+               cookies,
+               &(String.starts_with?(&1, "_aveline_key=;") and &1 =~ "max-age=0" and not (&1 =~ "domain="))
+             )
+
+      refute Enum.any?(cookies, &String.starts_with?(&1, "_aveline_key=SFM"))
+    end
+
+    test "an old cookie from another instance's secret carries nothing over", %{conn: conn} do
+      resp = conn |> put_req_header("cookie", "_aveline_key=SFMyNTY.forged.signature") |> get("/papi/me")
+      assert json_response(resp, 401)
+      assert Enum.any?(set_cookies(resp), &(&1 =~ "domain=.aveline.ai" and &1 =~ "max-age=0"))
     end
 
     test "a request carrying a session cookie also expires the old .aveline.ai one", %{conn: conn} do
