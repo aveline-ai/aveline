@@ -18,13 +18,17 @@ Built so far (PR 1, the skeleton): sign-in by email with sessions, the
 username at first sign-in, `SIGNUP` (open, invite, closed), the operator's
 printed sign-in link for an instance with no mail, workspaces (make one:
 you are its owner), the workspace door and its unknown answer, and the Elm
-shell: sign-in, home, new workspace, an empty workspace page, the unknown
-page. PR 2 (the server lift): a workspace's Chat on the server, lifted
-from the Workshop (threads, messages with images, asides, reactions, pins,
-archive, read marks, the bell, approval cards, releases, forms, grids),
-the deployer agent and its key, the agents' API (`/api/workspaces/<slug>/agent`,
+shell: sign-in, home, new workspace, the unknown page. PR 2 (the server
+lift): a workspace's Chat on the server, lifted from the Workshop
+(threads, messages with images, asides, reactions, pins, archive, read
+marks, the bell, approval cards, releases, forms, grids), the deployer
+agent and its key, the agents' API (`/api/workspaces/<slug>/agent`,
 drivable by the Workshop's `bin/workshop`), the socket, and the tenancy
-tests. See "Not built yet".
+tests. PR 3 (the client lift): a workspace's page at `/w/<slug>` is the
+Workshop's chat lifted into Elm (`Workspace.*`, docs/client.md): Chat,
+threads, cards, forms, grids, the image viewer, Releases, the bell,
+Connect agent. One colour scheme: dark, in Aveline v1's palette. See
+"Not built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -135,7 +139,7 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
   a control changes** (fixed heights, reserved widths, menus that float).
 - **Tooltips** are `data-tip="..."` (`assets/js/tips.js`); never `title`.
 - **Colours only through the semantic tokens**
-  (`assets/css/parts/01-tokens.css`, light and dark), never a literal in a
+  (`assets/css/parts/01-tokens.css`, one set: dark only), never a literal in a
   rule or an Elm view (`design_tokens_test.exs`; docs/design-system.md).
 - **CSS/JS**: Tailwind v4 (`@import "tailwindcss" source(none);` plus
   `@source` lines; no `tailwind.config.js`); never `@apply`. Only the
@@ -214,20 +218,25 @@ lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :pa
 lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads}, source_key, controllers/ (api/chat, api/agent)
-assets/src/                      Main, Route, Session, Scheme, Api, Api/{Auth,Workspaces},
-                                 Page/{Home,NewWorkspace,Workspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
-assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 06-pages
-assets/js/                       app.js (the Elm boot, the scheme), tips.js
+assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
+                                 Page/{Home,NewWorkspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
+assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
+                                 Sections (the one list of sections), Route, Api, Bell, Actor (who did it), ...
+assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages
+assets/js/                       app.js (the Elm boot, the workspace's install), tips.js,
+                                 workspace/ (the socket, the viewer, charts, paste)
+priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
+test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
 playwright/walk/test.js          the browser walk of PR 1 (PR 8 brings the smoke suite)
+playwright/workspace/            the workspace page's walk and its stub server (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories
-docs/                            identity, api, agents, testing, design-system
+docs/                            identity, api, agents, testing, design-system, client
 ```
 
 ## Not built yet
 
-PR 3 the client
-lift (the workspace page, the bell); PR 4 docs; PR 5 builder agents; PR 6
+The workspace's sidebar shell (decision 14); PR 4 docs; PR 5 builder agents; PR 6
 connections, saved queries, charts; PR 7 members and invites (until then
 `SIGNUP=invite` is closed); PR 8 smokes and the merge/gate/deploy
 tooling; PR 9 the first instance.

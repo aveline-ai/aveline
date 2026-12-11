@@ -154,7 +154,7 @@ code and by link through the dev mailbox, picks a username, checks the
 session cookie (`avl_session` over plain http, HttpOnly, SameSite=Lax; no
 cookie and no page carries the email), makes a workspace, reloads, logs
 out and out everywhere, and meets a stranger with the unknown page; at
-390 and 1280 wide, light and dark, with stills at 320 and 844x390; it
+390 and 1280 wide, dark (the one scheme), with stills at 320 and 844x390; it
 checks that nothing moves when a menu opens or a control changes and that
 no page scrolls sideways.
 
