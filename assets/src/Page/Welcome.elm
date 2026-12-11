@@ -52,7 +52,7 @@ type Status a
 
 type alias WelcomeData =
     { prompt : String
-    , apiBaseOverride : Maybe String
+    , apiUrl : String
     , docCount : Int
     , viewCount : Int
     , memberNames : List String
@@ -422,15 +422,7 @@ viewSetup model data =
                 "Log in"
                 [ div [ class "welcome-step-line" ]
                     [ text
-                        ("aveline login"
-                            ++ (case data.apiBaseOverride of
-                                    Just base ->
-                                        " --api-url " ++ base
-
-                                    Nothing ->
-                                        ""
-                               )
-                        )
+                        ("aveline login --api-url " ++ data.apiUrl)
                     ]
                 , div [ class "welcome-step-note" ]
                     [ text "Authenticates the CLI as you with your API key. Lost track of yours? Mint a fresh one anytime in "
@@ -559,7 +551,7 @@ welcomeDecoder : Decoder WelcomeData
 welcomeDecoder =
     Decode.map7 WelcomeData
         (Decode.field "prompt" Decode.string)
-        (Decode.field "api_base_override" (Decode.nullable Decode.string))
+        (Decode.field "api_url" Decode.string)
         (Decode.field "doc_count" Decode.int)
         (Decode.field "view_count" Decode.int)
         (Decode.field "member_names" (Decode.list Decode.string))

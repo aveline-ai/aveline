@@ -24,10 +24,11 @@ defmodule Aveline.Guide do
 
   import Aveline.Blocks.Builder
 
-  @version 1
+  @version 2
 
   # Newest first. One line per version, in plain words, for a person.
   @changelog [
+    {2, "Getting set up: aveline login names this instance's address with --api-url."},
     {1, "First version: what Aveline is, getting set up, reading, writing, templates, and the first-session 101."}
   ]
 
@@ -137,7 +138,7 @@ defmodule Aveline.Guide do
       h2("Getting set up"),
       para([
         t(
-          "A few steps, and you may already be past some of them. Install the CLI if aveline --version fails; the workspace page on the website carries a prompt that covers this. Run aveline whoami. If it errors, the CLI needs an API key: ask the person to run aveline login themselves, in their own terminal, and paste a key from Settings. Never ask for the key and never read it; it must not enter your context or any file. Then aveline use-workspace to point every command at the workspace, or aveline create-workspace to make one. Creating one takes a template: run aveline templates to see the three, tell the person what each contains, and pass their choice as --template. The workspace remembers it, and the orientation response reports it."
+          "A few steps, and you may already be past some of them. Install the CLI if aveline --version fails; the workspace page on the website carries a prompt that covers this. Run aveline whoami. If it errors, the CLI needs an API key: ask the person to run aveline login --api-url #{Aveline.Config.base_url()} themselves, in their own terminal, and paste a key from Settings. Never ask for the key and never read it; it must not enter your context or any file. Then aveline use-workspace to point every command at the workspace, or aveline create-workspace to make one. Creating one takes a template: run aveline templates to see the three, tell the person what each contains, and pass their choice as --template. The workspace remembers it, and the orientation response reports it."
         )
       ]),
       para([

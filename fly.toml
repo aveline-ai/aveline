@@ -20,8 +20,11 @@ kill_signal = 'SIGTERM'
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = 'stop'
-  auto_start_machines = true
+  # Exactly one machine, always on: Fly never stops it for idleness and
+  # never starts another for load. (The count itself is not set here: it is
+  # whatever machines exist; deploys pass --ha=false so none are added.)
+  auto_stop_machines = 'off'
+  auto_start_machines = false
   min_machines_running = 1
   processes = ['app']
 

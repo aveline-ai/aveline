@@ -273,7 +273,7 @@ doc_specs = [
       ]),
       heading.(2, "2. Triage"),
       ol.([
-        [b.("API", ["bold"]), t.(" ("), b.("app.aveline.ai", ["code"]), t.("): check Fly logs.")],
+        [b.("API", ["bold"]), t.(" (this instance's address, PHX_HOST): check Fly logs.")],
         [b.("Landing", ["bold"]), t.(": Cloudflare Pages — almost certainly a deploy regression, roll back.")],
         [b.("Database", ["bold"]), t.(": pool + slow-query graphs in the managed PG dashboard.")]
       ]),

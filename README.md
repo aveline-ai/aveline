@@ -48,7 +48,9 @@ mix test
 fly deploy
 ```
 
-App is at `https://app.aveline.ai`.
+Pushing to `main` also deploys (`.github/workflows/fly-deploy.yml`). The
+hosted instance is served at the address `PHX_HOST` names in `fly.toml`;
+`LEGACY_HOSTS` there lists old addresses that still forward to it.
 
 ## Self-hosting (docker compose)
 
@@ -71,9 +73,9 @@ database (gitignored, a plain bind-mount folder).
 
 | env            | what it is                                                                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `PHX_HOST`     | this instance's address (host name only, served as `https://PHX_HOST`). Links, CORS and the websocket origin follow it, and the setup prompt adds `--api-url` when it is not the CLI's default (`app.aveline.ai`) |
+| `PHX_HOST`     | this instance's address (host name only, served as `https://PHX_HOST`). Links, invite URLs, CORS and the websocket origin follow it, and the setup prompt, the welcome page and the guide tell the CLI `aveline login --api-url https://PHX_HOST` |
 | `CHECK_ORIGIN` | optional: the websocket origins, when the browser reaches the app at another scheme or port (e.g. `http://localhost:7151`) |
-| `LEGACY_HOSTS` | optional, comma-separated: old host names this instance used to live at. Pages there `301` to `PHX_HOST`; API calls are served in place so old CLI configs keep working; no cookie is set there |
+| `LEGACY_HOSTS` | optional, comma-separated: old host names this instance used to live at. Pages there `301` to `PHX_HOST`; API calls are served in place so old CLI configs keep working; no cookie is set there. Each request there logs one `legacy_host ... action=served\|forwarded ... client=<user agent's first token>` info line, so `fly logs` shows when the old address has gone quiet |
 
 The session cookie is host-only: it is never shared with sibling subdomains.
 
