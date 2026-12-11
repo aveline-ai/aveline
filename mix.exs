@@ -1,44 +1,28 @@
-# `gleam build` and `gleam test` write an escript named gleam@@compile.erl
-# into each package's artefact directory. It is not an Erlang module, and the
-# Erlang compiler would choke on it, so this tiny compiler step removes it
-# before the erlang compiler runs.
-defmodule Mix.Tasks.Compile.GleamClean do
-  use Mix.Task.Compiler
-
-  @impl true
-  def run(_args) do
-    "build/*/erlang/*/_gleam_artefacts/gleam@@compile.erl"
-    |> Path.wildcard()
-    |> Enum.each(&File.rm/1)
-
-    {:noop, []}
-  end
-end
-
 defmodule Aveline.MixProject do
   use Mix.Project
 
   def project do
     [
       app: :aveline,
-      version: "0.1.0",
+      version: "2.0.0-dev",
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
-      erlc_paths: [
-        "build/dev/erlang/aveline/_gleam_artefacts",
-        "build/dev/erlang/gleam_stdlib/_gleam_artefacts",
-        "build/dev/erlang/gleam_json/_gleam_artefacts",
-        "build/dev/erlang/gleeunit/_gleam_artefacts"
-      ],
-      erlc_include_path: "build/dev/erlang/aveline/include",
-      erlc_options: [{:d, :GLEAM}],
-      prune_code_paths: false,
       start_permanent: Mix.env() == :prod,
-      archives: [mix_gleam: "~> 0.6"],
-      compilers: [:gleam, :gleam_clean, :phoenix_live_view | Mix.compilers()],
       listeners: [Phoenix.CodeReloader],
       aliases: aliases(),
-      deps: deps()
+      deps: deps(),
+      # `mix hex.audit` (bin/check --all). Each ignored advisory says why it
+      # cannot reach this app; remove the line when a fixed release ships.
+      hex: [
+        ignore_advisories: [
+          # cloak's AES-CTR cipher has no authentication. Aveline.Vault uses
+          # only Cloak.Ciphers.AES.GCM (authenticated); CTR is never configured.
+          "EEF-CVE-2026-95105",
+          # cloak_ecto's PBKDF2 field ignores its iteration count. Aveline
+          # declares no PBKDF2 field (Aveline.Encrypted.Binary is AES-GCM).
+          "EEF-CVE-2026-94206"
+        ]
+      ]
     ]
   end
 
@@ -49,6 +33,7 @@ defmodule Aveline.MixProject do
     ]
   end
 
+  # Test helpers live in test_support/, compiled only for tests.
   defp elixirc_paths(:test), do: ["lib", "test_support"]
   defp elixirc_paths(_), do: ["lib"]
 
@@ -57,51 +42,33 @@ defmodule Aveline.MixProject do
       {:phoenix, "~> 1.8"},
       {:phoenix_ecto, "~> 4.6"},
       {:phoenix_html, "~> 4.2"},
-      {:phoenix_live_view, "~> 1.0"},
-      {:phoenix_live_reload, "~> 1.6", only: :dev},
       {:ecto_sql, "~> 3.12"},
       {:postgrex, ">= 0.0.0"},
-      {:myxql, "~> 0.7"},
+      # Encryption at rest for the secrets a workspace must use, not just
+      # verify (a connection's password, PR 6).
       {:cloak_ecto, "~> 1.3"},
-      {:floki, ">= 0.36.0", only: :test},
-      {:lazy_html, ">= 0.1.0", only: :test},
-      {:swoosh, "~> 1.18"},
-      {:finch, "~> 0.19"},
+      # The sign-in mail: Postmark through Req in production, a local
+      # mailbox in development, the test adapter under `mix test`.
+      {:swoosh, "~> 1.17"},
+      {:req, "~> 0.5"},
       {:telemetry_metrics, "~> 1.1"},
       {:telemetry_poller, "~> 1.1"},
-      {:gettext, "~> 0.26"},
       {:jason, "~> 1.4"},
-      {:dns_cluster, "~> 0.2"},
       {:bandit, "~> 1.6"},
-      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
-      {:accessible, "~> 0.3"},
-      {:tzdata, "~> 1.1"},
-      {:corsica, "~> 2.1"},
-      {:sentry, "~> 12.0"},
-      {:hackney, "~> 1.20"},
-      {:oban, "~> 2.19"},
-      {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
-      # Gleam packages
-      {:gleam_stdlib, "~> 0.34 or ~> 1.0"},
-      {:gleam_json, "~> 3.0"},
-      {:gleeunit, "~> 1.0", only: [:dev, :test], runtime: false}
+      {:tailwind, "~> 0.3", runtime: Mix.env() == :dev}
     ]
   end
 
   defp aliases do
     [
-      "deps.get": ["deps.get", "gleam.deps.get"],
-      setup: ["deps.get", "ecto.setup", "assets.setup", "assets.build"],
-      "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
+      setup: ["deps.get", "cmd npm ci", "assets.setup", "assets.build"],
+      "ecto.setup": ["ecto.create", "ecto.migrate"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
-      # The gleam compiler step forwards positional args to deps tasks, which
-      # breaks `mix test path/to/test.exs` and `mix run script.exs`; compile
-      # first, then run the real task without it.
-      test: ["ecto.create --quiet", "ecto.migrate --quiet", "compile", "test --no-compile"],
-      run: ["compile", "run --no-compile"],
-      "assets.setup": ["cmd npm install"],
-      "assets.build": ["cmd --cd assets node build.js"],
+      test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
+      "assets.setup": ["tailwind.install --if-missing"],
+      "assets.build": ["tailwind aveline", "cmd --cd assets node build.js"],
       "assets.deploy": [
+        "tailwind aveline --minify",
         "cmd --cd assets node build.js --deploy",
         "phx.digest"
       ]

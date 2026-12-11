@@ -1,7 +1,7 @@
 defmodule Aveline.Vault do
   @moduledoc """
   Symmetric encryption for secrets we must be able to use (not just
-  verify), i.e. data source connection URLs. AES-256-GCM; the key lives
+  verify), i.e. a connection's password (PR 6). AES-256-GCM; the key lives
   in the CLOAK_KEY runtime secret (base64, 32 bytes decoded) — never in
   the repo or the database, so a DB dump alone yields ciphertext only.
 
@@ -16,9 +16,7 @@ defmodule Aveline.Vault do
   @impl GenServer
   def init(config) do
     config =
-      Keyword.put(config, :ciphers,
-        default: {Cloak.Ciphers.AES.GCM, tag: "AES.GCM.V1", key: key!(), iv_length: 12}
-      )
+      Keyword.put(config, :ciphers, default: {Cloak.Ciphers.AES.GCM, tag: "AES.GCM.V1", key: key!(), iv_length: 12})
 
     {:ok, config}
   end

@@ -1,360 +1,138 @@
 defmodule AvelineWeb.Router do
   use AvelineWeb, :router
 
+  require Logger
+
+  # Every page: the Elm shell, with who is reading.
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
-    plug :fetch_live_flash
-    plug :put_root_layout, html: {AvelineWeb.Layouts, :root}
+    plug AvelineWeb.Plugs.Reader
     plug :protect_from_forgery
     plug :put_secure_browser_headers
   end
 
-  pipeline :api do
-    plug :accepts, ["json"]
-  end
-
-  pipeline :api_auth do
-    plug :accepts, ["json"]
-    plug AvelineWeb.Plugs.ApiAuth
-  end
-
-  pipeline :workspace_scoped do
-    plug AvelineWeb.Plugs.WorkspaceScope
-  end
-
-  pipeline :workspace_gate do
-    plug AvelineWeb.Plugs.WorkspaceGate
-  end
-
-  # ===== Browser routes =====
-
-  # Every browser page is the Elm SPA shell; Elm routes client-side
-  # (assets/src/Route.elm mirrors these paths — keep them in sync).
-  scope "/", AvelineWeb do
-    pipe_through :browser
-
-    get "/signup", SpaController, :index
-    get "/login", SpaController, :index
-    get "/invite/:code", SpaController, :index
-    get "/new-workspace", SpaController, :index
-    get "/login/:token", SessionController, :create
-    post "/login", SessionController, :create
-    get "/logout", SessionController, :delete
-
-    get "/", SpaController, :index
-  end
-
-  # Workspace-scoped pages sit behind the access gate: non-members (and
-  # unfurl bots) get a branded private page AT the URL instead of a
-  # redirect to signup. See Plugs.WorkspaceGate.
-  scope "/", AvelineWeb do
-    pipe_through [:browser, :workspace_gate]
-
-    get "/w/:slug", SpaController, :index
-    get "/w/:slug/welcome", SpaController, :index
-    get "/w/:slug/docs", SpaController, :index
-    get "/w/:slug/v/:view_name", SpaController, :index
-    get "/w/:slug/d/:doc_slug", SpaController, :index
-    get "/w/:slug/d/:doc_slug/v/:version", SpaController, :index
-    get "/w/:slug/activity", SpaController, :index
-    # Usage merged into Team; old links land on the Team page.
-    get "/w/:slug/usage", RedirectController, :team
-    get "/w/:slug/data-sources", SpaController, :index
-    # Per-source detail pages folded into the Data sources page (query
-    # modal + source filter); old links land on the list.
-    get "/w/:slug/data-sources/:name", RedirectController, :data_sources
-    get "/w/:slug/team", SpaController, :index
-    get "/w/:slug/settings", SpaController, :index
-    get "/w/:slug/guide", SpaController, :index
-  end
-
-  # ===== Browser API (Elm SPA) =====
-  #
-  # Same controllers as /api, but the credential is the Phoenix session
-  # cookie (BrowserApiAuth) with CSRF protection via the x-csrf-token
-  # header. Keep this scope a route-for-route mirror of /api below.
-
+  # The JSON the Elm client reads: the session (who is reading) and forgery
+  # protection, answered as JSON (the client sends `x-csrf-token`).
   pipeline :papi do
     plug :accepts, ["json"]
     plug :fetch_session
-    plug :protect_from_forgery
+    plug AvelineWeb.Plugs.Reader
+    plug :protect_api_from_forgery
   end
 
-  pipeline :papi_auth do
-    plug AvelineWeb.Plugs.BrowserApiAuth
+  # A workspace's JSON: the door BEFORE forgery protection, so a stranger
+  # (signed out, not a member, a slug that names nothing) gets the unknown
+  # answer, never a 403 saying a route is there.
+  pipeline :papi_workspace do
+    plug :accepts, ["json"]
+    plug :fetch_session
+    plug AvelineWeb.Plugs.Reader
+    plug AvelineWeb.Plugs.WorkspaceDoor, :json
+    plug :protect_api_from_forgery
+  end
+
+  # The same plugs as `:papi_workspace` before its door, so an address under
+  # /papi that names nothing answers exactly as a door that turned a
+  # stranger away.
+  pipeline :papi_unknown do
+    plug :accepts, ["json"]
+    plug :fetch_session
+    plug AvelineWeb.Plugs.Reader
+  end
+
+  # A workspace's pages: the door, then the shell.
+  pipeline :workspace_page do
+    plug AvelineWeb.Plugs.WorkspaceDoor, :page
+  end
+
+  # Agents' API (/api/workspaces/<slug>/agent/...): a bearer agent key and
+  # no session. Its key plug and its doors arrive in PR 2; until then every
+  # address here is the unknown answer.
+  pipeline :agent do
+    plug :accepts, ["json"]
   end
 
   scope "/papi", AvelineWeb.Api do
     pipe_through :papi
 
-    # Static, open: the signup picker and the help page run before login.
-    get "/guide", GuideController, :show
-    get "/templates", TemplateController, :index
-    get "/templates/:name", TemplateController, :show
+    # Signing in (docs/identity.md): every one a POST.
+    post "/auth/start", AuthController, :start
+    post "/auth/link", AuthController, :link
+    post "/auth/code", AuthController, :code
+    post "/auth/logout", AuthController, :logout
 
-    post "/session", SessionApiController, :create
+    get "/me", AuthController, :me
+    post "/me/username", AuthController, :rename
 
-    # fe-auth routes
-    get "/signup/preview-token", SignupApiController, :preview_token
-    get "/signup/username-status", SignupApiController, :username_status
-    post "/signup", SignupApiController, :create
-    get "/invites/:code", InviteApiController, :show
+    post "/workspaces", WorkspaceController, :create
+  end
+
+  scope "/papi/workspaces/:slug", AvelineWeb.Api do
+    pipe_through :papi_workspace
+
+    get "/", WorkspaceController, :show
   end
 
   scope "/papi", AvelineWeb.Api do
-    pipe_through [:papi, :papi_auth]
+    pipe_through :papi_unknown
 
-    delete "/session", SessionApiController, :delete
-    get "/me", MeController, :show
-    get "/keys", KeyController, :index
-    post "/keys", KeyController, :create
-    delete "/keys/:id", KeyController, :delete
-    get "/workspaces", WorkspaceController, :index
-    post "/workspaces", WorkspaceController, :create
-    get "/workspaces/:slug", WorkspaceController, :show
-
-    # fe-auth routes
-    post "/invites/:code/accept", InviteApiController, :accept
+    match :*, "/*path", WorkspaceController, :unknown
   end
-
-  scope "/papi/workspaces/:workspace_slug", AvelineWeb.Api do
-    pipe_through [:papi, :papi_auth, :workspace_scoped]
-
-    get "/orientation", DocController, :orientation
-    get "/docs", DocController, :index
-    post "/docs", DocController, :create
-    get "/docs/:doc_slug", DocController, :show
-    patch "/docs/:doc_slug", DocController, :update
-    put "/docs/:doc_slug", DocController, :update
-    delete "/docs/:doc_slug", DocController, :delete
-    post "/docs/:doc_slug/restore", DocController, :restore
-    post "/docs/:doc_slug/kudos", DocController, :kudos
-    post "/docs/:doc_slug/pin", DocController, :pin
-    delete "/docs/:doc_slug/pin", DocController, :unpin
-    put "/docs/:doc_slug/visibility", DocController, :set_visibility
-    get "/docs/:doc_slug/shares", DocController, :shares
-    post "/docs/:doc_slug/shares", DocController, :share
-    delete "/docs/:doc_slug/shares/:username", DocController, :unshare
-    get "/docs/:doc_slug/versions", VersionController, :index
-    get "/docs/:doc_slug/versions/:version_number", VersionController, :show
-    post "/docs/:doc_slug/blocks/:block_id/run", DocController, :run_block
-    get "/docs/:doc_slug/comments", CommentController, :index
-    post "/docs/:doc_slug/comments", CommentController, :create
-    patch "/comments/:id", CommentController, :update
-    put "/comments/:id", CommentController, :update
-    delete "/comments/:id", CommentController, :delete
-    post "/comments/:id/undelete", CommentController, :undelete
-    post "/comments/:id/resolve", CommentController, :resolve
-    post "/comments/:id/unresolve", CommentController, :unresolve
-    get "/views", ViewController, :index
-    post "/views", ViewController, :create
-    patch "/views/:name", ViewController, :update
-    put "/views/:name", ViewController, :update
-    delete "/views/:name", ViewController, :delete
-    post "/views/:name/restore", ViewController, :restore
-    post "/views/:name/pin", ViewController, :pin
-    delete "/views/:name/pin", ViewController, :unpin
-    get "/view-buckets", ViewController, :buckets
-    post "/view-buckets", ViewController, :create_bucket
-    delete "/view-buckets/:bucket_name", ViewController, :delete_bucket
-    put "/view-buckets/:bucket_name/visibility", ViewController, :set_bucket_visibility
-    post "/view-buckets/:bucket_name/members", ViewController, :add_bucket_member
-    delete "/view-buckets/:bucket_name/members/:username", ViewController, :remove_bucket_member
-    put "/views/:name/bucket", ViewController, :move
-    get "/milestones", MilestoneController, :index
-    post "/milestones", MilestoneController, :create
-    delete "/milestones/:id", MilestoneController, :delete
-    get "/data-sources", DataSourceController, :index
-    post "/data-sources", DataSourceController, :create
-    patch "/data-sources/:name", DataSourceController, :update
-    put "/data-sources/:name", DataSourceController, :update
-    post "/data-sources/:name/query", DataSourceController, :query
-    delete "/data-sources/:name", DataSourceController, :delete
-    get "/queries", QueryController, :index
-    post "/queries", QueryController, :create
-    get "/queries/:name", QueryController, :show
-    patch "/queries/:name", QueryController, :update
-    put "/queries/:name", QueryController, :update
-    delete "/queries/:name", QueryController, :delete
-    post "/queries/:name/restore", QueryController, :restore
-    get "/tags", TagController, :index
-    post "/tags", TagController, :create
-    get "/tags/:slug", TagController, :show
-    patch "/tags/:slug", TagController, :update
-    put "/tags/:slug", TagController, :update
-    delete "/tags/:slug", TagController, :delete
-    post "/tags/:slug/restore", TagController, :restore
-    get "/members", TeamController, :index
-    post "/members", TeamController, :add
-    delete "/members/:user_id", TeamController, :remove
-    post "/invite", TeamController, :invite
-    delete "/invite", TeamController, :revoke_invite
-    get "/events", EventController, :index
-
-    # fe-workspace routes
-    get "/home", FeWorkspaceController, :home
-    get "/welcome", FeWorkspaceController, :welcome
-    get "/team", FeWorkspaceController, :team
-    post "/invite/rotate", FeWorkspaceController, :rotate_invite
-    put "/profile", FeWorkspaceController, :update_profile
-
-    # fe-activity routes — SPA bootstrap for the Data sources page:
-    # sources incl. soft-deleted, catalog with chart usage + lineage,
-    # milestones. One roundtrip mirrors DataSourcesLive.mount/3.
-    get "/data-sources-overview", DataSourceController, :overview
-
-    # fe-docs-list routes
-    # Elm Docs page reads: enriched doc list (card fields + has_more)
-    # and corpus-wide facet counts for the filter dropdowns.
-    get "/fe/docs-list", FeDocsController, :index
-    get "/fe/docs-facets", FeDocsController, :facets
-
-    # fe-doc-show routes — thin reads backing the Elm doc-show page
-    # (AvelineWeb.Api.DocShowController). Browser-session surface only.
-    get "/docs/:doc_slug/reader", DocShowController, :reader
-    get "/docs/:doc_slug/kudos", DocShowController, :kudos_state
-    get "/docs/:doc_slug/history", DocShowController, :history
-    get "/docs/:doc_slug/versions/:version_number/comments", DocShowController, :version_comments
-    post "/docs/:doc_slug/blocks/:block_id/rerun", DocShowController, :rerun_block
-    # end fe-doc-show routes
-  end
-
-  # ===== Open API =====
 
   scope "/api", AvelineWeb.Api do
-    pipe_through :api
+    pipe_through :agent
 
-    get "/heartbeat", HeartbeatController, :show
+    match :*, "/*path", WorkspaceController, :unknown
   end
 
-  # ===== Authed API =====
-
-  scope "/api", AvelineWeb.Api do
-    pipe_through :api_auth
-
-    get "/me", MeController, :show
-    get "/keys", KeyController, :index
-    post "/keys", KeyController, :create
-    delete "/keys/:id", KeyController, :delete
-    get "/contract", ContractController, :show
-    get "/guide", GuideController, :show
-    get "/templates", TemplateController, :index
-    get "/templates/:name", TemplateController, :show
-    get "/workspaces", WorkspaceController, :index
-    post "/workspaces", WorkspaceController, :create
-    get "/workspaces/:slug", WorkspaceController, :show
-  end
-
-  scope "/api/workspaces/:workspace_slug", AvelineWeb.Api do
-    pipe_through [:api_auth, :workspace_scoped]
-
-    # Docs
-    get "/orientation", DocController, :orientation
-    get "/docs", DocController, :index
-    post "/docs", DocController, :create
-    get "/docs/:doc_slug", DocController, :show
-    patch "/docs/:doc_slug", DocController, :update
-    put "/docs/:doc_slug", DocController, :update
-    delete "/docs/:doc_slug", DocController, :delete
-    post "/docs/:doc_slug/restore", DocController, :restore
-    post "/docs/:doc_slug/kudos", DocController, :kudos
-
-    # Home-page pin slots
-    post "/docs/:doc_slug/pin", DocController, :pin
-    delete "/docs/:doc_slug/pin", DocController, :unpin
-
-    # Doc permissions v1: visibility in place, per-member shares.
-    put "/docs/:doc_slug/visibility", DocController, :set_visibility
-    get "/docs/:doc_slug/shares", DocController, :shares
-    post "/docs/:doc_slug/shares", DocController, :share
-    delete "/docs/:doc_slug/shares/:username", DocController, :unshare
-
-    # Doc versions
-    get "/docs/:doc_slug/versions", VersionController, :index
-    get "/docs/:doc_slug/versions/:version_number", VersionController, :show
-
-    # Run one chart block and get its rows (reads return config only).
-    post "/docs/:doc_slug/blocks/:block_id/run", DocController, :run_block
-
-    # Comments
-    get "/docs/:doc_slug/comments", CommentController, :index
-    post "/docs/:doc_slug/comments", CommentController, :create
-    patch "/comments/:id", CommentController, :update
-    put "/comments/:id", CommentController, :update
-    delete "/comments/:id", CommentController, :delete
-    post "/comments/:id/undelete", CommentController, :undelete
-    post "/comments/:id/resolve", CommentController, :resolve
-    post "/comments/:id/unresolve", CommentController, :unresolve
-
-    # Tags
-    get "/views", ViewController, :index
-    post "/views", ViewController, :create
-    patch "/views/:name", ViewController, :update
-    put "/views/:name", ViewController, :update
-    delete "/views/:name", ViewController, :delete
-    post "/views/:name/restore", ViewController, :restore
-    post "/views/:name/pin", ViewController, :pin
-    delete "/views/:name/pin", ViewController, :unpin
-
-    # View buckets: the space a view lives in, and the unit views are
-    # shared at.
-    get "/view-buckets", ViewController, :buckets
-    post "/view-buckets", ViewController, :create_bucket
-    delete "/view-buckets/:bucket_name", ViewController, :delete_bucket
-    put "/view-buckets/:bucket_name/visibility", ViewController, :set_bucket_visibility
-    post "/view-buckets/:bucket_name/members", ViewController, :add_bucket_member
-    delete "/view-buckets/:bucket_name/members/:username", ViewController, :remove_bucket_member
-    put "/views/:name/bucket", ViewController, :move
-
-    # Timeline milestones — dated facts overlaid on time-series charts.
-    get "/milestones", MilestoneController, :index
-    post "/milestones", MilestoneController, :create
-    delete "/milestones/:id", MilestoneController, :delete
-
-    get "/data-sources", DataSourceController, :index
-    post "/data-sources", DataSourceController, :create
-    patch "/data-sources/:name", DataSourceController, :update
-    put "/data-sources/:name", DataSourceController, :update
-    post "/data-sources/:name/query", DataSourceController, :query
-    delete "/data-sources/:name", DataSourceController, :delete
-
-    # Query catalog — named, versioned queries built on data sources.
-    # `source` filter on index gives the per-source lineage view.
-    get "/queries", QueryController, :index
-    post "/queries", QueryController, :create
-    get "/queries/:name", QueryController, :show
-    patch "/queries/:name", QueryController, :update
-    put "/queries/:name", QueryController, :update
-    delete "/queries/:name", QueryController, :delete
-    post "/queries/:name/restore", QueryController, :restore
-
-    get "/tags", TagController, :index
-    post "/tags", TagController, :create
-    get "/tags/:slug", TagController, :show
-    patch "/tags/:slug", TagController, :update
-    put "/tags/:slug", TagController, :update
-    delete "/tags/:slug", TagController, :delete
-    post "/tags/:slug/restore", TagController, :restore
-
-    # Team / members
-    get "/members", TeamController, :index
-    post "/members", TeamController, :add
-    delete "/members/:user_id", TeamController, :remove
-
-    # Invite link
-    post "/invite", TeamController, :invite
-    delete "/invite", TeamController, :revoke_invite
-
-    # Activity events
-    get "/events", EventController, :index
-  end
-
+  # Development only, compiled out of every build without `:dev_routes`
+  # (prod and `mix test` alike; test/aveline_web/dev_routes_test.exs).
   if Application.compile_env(:aveline, :dev_routes) do
     scope "/dev" do
-      pipe_through [:fetch_session, :protect_from_forgery]
+      pipe_through :browser
 
       forward "/mailbox", Plug.Swoosh.MailboxPreview
+      get "/last-login", AvelineWeb.DevController, :last_login
+      get "/login-as/:who", AvelineWeb.DevController, :login_as
     end
+  end
+
+  scope "/w/:slug", AvelineWeb do
+    pipe_through [:browser, :workspace_page]
+
+    get "/", SpaController, :workspace
+    get "/*rest", SpaController, :workspace
+  end
+
+  scope "/", AvelineWeb do
+    pipe_through :browser
+
+    get "/", SpaController, :home
+    get "/new", SpaController, :new_workspace
+
+    # The page a mailed link opens: reads the token, writes nothing.
+    get "/login/:token", LoginController, :show
+
+    # Anything else: the app's unknown page, 404.
+    get "/*path", SpaController, :not_found
+  end
+
+  # Forgery protection for the JSON the client reads, answered as JSON: a
+  # write whose token matches no session (a tab left open across a lost
+  # cookie) is a 403 with code `csrf`, which the client answers by asking
+  # /papi/me for a fresh token and trying once more.
+  @spec protect_api_from_forgery(Plug.Conn.t(), term()) :: Plug.Conn.t()
+  def protect_api_from_forgery(conn, _opts) do
+    protect_from_forgery(conn, [])
+  rescue
+    Plug.CSRFProtection.InvalidCSRFTokenError ->
+      Logger.info("stale CSRF token on #{conn.method} #{conn.request_path}")
+      {status, body} = AvelineWeb.Envelope.error(:csrf)
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, body)
+      |> halt()
   end
 end

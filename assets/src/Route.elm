@@ -1,154 +1,62 @@
-module Route exposing (Route(..), fromUrl, href, workspaceSlug)
+module Route exposing (Route(..), fromUrl, title)
 
-{-| Client-side routes, mirroring the server's browser routes exactly.
-STABLE shared surface — page agents must not edit this file.
+{-| Every address the app answers, as the server's router does: `/` home,
+`/new` a new workspace, `/w/<slug>` a workspace (the server's door: a
+non-member gets the unknown page), `/login/<token>` the page a mailed link
+opens, anything else the unknown page.
 -}
 
 import Url exposing (Url)
-import Url.Parser as Parser exposing ((</>), Parser, map, oneOf, s, string, top)
+import Url.Parser as Parser exposing ((</>), Parser)
 
 
 type Route
-    = Signup
-    | Login
-    | Invite String
-    | WorkspaceNew
-    | Home String
-    | Welcome String
-    | Docs String
-    | DocsView String String
-    | DocShow String String
-    | DocShowVersion String String String
-    | Activity String
-    | DataSources String
-    | Team String
-    | Settings String
-    | Guide String
+    = Home
+    | NewWorkspace
+    | Workspace String
+    | Login String
+    | NotFound
 
 
 parser : Parser (Route -> a) a
 parser =
-    oneOf
-        [ map Signup top
-        , map Signup (s "signup")
-        , map Login (s "login")
-        , map Invite (s "invite" </> string)
-        , map WorkspaceNew (s "new-workspace")
-        , map Home (s "w" </> string)
-        , map Welcome (s "w" </> string </> s "welcome")
-        , map Docs (s "w" </> string </> s "docs")
-        , map DocsView (s "w" </> string </> s "v" </> string)
-        , map DocShow (s "w" </> string </> s "d" </> string)
-        , map DocShowVersion (s "w" </> string </> s "d" </> string </> s "v" </> string)
-        , map Activity (s "w" </> string </> s "activity")
-        , map DataSources (s "w" </> string </> s "data-sources")
-        , map Team (s "w" </> string </> s "team")
-        , map Settings (s "w" </> string </> s "settings")
-        , map Guide (s "w" </> string </> s "guide")
+    Parser.oneOf
+        [ Parser.map Home Parser.top
+        , Parser.map NewWorkspace (Parser.s "new")
+        , Parser.map Login (Parser.s "login" </> Parser.string)
         ]
 
 
-fromUrl : Url -> Maybe Route
-fromUrl =
-    Parser.parse parser
-
-
-{-| The workspace slug a route is scoped to — `Just` for in-app pages
-that render inside the shared chrome, `Nothing` for bare auth routes.
+{-| `/w/<slug>` and every address under it are the workspace's page (the
+server serves them all behind the door; the chat's addresses arrive in PR 3).
 -}
-workspaceSlug : Route -> Maybe String
-workspaceSlug route =
+fromUrl : Url -> Route
+fromUrl url =
+    case String.split "/" url.path |> List.filter ((/=) "") of
+        "w" :: slug :: _ ->
+            Workspace (Url.percentDecode slug |> Maybe.withDefault slug)
+
+        _ ->
+            Parser.parse parser url |> Maybe.withDefault NotFound
+
+
+{-| The document's title for a route, as the server's `<title>` says it. A
+workspace's own name is the page's to say once it has it.
+-}
+title : Route -> String
+title route =
     case route of
-        Signup ->
-            Nothing
+        Home ->
+            "Aveline"
 
-        Login ->
-            Nothing
+        NewWorkspace ->
+            "New workspace · Aveline"
 
-        Invite _ ->
-            Nothing
+        Workspace _ ->
+            "Aveline"
 
-        WorkspaceNew ->
-            Nothing
+        Login _ ->
+            "Log in · Aveline"
 
-        Home slug ->
-            Just slug
-
-        Welcome slug ->
-            Just slug
-
-        Docs slug ->
-            Just slug
-
-        DocsView slug _ ->
-            Just slug
-
-        DocShow slug _ ->
-            Just slug
-
-        DocShowVersion slug _ _ ->
-            Just slug
-
-        Activity slug ->
-            Just slug
-
-        DataSources slug ->
-            Just slug
-
-        Team slug ->
-            Just slug
-
-        Settings slug ->
-            Just slug
-
-        Guide slug ->
-            Just slug
-
-
-href : Route -> String
-href route =
-    case route of
-        Signup ->
-            "/signup"
-
-        Login ->
-            "/login"
-
-        Invite code ->
-            "/invite/" ++ code
-
-        WorkspaceNew ->
-            "/new-workspace"
-
-        Home slug ->
-            "/w/" ++ slug
-
-        Welcome slug ->
-            "/w/" ++ slug ++ "/welcome"
-
-        Docs slug ->
-            "/w/" ++ slug ++ "/docs"
-
-        DocsView slug name ->
-            "/w/" ++ slug ++ "/v/" ++ name
-
-        DocShow slug docSlug ->
-            "/w/" ++ slug ++ "/d/" ++ docSlug
-
-        DocShowVersion slug docSlug version ->
-            "/w/" ++ slug ++ "/d/" ++ docSlug ++ "/v/" ++ version
-
-        Activity slug ->
-            "/w/" ++ slug ++ "/activity"
-
-        DataSources slug ->
-            "/w/" ++ slug ++ "/data-sources"
-
-        Team slug ->
-            "/w/" ++ slug ++ "/team"
-
-        Settings slug ->
-            "/w/" ++ slug ++ "/settings"
-
-        Guide slug ->
-            "/w/" ++ slug ++ "/guide"
+        NotFound ->
+            "Not found · Aveline"

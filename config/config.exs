@@ -1,29 +1,39 @@
-# This file is responsible for configuring your application
-# and its dependencies with the aid of the Config module.
-
+# Compile-time configuration, every environment. Runtime settings (the
+# database URL, the host, SIGNUP, mail) are read in config/runtime.exs.
 import Config
 
-# Data source secrets must never reach logs or error reports: filter the
-# create/edit params (password is Phoenix's default; url carries the
-# template which is safe, but filter it anyway — defense in depth).
-config :phoenix, :filter_parameters, ["password", "url", "token", "secret"]
+# A token, a code and a password never reach a log line.
+config :phoenix, :filter_parameters, ["password", "token", "code", "secret"]
 
 config :aveline,
   env: config_env(),
   ecto_repos: [Aveline.Repo],
   generators: [timestamp_type: :utc_datetime_usec, binary_id: true],
-  # Who may create an account: :open, :invite or :closed. Set at boot
-  # from SIGNUP in config/runtime.exs; see Aveline.Config.signup_mode/0.
+  # Who may create an account (SIGNUP, read at boot in runtime.exs):
+  # :open, :invite or :closed. docs/identity.md, "Sign-up mode".
   signup: :open,
-  # Old host names to forward from (env LEGACY_HOSTS, config/runtime.exs).
-  legacy_hosts: []
+  # The development routes (/dev/*): compiled in only where this is true,
+  # which only config/dev.exs does (test/aveline_web/dev_routes_test.exs).
+  dev_routes: false,
+  # The session cookie's `secure` flag, fixed at compile time: on in every
+  # build but dev's, and an http-only self-hosted build (docker compose)
+  # turns it off with the SESSION_COOKIE_SECURE build argument.
+  session_secure: System.get_env("SESSION_COOKIE_SECURE", "true") == "true",
+  # The sign-in mail's fixed-window ceilings (Aveline.Limiter, this node's
+  # memory): per browser, per address, per source (an HMAC of the trusted
+  # client-IP header; without one the bucket is left out) and everybody's.
+  sign_in_mail_budget: [
+    browser: [limit: 10, window_s: 3_600],
+    address: [limit: 30, window_s: 3_600],
+    source: [limit: 20, window_s: 3_600],
+    global: [limit: 200, window_s: 86_400]
+  ]
 
 config :aveline, Aveline.Repo,
-  migration_timestamps: [type: :timestamptz],
+  migration_timestamps: [type: :utc_datetime_usec],
   migration_primary_key: [type: :binary_id],
   migration_foreign_key: [type: :binary_id]
 
-# Endpoint
 config :aveline, AvelineWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
@@ -31,44 +41,27 @@ config :aveline, AvelineWeb.Endpoint,
     formats: [html: AvelineWeb.ErrorHTML, json: AvelineWeb.ErrorJSON],
     layout: false
   ],
-  pubsub_server: Aveline.PubSub,
-  live_view: [signing_salt: "aveline-lv-salt-change-me-in-prod"]
+  pubsub_server: Aveline.PubSub
 
-# Timezones
-config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
-
-# Mailer
+config :swoosh, api_client: Swoosh.ApiClient.Req
 config :aveline, Aveline.Mailer, adapter: Swoosh.Adapters.Local
 
-# Logger — stdout, captured by Fly.
-config :logger, :console,
+# Tailwind v4 (the version is required): assets/css/app.css in, the one
+# stylesheet out.
+config :tailwind,
+  version: "4.1.7",
+  aveline: [
+    args: ~w(
+      --input=assets/css/app.css
+      --output=priv/static/assets/css/app.css
+    ),
+    cd: Path.expand("..", __DIR__)
+  ]
+
+config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
   metadata: [:request_id]
 
 config :phoenix, :json_library, Jason
-
-# Sentry — compile-time defaults. DSN + enable_logs are set in config/runtime.exs
-# only if SENTRY_DSN is present (so the app is a no-op locally when no DSN).
-config :sentry,
-  enable_source_code_context: true,
-  root_source_code_paths: [File.cwd!()]
-
-# Oban — basic config; queues empty for v0.
-config :aveline, Oban,
-  repo: Aveline.Repo,
-  plugins: [{Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60, interval: 24 * 60 * 60_000}],
-  queues: []
-
-# esbuild — bundles assets/js/app.js → priv/static/assets/js/app.js
-config :esbuild,
-  version: "0.25.4",
-  aveline: [
-    args:
-      ~w(js/app.js js/echarts-loader.js js/sqlformatter-loader.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/*),
-    cd: Path.expand("../assets", __DIR__),
-    env: %{
-      "NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]
-    }
-  ]
 
 import_config "#{config_env()}.exs"

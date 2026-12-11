@@ -1,0 +1,458 @@
+module Ui.SignIn exposing
+    ( Model
+    , Msg
+    , Out(..)
+    , init
+    , update
+    , view
+    , win
+    , won
+    )
+
+{-| Signing in, the one way it is done everywhere: the account menu's Log
+in (in a dialog, `Main`), the home page of a signed-out reader, and an
+expired link's page (`Page.Login`). Every entry embeds this, so every
+entry is the same flow in the same words. New or returning is the same
+flow: whether an unknown address may become an account is the
+instance's SIGNUP, which the answer never reveals.
+
+    an email  ->  POST /papi/auth/start {email, next}
+              ->  "Check your email", a six-digit field right there
+    six digits (typed or pasted: it goes the moment the sixth lands)
+              ->  POST /papi/auth/code
+              ->  the win: "You're in.", the username, CONTINUE
+
+The mail also carries a link; opening it is `Page.Login`, which shares the
+win (`win`) with this. A quiet "Send again" shows once there has been time
+for the mail to arrive, and "Use a different email" goes back a step.
+
+Every step keeps its boxes still: the error's line is always laid out
+(empty until there is one), the busy words take the same full-width
+button, and "Send again" has its place before it shows.
+
+-}
+
+import Api
+import Api.Auth as Auth
+import Html exposing (Html)
+import Html.Attributes as Attr exposing (attribute, class, classList, id, type_)
+import Html.Events exposing (onClick, onInput, onSubmit)
+import Process
+import Session exposing (Session)
+import Task
+import Ui.Focus as Focus
+import Ui.Username as Username
+
+
+type State
+    = -- the email field
+      Asking
+      -- the start is in flight
+    | Sending
+      -- the mail is out: the code field
+    | Sent
+      -- the code is in flight
+    | Checking
+      -- signed in
+    | Won Auth.SignedIn
+
+
+type alias Model =
+    { next : String -- where the browser was when it asked: a local path
+    , email : String
+    , code : String
+    , state : State
+    , error : Maybe String
+    , canResend : Bool -- time enough has passed for the mail to have come
+    , resent : Bool -- a second mail went out
+    , mail : Int -- which mail the resend timer is counting for
+    , username : Maybe Username.Model -- on the win, for an account this sign-in made
+    }
+
+
+type Msg
+    = EmailChanged String
+    | SubmittedEmail
+    | GotStart (Result Api.Error ())
+    | CodeChanged String
+    | SubmittedCode
+    | GotCode (Result Api.Error Auth.SignedIn)
+    | ResendReady Int
+    | PressedResend
+    | PressedDifferentEmail
+    | PressedContinue
+    | UsernameMsg Username.Msg
+    | Focused
+
+
+{-| What the entry does about it: nothing, take note of a sign-in (the
+account and the fresh session's CSRF token) or of a rename on its win, or
+go on from the win to where the browser was.
+-}
+type Out
+    = NoOut
+    | SignedIn Session.User String
+    | Renamed Session.User
+    | Continue String
+
+
+codeLength : Int
+codeLength =
+    6
+
+
+{-| How long before "Didn't get it? Send again" shows.
+-}
+resendAfterMs : Float
+resendAfterMs =
+    30000
+
+
+emailId : String
+emailId =
+    "signin-email"
+
+
+codeId : String
+codeId =
+    "signin-code"
+
+
+init : { next : String, email : String } -> ( Model, Cmd Msg )
+init config =
+    ( { next = config.next
+      , email = config.email
+      , code = ""
+      , state = Asking
+      , error = Nothing
+      , canResend = False
+      , resent = False
+      , mail = 0
+      , username = Nothing
+      }
+    , Focus.after emailId Focused
+    )
+
+
+
+-- UPDATE
+
+
+update : Session -> Msg -> Model -> ( Model, Cmd Msg, Out )
+update session msg model =
+    case msg of
+        EmailChanged email ->
+            ( { model | email = email, error = Nothing }, Cmd.none, NoOut )
+
+        SubmittedEmail ->
+            if String.trim model.email == "" then
+                ( { model | error = Just "Type your email address first." }, Cmd.none, NoOut )
+
+            else if model.state == Asking then
+                ( { model | state = Sending, error = Nothing }, send session model, NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotStart (Ok ()) ->
+            let
+                mail =
+                    model.mail + 1
+            in
+            ( { model | state = Sent, code = "", error = Nothing, canResend = False, mail = mail }
+            , Cmd.batch
+                [ Process.sleep resendAfterMs |> Task.perform (\_ -> ResendReady mail)
+                , Focus.after codeId Focused
+                ]
+            , NoOut
+            )
+
+        GotStart (Err error) ->
+            if model.state == Sending then
+                ( { model | state = Asking, error = Just (Api.errorMessage error) }, Cmd.none, NoOut )
+
+            else
+                -- A resend that failed: the code field stays, and says so.
+                ( { model | error = Just (Api.errorMessage error), canResend = True }, Cmd.none, NoOut )
+
+        CodeChanged raw ->
+            let
+                code =
+                    raw |> String.filter Char.isDigit |> String.left codeLength
+
+                typed =
+                    { model | code = code, error = Nothing }
+            in
+            -- The sixth digit is the submit: nothing else to press.
+            if String.length code == codeLength && model.state == Sent then
+                check session typed
+
+            else
+                ( typed, Cmd.none, NoOut )
+
+        SubmittedCode ->
+            if String.length model.code == codeLength && model.state == Sent then
+                check session model
+
+            else
+                ( { model | error = Just "The code is six digits." }, Cmd.none, NoOut )
+
+        GotCode (Ok signedIn) ->
+            ( { model | state = Won signedIn, error = Nothing, username = Username.init signedIn }
+            , Focus.after "signin-continue" Focused
+            , SignedIn signedIn.user signedIn.csrf
+            )
+
+        GotCode (Err error) ->
+            ( { model | state = Sent, code = "", error = Just (Api.errorMessage error) }
+            , Focus.after codeId Focused
+            , NoOut
+            )
+
+        ResendReady mail ->
+            if mail == model.mail && model.state == Sent then
+                ( { model | canResend = True }, Cmd.none, NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        PressedResend ->
+            if model.state == Sent && model.canResend then
+                ( { model | canResend = False, resent = True, error = Nothing }, send session model, NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        PressedDifferentEmail ->
+            ( { model | state = Asking, code = "", error = Nothing, canResend = False, resent = False, mail = model.mail + 1 }
+            , Focus.after emailId Focused
+            , NoOut
+            )
+
+        PressedContinue ->
+            case model.state of
+                Won signedIn ->
+                    ( model, Cmd.none, Continue signedIn.next )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        UsernameMsg sub ->
+            case model.username of
+                Just username ->
+                    let
+                        ( named, cmd, renamed ) =
+                            Username.update session sub username
+                    in
+                    ( { model | username = Just named }
+                    , Cmd.map UsernameMsg cmd
+                    , case renamed of
+                        -- The entry takes the account again, so the menu
+                        -- shows the new name at once.
+                        Just user ->
+                            Renamed user
+
+                        Nothing ->
+                            NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        Focused ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| Whether this flow has signed someone in and is showing its win (the
+page that embeds it keeps it on screen until Continue).
+-}
+won : Model -> Bool
+won model =
+    case model.state of
+        Won _ ->
+            True
+
+        _ ->
+            False
+
+
+send : Session -> Model -> Cmd Msg
+send session model =
+    Auth.start session { email = String.trim model.email, next = model.next } GotStart
+
+
+check : Session -> Model -> ( Model, Cmd Msg, Out )
+check session model =
+    ( { model | state = Checking, error = Nothing }
+    , Auth.withCode session { email = String.trim model.email, code = model.code } GotCode
+    , NoOut
+    )
+
+
+
+-- VIEW
+
+
+view : Model -> Html Msg
+view model =
+    Html.div [ id "signin", class "si" ]
+        (case model.state of
+            Asking ->
+                asking model False
+
+            Sending ->
+                asking model True
+
+            Sent ->
+                sent model False
+
+            Checking ->
+                sent model True
+
+            Won _ ->
+                [ win
+                    { username = model.username |> Maybe.map (Username.view >> Html.map UsernameMsg) }
+                    (Html.button
+                        [ type_ "button"
+                        , id "signin-continue"
+                        , class "fm-btn fm-btn-wide"
+                        , onClick PressedContinue
+                        ]
+                        [ Html.text "Continue" ]
+                    )
+                ]
+        )
+
+
+{-| Over the email field: what this door is for, in a line.
+-}
+headline : Html msg
+headline =
+    Html.p [ id "signin-headline", class "si-title" ] [ Html.text "Sign in to Aveline" ]
+
+
+asking : Model -> Bool -> List (Html Msg)
+asking model busy =
+    [ headline
+    , Html.form [ id "signin-form", class "si-form", onSubmit SubmittedEmail ]
+        [ Html.label [ class "sr-only", Attr.for emailId ] [ Html.text "Your email" ]
+        , Html.input
+            [ type_ "email"
+            , id emailId
+            , Attr.name "email"
+            , Attr.value model.email
+            , Attr.placeholder "you@example.com"
+            , attribute "autocomplete" "email"
+            , attribute "autocapitalize" "off"
+            , attribute "spellcheck" "false"
+            , attribute "inputmode" "email"
+            , Attr.disabled busy
+            , class "fm-field"
+            , onInput EmailChanged
+            ]
+            []
+        , errorLine model.error
+        , Html.button
+            [ type_ "submit", id "signin-send", Attr.disabled busy, class "fm-btn fm-btn-wide" ]
+            [ Html.text
+                (if busy then
+                    "Sending…"
+
+                 else
+                    "Email me a link"
+                )
+            ]
+        ]
+    , Html.p [ id "signin-same", class "si-note" ]
+        [ Html.text "New or returning, it's the same: we email you a link and a code. No password." ]
+    ]
+
+
+sent : Model -> Bool -> List (Html Msg)
+sent model busy =
+    [ Html.p [ class "si-title" ] [ Html.text "Check your email" ]
+    , Html.p [ id "signin-sent", class "si-note si-sent" ]
+        [ Html.text "We sent a link and a code to "
+        , Html.span [ class "si-address" ] [ Html.text (String.trim model.email) ]
+        , Html.text
+            (if model.resent then
+                " again."
+
+             else
+                "."
+            )
+        ]
+    , Html.form [ class "si-form", onSubmit SubmittedCode ]
+        [ Html.label [ class "sr-only", Attr.for codeId ] [ Html.text "The six-digit code" ]
+        , Html.input
+            [ type_ "text"
+            , id codeId
+            , Attr.name "code"
+            , Attr.value model.code
+            , Attr.placeholder "000000"
+            , attribute "inputmode" "numeric"
+            , attribute "autocomplete" "one-time-code"
+            , attribute "pattern" "[0-9]*"
+            , Attr.maxlength 12
+            , Attr.disabled busy
+            , class "fm-field si-code"
+            , onInput CodeChanged
+            ]
+            []
+        , if busy then
+            Html.p [ id "signin-checking", class "fm-error fm-status" ] [ Html.text "Checking…" ]
+
+          else
+            errorLine model.error
+        ]
+    , Html.div [ class "si-links" ]
+        [ Html.button
+            [ type_ "button", id "signin-different", class "fm-link", onClick PressedDifferentEmail ]
+            [ Html.text "Use a different email" ]
+        , Html.button
+            [ type_ "button"
+            , id "signin-resend"
+            , class "fm-link"
+            , classList [ ( "is-waiting", not model.canResend ) ]
+            , Attr.disabled (not model.canResend)
+            , attribute "aria-hidden" (boolWord (not model.canResend))
+            , onClick PressedResend
+            ]
+            [ Html.text "Send again" ]
+        ]
+    ]
+
+
+{-| The line under a field: always laid out, empty until there is
+something to say, so nothing under it moves when a refusal lands.
+-}
+errorLine : Maybe String -> Html msg
+errorLine error =
+    Html.p
+        [ id "signin-error"
+        , class "fm-error"
+        , classList [ ( "is-empty", error == Nothing ) ]
+        , attribute "role" "alert"
+        ]
+        [ Html.text (Maybe.withDefault "" error) ]
+
+
+{-| The win: "You're in.", the username a new account was given, and the
+way on. Shared with the page a mailed link opens (`Page.Login`).
+-}
+win : { username : Maybe (Html msg) } -> Html msg -> Html msg
+win config continue =
+    Html.div [ id "signin-win", class "si-win" ]
+        [ Html.p [ class "si-win-title" ] [ Html.text "You're in." ]
+        , Maybe.withDefault (Html.text "") config.username
+        , continue
+        ]
+
+
+boolWord : Bool -> String
+boolWord b =
+    if b then
+        "true"
+
+    else
+        "false"

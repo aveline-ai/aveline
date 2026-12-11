@@ -1,52 +1,54 @@
 defmodule AvelineWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :aveline
-  use Sentry.PlugCapture
 
-  @session_options Aveline.Config.session_options!()
+  # The session cookie: encrypted and signed, host-only (no domain),
+  # SameSite=Lax, `secure` in every build but dev's (config :aveline,
+  # :session_secure), a year long. It holds a signed-in browser's session
+  # token (the `sessions` row is the truth), a signing-in browser's key,
+  # and the CSRF token. docs/identity.md, "Sessions".
+  @session_options [
+    store: :cookie,
+    key: "_avl_session",
+    signing_salt: "avl-sign-v2",
+    encryption_salt: "avl-encrypt-v2",
+    same_site: "Lax",
+    secure: Application.compile_env(:aveline, :session_secure, true),
+    http_only: true,
+    max_age: 60 * 60 * 24 * 365
+  ]
 
-  # LiveView socket
-  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]
+  @doc false
+  @spec session_options() :: keyword()
+  def session_options, do: @session_options
 
-  # Old addresses (env LEGACY_HOSTS): pages 301 to this instance's
-  # address, API calls are served, no cookie is set there. First, so its
-  # cookie strip runs after every other before_send callback.
-  plug AvelineWeb.Plugs.LegacyHosts
-
-  # Serve at "/" the static files from "priv/static" directory.
   plug Plug.Static,
     at: "/",
     from: :aveline,
-    gzip: true,
+    gzip: not code_reloading?,
     only: AvelineWeb.static_paths()
 
   if code_reloading? do
-    socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket
-    plug Phoenix.LiveReloader
     plug Phoenix.CodeReloader
     plug Phoenix.Ecto.CheckRepoStatus, otp_app: :aveline
   end
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  # The page a mailed link opens has its token in the path: its request
+  # line is never logged (`log_level/1`).
+  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+    parsers: [:urlencoded, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 
-  plug Sentry.PlugContext
-
   plug Plug.MethodOverride
   plug Plug.Head
-
-  plug Corsica,
-    origins: {Aveline.Config, :own_origin?, []},
-    allow_credentials: true,
-    max_age: 600,
-    allow_methods: :all,
-    allow_headers: :all
-
-  plug AvelineWeb.Plugs.MigrateSessionCookie, @session_options
   plug Plug.Session, @session_options
   plug AvelineWeb.Router
+
+  @doc "Never log the request line of `/login/<token>`; `:info` otherwise."
+  @spec log_level(Plug.Conn.t()) :: false | :info
+  def log_level(%Plug.Conn{path_info: ["login" | _]}), do: false
+  def log_level(_conn), do: :info
 end

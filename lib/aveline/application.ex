@@ -1,32 +1,28 @@
 defmodule Aveline.Application do
-  # See https://hexdocs.pm/elixir/Application.html
-  # for more information on OTP Applications
   @moduledoc false
-
   use Application
 
   @impl true
   def start(_type, _args) do
-    # Sentry 12 auto-attaches its LoggerHandler on startup when SENTRY_DSN +
-    # enable_logs are set (see config/runtime.exs). No manual handler attach
-    # needed here. With no DSN, Sentry is a clean no-op.
+    AvelineWeb.ClientSource.boot!()
 
-    children = [
-      {Task.Supervisor, name: Aveline.TaskSupervisor},
-      AvelineWeb.Telemetry,
-      Aveline.Vault,
-      Aveline.Repo,
-      Aveline.DataSources.Cache,
-      Aveline.DataSources.Engine.Semaphore,
-      {Oban, Application.fetch_env!(:aveline, Oban)},
-      {DNSCluster, query: Application.get_env(:aveline, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: Aveline.PubSub},
-      {Finch, name: Aveline.Finch},
-      AvelineWeb.Endpoint
-    ]
+    children =
+      [
+        AvelineWeb.Telemetry,
+        Aveline.Repo,
+        Aveline.Vault,
+        {Phoenix.PubSub, name: Aveline.PubSub},
+        {Task.Supervisor, name: Aveline.TaskSupervisor},
+        Aveline.Limiter,
+        Application.get_env(:aveline, :sweeper, true) && Aveline.Sweeper,
+        # The last mailed sign-in, for /dev/last-login: only where the dev
+        # routes exist.
+        Application.get_env(:aveline, :dev_routes, false) && Aveline.Mail.LastLogin,
+        AvelineWeb.Endpoint
+      ]
+      |> Enum.filter(& &1)
 
-    opts = [strategy: :one_for_one, name: Aveline.Supervisor]
-    Supervisor.start_link(children, opts)
+    Supervisor.start_link(children, strategy: :one_for_one, name: Aveline.Supervisor)
   end
 
   @impl true

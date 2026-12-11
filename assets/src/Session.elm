@@ -1,78 +1,202 @@
-module Session exposing (Session, SignupMode(..), User, closedMessage, decoder, repoUrl)
+module Session exposing
+    ( Me
+    , Place
+    , Role(..)
+    , Session
+    , User
+    , addPlace
+    , decoder
+    , isAccount
+    , isGuest
+    , placeDecoder
+    , roleLabel
+    , userDecoder
+    , username
+    , withCsrf
+    , withScheme
+    , withUser
+    , workspaces
+    )
 
-{-| Server-injected bootstrap state. STABLE shared surface — page agents
-must not edit this file; report needs instead.
+{-| What the app knows about the browser reading it, from the shell's
+flags: the CSRF token for writes, who is reading (`<meta name="me">`:
+`{signed_in, username, workspaces}`, never the email; `AvelineWeb.Who`),
+and the colour scheme the server painted.
+
+`me` is Nothing when the shell carried none; the app then draws neither a
+guest's parts nor an account's until `/papi/me` answers (asked on every
+boot). A sign-in or a log-out sets it at once (`withUser`).
+
 -}
 
-import Json.Decode as Decode exposing (Decoder)
-
-
-type alias User =
-    { id : String
-    , username : String
-    }
+import Json.Decode as D exposing (Decoder)
+import Scheme exposing (Scheme)
 
 
 type alias Session =
     { csrf : String
-    , user : Maybe User
-    , signup : SignupMode
-    , host : String
-    , url : String
+    , me : Maybe Me
+    , scheme : Scheme
     }
 
 
-{-| Who may create an account on this instance (env `SIGNUP`). The pages
-only use it to hide sign-up links; the server enforces it.
+{-| Who is reading, as the shell and the bar draw it.
 -}
-type SignupMode
-    = SignupOpen
-    | SignupInvite
-    | SignupClosed
+type alias Me =
+    { signedIn : Bool
+    , username : Maybe String
+    , workspaces : List Place
+    }
 
 
-{-| The sentence shown wherever sign-up is refused (the server's
-`Aveline.Config.signup_closed_message/0` says the same).
+{-| A workspace as the reader holds it.
 -}
-closedMessage : String
-closedMessage =
-    "Sign-up is closed on this instance. Aveline is self-hosted:"
+type alias Place =
+    { id : String
+    , slug : String
+    , name : String
+    , role : Role
+    }
 
 
-repoUrl : String
-repoUrl =
-    "https://github.com/aveline-ai/aveline"
+type Role
+    = Owner
+    | Member
+
+
+{-| The account as its own browser is told it (`/papi/me`, a sign-in's
+answer, a rename's): its email is its own business, never on a first frame.
+-}
+type alias User =
+    { email : String
+    , username : String
+    , workspaces : List Place
+    }
 
 
 decoder : Decoder Session
 decoder =
-    Decode.map5 Session
-        (Decode.field "csrf" Decode.string)
-        (Decode.field "user" (Decode.nullable userDecoder))
-        (Decode.oneOf [ Decode.field "signup" signupDecoder, Decode.succeed SignupOpen ])
-        (Decode.oneOf [ Decode.field "host" Decode.string, Decode.succeed "" ])
-        (Decode.oneOf [ Decode.field "url" Decode.string, Decode.succeed "" ])
+    D.map3 Session
+        (D.field "csrf" D.string)
+        (D.field "me" (D.nullable meDecoder))
+        (D.field "scheme" D.string |> D.map (Scheme.fromString >> Maybe.withDefault Scheme.Light))
 
 
-signupDecoder : Decoder SignupMode
-signupDecoder =
-    Decode.string
-        |> Decode.map
-            (\s ->
-                case s of
-                    "invite" ->
-                        SignupInvite
-
-                    "closed" ->
-                        SignupClosed
-
-                    _ ->
-                        SignupOpen
-            )
+meDecoder : Decoder Me
+meDecoder =
+    D.map3 Me
+        (D.field "signed_in" D.bool)
+        (D.field "username" (D.nullable D.string))
+        (D.oneOf [ D.field "workspaces" (D.list placeDecoder), D.succeed [] ])
 
 
 userDecoder : Decoder User
 userDecoder =
-    Decode.map2 User
-        (Decode.field "id" Decode.string)
-        (Decode.field "username" Decode.string)
+    D.map3 User
+        (D.field "email" D.string)
+        (D.field "username" D.string)
+        (D.oneOf [ D.field "workspaces" (D.list placeDecoder), D.succeed [] ])
+
+
+placeDecoder : Decoder Place
+placeDecoder =
+    D.map4 Place
+        (D.field "id" D.string)
+        (D.field "slug" D.string)
+        (D.field "name" D.string)
+        (D.field "role" roleDecoder)
+
+
+roleDecoder : Decoder Role
+roleDecoder =
+    D.string
+        |> D.andThen
+            (\role ->
+                case role of
+                    "owner" ->
+                        D.succeed Owner
+
+                    "member" ->
+                        D.succeed Member
+
+                    other ->
+                        D.fail ("unknown role " ++ other)
+            )
+
+
+roleLabel : Role -> String
+roleLabel role =
+    case role of
+        Owner ->
+            "Owner"
+
+        Member ->
+            "Member"
+
+
+{-| What the server just said about this browser: an account, or nobody.
+-}
+withUser : Maybe User -> Session -> Session
+withUser user session =
+    { session
+        | me =
+            Just
+                (case user of
+                    Just account ->
+                        { signedIn = True, username = Just account.username, workspaces = account.workspaces }
+
+                    Nothing ->
+                        { signedIn = False, username = Nothing, workspaces = [] }
+                )
+    }
+
+
+{-| A workspace this reader just made.
+-}
+addPlace : Place -> Session -> Session
+addPlace place session =
+    { session
+        | me =
+            Maybe.map
+                (\me -> { me | workspaces = List.sortBy (.name >> String.toLower) (place :: List.filter (\p -> p.slug /= place.slug) me.workspaces) })
+                session.me
+    }
+
+
+{-| The session's CSRF token as the server has it now.
+-}
+withCsrf : String -> Session -> Session
+withCsrf csrf session =
+    if String.isEmpty csrf then
+        session
+
+    else
+        { session | csrf = csrf }
+
+
+withScheme : Scheme -> Session -> Session
+withScheme scheme session =
+    { session | scheme = scheme }
+
+
+isAccount : Session -> Bool
+isAccount session =
+    Maybe.map .signedIn session.me |> Maybe.withDefault False
+
+
+{-| Whether the server has said this browser is signed out. While it has
+said nothing, it is neither.
+-}
+isGuest : Session -> Bool
+isGuest session =
+    Maybe.map (not << .signedIn) session.me |> Maybe.withDefault False
+
+
+username : Session -> Maybe String
+username session =
+    Maybe.andThen .username session.me
+
+
+workspaces : Session -> List Place
+workspaces session =
+    Maybe.map .workspaces session.me |> Maybe.withDefault []

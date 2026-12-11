@@ -1,55 +1,24 @@
-# The directory Mix will write compiled artifacts to.
 /_build/
-
-# If you run "mix test --cover", coverage assets end up here.
 /cover/
-
-# The directory Mix downloads your dependencies sources to.
 /deps/
-
-# Where 3rd-party dependencies like ExDoc output generated docs.
 /doc/
-
-# Ignore .fetch files in case you like to edit your project deps locally.
 /.fetch
-
-# If the VM crashes, it generates a dump, let's ignore it too.
 erl_crash.dump
-
-# Also ignore archive artifacts (built via "mix archive.build").
 *.ez
-
-# Temporary files, for example, from tests.
+aveline-*.tar
 /tmp/
 
-# Ignore package tarball (built via "mix hex.build").
-aveline-*.tar
-
-# Ignore assets that are produced by build tools.
+# Built assets (mix assets.build) and the digests (mix phx.digest)
 /priv/static/assets/
-
-# Ignore digested assets cache.
 /priv/static/cache_manifest.json
+/priv/static/**/*.gz
+/priv/static/*-????????????????????????????????.*
 
-# In case you use Node.js/npm, you want to ignore these.
-npm-debug.log
+/node_modules/
 /assets/node_modules/
+/assets/elm-stuff/
+playwright/screenshots/
 
-# Ignore env vars
 .env
-
-# Ignore bruno for now
-bruno/
 .DS_Store
-
-# Local postgres data (bind mount from compose.yaml)
 pgdata/
-/priv/duckdb/
-design-mocks/
-
-# Gleam build artefacts
-build/
-assets/elm-stuff/
-node_modules/
-test/browser/screenshots/
-test/browser/**/.state.json

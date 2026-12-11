@@ -1,0 +1,170 @@
+/* ========== tokens (docs/design-system.md) ==========
+   The one place a colour, size, radius, shadow, layer or duration is
+   written as a value. Three layers:
+
+   1. Primitives: the raw palette by hue and step. Tokens are made of
+      them; no rule outside this file names one.
+   2. Semantic tokens: what a value is FOR. Each colour has a light and a
+      dark value: written plain (light) for every browser, then again as
+      `light-dark(<light>, <dark>)` under @supports, the same light value
+      in both (design_tokens_test.exs compares them).
+   3. Scales: type, space, radii, elevation, layers, motion.
+
+   `light-dark()` resolves by `color-scheme`: `:root` is light unless the
+   server painted the reader's choice on <html data-theme> (`light`,
+   `dark`, or `device`, which follows prefers-color-scheme: section 4).
+
+   Names keep clear of Tailwind v4's own custom properties (`--text-*`,
+   `--radius-*`, `--shadow-*`, `--color-*`, ...): hence `--fg`,
+   `--round-*`, `--elev-*`, `--fs-*`, `--motion-*`. */
+
+/* 1. Primitives: a calm neutral, one blue */
+:root {
+  --white: #ffffff;
+  --black: #000000;
+  --grey-25: #fafafa;
+  --grey-50: #f4f4f5;
+  --grey-100: #ebebed;
+  --grey-150: #e2e2e5;
+  --grey-300: #c4c5ca;
+  --grey-400: #a1a3ab;
+  --grey-500: #80838d;
+  --grey-600: #5a5f6b;
+  --grey-700: #444852;
+  --grey-900: #23262e;
+  --night-400: #8c909c;
+  --night-300: #b2b5bf;
+  --night-200: #d6d8de;
+  --night-100: #ececef;
+  --night-600: #3a3e48;
+  --night-700: #2c2f37;
+  --night-800: #22252c;
+  --night-850: #1c1e24;
+  --night-900: #16181d;
+  --blue-300: #93b4ff;
+  --blue-600: #2f5fd0;
+  --blue-700: #2a4fae;
+  --red-300: #ff8f84;
+  --red-600: #c0362c;
+}
+
+/* 2. Semantic tokens, light (every browser) */
+:root {
+  color-scheme: light;
+  --surface-page: var(--grey-50);
+  --surface-page-top: var(--grey-25);
+  --surface-raised: var(--white);
+  --surface-sunken: var(--grey-100);
+  --surface-float: var(--white);
+  --surface-hover: rgba(35, 38, 46, 0.06);
+  --surface-press: var(--grey-150);
+  --surface-scrim: rgba(22, 24, 29, 0.45);
+  --surface-primary: var(--grey-900);
+  --surface-idle: var(--grey-300);
+  --surface-disabled: var(--grey-100);
+  --surface-inverse: var(--grey-900);
+  --fg-strong: var(--grey-900);
+  --fg: var(--grey-900);
+  --fg-muted: var(--grey-600);
+  --fg-hint: var(--grey-500);
+  --fg-disabled: var(--grey-400);
+  --fg-on-primary: var(--white);
+  --fg-on-inverse: var(--white);
+  --fg-error: var(--red-600);
+  --border: rgba(35, 38, 46, 0.12);
+  --border-strong: rgba(35, 38, 46, 0.24);
+  --border-float: rgba(35, 38, 46, 0.12);
+  --focus-ring: var(--blue-600);
+  --link: var(--blue-700);
+  --selection: rgba(47, 95, 208, 0.2);
+  --elev-tint: var(--grey-900);
+}
+
+/* 2. Semantic tokens, light and dark */
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --surface-page: light-dark(var(--grey-50), var(--night-900));
+    --surface-page-top: light-dark(var(--grey-25), var(--night-850));
+    --surface-raised: light-dark(var(--white), var(--night-800));
+    --surface-sunken: light-dark(var(--grey-100), var(--night-850));
+    --surface-float: light-dark(var(--white), var(--night-800));
+    --surface-hover: light-dark(rgba(35, 38, 46, 0.06), rgba(255, 255, 255, 0.07));
+    --surface-press: light-dark(var(--grey-150), var(--night-700));
+    --surface-scrim: light-dark(rgba(22, 24, 29, 0.45), rgba(0, 0, 0, 0.6));
+    --surface-primary: light-dark(var(--grey-900), var(--night-100));
+    --surface-idle: light-dark(var(--grey-300), var(--night-600));
+    --surface-disabled: light-dark(var(--grey-100), var(--night-700));
+    --surface-inverse: light-dark(var(--grey-900), var(--night-200));
+    --fg-strong: light-dark(var(--grey-900), var(--night-100));
+    --fg: light-dark(var(--grey-900), var(--night-200));
+    --fg-muted: light-dark(var(--grey-600), var(--night-300));
+    --fg-hint: light-dark(var(--grey-500), var(--night-400));
+    --fg-disabled: light-dark(var(--grey-400), var(--night-600));
+    --fg-on-primary: light-dark(var(--white), var(--night-900));
+    --fg-on-inverse: light-dark(var(--white), var(--night-900));
+    --fg-error: light-dark(var(--red-600), var(--red-300));
+    --border: light-dark(rgba(35, 38, 46, 0.12), rgba(255, 255, 255, 0.1));
+    --border-strong: light-dark(rgba(35, 38, 46, 0.24), rgba(255, 255, 255, 0.2));
+    --border-float: light-dark(rgba(35, 38, 46, 0.12), rgba(255, 255, 255, 0.12));
+    --focus-ring: light-dark(var(--blue-600), var(--blue-300));
+    --link: light-dark(var(--blue-700), var(--blue-300));
+    --selection: light-dark(rgba(47, 95, 208, 0.2), rgba(147, 180, 255, 0.3));
+    --elev-tint: light-dark(var(--grey-900), var(--black));
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+}
+
+/* 3. Scales, one value in both themes */
+:root {
+  --family-text: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fs-sm: 12px;
+  --fs-body: 13px;
+  --fs-md: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 17px;
+  --fs-2xl: 20px;
+  --fs-3xl: 24px;
+  --line-body: 1.45;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --round-xs: 2px;
+  --round-sm: 4px;
+  --round-md: 8px;
+  --round-lg: 10px;
+  --round-xl: 14px;
+  --round-pill: 999px;
+  --elev-1: 0 1px 2px rgba(35, 38, 46, 0.06);
+  --elev-float: 0 18px 40px -16px rgba(35, 38, 46, 0.35);
+  --elev-sheet: 0 1px 2px rgba(35, 38, 46, 0.06), 0 24px 48px -20px rgba(35, 38, 46, 0.4);
+  --z-bar: 20;
+  --z-menu: 40;
+  --z-sheet: 50;
+  --z-tip: 100;
+  --motion-fast: 120ms;
+  --motion-ease: ease;
+}
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --elev-1: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3));
+    --elev-float: 0 18px 40px -16px light-dark(rgba(35, 38, 46, 0.35), rgba(0, 0, 0, 0.7));
+    --elev-sheet: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3)), 0 24px 48px -20px light-dark(rgba(35, 38, 46, 0.4), rgba(0, 0, 0, 0.7));
+  }
+}
+
+/* 4. Following the device (the `device` scheme): dark tokens by
+   `color-scheme` when the device asks for dark, with no script. */
+@media (prefers-color-scheme: dark) {
+  @supports (color: light-dark(#000, #fff)) {
+    :root[data-theme="device"] { color-scheme: dark; }
+  }
+}

@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# The two test-writing mistakes that have cost us gate runs and that a
+# machine can actually see. Runs in seconds, before any suite, because a
+# lint you wait a minute for is a lint people route around.
+#
+#   bin/test-lint          every test and smoke
+#   bin/test-lint FILE...  just these
+#
+# It looks for one shape: a fixed wait, and then an assertion about state
+# something else is producing. The sleep is standing in for the wait you
+# meant, and it encodes how fast the machine was the day it was written --
+# which is why these pass alone and fail under four partitions or six lanes.
+# Poll the condition instead, bounded.
+#
+# Waiting to assert that something has NOT happened is different: there is
+# nothing to poll for, and a bounded wait is the only way to ask. Say so and
+# the line is allowed:
+#
+#     // lint-ok: waiting for an absence
+#     await page.waitForTimeout(600);
+#     if (await page.$('#home-cta')) throw new Error('drawn too early');
+#
+# The marker goes on the line before the wait, and it must say why. Nothing
+# here is clever: it is two patterns that have each been a real bug. When a
+# third one costs a day, add it, with the gate run that justifies it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+say() { printf '\033[1m== %s\033[0m\n' "$1"; }
+found=0
+
+# A sleep, then an assertion on the next line. `lint-ok:` on the line above
+# the sleep exempts it.
+scan() {
+  local what="$1" wait_re="$2" assert_re="$3"; shift 3
+  local f
+  for f in "$@"; do
+    [[ -f "$f" ]] || continue
+    awk -v file="$f" -v what="$what" -v waitre="$wait_re" -v assertre="$assert_re" '
+      { line[NR] = $0 }
+      END {
+        for (n = 1; n <= NR; n++) {
+          if (line[n] ~ waitre && line[n + 1] ~ assertre) {
+            # The marker may head a short comment block above the wait --
+            # a one-line excuse is usually not one.
+            skip = 0
+            for (b = 1; b <= 6 && n - b >= 1; b++) {
+              if (line[n - b] ~ /lint-ok:/) { skip = 1; break }
+              if (line[n - b] !~ /^[ \t]*(#|\/\/)/ && line[n - b] !~ /^[ \t]*$/) break
+            }
+            if (skip) continue
+            printf "  %s:%d\n    %s\n    %s\n", file, n, trim(line[n]), trim(line[n + 1])
+            printf "    ^ %s\n\n", what
+            bad = 1
+          }
+        }
+        exit bad ? 1 : 0
+      }
+      function trim(s) { sub(/^[ \t]+/, "", s); return s }
+    ' "$f" || found=1
+  done
+}
+
+elixir_files=()
+js_files=()
+if (( $# )); then
+  for f in "$@"; do
+    case "$f" in
+      *_test.exs) elixir_files+=("$f") ;;
+      playwright/*.js) js_files+=("$f") ;;
+    esac
+  done
+else
+  while IFS= read -r f; do elixir_files+=("$f"); done < <(find test -name '*_test.exs' | sort)
+  while IFS= read -r f; do js_files+=("$f"); done < <(find playwright -name 'test.js' -not -path '*/node_modules/*' 2>/dev/null | sort)
+fi
+
+say "test lint"
+
+if (( ${#elixir_files[@]} )); then
+  scan "a sleep standing in for a wait -- poll the condition, bounded" \
+    '(Process\\.sleep|:timer\\.sleep)\\(' \
+    '(assert|refute)' \
+    "${elixir_files[@]}"
+fi
+
+if (( ${#js_files[@]} )); then
+  scan "a sleep standing in for a wait -- wait for the condition, or say why it is an absence" \
+    'waitForTimeout\\(' \
+    '(check\\(|throw new Error|expect\\()' \
+    "${js_files[@]}"
+
+  # The same mistake one call away. A helper that *ends* in a fixed wait is
+  # saying "and now the page has settled", which is a condition wearing a
+  # duration's clothes -- and the assertions are at its call sites, where no
+  # line-adjacency rule can see them. test-nav-play's `settle()` ended in
+  # `waitForTimeout(400)` and covered a real address-rewrite race for weeks;
+  # the first version of this lint walked straight past it.
+  scan "a helper that ends in a fixed wait -- its callers assert on whatever it was waiting for" \
+    'waitForTimeout\\(' \
+    '^\\}' \
+    "${js_files[@]}"
+fi
+
+if (( found )); then
+  cat <<'TXT'
+Each of these waits a fixed time and then asserts on state something else
+produces. That passes on the machine it was written on and fails under load,
+which is most of what "flaky" has meant here. Wait for the thing itself.
+
+If the assertion is that something has NOT happened, there is nothing to
+poll for -- put `lint-ok: <why>` on the line above the wait.
+
+docs/testing.md, "Test rules", has the longer version.
+TXT
+  exit 1
+fi
+
+printf '\033[2m-- no fixed waits before an assertion\033[0m\n'

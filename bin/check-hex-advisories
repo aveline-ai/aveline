@@ -1,0 +1,9 @@
+#!/bin/sh
+# The advisories and retirements on the Hex packages in mix.lock
+# (`mix hex.audit`). An advisory that cannot reach this app is ignored in
+# mix.exs (`hex: [ignore_advisories: ...]`) with the reason beside it. Its
+# answer changes without the code changing, which is why bin/check --all
+# runs it.
+set -eu
+cd "$(dirname "$0")/.."
+mix hex.audit
