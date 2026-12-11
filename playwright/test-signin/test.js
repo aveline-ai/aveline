@@ -1,20 +1,30 @@
-// A walk through PR 1 in a real browser, against a dev server of yours
-// (the dev routes read the mailed sign-in): sign in by code and by link,
-// the username at first sign-in, a workspace made, a reload, log out, log
-// out everywhere; at
-// 390 and 1280 wide, light and dark; plus stills at 320 and 844x390.
+// The sign-in smoke (playwright/lanes.txt, lane 1): sign in by code and
+// by link through the dev mailbox, the username at first sign-in, the
+// session cookie, a workspace made, a reload, log out, log out everywhere,
+// a stranger at the workspace's address; at 390 and 1280 wide, light and
+// dark; plus stills at 320 and 844x390. It throws on the first thing that
+// is wrong.
 //
-//   PORT=4780 node playwright/walk/test.js
+// It runs on a server of its own on a fresh database (playwright/lib/guard.js):
 //
-// Screenshots go to $SHOTS (default /tmp/aveline-v2-pr1). Not yet a smoke
-// suite (PR 8 brings those); it throws on the first thing that is wrong.
-const { chromium } = require("playwright");
+//   bin/check --smokes                  # or --browser: the lane, made fresh
+//   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-signin/test.js
+//
+// The server is a dev build (the dev routes read the mailed sign-in), whose
+// SIGNUP defaults to open, so the smoke makes its own accounts; production's
+// closed default does not reach it. Screenshots go to
+// playwright/screenshots/test-signin (or $SHOTS).
+const { BASE: base, launch, serverUp } = require("../lib/browser");
 const fs = require("fs");
+const path = require("path");
 
-const base = `http://localhost:${process.env.PORT || 4780}`;
-const shots = process.env.SHOTS || "/tmp/aveline-v2-pr1";
+const shots = process.env.SHOTS || path.join(__dirname, "..", "screenshots", "test-signin");
 fs.mkdirSync(shots, { recursive: true });
 const run = Date.now().toString(36);
+
+// Over plain http (dev) the session cookie cannot be Secure, so it is not
+// the __Host- one (lib/aveline_web/session_cookie.ex).
+const SESSION_COOKIE = "avl_session";
 
 function check(ok, what) {
   if (!ok) throw new Error(`FAILED: ${what}`);
@@ -81,6 +91,11 @@ async function walk(browser, { width, height, scheme }) {
   const mail = await lastLogin(page, email);
   await page.fill("#signin-code", mail.code);
   await page.waitForSelector("#signin-win");
+  const cookies = await ctx.cookies(base);
+  const session = cookies.find((c) => c.name === SESSION_COOKIE);
+  check(session && session.httpOnly && session.sameSite === "Lax", `${tag}: the session rides in ${SESSION_COOKIE}, HttpOnly, SameSite=Lax`);
+  check(!cookies.some((c) => decodeURIComponent(c.value).includes(email)), `${tag}: no cookie carries the email`);
+  check(!(await page.content()).includes(email), `${tag}: the page never carries the email`);
   const given = await page.textContent("#username-name");
   check(/^user/.test(given), `${tag}: a new account is named (${given})`);
   await shoot(page, `${tag}-04-win-username`);
@@ -128,6 +143,8 @@ async function walk(browser, { width, height, scheme }) {
   // Log out.
   await page.click("#account-logout");
   await page.waitForSelector("#signin-email");
+  const meAfter = await (await page.request.get(`${base}/papi/me`)).json();
+  check(meAfter.user === null, `${tag}: Log out signs this browser out`);
   check(!(await page.content()).includes(email), `${tag}: no email on the page after logging out`);
 
   // The scheme toggle flips in place and moves nothing.
@@ -207,7 +224,8 @@ async function stills(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  await serverUp();
+  const browser = await launch();
   try {
     for (const width of [390, 1280]) {
       for (const scheme of ["light", "dark"]) {
@@ -215,7 +233,7 @@ async function stills(browser) {
       }
     }
     await stills(browser);
-    console.log(`all walks passed; screenshots in ${shots}`);
+    console.log(`test-signin passed; screenshots in ${shots}`);
   } finally {
     await browser.close();
   }

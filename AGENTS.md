@@ -136,23 +136,37 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
 
 ```bash
 bin/check --changed   # while you work: only the suites your diff touches
-bin/check             # compile (warnings are errors), formatters, test lint, Elm, assets, mix test
-bin/check --all       # plus slow tests, the production release check, the advisory audits
+bin/check             # compile (warnings are errors), formatters, test lint, scripts, Elm, assets, mix test
+bin/check --all       # plus slow tests, the scripts' own tests, the production release check, the advisory audits
+bin/check --browser   # --all, then the browser smokes (playwright/lanes.txt) on PORT and fresh databases:
+                      #   PORT=<4786-4789> AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test
+bin/check --smokes    # the smokes alone (same PORT and AVELINE_DEV_DATABASE)
+bin/smokes-for -v     # the smokes your diff touches, and why
+bin/merge N           # merge PR N into the trunk: bin/check (and the smokes it touches) on N merged with the
+                      #   trunk in ../aveline-gate-merge, then a merge commit. --expect SHA: only that head
+bin/gate              # the full gate (bin/check --browser) in ../aveline-gate; --commit SHA, --check SHA, --tip
+bin/deploy            # gate the trunk's tip, ship it to AVELINE_FLY_APP (never `aveline`, the v1 app), verify;
+                      #   --expect SHA, --dry-run (docs/testing.md, "Merging, gating, deploying")
 mix setup             # deps, npm ci, Tailwind, a first asset build
 AVELINE_DEV_DATABASE=aveline_v2_dev mix ecto.setup
 PORT=4780 AVELINE_DEV_DATABASE=aveline_v2_dev mix phx.server
 AVELINE_TEST_DATABASE=aveline_v2_test mix test   # MIX_TEST_PARTITION suffixes the name
 cd assets && ../node_modules/.bin/elm make src/Main.elm --output=/dev/null
-PORT=4780 node playwright/walk/test.js            # the browser walk, against a dev server of yours
+bin/smoke-dbs aveline_<you>                       # aveline_<you>_l1, fresh, for a smoke by hand:
+PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-signin/test.js   # against your server
 mix aveline.sign_in_link you@example.com [--create]   # a one-time sign-in link (no mail)
 ```
 
 Dev mail is at `/dev/mailbox` (and `GET /dev/last-login` for a script);
 `/dev/login-as/<username or email>?to=/path` signs this browser in.
 
-Branches: `v2` is the trunk for this work; branch off it, open a pull
-request into it. Never push to `main`, `v1` or `v2`; never merge; never
-deploy.
+Branches: the trunk is named once, in `bin/lib/trunk`: `v2` for this work.
+Branch off it, open a pull request into it; a pull request enters it only
+through `bin/merge N` (never the web button, never a bare `gh pr merge`),
+and a commit reaches an instance only through `bin/deploy`. Builders never
+merge and never deploy: the owner does. Never push to `main`, `v1` or
+`v2`. When v2 replaces v1, `bin/lib/trunk` says `trunk=dev`, and `main`
+becomes the shipped branch only `bin/deploy` moves.
 
 ## Where things are
 

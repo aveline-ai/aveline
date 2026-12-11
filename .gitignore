@@ -22,3 +22,4 @@ playwright/screenshots/
 .env
 .DS_Store
 pgdata/
+.aveline-deploy

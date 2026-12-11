@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# The only way a pull request enters the trunk (bin/lib/trunk: v2 today):
+#
+#   bin/merge N                 check pull request N merged with the trunk,
+#                               then merge it with a merge commit
+#   bin/merge N --expect SHA    only if N's head is SHA (a full 40-character
+#                               lowercase sha), checked before anything else
+#                               and again just before the merge
+#   bin/merge N --smokes        run the browser smokes whatever the diff
+#   bin/merge N --no-smokes     skip them whatever the diff
+#   bin/merge --help            this
+#
+# What it does, in order:
+#
+#   1. Asks GitHub for N's head, base, branch and state. Refuses a pull
+#      request that is not open, whose base is not the trunk, or (with
+#      --expect) whose head is not SHA.
+#   2. Takes the merge lock (one bin/merge at a time on this machine, held
+#      from the check through the merge, so two merges are never each
+#      checked against a trunk the other then changes).
+#   3. Builds N's head merged with origin/<trunk> in its own worktree beside
+#      the repo, ../aveline-gate-merge (kept warm between runs), and refuses
+#      when they conflict.
+#   4. Runs bin/check there (its Elixir tests on MERGE_DB_test; MERGE_DB:
+#      aveline_merge), then the browser smokes (bin/check --smokes: a dev
+#      server on MERGE_PORT, 4789, on fresh databases MERGE_DB_tmpl and
+#      MERGE_DB_l1) when the diff touches what they cover (bin/smokes-for
+#      says which, and why). A merged tree that already passed (this check,
+#      or the full gate) is not checked again.
+#   5. If the trunk moved during the check, goes back to 3 on the new trunk.
+#   6. Merges with a merge commit, `gh pr merge --merge --match-head-commit`
+#      on the head it checked: a push to the branch since then is refused
+#      by GitHub. Then deletes the branch on GitHub (never a local one).
+#
+# Nothing on GitHub enforces this: merge with it, never with the web button
+# or a bare `gh pr merge`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=bin/lib/trunk
+. bin/lib/trunk
+# shellcheck source=bin/lib/worktrees
+. bin/lib/worktrees
+
+merge_port="${MERGE_PORT:-4789}"
+merge_db="${MERGE_DB:-aveline_merge}"
+
+say() { printf '\033[1mmerge:\033[0m %s\n' "$*" >&2; }
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+pr=""
+smokes=auto
+expect=""
+expect_given=0
+while (($#)); do
+  arg="$1"
+  shift
+  case "$arg" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --smokes) smokes=1 ;;
+    --no-smokes) smokes=0 ;;
+    --expect | --expect=*)
+      if ((expect_given)); then
+        say "--expect is given once"
+        exit 2
+      fi
+      expect_given=1
+      if [[ "$arg" == --expect ]]; then
+        if (($# == 0)); then
+          say "--expect needs a commit"
+          exit 2
+        fi
+        expect="$1"
+        shift
+      else
+        expect="${arg#--expect=}"
+      fi
+      if ! is_full_sha "$expect"; then
+        say "--expect takes a full 40-character lowercase commit sha, not '$expect'"
+        exit 2
+      fi
+      ;;
+    *[!0-9]* | "")
+      say "unknown argument '$arg' (bin/merge --help)"
+      exit 2
+      ;;
+    *)
+      if [[ -n "$pr" ]]; then
+        say "one pull request at a time ($pr and $arg)"
+        exit 2
+      fi
+      pr="$arg"
+      ;;
+  esac
+done
+if [[ -z "$pr" ]]; then
+  say "which pull request? (bin/merge N; bin/merge --help)"
+  exit 2
+fi
+
+# head, base, branch, state: one line, tab-separated.
+facts() {
+  gh pr view "$pr" --json headRefOid,baseRefName,headRefName,state \
+    --jq '[.headRefOid, .baseRefName, .headRefName, .state] | @tsv'
+}
+
+expect_head() {
+  if ((expect_given)) && [[ "$1" != "$expect" ]]; then
+    say "refusing to merge: #$pr's head is ${1:-unknown}, not $expect, the commit you named"
+    exit 1
+  fi
+}
+
+line="$(facts)" || {
+  say "could not read pull request #$pr from GitHub"
+  exit 1
+}
+IFS=$'\t' read -r head base branch pr_state <<<"$line"
+# Before the lock and the check: a wrong head is refused at once.
+expect_head "$head"
+
+if [[ "$pr_state" != OPEN ]]; then
+  say "#$pr is $pr_state, not open"
+  exit 1
+fi
+if [[ "$base" != "$trunk" ]]; then
+  say "#$pr targets $base: a pull request goes into $trunk (bin/lib/trunk); retarget it (gh pr edit $pr --base $trunk)"
+  exit 1
+fi
+
+take_lock "$state/merge-lock" "#$pr"
+trap 'rm -rf "$state/merge-lock"' EXIT
+
+dir="$beside/aveline-gate-merge"
+while :; do
+  git fetch --quiet origin "$trunk" "+refs/pull/$pr/head:refs/aveline-gate/pr-$pr"
+  base_sha="$(git rev-parse "origin/$trunk")"
+  if [[ "$(git rev-parse "refs/aveline-gate/pr-$pr")" != "$head" ]]; then
+    say "#$pr's head moved while this ran; run bin/merge again"
+    exit 1
+  fi
+
+  checkout "$dir" "$head"
+  if ! git -C "$dir" -c user.name=bin/merge -c user.email=merge@localhost merge --quiet --no-edit "$base_sha" >/dev/null 2>&1; then
+    git -C "$dir" merge --abort >/dev/null 2>&1 || true
+    say "#$pr does not merge cleanly with $trunk: merge origin/$trunk into the branch, resolve it, push, and run this again"
+    exit 1
+  fi
+  tree="$(git -C "$dir" rev-parse 'HEAD^{tree}')"
+  short="$(git rev-parse --short "$head")"
+
+  if [[ -f "$state/pass/$tree" || -f "$state/merge-pass/$tree" ]]; then
+    say "#$pr ($short) merged with $trunk already passed"
+  else
+    touched="$(cd "$dir" && bin/smokes-for "$base_sha")"
+    case "$smokes" in
+      1) run_smokes=1 why="--smokes" ;;
+      0) run_smokes=0 why="--no-smokes" ;;
+      *)
+        if [[ -n "$touched" ]]; then
+          run_smokes=1 why="the diff touches $(tr '\n' ' ' <<<"$touched")(bin/smokes-for -v says why)"
+        else
+          run_smokes=0 why="the diff touches no smoke"
+        fi
+        ;;
+    esac
+    log="$state/logs/merge-$head.log"
+    keep_previous "$log"
+    if ((run_smokes)); then
+      say "#$pr ($short) merged with $trunk: bin/check, then the smokes on port $merge_port ($why), in $dir; log $log"
+    else
+      say "#$pr ($short) merged with $trunk: bin/check ($why), in $dir; log $log"
+    fi
+    set +e
+    {
+      in_worktree "$dir" env AVELINE_TEST_DATABASE="${merge_db}_test" bin/check &&
+        if ((run_smokes)); then
+          in_worktree "$dir" env PORT="$merge_port" AVELINE_DEV_DATABASE="$merge_db" bin/check --smokes
+        fi
+    } 2>&1 | tee "$log"
+    status=${PIPESTATUS[0]}
+    set -e
+    if ((status != 0)); then
+      say "#$pr ($short) merged with $trunk FAILED its check; log $log"
+      sed -E $'s/\x1b\\[[0-9;]*m//g' "$log" | awk '/^FAILED  / { on = 1 } on && !/^(FAILED  |  )/ { exit } on { print }' >&2
+      exit "$status"
+    fi
+    echo "$head $(date '+%Y-%m-%d %H:%M') smokes=$run_smokes" >"$state/merge-pass/$tree"
+    say "#$pr ($short) merged with $trunk passed"
+  fi
+
+  git fetch --quiet origin "$trunk"
+  [[ "$(git rev-parse "origin/$trunk")" == "$base_sha" ]] && break
+  say "$trunk moved during the check; checking again on the new $trunk"
+done
+
+# Read again: a pull request retargeted, closed or pushed to during the
+# check is not merged.
+line="$(facts)"
+IFS=$'\t' read -r now_head now_base _ now_state <<<"$line"
+expect_head "$now_head"
+if [[ "$now_head" != "$head" || "$now_base" != "$trunk" || "$now_state" != OPEN ]]; then
+  say "#$pr changed during the check (head $now_head, base $now_base, $now_state); run bin/merge again"
+  exit 1
+fi
+
+gh pr merge "$pr" --merge --match-head-commit "$head"
+case "$branch" in
+  main | dev | v1 | v2 | "$trunk") ;;
+  *) git push --quiet origin --delete "$branch" 2>/dev/null || true ;;
+esac
+say "#$pr merged into $trunk; it ships with the next bin/deploy, which gates $trunk's tip"

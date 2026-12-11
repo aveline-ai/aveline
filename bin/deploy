@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# The only way a commit reaches a Fly instance of Aveline v2.
+#
+#   bin/deploy                  gate the trunk's tip and ship it
+#   bin/deploy --expect SHA     only if the trunk's tip is SHA (a full
+#                               40-character lowercase sha): checked before
+#                               the gate and again before Fly
+#   bin/deploy --dry-run        every guard below, then what it would do,
+#                               and nothing done (no gate, no push, no Fly)
+#   bin/deploy --help           this
+#
+# The app: AVELINE_FLY_APP, or a line `AVELINE_FLY_APP=<app>` in
+# .aveline-deploy at the top of your checkout (untracked: git ignores it;
+# the repo names nobody's instance). There is no default.
+#
+# It refuses, before anything reaches Fly, when:
+#   - the app is unset, is not a Fly app name, or is `aveline`: that is the
+#     v1 instance, which v2 never deploys to;
+#   - your checkout has uncommitted changes, or its bin/deploy, bin/gate or
+#     bin/lib differ from origin/<trunk>'s (the gatekeeper is the trunk's);
+#   - --expect is given and the trunk's tip is not SHA, before the gate or
+#     after it (the trunk moved meanwhile);
+#   - the tip did not pass the full gate (bin/gate --commit; skipped when
+#     that tree already passed);
+#   - the deploy worktree is not a clean checkout of exactly that commit;
+#   - an argument is anything but the ones above (nothing passes through to
+#     Fly: an --image, a --config, an --env would ship what was not gated).
+#
+# Then, from ../aveline-deploy (a worktree beside the repo, checked out at
+# the gated commit with nothing else in it; never your own checkout):
+#
+#   fly deploy --app <app> --ha=false --remote-only --image-label git-<sha>
+#
+# and it verifies: exactly one machine is started, it runs the image
+# git-<sha>, its health checks (if Fly has any) pass, and the app answers
+# its home page with a 200 (AVELINE_HEALTH_URL, default
+# https://<app>.fly.dev/; v2 has no health path yet, so the home page,
+# which reads the database for who is reading, stands in). A deploy that
+# rolled out but fails verification exits 1 and says what it saw.
+#
+# When bin/lib/trunk names a shipped branch (main, once v2 replaces v1),
+# the gated commit is pushed to it (a plain push: a fast-forward or
+# nothing) before Fly. Today it names none.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=bin/lib/trunk
+. bin/lib/trunk
+# shellcheck source=bin/lib/worktrees
+. bin/lib/worktrees
+
+say() { printf '\033[1mdeploy:\033[0m %s\n' "$*" >&2; }
+refuse() {
+  say "refusing to deploy: $*"
+  exit "${refuse_status:-1}"
+}
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+dry=0
+expect=""
+expect_given=0
+while (($#)); do
+  arg="$1"
+  shift
+  case "$arg" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --dry-run) dry=1 ;;
+    --expect | --expect=*)
+      refuse_status=2
+      ((expect_given)) && refuse "--expect is given once"
+      expect_given=1
+      if [[ "$arg" == --expect ]]; then
+        (($#)) || refuse "--expect needs a commit"
+        expect="$1"
+        shift
+      else
+        expect="${arg#--expect=}"
+      fi
+      is_full_sha "$expect" || refuse "--expect takes a full 40-character lowercase commit sha, not '$expect'"
+      refuse_status=1
+      ;;
+    *)
+      refuse_status=2 refuse "unknown argument '$arg': bin/deploy takes only --expect SHA and --dry-run (bin/deploy --help)"
+      ;;
+  esac
+done
+
+# The app: the environment, else the untracked file. Read, never sourced.
+app="${AVELINE_FLY_APP:-}"
+conf=".aveline-deploy"
+if [[ -z "$app" && -f "$conf" ]]; then
+  if git ls-files --error-unmatch "$conf" >/dev/null 2>&1; then
+    refuse "$conf is tracked by git; it names one person's instance and stays untracked"
+  fi
+  app="$(sed -n 's/^AVELINE_FLY_APP=\([^[:space:]#]*\).*/\1/p' "$conf" | tail -1)"
+fi
+[[ -n "$app" ]] || refuse "no app named: set AVELINE_FLY_APP, or write AVELINE_FLY_APP=<app> in $conf (untracked); there is no default"
+if [[ "$app" == aveline ]]; then
+  refuse "the app 'aveline' is the v1 instance; v2 never deploys there. Name a v2 app of yours"
+fi
+[[ "$app" =~ ^[a-z0-9][a-z0-9-]*$ ]] || refuse "'$app' is not a Fly app name (lowercase letters, digits and -)"
+
+if [[ -n "$(git status --porcelain)" ]]; then
+  git status --porcelain >&2
+  refuse "your checkout has uncommitted changes (above); commit or stash them, so the gatekeeper is a committed one"
+fi
+
+command -v fly >/dev/null || refuse "fly is not on PATH"
+
+tip="$(bin/gate --tip)" || refuse "could not read origin/$trunk's tip"
+if ! git diff --quiet HEAD "origin/$trunk" -- bin/deploy bin/gate bin/lib; then
+  refuse "your bin/deploy, bin/gate or bin/lib differ from origin/$trunk's; deploy from an up-to-date checkout of $trunk"
+fi
+if ((expect_given)) && [[ "$tip" != "$expect" ]]; then
+  refuse "origin/$trunk is at $tip, not $expect, the commit you named"
+fi
+short="${tip:0:12}"
+label="git-$tip"
+health="${AVELINE_HEALTH_URL:-https://$app.fly.dev/}"
+dir="$beside/aveline-deploy"
+
+if ((dry)); then
+  if bin/gate --check "$tip"; then
+    gate_line="the full gate: $short's tree already passed; not run again"
+  else
+    gate_line="the full gate: bin/gate --commit $tip (bin/check --browser in $beside/aveline-gate)"
+  fi
+  say "dry run: every guard passed; nothing below is done"
+  printf '%s\n' \
+    "app:      $app" \
+    "commit:   $tip (origin/$trunk)" \
+    "gate:     $gate_line" \
+    "promote:  $([[ -n "$shipped" ]] && echo "git push origin $tip:refs/heads/$shipped" || echo "none (bin/lib/trunk names no shipped branch)")" \
+    "checkout: $dir, clean, at $tip" \
+    "deploy:   fly deploy --app $app --ha=false --remote-only --image-label $label" \
+    "verify:   exactly one started machine, on image $label, its checks passing; GET $health answers 200"
+  exit 0
+fi
+
+# One deploy at a time on this machine.
+lock="$state/deploy-lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  holder="$(cat "$lock/pid" 2>/dev/null || true)"
+  if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then
+    refuse "another bin/deploy is running (pid $holder)"
+  fi
+  rm -rf "$lock"
+  mkdir "$lock"
+fi
+echo $$ >"$lock/pid"
+trap 'rm -rf "$lock"' EXIT
+
+say "$app: shipping origin/$trunk at $short"
+bin/gate --commit "$tip" || refuse "$short did not pass the full gate"
+
+# The gate takes minutes: the trunk may have moved meanwhile.
+if ((expect_given)); then
+  now="$(bin/gate --tip)" || refuse "could not read origin/$trunk's tip again"
+  [[ "$now" == "$expect" ]] || refuse "origin/$trunk moved to $now during the gate; $expect is no longer its tip"
+fi
+
+if [[ -n "$shipped" ]]; then
+  git push --quiet origin "$tip:refs/heads/$shipped" || refuse "could not move $shipped to $short (it has commits $trunk lacks?)"
+fi
+
+checkout "$dir" "$tip" pristine
+[[ -z "$(git -C "$dir" status --porcelain --ignored)" ]] || refuse "$dir is not a clean checkout"
+[[ "$(git -C "$dir" rev-parse HEAD)" == "$tip" ]] || refuse "$dir is not at $tip"
+passed "$tip" || refuse "$short has no full gate pass"
+
+(cd "$dir" && fly deploy --app "$app" --ha=false --remote-only --image-label "$label")
+
+# `<id> <state> <image tag> <checks passing>/<checks>` per machine, from
+# `fly machines list --json` (perl's core JSON::PP: nothing to install).
+machines() {
+  fly machines list --app "$app" --json | perl -MJSON::PP -e '
+    local $/; my $ms = JSON::PP::decode_json(<STDIN>);
+    for my $m (@$ms) {
+      my $tag = ($m->{image_ref} || {})->{tag};
+      if (!defined $tag) { my $i = ($m->{config} || {})->{image} // ""; ($tag) = $i =~ /:([^:\/]+)$/; }
+      my @c = @{ $m->{checks} || [] };
+      my $ok = grep { ($_->{status} // "") eq "passing" } @c;
+      printf "%s %s %s %d/%d\n", $m->{id}, $m->{state} // "?", $tag // "-", $ok, scalar @c;
+    }'
+}
+
+tries="${DEPLOY_TRIES:-24}"
+verified=""
+while ((tries > 0)); do
+  list="$(machines)" || list=""
+  started="$(awk '$2 == "started"' <<<"$list")"
+  n_started="$(grep -c . <<<"$started" || true)"
+  n_new="$(awk -v t="$label" '$3 == t' <<<"$list" | grep -c . || true)"
+  if ((n_started == 1 && n_new == 1)) &&
+    awk -v t="$label" '$3 == t { split($4, c, "/"); ok = (c[1] == c[2]) } END { exit !ok }' <<<"$started"; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$health" || true)"
+    if [[ "$code" == 200 ]]; then
+      verified=1
+      break
+    fi
+  fi
+  tries=$((tries - 1))
+  ((tries > 0)) && sleep "${DEPLOY_WAIT_S:-5}"
+done
+
+if [[ -z "$verified" ]]; then
+  say "deployed, but not verified: wanted exactly one started machine on $label with its checks passing, and $health answering 200 (last answer: ${code:-not asked})"
+  printf '%s\n' "${list:-no machines listed}" >&2
+  exit 1
+fi
+say "$app runs $short: one machine on $label, $health answers 200"

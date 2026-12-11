@@ -1,0 +1,75 @@
+defmodule Aveline.Tooling.SmokesForTest do
+  @moduledoc """
+  `bin/smokes-for`: which smokes a diff touches, by its four rules (a
+  smoke's own folder, an id on a changed Elm line, a page with three of a
+  smoke's ids, a shared file), and nothing for a change no smoke covers.
+  In a scratch world (`Aveline.ToolingScratch`) whose one smoke selects
+  #signin-email, #signin-send and #signin-code.
+  """
+  use ExUnit.Case, async: true
+
+  # The scripts' own tests: bin/check runs them when bin/, playwright/ or
+  # these tests change, and always under --all and --browser.
+  @moduletag :tooling
+
+  alias Aveline.ToolingScratch, as: S
+
+  @page """
+  module Page.Login exposing (view)
+  view = [ id "signin-email", id "signin-send", id "signin-code", text "Sign in" ]
+  """
+
+  setup do
+    s = S.new!()
+    S.write!(s, "assets/src/Page/Login.elm", @page)
+    S.write!(s, "assets/src/Page/Other.elm", "module Page.Other exposing (view)\nview = id \"other-thing\"\n")
+    S.commit!(s, "pages")
+    S.git!(s.checkout, ["push", "-q", "origin", "v2"])
+    %{s: s, base: S.head(s)}
+  end
+
+  defp smokes_for(s, base) do
+    {out, 0} = S.run(s, "bin/smokes-for", ["-v", base])
+    out |> String.split("\n", trim: true) |> Enum.reject(&String.starts_with?(&1, "  "))
+  end
+
+  test "a change no smoke covers touches none", %{s: s, base: base} do
+    S.write!(s, "lib/aveline/thing.ex", "x")
+    S.write!(s, "assets/src/Page/Other.elm", "module Page.Other exposing (view)\nview = id \"other-thing-2\"\n")
+    S.write!(s, "docs/notes.md", "x")
+    assert smokes_for(s, base) == []
+  end
+
+  test "1. the smoke's own folder", %{s: s, base: base} do
+    S.write!(s, "playwright/test-signin/test.js", "// changed\n")
+    assert smokes_for(s, base) == ["test-signin"]
+  end
+
+  test "2. a changed Elm line carrying an id the smoke selects", %{s: s, base: base} do
+    S.write!(s, "assets/src/Ui/Thing.elm", "module Ui.Thing exposing (x)\nx = id \"signin-send\"\n")
+    assert smokes_for(s, base) == ["test-signin"]
+  end
+
+  test "3. a page that holds three of the smoke's ids, whatever line changed", %{s: s, base: base} do
+    S.write!(s, "assets/src/Page/Login.elm", @page <> "-- a layout change, no id on this line\n")
+    assert smokes_for(s, base) == ["test-signin"]
+  end
+
+  test "4. a shared file", %{s: s, base: base} do
+    for path <- ~w(assets/src/Main.elm assets/css/parts/03-shell.css assets/js/app.js lib/aveline_web/router.ex
+                   lib/aveline/sign_in/rules.ex priv/repo/migrations/20261215000000_create_aveline.exs config/dev.exs
+                   mix.lock playwright/lib/guard.js bin/check bin/smoke-dbs) do
+      S.write!(s, path, "changed\n")
+      assert smokes_for(s, base) == ["test-signin"], path
+      File.rm!(Path.join(s.checkout, path))
+    end
+
+    S.write!(s, "playwright/lanes.txt", "# a new comment\n1 test-signin\n")
+    assert smokes_for(s, base) == ["test-signin"]
+  end
+
+  test "a smoke not in lanes.txt is never picked", %{s: s, base: base} do
+    S.write!(s, "playwright/test-other/test.js", "page.click('#signin-email')\n")
+    assert smokes_for(s, base) == []
+  end
+end

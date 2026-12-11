@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# The full gate: the checks between the trunk (bin/lib/trunk) and a
+# deploy, on this machine (there is no hosted CI).
+#
+#   bin/gate                 the full gate on HEAD by hand: the tree must be
+#                            clean and contain origin/<trunk>; --force
+#                            reruns a tree that already passed
+#   bin/gate --commit SHA    the full gate on SHA (what bin/deploy asks);
+#                            skipped when SHA's tree already passed, unless
+#                            GATE_FORCE=1
+#   bin/gate --check SHA     exit 0 when SHA's tree passed the full gate, 1
+#                            when it has not
+#   bin/gate --tip           fetch origin/<trunk>, verify it names a commit,
+#                            and print its full sha (what `bin/deploy
+#                            --expect SHA` compares against)
+#   bin/gate --help          this
+#
+# The full gate is `bin/check --browser` (every suite, the slow tests, the
+# production release check, the advisory audits, then every browser smoke
+# in playwright/lanes.txt) in a worktree of its own beside the repo,
+# ../aveline-gate, checked out at the commit: nothing anyone edits
+# meanwhile reaches what is tested. The worktree is kept between runs (its
+# deps, _build and node_modules stay warm) and reset to the commit each
+# time. Its smokes' server is on GATE_PORT (4788) on fresh databases
+# GATE_DB_tmpl and GATE_DB_l1 (GATE_DB: aveline_gate), its Elixir tests on
+# GATE_DB_test. One full gate runs at a time; a second waits.
+#
+# A pass is keyed by the tree, not the commit: <git common dir>/aveline-gate/
+# pass/<tree hash>, so every worktree of this clone sees it, and the same
+# tree (a merge commit, a rebase that changed nothing) is never gated
+# twice. A failed run removes the tree's pass. Each run's output is kept in
+# aveline-gate/logs/<sha>.log (an earlier run's moves aside as
+# <sha>.run<N>.log), with the smokes' screenshots beside a red one.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=bin/lib/trunk
+. bin/lib/trunk
+# shellcheck source=bin/lib/worktrees
+. bin/lib/worktrees
+
+port="${GATE_PORT:-4788}"
+db="${GATE_DB:-aveline_gate}"
+
+say() { printf '\033[1mgate:\033[0m %s\n' "$*" >&2; }
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+# The full gate on one commit; skipped when its tree already passed.
+full_gate() {
+  local sha="$1" force="$2" tree short dir log start status took
+  tree="$(git rev-parse "$sha^{tree}")"
+  short="$(git rev-parse --short "$sha")"
+  if ((!force)) && passed "$sha"; then
+    say "$short already passed the full gate ($(cat "$state/pass/$tree"))"
+    return 0
+  fi
+
+  take_lock "$state/lock" "$short"
+  trap 'rm -rf "$state/lock"' EXIT
+  # Forced over a tree that passed: until this run says so, it has not.
+  rm -f "$state/pass/$tree"
+
+  dir="$beside/aveline-gate"
+  log="$state/logs/$sha.log"
+  keep_previous "$log"
+  say "$short: the full gate (bin/check --browser) in $dir, smokes on port $port, log $log"
+  checkout "$dir" "$sha"
+
+  start=$SECONDS
+  set +e
+  in_worktree "$dir" env PORT="$port" AVELINE_DEV_DATABASE="$db" AVELINE_TEST_DATABASE="${db}_test" \
+    bin/check --browser 2>&1 | tee "$log"
+  status=${PIPESTATUS[0]}
+  set -e
+  took="$(((SECONDS - start) / 60))m$(((SECONDS - start) % 60))s"
+
+  if ((status != 0)); then
+    if [[ -d "$dir/playwright/screenshots" ]]; then
+      rm -rf "$state/logs/$sha-screenshots"
+      cp -R "$dir/playwright/screenshots" "$state/logs/$sha-screenshots"
+    fi
+    say "$short FAILED the full gate after $took; log $log"
+    # The first FAILED block bin/check printed, so the cause is the last
+    # thing on the screen and not 300 lines up.
+    sed -E $'s/\x1b\\[[0-9;]*m//g' "$log" | awk '/^FAILED  / { on = 1 } on && !/^(FAILED  |  )/ { exit } on { print }' >&2
+    return "$status"
+  fi
+
+  echo "$sha $(date '+%Y-%m-%d %H:%M') $took $(hostname -s)" >"$state/pass/$tree"
+  say "$short passed the full gate in $took"
+}
+
+case "${1:-}" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+
+  --check)
+    sha="${2:?usage: bin/gate --check SHA}"
+    commit="$(git rev-parse --verify --quiet "$sha^{commit}")" || {
+      say "$sha names no commit here"
+      exit 1
+    }
+    passed "$commit"
+    exit
+    ;;
+
+  --tip)
+    if ! git fetch --quiet origin "$trunk" 2>/dev/null; then
+      say "could not fetch origin/$trunk"
+      exit 1
+    fi
+    tip="$(git rev-parse --verify --quiet "origin/$trunk^{commit}")" || {
+      say "origin/$trunk names no commit"
+      exit 1
+    }
+    if ! is_full_sha "$tip"; then
+      say "origin/$trunk resolved to '$tip', not a full sha"
+      exit 1
+    fi
+    echo "$tip"
+    exit 0
+    ;;
+
+  --commit)
+    sha="${2:?usage: bin/gate --commit SHA}"
+    commit="$(git rev-parse --verify --quiet "$sha^{commit}")" || {
+      say "$sha names no commit here (fetch it first)"
+      exit 1
+    }
+    full_gate "$commit" "${GATE_FORCE:-0}"
+    exit
+    ;;
+
+  --force | "") ;;
+
+  *)
+    say "unknown argument $1 (bin/gate --help)"
+    exit 2
+    ;;
+esac
+
+# The full gate by hand, on HEAD.
+if [[ -n "$(git status --porcelain)" ]]; then
+  say "the working tree is not clean; commit (or stash) first, so the pass is for a commit:"
+  git status --porcelain >&2
+  exit 1
+fi
+git fetch --quiet origin "$trunk"
+if ! git merge-base --is-ancestor "origin/$trunk" HEAD; then
+  say "$(git rev-parse --short HEAD) is behind origin/$trunk: merge it in first, then gate"
+  exit 1
+fi
+force=0
+[[ "${1:-}" == --force ]] && force=1
+full_gate "$(git rev-parse HEAD)" "$force"

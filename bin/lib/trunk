@@ -1,0 +1,21 @@
+# shellcheck shell=bash
+# The branches the tooling works on, in one place (sourced by bin/merge,
+# bin/gate, bin/deploy, bin/check and bin/smokes-for).
+#
+#   trunk    where every pull request merges (bin/merge), and what bin/gate
+#            and bin/deploy gate and ship.
+#   shipped  the branch bin/deploy fast-forwards to the commit it ships;
+#            empty: none is moved.
+#
+# Today v2 is built beside v1 on the branch `v2`, and `main` and `v1` are
+# not touched, so nothing is promoted. When v2 replaces v1 the line below
+# becomes `trunk=dev`: pull requests go into dev, and main becomes the
+# shipped branch, moved only by bin/deploy, the way the owner's other apps
+# run (docs/testing.md, "Branches"). That is the whole change.
+trunk=v2
+
+case "$trunk" in
+  dev) shipped=main ;;
+  *) shipped= ;;
+esac
+export trunk shipped

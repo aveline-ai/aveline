@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# The browser smokes' databases, fresh every run:
+#
+#   bin/smoke-dbs BASE [LANES]      (LANES: 1 unless given)
+#
+# makes BASE_tmpl from nothing (dropped, created, every migration run on an
+# empty database), then BASE_l1 .. BASE_l<LANES> as copies of it (CREATE
+# DATABASE ... TEMPLATE), each dropped first. BASE itself is never touched:
+# nothing serves from it. A smoke's guard (playwright/lib/guard.js) runs
+# only on a database named BASE_l<N>, so only on one this made.
+#
+# Why fresh: a smoke database kept between runs and migrated forward in
+# place meets every row earlier runs left; a migration that acts on "every
+# existing account" then acts on stale smoke accounts, and the smokes go
+# red on what an old run made (ermwut lost three gates that way). A fresh
+# template holds only what the migrations themselves write.
+#
+# The dev build must be compiled first (bin/check does); nothing here
+# compiles. SMOKE_DBS_MIGRATE replaces the migration (a shell command run
+# with AVELINE_DEV_DATABASE set to the database to migrate): for its test,
+# test/tooling/smoke_dbs_test.exs, which runs no mix inside mix.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+base="${1:?usage: bin/smoke-dbs BASE [LANES]}"
+lanes="${2:-1}"
+if ! [[ "$lanes" =~ ^[0-9]+$ ]] || ((lanes < 1)); then
+  echo "bin/smoke-dbs: LANES must be a positive integer, got '$lanes'" >&2
+  exit 2
+fi
+case "$base" in
+  aveline_dev | aveline_test | aveline_v2_dev | aveline_v2_test)
+    echo "bin/smoke-dbs: $base is someone's own database; give a base of yours" >&2
+    exit 2
+    ;;
+esac
+if ! [[ "$base" =~ ^[a-z][a-z0-9_]*$ ]]; then
+  echo "bin/smoke-dbs: BASE is lowercase letters, digits and _, got '$base'" >&2
+  exit 2
+fi
+tmpl="${base}_tmpl"
+
+migrate() {
+  if [[ -n "${SMOKE_DBS_MIGRATE:-}" ]]; then
+    AVELINE_DEV_DATABASE="$1" bash -c "$SMOKE_DBS_MIGRATE"
+  else
+    AVELINE_DEV_DATABASE="$1" MIX_ENV=dev mix do ecto.create --quiet --no-compile --no-deps-check + \
+      ecto.migrate --quiet --no-compile --no-deps-check
+  fi
+}
+
+# Gone, or this run stops: a database that survived its drop would
+# otherwise be migrated in place and called fresh.
+drop() {
+  local out
+  out="$(psql -d postgres -qc "DROP DATABASE IF EXISTS \"$1\" WITH (FORCE)" 2>&1 || true)"
+  if [[ "$(psql -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname = '$1'")" != 0 ]]; then
+    echo "bin/smoke-dbs: could not drop $1, so it cannot be made fresh: ${out:-no reason given}" >&2
+    return 1
+  fi
+}
+
+drop "$tmpl"
+# ecto.create makes it with the repo's own settings; the stand-in cannot.
+if [[ -n "${SMOKE_DBS_MIGRATE:-}" ]]; then psql -d postgres -qc "CREATE DATABASE \"$tmpl\""; fi
+migrate "$tmpl" >/dev/null
+
+for i in $(seq 1 "$lanes"); do
+  lane="${base}_l$i"
+  drop "$lane"
+  # Nothing ever connects to the template, so the copy does not meet
+  # "source database is being accessed by other users".
+  psql -d postgres -qc "CREATE DATABASE \"$lane\" TEMPLATE \"$tmpl\""
+done
+echo "fresh: $tmpl migrated from empty, then ${base}_l1..${base}_l$lanes copied from it"
