@@ -94,7 +94,8 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    Docs too (`Aveline.Docs.Refusal`; parse and decide in
    `Aveline.Docs.Commands`, render in `Aveline.Docs.Json`;
    `docs_refusals_test.exs` drives the doors to every refusal a request
-   reaches). Chat, cards, forms, grids and releases still carry the
+   reaches); members and invites (`Aveline.Workspaces.MemberRefusal`,
+   `members_refusals_test.exs`). Chat, cards, forms, grids and releases still carry the
    Workshop's sentence tuples (`Aveline.Chat.Json`): they convert the same way.
 
    **A worked example door**, `POST queries` (`Aveline.Queries.create_json/3`,
@@ -257,9 +258,9 @@ lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens 
                                  context, pending, signed_in, login_token (schema)
 lib/aveline/accounts/            username_rules and session_rules (pure), users and sessions (stores), reader, schemas
 lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
-lib/aveline/workspaces/          rules and member_rules (pure), store and members (stores), member_doors
-                                 (members, invites, roles), live (role changes to channels), place, invite,
-                                 new_workspace, schemas
+lib/aveline/workspaces/          rules, member_rules and member_refusal (pure), store and members (stores),
+                                 member_doors (members, invites, roles), live (role changes to channels),
+                                 place, invite, member, member_event, new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
 lib/aveline/release.ex           operator tasks (dry runs unless write: true): migrate, doctor, sign_in_link,

@@ -81,4 +81,29 @@ defmodule Aveline.Workspaces.MemberRulesTest do
       assert R.decide_join(state, role) == expected, inspect({state, role})
     end
   end
+
+  describe "parse" do
+    test "a role change names a member by id, then a role of the two" do
+      id = "6f0c1c4e-5b8a-4c69-9e0a-2f1f0b1d2c3e"
+
+      assert {:ok, %R.RoleChange{target: ^id, role: :owner}} =
+               R.parse_role_change(id, %{"role" => "owner"})
+
+      assert {:error, :not_found} = R.parse_role_change("nobody", %{"role" => "owner"})
+      assert {:error, :not_found} = R.parse_role_change(5, %{"role" => "owner"})
+      assert {:error, {:invalid, :role}} = R.parse_role_change(id, %{"role" => "boss"})
+      assert {:error, {:invalid, :role}} = R.parse_role_change(id, %{})
+    end
+
+    test "a stored role and event kind read back into their closed sets" do
+      for role <- R.roles(), do: assert(R.role!(Atom.to_string(role)) == role)
+      assert R.role!(nil) == nil
+      for kind <- R.event_kinds(), do: assert(R.event_kind!(Atom.to_string(kind)) == kind)
+      assert_raise FunctionClauseError, fn -> R.role!("admin") end
+    end
+
+    test "every effect's event is one of the kinds the table allows" do
+      for effect <- [:leave, :remove, :promote, :demote], do: assert(R.event_kind!(R.event(effect)))
+    end
+  end
 end

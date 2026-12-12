@@ -13,21 +13,12 @@ defmodule Aveline.Workspaces.Members do
 
   alias Aveline.Chat.Scope
   alias Aveline.Repo
-  alias Aveline.Workspaces.{Invite, MemberRules}
+  alias Aveline.Workspaces.{Invite, Member, MemberEvent, MemberRules}
 
   @type role :: MemberRules.role()
 
-  @typedoc "One member as the Team page lists them."
-  @type member :: %{
-          id: String.t(),
-          name: String.t() | nil,
-          role: String.t(),
-          joined_at: DateTime.t(),
-          invited_by: %{id: String.t(), name: String.t() | nil} | nil
-        }
-
   @doc "Everyone with a role here, by name, with when they joined and who invited them."
-  @spec list(Scope.t()) :: [member()]
+  @spec list(Scope.t()) :: [Member.t()]
   def list(%Scope{} = scope) do
     run!(
       scope,
@@ -37,10 +28,10 @@ defmodule Aveline.Workspaces.Members do
       []
     ).rows
     |> Enum.map(fn [id, name, role, joined, by, by_name] ->
-      %{
+      %Member{
         id: id,
         name: name,
-        role: role,
+        role: MemberRules.role!(role),
         joined_at: utc(joined),
         invited_by: by && %{id: by, name: by_name}
       }
@@ -190,18 +181,8 @@ defmodule Aveline.Workspaces.Members do
   defp role_text(nil), do: nil
   defp role_text(role), do: Atom.to_string(role)
 
-  @typedoc "A membership event as owners read it."
-  @type event :: %{
-          kind: String.t(),
-          user: %{id: String.t() | nil, name: String.t() | nil},
-          actor: %{id: String.t() | nil, name: String.t() | nil},
-          from_role: String.t() | nil,
-          to_role: String.t() | nil,
-          at: DateTime.t()
-        }
-
   @doc "The workspace's membership events, newest first (at most 200)."
-  @spec events(Scope.t()) :: [event()]
+  @spec events(Scope.t()) :: [MemberEvent.t()]
   def events(%Scope{} = scope) do
     run!(
       scope,
@@ -211,12 +192,12 @@ defmodule Aveline.Workspaces.Members do
       []
     ).rows
     |> Enum.map(fn [kind, uid, uname, aid, aname, from, to, at] ->
-      %{
-        kind: kind,
+      %MemberEvent{
+        kind: MemberRules.event_kind!(kind),
         user: %{id: uid, name: uname},
         actor: %{id: aid, name: aname},
-        from_role: from,
-        to_role: to,
+        from_role: MemberRules.role!(from),
+        to_role: MemberRules.role!(to),
         at: utc(at)
       }
     end)

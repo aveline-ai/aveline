@@ -11,6 +11,8 @@ defmodule AvelineWeb.MembersRefusalsTest do
   """
   use AvelineWeb.ChatCase, async: false
 
+  alias Aveline.Workspaces.MemberRefusal
+
   @rendered [
     {:not_found, 404, "{\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"Not found\"}}"},
     {{:invalid, :role}, 422,
@@ -26,6 +28,29 @@ defmodule AvelineWeb.MembersRefusalsTest do
     ws = workspace(owner, "team")
     member!(ws, member, "member")
     %{owner: owner, member: member, ws: ws}
+  end
+
+  test "every reason renders exactly as the doors said it; a stranger's is the unknown answer" do
+    for {reason, status, body} <- @rendered do
+      assert Aveline.Chat.Json.error(MemberRefusal.render(reason)) == {status, body}, inspect(reason)
+    end
+
+    for reason <- [:not_a_member, :owners_only, :no_such_member] do
+      assert MemberRefusal.render(reason) == MemberRefusal.render(:not_found)
+    end
+
+    assert MemberRefusal.render(:last_owner) == MemberRefusal.render({:conflict, :last_owner})
+  end
+
+  test "the area's lib holds no refusal sentence but its renderer's" do
+    for file <- ~w(lib/aveline/workspaces/member_doors.ex lib/aveline/workspaces/member_rules.ex
+                   lib/aveline/workspaces/members.ex lib/aveline_web/controllers/api/members_controller.ex
+                   lib/aveline_web/controllers/api/invite_controller.ex) do
+      text = File.read!(file)
+      refute text =~ ~r/\{:(conflict|limited|invalid|not_found|forbidden), "/, file
+      refute text =~ ~r/\{:error, "[A-Z]/, file
+      refute text =~ ~r/invalid\("/, file
+    end
   end
 
   defp bytes(conn), do: {conn.status, conn.resp_body}

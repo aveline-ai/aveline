@@ -112,6 +112,67 @@ defmodule Aveline.Workspaces.MemberRules do
   def event(:invite), do: nil
   def event(:read_events), do: nil
 
+  @typedoc "What a membership event records (`membership_events.kind`)."
+  @type event_kind :: :joined | :left | :removed | :promoted | :demoted
+
+  @doc "Every event kind there is."
+  @spec event_kinds() :: [event_kind()]
+  def event_kinds, do: [:joined, :left, :removed, :promoted, :demoted]
+
+  @doc "A stored event kind, read back: only the five the table allows."
+  @spec event_kind!(String.t()) :: event_kind()
+  def event_kind!("joined"), do: :joined
+  def event_kind!("left"), do: :left
+  def event_kind!("removed"), do: :removed
+  def event_kind!("promoted"), do: :promoted
+  def event_kind!("demoted"), do: :demoted
+
+  @doc "A stored role, read back: only the two the table allows (nil for none)."
+  @spec role!(String.t() | nil) :: role() | nil
+  def role!(nil), do: nil
+  def role!("owner"), do: :owner
+  def role!("member"), do: :member
+
+  defmodule RoleChange do
+    @moduledoc "A `POST .../members/:user_id/role` request, parsed: whose role, and to what."
+    @enforce_keys [:target, :role]
+    defstruct @enforce_keys
+
+    @type t :: %__MODULE__{target: Ecto.UUID.t(), role: Aveline.Workspaces.MemberRules.role()}
+  end
+
+  @doc """
+  A member named in a path (`:user_id`): a UUID, or nobody here (the
+  unknown answer's reason).
+  """
+  @spec parse_target(term()) :: {:ok, Ecto.UUID.t()} | {:error, :not_found}
+  def parse_target(raw) when is_binary(raw) do
+    case Ecto.UUID.cast(raw) do
+      {:ok, id} -> {:ok, id}
+      :error -> {:error, :not_found}
+    end
+  end
+
+  def parse_target(_raw), do: {:error, :not_found}
+
+  @doc "Parse a role change: the target first, then the role (`{role: owner|member}`)."
+  @spec parse_role_change(term(), term()) :: {:ok, RoleChange.t()} | {:error, :not_found | {:invalid, :role}}
+  def parse_role_change(raw_user_id, body) do
+    with {:ok, target} <- parse_target(raw_user_id),
+         {:ok, role} <- body_role(body) do
+      {:ok, %RoleChange{target: target, role: role}}
+    end
+  end
+
+  defp body_role(%{"role" => raw}) do
+    case parse_role(raw) do
+      {:ok, role} -> {:ok, role}
+      {:error, :bad_role} -> {:error, {:invalid, :role}}
+    end
+  end
+
+  defp body_role(_body), do: {:error, {:invalid, :role}}
+
   @doc "A role asked for in a request, parsed: only `owner` and `member`."
   @spec parse_role(term()) :: {:ok, role()} | {:error, :bad_role}
   def parse_role("owner"), do: {:ok, :owner}

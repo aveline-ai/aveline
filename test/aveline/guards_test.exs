@@ -87,7 +87,9 @@ defmodule Aveline.GuardsTest do
     :Tags,
     :Views,
     :Search,
-    :Links
+    :Links,
+    :Members,
+    :Builders
   ]
 
   defp offences(ast) do
