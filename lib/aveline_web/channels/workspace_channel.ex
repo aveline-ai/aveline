@@ -40,7 +40,7 @@ defmodule AvelineWeb.WorkspaceChannel do
          reader when is_binary(reader) <- AvelineWeb.UserSocket.reader_now(socket),
          {:ok, scope} <- allowed(workspace_id, reader, topic) do
       if topic == :lobby,
-        do: Phoenix.PubSub.subscribe(Aveline.PubSub, Store.reader_topic(scope, reader))
+        do: Phoenix.PubSub.subscribe(Aveline.PubSub, Store.Broadcasts.reader_topic(scope, reader))
 
       # A change of this person's role here reaches every channel of theirs
       # at once (`Aveline.Workspaces.Live.tell_role_changed/3`).
@@ -86,7 +86,7 @@ defmodule AvelineWeb.WorkspaceChannel do
 
         case topic do
           :lobby -> {:ok, scope}
-          {:thread, id} -> if Store.thread(scope, id), do: {:ok, scope}, else: :error
+          {:thread, id} -> if Store.Threads.thread(scope, id), do: {:ok, scope}, else: :error
         end
 
       :none ->

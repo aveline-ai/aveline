@@ -95,7 +95,7 @@ defmodule Aveline.Chat.People do
   """
   @spec list_page(Scope.t(), String.t() | nil, boolean(), tuple() | nil, keyword()) :: {[map()], tuple() | nil}
   def list_page(scope, reader, pin?, before, opts \\ []) do
-    pinned_page(scope, reader, pin?, before, fn r, b, l -> Store.threads(scope, r, b, l, opts) end)
+    pinned_page(scope, reader, pin?, before, fn r, b, l -> Store.Threads.threads(scope, r, b, l, opts) end)
   end
 
   # The first page: the reader's own pins first (within them, the ones
@@ -103,7 +103,7 @@ defmodule Aveline.Chat.People do
   # the other threads whose card waits for an owner (`pin?`), then the
   # rest. The waiting cards are one block on the first page only.
   defp pinned_page(scope, reader, pin?, before, fetch, archived? \\ false) do
-    waiting = if pin?, do: Store.pending_threads(scope, reader), else: []
+    waiting = if pin?, do: Store.Threads.pending_threads(scope, reader), else: []
     page = fetch.(reader, before, list_page_size() + 1)
     more? = length(page) > list_page_size()
     page = Enum.take(page, list_page_size())
@@ -215,7 +215,7 @@ defmodule Aveline.Chat.People do
   def archived_json(scope, me, workspace, before, now_ms) do
     with {:ok, {user_id, role}} <- enter(me) do
       owner? = role == :owner
-      page = Store.threads(scope, user_id, parse_cursor(before), list_page_size() + 1, archived: true)
+      page = Store.Threads.threads(scope, user_id, parse_cursor(before), list_page_size() + 1, archived: true)
       more? = length(page) > list_page_size()
       page = Enum.take(page, list_page_size())
 
@@ -249,7 +249,7 @@ defmodule Aveline.Chat.People do
           user_id,
           owner?,
           parse_cursor(before),
-          fn r, b, l -> Store.threads(scope, r, b, l, archived: :all) end,
+          fn r, b, l -> Store.Threads.threads(scope, r, b, l, archived: :all) end,
           true
         )
 
@@ -277,7 +277,7 @@ defmodule Aveline.Chat.People do
 
   defp find_thread(scope, raw) do
     with {:ok, id} <- parse_id(raw) do
-      case Store.thread(scope, id) do
+      case Store.Threads.thread(scope, id) do
         nil -> {:error, Rules.not_found()}
         thread -> {:ok, thread}
       end
@@ -300,7 +300,7 @@ defmodule Aveline.Chat.People do
           _ -> 0
         end
 
-      page = Store.messages(scope, thread.id, before, page_size() + 1)
+      page = Store.Messages.messages(scope, thread.id, before, page_size() + 1)
       more? = length(page) > page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
 
@@ -326,7 +326,7 @@ defmodule Aveline.Chat.People do
          {"more", more?},
          {"people", people_json(scope)},
          {"reactions", Wire.reaction_kinds_json()},
-         {"pinned", Store.pinned?(scope, user_id, thread.id)}
+         {"pinned", Store.Threads.pinned?(scope, user_id, thread.id)}
        ])}
     end
   end
@@ -498,19 +498,19 @@ defmodule Aveline.Chat.People do
         tags: []
       }
 
-      post = fn -> Store.post_budgeted(scope, draft, &Rules.budget(&1, 0)) end
+      post = fn -> Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, 0)) end
 
       case Forms.record_answer(scope, form.id, answers, post) do
         {:ok, _form, said} ->
-          said = Store.message(scope, said.id) || said
-          asked = Store.message(scope, form.message_id)
-          Store.mark_read(scope, user_id, thread.id, said.id)
+          said = Store.Messages.message(scope, said.id) || said
+          asked = Store.Messages.message(scope, form.message_id)
+          Store.Reads.mark_read(scope, user_id, thread.id, said.id)
           announce_message(scope, thread, said, nil)
 
           if asked,
-            do: Store.announce(scope, {:thread, thread.id, "card", Wire.message_json(asked, nil)})
+            do: Store.Broadcasts.announce(scope, {:thread, thread.id, "card", Wire.message_json(asked, nil)})
 
-          Store.announce(scope, :inbox)
+          Store.Broadcasts.announce(scope, :inbox)
 
           {:ok,
            ok([
@@ -561,7 +561,7 @@ defmodule Aveline.Chat.People do
          bytes = upload_bytes(uploads),
          # A first look, so a refused post makes no empty thread; the real
          # check is the write's own, under the account's lock.
-         :ok <- budgeted(Rules.budget(Store.usage(scope, user_id), bytes)) do
+         :ok <- budgeted(Rules.budget(Store.Messages.usage(scope, user_id), bytes)) do
       tags = Rules.tags(text, Store.role_holders(scope))
       aside? = tags != []
 
@@ -574,7 +574,7 @@ defmodule Aveline.Chat.People do
       # names (their builder, or the deployer): docs/agents.md, "Routing".
       thread =
         existing ||
-          Store.create_thread(
+          Store.Threads.create_thread(
             scope,
             title_for,
             user_id,
@@ -594,14 +594,14 @@ defmodule Aveline.Chat.People do
         tags: tags
       }
 
-      case Store.post_budgeted(scope, draft, &Rules.budget(&1, bytes)) do
+      case Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, bytes)) do
         {:ok, message} ->
           client_ref = clean_client_ref(client_ref)
-          Store.mark_read(scope, user_id, thread.id, message.id)
+          Store.Reads.mark_read(scope, user_id, thread.id, message.id)
           announce_message(scope, thread, message, client_ref)
           # An aside never wakes the agent: it is not the agent's to read.
-          if not aside?, do: Store.announce(scope, :inbox)
-          thread = Store.thread(scope, thread.id) || thread
+          if not aside?, do: Store.Broadcasts.announce(scope, :inbox)
+          thread = Store.Threads.thread(scope, thread.id) || thread
 
           {:ok,
            ok([
@@ -633,7 +633,7 @@ defmodule Aveline.Chat.People do
   """
   @spec announce_message(Scope.t(), map(), map(), String.t() | nil) :: :ok
   def announce_message(scope, thread, message, client_ref) do
-    Store.announce(scope, {:thread, thread.id, "message", Wire.message_json(message, client_ref)})
+    Store.Broadcasts.announce(scope, {:thread, thread.id, "message", Wire.message_json(message, client_ref)})
 
     preview =
       case Wire.preview_of(message) do
@@ -641,7 +641,7 @@ defmodule Aveline.Chat.People do
         p -> Wire.preview_json(p)
       end
 
-    Store.announce(
+    Store.Broadcasts.announce(
       scope,
       {:lobby,
        object([
@@ -667,10 +667,15 @@ defmodule Aveline.Chat.People do
     with {:ok, thread} <- manage(scope, me, raw_id),
          {:ok, title} <- field(body, "title", &is_binary/1),
          title when is_binary(title) <- Rules.check_title(title) || {:error, invalid(Rules.title_refusal(title))},
-         :ok <- renamed(Store.rename_thread(scope, thread.id, title)) do
+         :ok <- renamed(Store.Threads.rename_thread(scope, thread.id, title)) do
       thread = %{thread | title: title}
-      Store.announce(scope, {:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
-      Store.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"title", title}, {"kind", "thread"}])})
+      Store.Broadcasts.announce(scope, {:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
+
+      Store.Broadcasts.announce(
+        scope,
+        {:lobby, object([{"thread_id", thread.id}, {"title", title}, {"kind", "thread"}])}
+      )
+
       {:ok, ok([{"thread", Wire.thread_json(thread, 0, now_ms)}])}
     end
   end
@@ -688,9 +693,9 @@ defmodule Aveline.Chat.People do
     with {:ok, {user_id, _}} <- enter(me),
          :ok <- acting(user_id),
          {:ok, thread} <- find_thread(scope, raw_id) do
-      Store.set_pin(scope, user_id, thread.id, pin?)
+      Store.Threads.set_pin(scope, user_id, thread.id, pin?)
       payload = [{"thread_id", thread.id}, {"pinned", pin?}]
-      Store.announce(scope, {:reader, user_id, "pinned", object(payload)})
+      Store.Broadcasts.announce(scope, {:reader, user_id, "pinned", object(payload)})
       {:ok, ok(payload)}
     end
   end
@@ -699,16 +704,16 @@ defmodule Aveline.Chat.People do
   @spec archive_json(Scope.t(), Member.t(), term()) :: answer()
   def archive_json(scope, me, raw_id) do
     with {:ok, thread} <- manage(scope, me, raw_id) do
-      Store.archive_thread(scope, thread.id)
-      Store.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "archived"}])})
+      Store.Threads.archive_thread(scope, thread.id)
+      Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "archived"}])})
 
       # An archived thread is no work in hand: its status goes, said as the
       # agent's `idle` is.
       if thread.status do
-        Store.set_status(scope, thread.id, nil)
+        Store.Threads.set_status(scope, thread.id, nil)
         cleared = object([{"thread_id", thread.id}, {"status", nil}, {"kind", "status"}])
-        Store.announce(scope, {:thread, thread.id, "status", cleared})
-        Store.announce(scope, {:lobby, cleared})
+        Store.Broadcasts.announce(scope, {:thread, thread.id, "status", cleared})
+        Store.Broadcasts.announce(scope, {:lobby, cleared})
       end
 
       {:ok, ok([])}
@@ -719,8 +724,8 @@ defmodule Aveline.Chat.People do
   @spec unarchive_json(Scope.t(), Member.t(), term(), integer()) :: answer()
   def unarchive_json(scope, me, raw_id, now_ms) do
     with {:ok, thread} <- manage(scope, me, raw_id) do
-      Store.unarchive_thread(scope, thread.id)
-      Store.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "unarchived"}])})
+      Store.Threads.unarchive_thread(scope, thread.id)
+      Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "unarchived"}])})
       {:ok, ok([{"thread", Wire.thread_json(%{thread | archived: false}, 0, now_ms)}])}
     end
   end
@@ -733,7 +738,7 @@ defmodule Aveline.Chat.People do
          {:ok, thread} <- find_thread(scope, raw_id),
          {:ok, message_id} <- field(body, "message_id", &is_integer/1) do
       if message_id > 0 and message_id <= thread.last_message_id do
-        Store.mark_read(scope, user_id, thread.id, message_id)
+        Store.Reads.mark_read(scope, user_id, thread.id, message_id)
         tell_read(scope, user_id, [thread.id])
       end
 
@@ -756,14 +761,14 @@ defmodule Aveline.Chat.People do
          :ok <- owner_or_unknown(role),
          :ok <- acting(user_id),
          {:ok, id} <- parse_id(raw_id),
-         {:ok, card_message} <- found(Store.message(scope, id)),
+         {:ok, card_message} <- found(Store.Messages.message(scope, id)),
          {:ok, card} <- a_card(card_message),
          {:ok, answer} <- field(body, "answer", &is_binary/1),
          {:ok, {action, words}} <- answer_action(answer),
          {:ok, {:answer, state, _role}} <- card_decision(card, action, role),
          :ok <- write_answer(scope, id, Atom.to_string(state), user_id) do
       answer_row =
-        Store.post(scope, %{
+        Store.Messages.post(scope, %{
           thread_id: card_message.thread_id,
           user_id: user_id,
           kind: "answer",
@@ -774,16 +779,16 @@ defmodule Aveline.Chat.People do
           uploads: []
         })
 
-      Store.mark_read(scope, user_id, card_message.thread_id, answer_row.id)
-      answered = Store.message(scope, id) || card_message
-      Store.announce(scope, {:thread, card_message.thread_id, "card", Wire.message_json(answered, nil)})
+      Store.Reads.mark_read(scope, user_id, card_message.thread_id, answer_row.id)
+      answered = Store.Messages.message(scope, id) || card_message
+      Store.Broadcasts.announce(scope, {:thread, card_message.thread_id, "card", Wire.message_json(answered, nil)})
 
-      case Store.thread(scope, card_message.thread_id) do
+      case Store.Threads.thread(scope, card_message.thread_id) do
         nil -> :ok
         thread -> announce_message(scope, thread, answer_row, nil)
       end
 
-      Store.announce(scope, :inbox)
+      Store.Broadcasts.announce(scope, :inbox)
       {:ok, ok([{"card", Wire.message_json(answered, nil)}])}
     end
   end
@@ -827,21 +832,21 @@ defmodule Aveline.Chat.People do
     with {:ok, {user_id, _}} <- enter(me),
          :ok <- acting(user_id),
          {:ok, id} <- parse_id(raw_id),
-         {:ok, message} <- found(Store.message(scope, id)),
+         {:ok, message} <- found(Store.Messages.message(scope, id)),
          :ok <- reactable(message.kind),
          {:ok, reaction} <- field(body, "reaction", &is_binary/1),
          :ok <- known_reaction(reaction) do
-      Store.toggle_reaction(scope, id, user_id, reaction)
-      now = Store.message(scope, id) || message
+      Store.Reactions.toggle_reaction(scope, id, user_id, reaction)
+      now = Store.Messages.message(scope, id) || message
       reactions = Wire.reactions_json(Map.get(now, :reactions, []))
       payload = [{"message_id", id}, {"reactions", reactions}]
-      Store.announce(scope, {:thread, message.thread_id, "reactions", object(payload)})
+      Store.Broadcasts.announce(scope, {:thread, message.thread_id, "reactions", object(payload)})
 
       # The author's bell asks its count again, wherever they are: never
       # for their own reaction, never on the agent's words or a card.
       case {message.kind, message.author} do
         {"text", %{user_id: author}} when author != user_id ->
-          Store.announce(scope, {:reader, author, "note", object([{"thread_ids", [message.thread_id]}])})
+          Store.Broadcasts.announce(scope, {:reader, author, "note", object([{"thread_ids", [message.thread_id]}])})
 
         _ ->
           :ok
@@ -870,13 +875,13 @@ defmodule Aveline.Chat.People do
   defp answer_action(_), do: {:error, invalid("Approve or decline.")}
 
   defp write_answer(scope, id, state, user_id) do
-    if Store.answer(scope, id, state, user_id) do
+    if Store.Cards.answer(scope, id, state, user_id) do
       :ok
     else
       # Lost a race: to the agent's withdrawal, to another owner's tap, or
       # to the answerer's own role being taken (the card is still pending:
       # for them it is not there, as for a member).
-      case Store.message(scope, id) do
+      case Store.Messages.message(scope, id) do
         %{card: %{state: "withdrawn"}} -> {:error, card_refusal(:withdrawn)}
         %{card: %{state: "pending"}} -> {:error, Rules.not_found()}
         _ -> {:error, card_refusal(:answered)}
@@ -925,7 +930,7 @@ defmodule Aveline.Chat.People do
           {:ok, ms} ->
             threads =
               scope
-              |> Store.bell_notes(user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
+              |> Store.Bell.bell_notes(user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
               |> Enum.map(&BellRules.note(&1, Scope.page_base(scope)))
 
             # Builders added, asked for, answered and removed ring it too.
@@ -982,7 +987,7 @@ defmodule Aveline.Chat.People do
         for {"agent:" <> raw, _at_ms} <- marks, {:ok, id} <- [Rules.parse_bounded(raw)], id > 0, do: id
 
       if agent_events != [], do: Aveline.Agents.Builders.mark(scope, user_id, Enum.max(agent_events))
-      Enum.each(threads, fn {id, at_ms} -> Store.bell_mark(scope, user_id, id, BellRules.clamp_ms(at_ms)) end)
+      Enum.each(threads, fn {id, at_ms} -> Store.Bell.bell_mark(scope, user_id, id, BellRules.clamp_ms(at_ms)) end)
 
       case threads |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
         [] -> :ok
@@ -995,7 +1000,7 @@ defmodule Aveline.Chat.People do
 
   # The bell's count: the threads with news and the unread agent events.
   defp bell_unread(scope, user_id),
-    do: Store.bell_unread(scope, user_id) + Aveline.Agents.Builders.bell_unread(scope, user_id)
+    do: Store.Bell.bell_unread(scope, user_id) + Aveline.Agents.Builders.bell_unread(scope, user_id)
 
   defp bell_marks(items) do
     marks =
@@ -1010,7 +1015,7 @@ defmodule Aveline.Chat.People do
   # The reader's own lobby channels (every tab, every machine) hear that
   # these threads were read, so each bell asks its count again.
   defp tell_read(scope, user_id, thread_ids),
-    do: Store.announce(scope, {:reader, user_id, "read", object([{"thread_ids", thread_ids}])})
+    do: Store.Broadcasts.announce(scope, {:reader, user_id, "read", object([{"thread_ids", thread_ids}])})
 
   # ---------- Files and uploads ----------
 
@@ -1022,7 +1027,7 @@ defmodule Aveline.Chat.People do
          # Each answer is up to 6 MB read into memory: a minute's worth per
          # account.
          :ok <- allow([{"chat_file:" <> user_id <> ":minute", files_per_minute(), 60}]) do
-      case Store.image(scope, id) do
+      case Store.Files.image(scope, id) do
         nil -> {:error, Rules.not_found()}
         stored -> {:ok, stored}
       end
@@ -1052,7 +1057,7 @@ defmodule Aveline.Chat.People do
     |> Enum.map(& &1.thread_id)
     |> Enum.uniq()
     |> Enum.flat_map(fn id ->
-      case Store.thread(scope, id) do
+      case Store.Threads.thread(scope, id) do
         nil -> []
         t -> [{id, t.title}]
       end

@@ -256,7 +256,7 @@ defmodule AvelineWeb.MembersTest do
       assert facts["state"] == "pending"
 
       # and the card rules read the role at the tap, not at the door
-      refute Aveline.Chat.Store.answer(ctx.ws.scope, card, "approved", ctx.member.id)
+      refute Aveline.Chat.Store.Cards.answer(ctx.ws.scope, card, "approved", ctx.member.id)
     end
   end
 

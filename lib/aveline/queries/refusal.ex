@@ -1,0 +1,159 @@
+defmodule Aveline.Queries.Refusal do
+  @moduledoc """
+  Pure: data in, data out. Every refusal of the connections' and saved
+  queries' doors (`Aveline.Queries`), as data, and the one place each is
+  said: `render/1` maps a reason to the envelope's error (status, code,
+  the person's sentence; docs/api.md, "Queries"). The doors, the rules
+  and the stores return reasons; nothing else in the area holds a
+  sentence for a refusal.
+  """
+
+  alias Aveline.Chat.Json
+  alias Aveline.Line
+  alias Aveline.Refusal
+
+  @type url_reason ::
+          :missing | :too_long | :scheme | :password_placeholder | :user | :host | :database | :query | :sslmode
+
+  @type t ::
+          Refusal.common()
+          | {:invalid, :name, :missing | :format}
+          | {:invalid, :connection_name, :format}
+          | {:invalid, :description, :missing | Line.reason()}
+          | {:invalid, :sql, :missing | :not_text | :too_long | :not_a_query}
+          | {:invalid, :url, url_reason()}
+          | {:invalid, :password, :missing | :too_long | :multiline}
+          | {:invalid, :why, :missing | Line.reason()}
+          | {:invalid, :connection, :shape | :unknown}
+          | {:invalid, :base, :missing}
+          | {:invalid, :version, :missing | :current}
+          | {:conflict, :connection_taken}
+          | {:conflict, :query_taken}
+          | {:conflict, {:in_use, pos_integer()}}
+          | {:conflict, {:changed, pos_integer() | nil, pos_integer()}}
+          | {:conflict, :deleted_undelete_first}
+          | {:conflict, :deleted}
+          | {:conflict, :already_deleted}
+          | {:conflict, :not_deleted}
+          | {:conflict, :connection_gone}
+          | {:conflict, {:queries_off, String.t() | :hidden}}
+          | {:conflict, {:key, :no_key | :unreadable}}
+          | {:over_cap, pos_integer()}
+          | :busy
+          | :run_limited
+          | :fresh_limited
+          | :test_busy
+          | :test_limited
+
+  @doc "The envelope's error for a reason."
+  @spec render(t()) :: Json.error()
+  def render(:not_found), do: Refusal.render(:not_found)
+  def render(:not_a_request), do: Refusal.render(:not_a_request)
+  def render({:rate_limited, _} = r), do: Refusal.render(r)
+
+  def render({:invalid, :name, :missing}), do: invalid("A query needs a name.")
+
+  def render({:invalid, :name, :format}),
+    do: invalid("A name is lowercase letters, digits and hyphens, starting with a letter, 40 at most.")
+
+  def render({:invalid, :connection_name, :format}),
+    do: invalid("A connection's name is lowercase letters, digits and hyphens, starting with a letter, 40 at most.")
+
+  def render({:invalid, :description, :missing}), do: invalid("A query needs a description: what it answers.")
+  def render({:invalid, :description, line}), do: invalid(Refusal.line("A query's description", line))
+
+  def render({:invalid, :sql, :missing}), do: invalid("A query needs its SQL.")
+  def render({:invalid, :sql, :not_text}), do: invalid("Plain text only.")
+  def render({:invalid, :sql, :too_long}), do: invalid("A query is 10,000 characters at most.")
+  def render({:invalid, :sql, :not_a_query}), do: invalid(not_a_query())
+
+  def render({:invalid, :url, :missing}), do: invalid("A connection needs its URL.")
+  def render({:invalid, :url, :too_long}), do: invalid("A URL is 2,000 characters at most.")
+  def render({:invalid, :url, :scheme}), do: invalid("A connection is postgres://user:<password>@host:5432/database.")
+
+  def render({:invalid, :url, :password_placeholder}),
+    do: invalid("Write the password as <password>: it is kept apart, encrypted.")
+
+  def render({:invalid, :url, :user}), do: invalid("A connection names its user.")
+  def render({:invalid, :url, :host}), do: invalid("A connection names its host.")
+  def render({:invalid, :url, :database}), do: invalid("A connection names its database.")
+  def render({:invalid, :url, :query}), do: invalid("A connection's URL takes sslmode alone after the ?.")
+  def render({:invalid, :url, :sslmode}), do: invalid("sslmode is disable, require or verify-full.")
+
+  def render({:invalid, :password, :missing}), do: invalid("A connection needs its password.")
+  def render({:invalid, :password, :too_long}), do: invalid("A password is 1,000 characters at most.")
+  def render({:invalid, :password, :multiline}), do: invalid("A password is one line.")
+
+  def render({:invalid, :why, :missing}), do: invalid("Say why, in a line: it is kept in the doc's history.")
+  def render({:invalid, :why, line}), do: invalid(Refusal.line("A why", line))
+
+  def render({:invalid, :connection, :shape}), do: invalid("A connection is {name, description, url, password}.")
+  def render({:invalid, :connection, :unknown}), do: invalid("Name a connection of this workspace (`connection`).")
+  def render({:invalid, :base, :missing}), do: invalid("Name the version you read (`base`).")
+  def render({:invalid, :version, :missing}), do: invalid("Name the version to restore.")
+  def render({:invalid, :version, :current}), do: invalid("That is the current version already.")
+
+  def render({:conflict, :connection_taken}), do: {:conflict, "taken", "A connection has that name already."}
+  def render({:conflict, :query_taken}), do: {:conflict, "taken", "A query has that name already."}
+
+  def render({:conflict, {:in_use, n}}),
+    do: {:conflict, "in_use", "#{n} saved #{if n == 1, do: "query reads", else: "queries read"} it: change them first."}
+
+  def render({:conflict, {:changed, base, current}}),
+    do:
+      {:conflict, "changed",
+       "This query changed since version #{base}: it is at version #{current} now. Read it again.",
+       [{"current", current}]}
+
+  def render({:conflict, :deleted_undelete_first}),
+    do: {:conflict, "deleted", "That query is deleted: undelete it first."}
+
+  def render({:conflict, :deleted}), do: {:conflict, "deleted", "That query is deleted."}
+  def render({:conflict, :already_deleted}), do: {:conflict, "unchanged", "That query is deleted already."}
+  def render({:conflict, :not_deleted}), do: {:conflict, "unchanged", "That query is not deleted."}
+
+  def render({:conflict, :connection_gone}),
+    do: {:conflict, "connection_gone", "That query's connection was deleted: choose another."}
+
+  def render({:conflict, {:queries_off, :hidden}}),
+    do: {:conflict, "queries_off", "Queries on this connection are switched off."}
+
+  def render({:conflict, {:queries_off, sentence}}) when is_binary(sentence),
+    do: {:conflict, "queries_off", sentence}
+
+  def render({:conflict, {:key, :no_key}}),
+    do:
+      {:conflict, "connections_key",
+       "Connections are unavailable: this instance's CLOAK_KEY is not set. Its operator sets it (docs/queries.md)."}
+
+  def render({:conflict, {:key, :unreadable}}),
+    do:
+      {:conflict, "connections_key",
+       "This connection's password cannot be read with this instance's key (CLOAK_KEY changed). An owner sets its password again."}
+
+  def render({:over_cap, cap}),
+    do: {:limited, "docs_budget", "#{cap} query versions a day for each writer. Try again tomorrow.", 3600}
+
+  def render(:busy), do: {:limited, "queries_busy", "Other queries are running. Try again in a moment.", 2}
+
+  def render(:run_limited),
+    do: {:limited, "queries_limited", "You have run a lot of queries this minute. Try again in a minute.", 60}
+
+  def render(:fresh_limited), do: {:limited, "queries_limited", "Too many runs for now. Try again in a minute.", 60}
+
+  def render(:test_busy),
+    do: {:limited, "queries_busy", "Other queries or tests are running. Try again in a moment.", 2}
+
+  def render(:test_limited), do: {:limited, "queries_limited", "Too many tests for now. Try again in a minute.", 60}
+
+  @doc "What a saved SQL that does not start as a query is told (a refusal, and a run's answer)."
+  @spec not_a_query() :: String.t()
+  def not_a_query, do: "A saved query reads: it starts with SELECT, WITH, VALUES, TABLE or a parenthesis."
+
+  @doc "A door's answer with its refusal, if any, rendered."
+  @spec answer({:ok, String.t()} | {:error, t()}) :: Json.answer()
+  def answer({:ok, json}), do: {:ok, json}
+  def answer({:error, reason}), do: {:error, render(reason)}
+
+  defp invalid(sentence), do: Refusal.invalid(sentence)
+end

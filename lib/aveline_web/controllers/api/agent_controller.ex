@@ -36,7 +36,7 @@ defmodule AvelineWeb.Api.AgentController do
 
     # A kept-alive connection's process serves the next request too: it
     # stops listening, and nothing heard is left in its mailbox.
-    Store.unsubscribe_inbox(scope)
+    Store.Broadcasts.unsubscribe_inbox(scope)
     reply(conn, answer)
   end
 

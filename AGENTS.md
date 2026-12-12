@@ -83,7 +83,36 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    database; they speak structs (`Place`, `Reader`, `Pending`), decide
    nothing, and from PR 2 every scoped store function takes the workspace
    as its first argument.
-4. **Elm owns the client** (`assets/src/`): one `Browser.application` owns
+4. **Refusals are data.** A decision or a store returns a reason (an
+   atom or a tagged tuple: `:not_found`, `{:invalid, :sql, :not_a_query}`,
+   `{:conflict, {:changed, base, current}}`); one pure renderer per area
+   says it (status, code, the person's sentence), and nowhere else in the
+   area holds a refusal's sentence. Converted so far: the connections and
+   saved queries (`Aveline.Queries.Refusal`, shared reasons in
+   `Aveline.Refusal`, a one-line field's shape in `Aveline.Line`;
+   `test/aveline/queries_refusal_test.exs` pins every reason's wire bytes).
+   Chat, cards, forms, grids, releases and docs still carry the Workshop's
+   sentence tuples (`Aveline.Chat.Json`): they convert the same way.
+
+   **A worked example door**, `POST queries` (`Aveline.Queries.create_json/3`,
+   the pure steps in `Aveline.Queries.Commands`):
+
+   ```elixir
+   with %{} <- body || {:error, :not_a_request},
+        :ok <- may_write(who),                                   # the account's minute (IO)
+        {:ok, command} <- Commands.parse_create(body),           # parse: %CreateQuery{} or a reason
+        connection_id = load_connection_id(scope, command.connection),  # load (IO, scoped)
+        {:ok, new} <- Commands.decide_create(command, connection_id) do # decide: %NewQuery{} or a reason
+     scope |> Store.create(Map.from_struct(new), actor(who), cap(who)) |> written(who)  # write, render
+   end
+   ```
+
+   The controller renders a refusal: `Aveline.Queries.Refusal.answer/1`.
+5. **The chat's rows** are split by concern under `Aveline.Chat.Store.*`
+   (`Threads`, `Messages`, `Cards`, `Reads`, `Files`, `Reactions`,
+   `Presence`, `Broadcasts`, `Bell`, `Releases`); `Aveline.Chat.Store`
+   keeps the scoped `query!/3` (the `$W` rule), names and roles.
+6. **Elm owns the client** (`assets/src/`): one `Browser.application` owns
    every URL. The shell carries who is reading (`<meta name="me">`: signed
    in, username, workspaces; **never the email**) and is `private,
    no-store`.

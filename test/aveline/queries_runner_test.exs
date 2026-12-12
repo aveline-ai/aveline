@@ -381,11 +381,14 @@ defmodule Aveline.QueriesRunnerTest do
 
       job = fn -> Runner.run(target, {:hostile, make_ref()}, "SELECT 1", tag()) end
       :erlang.garbage_collect()
-      before = :erlang.memory(:total)
+      # What the processes hold and the binaries they reference: not the
+      # allocators' cached carriers, which a busy machine keeps a while.
+      held = fn -> :erlang.memory(:processes) + :erlang.memory(:binary) end
+      before = held.()
       {answer, peak} = peak_mb(fn -> Runs.run({:hostile, mode}, job, true, "test") end)
       Aveline.FakePg.stop(server)
       for pid <- Process.list(), do: :erlang.garbage_collect(pid)
-      {answer, peak, (:erlang.memory(:total) - before) / 1_048_576}
+      {answer, peak, (held.() - before) / 1_048_576}
     end
 
     test "endless 1 MB rows the driver keeps: a plain refusal; the peak stays near the limit, nothing stays" do
@@ -499,8 +502,8 @@ defmodule Aveline.QueriesRunnerTest do
           "selectx 1",
           "/* unclosed SELECT 1"
         ] do
-      assert run(sql) == {:error, Queries.not_a_query()}, sql
-      assert Queries.check_sql(sql) == {:error, Queries.not_a_query()}, sql
+      assert run(sql) == {:error, Aveline.Queries.Refusal.not_a_query()}, sql
+      assert Queries.check_sql(sql) == {:error, {:invalid, :sql, :not_a_query}}, sql
     end
 
     for sql <- [
@@ -564,8 +567,8 @@ defmodule Aveline.QueriesRunnerTest do
   test "a carriage return ends a line comment, as Postgres has it" do
     sql = "-- x\rDELETE FROM users WHERE id IN\n(select 1)"
     refute Queries.query_start?(sql)
-    assert Queries.check_sql(sql) == {:error, Queries.not_a_query()}
-    assert run(sql) == {:error, Queries.not_a_query()}
+    assert Queries.check_sql(sql) == {:error, {:invalid, :sql, :not_a_query}}
+    assert run(sql) == {:error, Aveline.Queries.Refusal.not_a_query()}
     assert {:ok, %{rows: [[1]]}} = run("-- the count\rSELECT 1 AS n")
   end
 

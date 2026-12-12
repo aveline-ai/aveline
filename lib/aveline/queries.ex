@@ -28,16 +28,17 @@ defmodule Aveline.Queries do
   then, or an agent and the person behind it), when and why.
   """
 
-  import Aveline.Chat.Json, only: [object: 1, ok: 1, invalid: 1]
+  import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Agents.Agent
-  alias Aveline.Chat.{Json, Limiter, People, Rules, Scope}
+  alias Aveline.Chat.{Limiter, People, Rules, Scope}
   alias Aveline.Docs.Rules, as: Docs
-  alias Aveline.Queries.{Connections, Dial, Guard, Runner, Runs, Store}
+  alias Aveline.Queries.{Commands, Connections, Dial, Guard, Refusal, Runner, Runs, Store}
   alias Aveline.Queries.Rules, as: Queries
 
   @type who :: Aveline.Docs.who()
-  @type answer :: Json.answer()
+  @typedoc "A door's answer: the JSON, or a refusal as data (`Aveline.Queries.Refusal.render/1` says it)."
+  @type answer :: {:ok, String.t()} | {:error, Refusal.t()}
 
   @max_int 2_147_483_647
 
@@ -50,7 +51,7 @@ defmodule Aveline.Queries do
   defp note({:agent, _}), do: [{"note", Queries.note()}]
   defp note(_), do: []
 
-  defp may_write({:person, user_id, _}), do: People.acting(user_id)
+  defp may_write({:person, user_id, _}), do: acting(user_id)
   defp may_write({:agent, _}), do: :ok
 
   defp cap({:person, _, _}), do: Docs.person_day()
@@ -63,8 +64,15 @@ defmodule Aveline.Queries do
   defp owner_side?({:agent, %Agent{kind: "deployer"}}), do: true
   defp owner_side?(_), do: false
 
-  defp off_sentence(who, full),
-    do: if(owner_side?(who), do: full, else: "Queries on this connection are switched off.")
+  defp off_reason(who, full), do: {:conflict, {:queries_off, if(owner_side?(who), do: full, else: :hidden)}}
+
+  # An account's minute of acts (the chat's bucket), as this area's reason.
+  defp acting(user_id) do
+    with {:error, chat} <- People.acting(user_id) do
+      {:ok, reason} = Aveline.Refusal.from_chat(chat)
+      {:error, reason}
+    end
+  end
 
   # ---------- Connections ----------
 
@@ -98,7 +106,7 @@ defmodule Aveline.Queries do
   defp owner(who) do
     case who do
       {:person, user_id, :owner} -> {:ok, user_id}
-      _ -> {:error, Rules.not_found()}
+      _ -> {:error, :not_found}
     end
   end
 
@@ -106,12 +114,12 @@ defmodule Aveline.Queries do
   @spec create_connection_json(Scope.t(), who(), term()) :: answer()
   def create_connection_json(scope, who, body) do
     with {:ok, user_id} <- owner(who),
-         :ok <- People.acting(user_id),
+         :ok <- acting(user_id),
          {:ok, f} <- valid(Queries.check_connection(body)) do
       case Connections.create(scope, f, user_id) do
         {:ok, c} -> {:ok, ok([{"connection", connection_json(c, who)}])}
-        {:error, :taken} -> {:error, {:conflict, "taken", "A connection has that name already."}}
-        {:error, :no_key} -> key_refusal(:no_key)
+        {:error, :taken} -> {:error, {:conflict, :connection_taken}}
+        {:error, :no_key} -> {:error, {:conflict, {:key, :no_key}}}
       end
     end
   end
@@ -120,18 +128,18 @@ defmodule Aveline.Queries do
   @spec update_connection_json(Scope.t(), who(), term(), term()) :: answer()
   def update_connection_json(scope, who, name, body) do
     with {:ok, user_id} <- owner(who),
-         :ok <- People.acting(user_id),
-         %{} = body <- (is_map(body) && body) || {:error, invalid("That is not a request.")},
-         %{} = current <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, Rules.not_found()},
+         :ok <- acting(user_id),
+         %{} = body <- (is_map(body) && body) || {:error, :not_a_request},
+         %{} = current <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, :not_found},
          {:ok, description} <- valid(Queries.check_description(Map.get(body, "description", current.description))),
          url = Map.get(body, "url", current.url),
          {:ok, parsed} <- valid(Queries.check_template(url)),
-         {:ok, why} <- valid(Docs.check_why(body["why"] || "Changed.")) do
+         {:ok, why} <- valid(Queries.check_why(body["why"] || "Changed.")) do
       fields = Map.merge(parsed, %{description: description, url: String.trim(url), why: why})
 
       case Connections.update(scope, name, fields, user_id) do
         {:ok, c} -> {:ok, ok([{"connection", connection_json(c, who)}])}
-        {:error, :not_found} -> {:error, Rules.not_found()}
+        {:error, :not_found} -> {:error, :not_found}
       end
     end
   end
@@ -140,15 +148,15 @@ defmodule Aveline.Queries do
   @spec rotate_json(Scope.t(), who(), term(), term()) :: answer()
   def rotate_json(scope, who, name, body) do
     with {:ok, user_id} <- owner(who),
-         :ok <- People.acting(user_id),
-         %{} = body <- (is_map(body) && body) || {:error, invalid("That is not a request.")},
-         true <- Queries.name?(name) || {:error, Rules.not_found()},
+         :ok <- acting(user_id),
+         %{} = body <- (is_map(body) && body) || {:error, :not_a_request},
+         true <- Queries.name?(name) || {:error, :not_found},
          {:ok, password} <- valid(Queries.check_password(body["password"])),
-         {:ok, why} <- valid(Docs.check_why(body["why"] || "Password rotated.")) do
+         {:ok, why} <- valid(Queries.check_why(body["why"] || "Password rotated.")) do
       case Connections.rotate(scope, name, password, user_id, why) do
         {:ok, c} -> {:ok, ok([{"connection", connection_json(c, who)}])}
-        {:error, :not_found} -> {:error, Rules.not_found()}
-        {:error, :no_key} -> key_refusal(:no_key)
+        {:error, :not_found} -> {:error, :not_found}
+        {:error, :no_key} -> {:error, {:conflict, {:key, :no_key}}}
       end
     end
   end
@@ -157,20 +165,18 @@ defmodule Aveline.Queries do
   @spec delete_connection_json(Scope.t(), who(), term(), term()) :: answer()
   def delete_connection_json(scope, who, name, body) do
     with {:ok, user_id} <- owner(who),
-         :ok <- People.acting(user_id),
-         true <- Queries.name?(name) || {:error, Rules.not_found()},
-         {:ok, why} <- valid(Docs.check_why((is_map(body) && body["why"]) || "Deleted.")) do
+         :ok <- acting(user_id),
+         true <- Queries.name?(name) || {:error, :not_found},
+         {:ok, why} <- valid(Queries.check_why((is_map(body) && body["why"]) || "Deleted.")) do
       case Connections.delete(scope, name, user_id, why) do
         :ok ->
           {:ok, ok([])}
 
         {:error, :not_found} ->
-          {:error, Rules.not_found()}
+          {:error, :not_found}
 
         {:error, {:in_use, n}} ->
-          {:error,
-           {:conflict, "in_use",
-            "#{n} saved #{if n == 1, do: "query reads", else: "queries read"} it: change them first."}}
+          {:error, {:conflict, {:in_use, n}}}
       end
     end
   end
@@ -184,7 +190,7 @@ defmodule Aveline.Queries do
   def test_connection_json(scope, who, name) do
     with {:ok, user_id} <- owner(who),
          :ok <- allow([{"query_test:" <> user_id <> ":minute", 10, 60}]),
-         %{} = c <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, Rules.not_found()},
+         %{} = c <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, :not_found},
          {:ok, password} <- secret(scope, c.id) do
       target = %{host: c.host, port: c.port, database: c.database, url: c.url, password: password}
 
@@ -195,8 +201,8 @@ defmodule Aveline.Queries do
       case Runs.run(key, fn -> {:ok, test_dial(target)} end, true, "test:" <> user_id) do
         {:ok, report, _at} -> {:ok, test_answer(report)}
         {:error, sentence, _at} -> {:ok, test_answer(failed_test(sentence))}
-        :busy -> {:error, {:limited, "queries_busy", "Other queries or tests are running. Try again in a moment.", 2}}
-        :limited -> {:error, {:limited, "queries_limited", "Too many tests for now. Try again in a minute.", 60}}
+        :busy -> {:error, :test_busy}
+        :limited -> {:error, :test_limited}
       end
     end
   end
@@ -282,7 +288,7 @@ defmodule Aveline.Queries do
   defp find(scope, name, v) when v in [nil, ""] do
     case Queries.name?(name) && Store.current(scope, name) do
       %{} = q -> {:ok, q}
-      _ -> {:error, Rules.not_found()}
+      _ -> {:error, :not_found}
     end
   end
 
@@ -292,7 +298,7 @@ defmodule Aveline.Queries do
          %{} = q <- Store.version(scope, name, n) do
       {:ok, q}
     else
-      _ -> {:error, Rules.not_found()}
+      _ -> {:error, :not_found}
     end
   end
 
@@ -334,38 +340,45 @@ defmodule Aveline.Queries do
   defp connection_field(scope, raw) do
     case is_binary(raw) && Queries.name?(raw) && Connections.get(scope, raw) do
       %{id: id} -> {:ok, id}
-      _ -> {:error, invalid("Name a connection of this workspace (`connection`).")}
+      _ -> {:error, {:invalid, :connection, :unknown}}
     end
   end
 
+  @doc """
+  `POST queries {name, description, connection, sql, why}`: version 1 of
+  a new query, in the five steps (`Aveline.Queries.Commands`): parse,
+  load the connection, decide, write in one transaction, render.
+  """
   @spec create_json(Scope.t(), who(), term()) :: answer()
   def create_json(scope, who, body) do
-    with %{} <- body || {:error, invalid("That is not a request.")},
+    with %{} <- body || {:error, :not_a_request},
          :ok <- may_write(who),
-         {:ok, name} <- valid(Queries.check_name(body["name"])),
-         {:ok, description} <- valid(Queries.check_description(body["description"])),
-         {:ok, connection_id} <- connection_field(scope, body["connection"]),
-         {:ok, sql} <- valid(Queries.check_sql(body["sql"])),
-         {:ok, why} <- valid(Queries.check_why(body["why"])) do
-      scope
-      |> Store.create(
-        %{name: name, description: description, sql: sql, connection_id: connection_id, why: why},
-        actor(who),
-        cap(who)
-      )
-      |> written(who)
+         {:ok, command} <- Commands.parse_create(body),
+         connection_id = load_connection_id(scope, command.connection),
+         {:ok, new} <- Commands.decide_create(command, connection_id) do
+      scope |> Store.create(Map.from_struct(new), actor(who), cap(who)) |> written(who)
+    end
+  end
+
+  # The load step: a connection of this workspace by its name, or nil.
+  defp load_connection_id(scope, name) do
+    case Connections.get(scope, name) do
+      %{id: id} -> id
+      nil -> nil
     end
   end
 
   @spec save_json(Scope.t(), who(), term(), term()) :: answer()
   def save_json(scope, who, name, body) do
-    with %{} <- body || {:error, invalid("That is not a request.")},
+    with %{} <- body || {:error, :not_a_request},
          :ok <- may_write(who),
-         {:ok, base} <- whole(body["base"], "Name the version you read (`base`)."),
+         {:ok, base} <- whole(body["base"], :base),
          {:ok, why} <- valid(Queries.check_why(body["why"])),
          {:ok, fields} <- fields(scope, body) do
       next(scope, who, name, base, fn current ->
-        if current.deleted, do: {:error, deleted_error()}, else: {:ok, Map.put(fields, :why, why)}
+        if current.deleted,
+          do: {:error, {:conflict, :deleted_undelete_first}},
+          else: {:ok, Map.put(fields, :why, why)}
       end)
     end
   end
@@ -391,14 +404,14 @@ defmodule Aveline.Queries do
 
   @spec restore_json(Scope.t(), who(), term(), term()) :: answer()
   def restore_json(scope, who, name, body) do
-    with %{} <- body || {:error, invalid("That is not a request.")},
+    with %{} <- body || {:error, :not_a_request},
          :ok <- may_write(who),
          {:ok, why} <- valid(Queries.check_why(body["why"])),
-         {:ok, n} <- whole(body["version"], "Name the version to restore."),
-         %{} = old <- (Queries.name?(name) && Store.version(scope, name, n)) || {:error, Rules.not_found()} do
+         {:ok, n} <- whole(body["version"], :version),
+         %{} = old <- (Queries.name?(name) && Store.version(scope, name, n)) || {:error, :not_found} do
       next(scope, who, name, nil, fn current ->
         if old.version == current.version,
-          do: {:error, invalid("That is the current version already.")},
+          do: {:error, {:invalid, :version, :current}},
           else:
             {:ok,
              %{description: old.description, sql: old.sql, connection_id: old.connection_id, deleted: false, why: why}}
@@ -408,34 +421,28 @@ defmodule Aveline.Queries do
 
   @spec delete_json(Scope.t(), who(), term(), term(), boolean()) :: answer()
   def delete_json(scope, who, name, body, deleted?) do
-    with %{} <- body || {:error, invalid("That is not a request.")},
+    with %{} <- body || {:error, :not_a_request},
          :ok <- may_write(who),
          {:ok, why} <- valid(Queries.check_why(body["why"])) do
       next(scope, who, name, nil, fn current ->
         if current.deleted == deleted?,
-          do:
-            {:error,
-             {:conflict, "unchanged",
-              if(deleted?, do: "That query is deleted already.", else: "That query is not deleted.")}},
+          do: {:error, {:conflict, if(deleted?, do: :already_deleted, else: :not_deleted)}},
           else: {:ok, %{deleted: deleted?, why: why}}
       end)
     end
   end
 
   defp next(scope, who, name, base, change) do
-    with true <- Queries.name?(name) || {:error, Rules.not_found()} do
+    with true <- Queries.name?(name) || {:error, :not_found} do
       case Store.next(scope, name, base, actor(who), cap(who), change) do
         {:ok, q} ->
           written({:ok, q}, who)
 
         {:error, :not_found} ->
-          {:error, Rules.not_found()}
+          {:error, :not_found}
 
         {:error, {:changed, current}} ->
-          {:error,
-           {:conflict, "changed",
-            "This query changed since version #{base}: it is at version #{current} now. Read it again.",
-            [{"current", current}]}}
+          {:error, {:conflict, {:changed, base, current}}}
 
         {:error, e} ->
           {:error, write_error(e)}
@@ -446,28 +453,22 @@ defmodule Aveline.Queries do
   defp written({:ok, q}, who), do: {:ok, ok(note(who) ++ [{"query", query_json(q)}])}
   defp written({:error, e}, _), do: {:error, write_error(e)}
 
-  defp write_error(:taken), do: {:conflict, "taken", "A query has that name already."}
-
-  defp write_error({:over_cap, cap}),
-    do: {:limited, "docs_budget", "#{cap} query versions a day for each writer. Try again tomorrow.", 3600}
-
-  defp write_error(e), do: e
-
-  defp deleted_error, do: {:conflict, "deleted", "That query is deleted: undelete it first."}
+  defp write_error(:taken), do: {:conflict, :query_taken}
+  defp write_error({:over_cap, cap}), do: {:over_cap, cap}
+  defp write_error(reason), do: reason
 
   defp whole(n, _) when is_integer(n) and n > 0 and n <= @max_int, do: {:ok, n}
 
-  defp whole(raw, sentence) when is_binary(raw) do
+  defp whole(raw, field) when is_binary(raw) do
     case Rules.parse_bounded(raw) do
       {:ok, n} when n > 0 and n <= @max_int -> {:ok, n}
-      _ -> {:error, invalid(sentence)}
+      _ -> {:error, {:invalid, field, :missing}}
     end
   end
 
-  defp whole(_, sentence), do: {:error, invalid(sentence)}
+  defp whole(_, field), do: {:error, {:invalid, field, :missing}}
 
-  defp valid({:ok, v}), do: {:ok, v}
-  defp valid({:error, s}), do: {:error, invalid(s)}
+  defp valid(checked), do: checked
 
   # ---------- Running ----------
 
@@ -485,8 +486,8 @@ defmodule Aveline.Queries do
 
     with :ok <- may_run(who, fresh?),
          {:ok, q} <- find(scope, name, nil),
-         :ok <- if(q.deleted, do: {:error, {:conflict, "deleted", "That query is deleted."}}, else: :ok),
-         %{deleted: false} = c <- Connections.by_id(scope, q.connection_id) || {:error, Rules.not_found()},
+         :ok <- if(q.deleted, do: {:error, {:conflict, :deleted}}, else: :ok),
+         %{deleted: false} = c <- Connections.by_id(scope, q.connection_id) || {:error, :not_found},
          {:ok, password} <- secret(scope, c.id) do
       target = %{host: c.host, port: c.port, database: c.database, url: c.url, password: password}
 
@@ -515,18 +516,17 @@ defmodule Aveline.Queries do
            )}
 
         :busy ->
-          {:error, {:limited, "queries_busy", "Other queries are running. Try again in a moment.", 2}}
+          {:error, :busy}
 
         :limited ->
-          {:error,
-           {:limited, "queries_limited", "You have run a lot of queries this minute. Try again in a minute.", 60}}
+          {:error, :run_limited}
 
         {:off, sentence} ->
-          {:error, {:conflict, "queries_off", off_sentence(who, sentence)}}
+          {:error, off_reason(who, sentence)}
       end
     else
       %{deleted: true} ->
-        {:error, {:conflict, "connection_gone", "That query's connection was deleted: choose another."}}
+        {:error, {:conflict, :connection_gone}}
 
       other ->
         other
@@ -537,12 +537,10 @@ defmodule Aveline.Queries do
   defp secret(scope, id) do
     case Connections.password(scope, id) do
       {:ok, password} -> {:ok, password}
-      {:error, :gone} -> {:error, Rules.not_found()}
-      {:error, why} -> key_refusal(why)
+      {:error, :gone} -> {:error, :not_found}
+      {:error, why} -> {:error, {:conflict, {:key, why}}}
     end
   end
-
-  defp key_refusal(why), do: {:error, {:conflict, "connections_key", Connections.key_sentence(why)}}
 
   defp may_run(who, fresh?) do
     # Runs and running time are counted where a run really runs
@@ -551,7 +549,7 @@ defmodule Aveline.Queries do
 
     case Limiter.allow(buckets) do
       :ok -> :ok
-      _refused -> {:error, {:limited, "queries_limited", "Too many runs for now. Try again in a minute.", 60}}
+      _refused -> {:error, :fresh_limited}
     end
   end
 

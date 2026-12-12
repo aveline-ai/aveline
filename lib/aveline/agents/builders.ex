@@ -421,7 +421,7 @@ defmodule Aveline.Agents.Builders do
 
       if moved != 1, do: Repo.rollback(:gone)
 
-      Aveline.Chat.Store.post(scope, %{
+      Aveline.Chat.Store.Messages.post(scope, %{
         thread_id: thread_id,
         user_id: mover_id,
         kind: "move",

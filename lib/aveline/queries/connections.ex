@@ -114,15 +114,6 @@ defmodule Aveline.Queries.Connections do
     _ -> {:error, :unreadable}
   end
 
-  @doc "What a person is told when a password cannot be written or read."
-  @spec key_sentence(:no_key | :unreadable) :: String.t()
-  def key_sentence(:no_key),
-    do: "Connections are unavailable: this instance's CLOAK_KEY is not set. Its operator sets it (docs/queries.md)."
-
-  def key_sentence(:unreadable),
-    do:
-      "This connection's password cannot be read with this instance's key (CLOAK_KEY changed). An owner sets its password again."
-
   @doc "A new connection: `{:ok, connection}` or `{:error, :taken}`."
   @spec create(Scope.t(), map(), String.t()) :: {:ok, map()} | {:error, :taken | :no_key}
   def create(scope, f, user_id) do

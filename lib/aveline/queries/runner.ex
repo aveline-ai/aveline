@@ -60,7 +60,9 @@ defmodule Aveline.Queries.Runner do
   @spec run(Dial.target(), term(), String.t(), String.t()) ::
           {:ok, map()} | {:error, String.t()} | {:off, String.t()}
   def run(target, guard_key, sql, tag) do
-    if Queries.query_start?(sql), do: run_query(target, guard_key, sql, tag), else: {:error, Queries.not_a_query()}
+    if Queries.query_start?(sql),
+      do: run_query(target, guard_key, sql, tag),
+      else: {:error, Aveline.Queries.Refusal.not_a_query()}
   end
 
   defp run_query(target, guard_key, sql, tag) do
