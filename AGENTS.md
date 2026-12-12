@@ -27,7 +27,7 @@ drivable by the Workshop's `bin/workshop`), the socket, and the tenancy
 tests. PR 3 (the client lift): a workspace's page at `/w/<slug>` is the
 Workshop's chat lifted into Elm (`Workspace.*`, docs/client.md): Chat,
 threads, cards, forms, grids, the image viewer, Releases, the bell,
-Connect agent. One colour scheme: dark, in Aveline v1's palette. PR 4 (docs, the server
+the workspace's settings (the deployer's key). One colour scheme: dark, in Aveline v1's palette. PR 4 (docs, the server
 half): versioned Markdown docs with a why on every version, tags, saved
 views and boards, questions, search with snippets, the orientation
 seeded per workspace, docs in the chat (links, mentions, quiet lines).
@@ -234,9 +234,10 @@ lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, 
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
-                                 Page/{Home,NewWorkspace,Login}, Ui/{Shell,Sidebar,Chrome,SignIn,Username,
-                                 Dialog,Focus} (Shell: the plain bar or a workspace's frame; Sidebar: v1's,
-                                 a view over Workspace.Sections; Chrome: the drawer and the collapse, pure)
+                                 Page/{Home,NewWorkspace,Login}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
+                                 Username,Dialog,Focus} (Shell: the plain bar or a workspace's frame; Topbar and
+                                 Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
+                                 TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages
@@ -255,6 +256,6 @@ docs/                            identity, api, agents, queries, testing, design
 
 ## Not built yet
 
-The workspace's sidebar shell (decision 14); PR 4 docs (the client half); PR 5 builder agents; PR 6
-queries and connections (the client half); PR 7 members and invites (until then
+PR 4 docs (the client half, on Ui.TwoPane); PR 5 builder agents; PR 6
+queries and connections (the client half, on Ui.TwoPane); PR 7 members and invites (until then
 `SIGNUP=invite` is closed); PR 9 the first instance.

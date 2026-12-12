@@ -1,13 +1,14 @@
-module Workspace.ConnectPanel exposing (Model, Msg, Phase(..), init, update, view)
+module Workspace.DeployerKey exposing (Model, Msg, Phase(..), init, update, view)
 
-{-| "Connect agent": an owner mints the workspace's deployer key, or
-rotates it (`POST <apiBase>/agents/deployer`; the old key stops at once),
-and sees it ONCE with a copy button and the three lines that configure an
-agent until the `aveline` CLI learns these verbs (docs/agents.md):
-`WORKSHOP_URL`, `WORKSHOP_API_PATH=/api/workspaces/<slug>` and the key.
-The key lives only in this view's model: leaving it loses the key, and it
-is never fetched again. A member sees one sentence (the server refuses a
-member the door anyway).
+{-| The deployer's key, the Agents panel of a workspace's settings
+(`Workspace.Settings`): an owner mints it, or rotates it (`POST
+<apiBase>/agents/deployer`; the old key stops at once), and sees it ONCE
+with a copy button and the three lines that configure an agent until the
+`aveline` CLI learns these verbs (docs/agents.md): `WORKSHOP_URL`,
+`WORKSHOP_API_PATH=/api/workspaces/<slug>` and the key. The key lives only
+in this model: leaving the settings loses it, and it is never fetched
+again. A member reads one sentence (the server refuses a member the door
+anyway).
 -}
 
 import Html exposing (Html)
@@ -93,18 +94,13 @@ update msg model =
 
 view : { owner : Bool, slug : String } -> Model -> List (Html Msg)
 view who model =
-    [ Html.section [ class "av-agent-panel", id "av-connect-panel", A.attribute "aria-labelledby" "av-connect-h" ]
-        (Html.h2 [ class "av-agent-h", id "av-connect-h" ] [ Html.text "Connect agent" ]
-            :: (if who.owner then
-                    body who model
+    if who.owner then
+        body who model
 
-                else
-                    [ Html.p [ class "av-agent-quiet", id "av-connect-owner-only" ]
-                        [ Html.text "An owner of this workspace connects its deploying agent." ]
-                    ]
-               )
-        )
-    ]
+    else
+        [ Html.p [ class "av-agent-quiet", id "av-connect-owner-only" ]
+            [ Html.text "An owner of this workspace manages its deployer: the agent that ships, and its key." ]
+        ]
 
 
 body : { owner : Bool, slug : String } -> Model -> List (Html Msg)

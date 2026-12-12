@@ -1,22 +1,24 @@
-module Workspace.Sections exposing (Entry, Group(..), Section(..), Who(..), activeFor, all, allows, entries, forReader, isShown, shipped, visible)
+module Workspace.Sections exposing (Entry, Section(..), activeFor, all, allows, entries, isShown, shipped, visible)
 
-{-| A workspace's sections: the one data-driven list of what is drawn
-(each its label, its address, its icon), which later parts of Aveline v2
-flip on as their server lands, and which the shell's sidebar (decision
-14, its own PR) will draw instead of today's section bar.
+{-| A workspace's sections: the one data-driven list of the top-level
+places in a workspace (each its label, its address, its icon), which later
+parts of Aveline v2 flip on as their server lands. The shell draws it: the
+top bar's entries on a wide screen (`Ui.Topbar`), the drawer's rows on a
+phone (`Ui.Drawer`).
 
   - `Chat`: the threads with the agents (the Workshop's inbox; never
     called Inbox where a person reads). `/w/<slug>` opens it.
-  - `Releases`: what shipped.
+  - `Releases`: what shipped, a place of its own.
   - `Docs`: the docs, their tags and views (PR 4).
   - `Queries`: saved queries and charts, today a column of Docs (PR 6).
-  - `MyAgent`: "My agent", a builder's own agent (PR 5).
-  - `Connect`: "Connect agent": an owner mints or rotates the deployer's
-    key (the gear in the section bar; an owner's alone).
+  - `MyAgent`: "My agent", a builder's own agent (PR 5). No entry: its
+    place is to be a panel of the workspace's settings
+    (`Workspace.Settings`); until then its address is shown or not here.
 
-A section not shown has no tab, no gear and no address: the host draws
-its unknown page there (`allows`). Telegram (not wanted) and the library's
-skills (later) are not here at all: they are gone from the page.
+The workspace's settings (`<base>/settings`) are no section: the account
+menu reaches them. A section not shown has no entry and no address: the
+host draws its unknown page there (`allows`). Telegram (not wanted) and
+the library's skills (later) are not here at all.
 
 -}
 
@@ -29,13 +31,11 @@ type Section
     | Docs
     | Queries
     | MyAgent
-    | Connect
 
 
-{-| A section as the sidebar draws it (`Ui.Sidebar`): `key` names its
-row's id (`side-<key>`; the chat keeps the Workshop's `inbox`), `icon`
-one of the sheet's (`av-ico-<icon>`), `group` the sidebar's top or its
-foot, `who` whether every member sees it or an owner alone.
+{-| A section as the shell draws it: `key` names its entry's id
+(`nav-<key>`; the chat keeps the Workshop's `inbox`), `icon` one of the
+sheet's (`av-ico-<icon>`).
 -}
 type alias Entry =
     { section : Section
@@ -43,50 +43,32 @@ type alias Entry =
     , label : String
     , route : Route
     , icon : String
-    , group : Group
-    , who : Who
     }
 
 
-{-| Where in the sidebar: the sections at its top, or its foot.
--}
-type Group
-    = Top
-    | Foot
-
-
-{-| Who sees a section's row: every member, or an owner alone.
--}
-type Who
-    = Everyone
-    | Owners
-
-
-{-| Every section, in the order they are drawn.
+{-| Every section with an entry, in the order they are drawn.
 -}
 entries : List Entry
 entries =
-    [ { section = Chat, key = "inbox", label = "Chat", route = Route.Inbox, icon = "chat-bubble-left-right", group = Top, who = Everyone }
-    , { section = Releases, key = "releases", label = "Releases", route = Route.Releases, icon = "rocket-launch", group = Top, who = Everyone }
-    , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text", group = Top, who = Everyone }
-    , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar", group = Top, who = Everyone }
-    , { section = MyAgent, key = "agent", label = "My agent", route = Route.MyAgent, icon = "sparkles", group = Foot, who = Everyone }
-    , { section = Connect, key = "connect", label = "Connect agent", route = Route.Connect, icon = "cog-6-tooth", group = Foot, who = Owners }
+    [ { section = Chat, key = "inbox", label = "Chat", route = Route.Inbox, icon = "chat-bubble-left-right" }
+    , { section = Releases, key = "releases", label = "Releases", route = Route.Releases, icon = "rocket-launch" }
+    , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text" }
+    , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar" }
     ]
 
 
-{-| What this build shows: Chat, Releases and Connect agent.
+{-| What this build shows: Chat and Releases.
 -}
 shipped : List Section
 shipped =
-    [ Chat, Releases, Connect ]
+    [ Chat, Releases ]
 
 
 {-| Every section there is (the tests draw the page with all of them).
 -}
 all : List Section
 all =
-    List.map .section entries
+    [ Chat, Releases, Docs, Queries, MyAgent ]
 
 
 isShown : List Section -> Section -> Bool
@@ -101,46 +83,40 @@ visible shown =
     List.filter (\e -> isShown shown e.section) entries
 
 
-{-| The entries a reader sees with these sections shown: an owner every
-one, a member those for everyone.
+{-| The section an address is in: the entry it lights (the settings and
+"My agent" light none).
 -}
-forReader : List Section -> Bool -> List Entry
-forReader shown owner =
-    visible shown |> List.filter (\e -> owner || e.who == Everyone)
-
-
-{-| The section an address is in: the sidebar's row it lights.
--}
-activeFor : Route -> Section
+activeFor : Route -> Maybe Section
 activeFor route =
     case route of
         Route.Inbox ->
-            Chat
+            Just Chat
 
         Route.Thread _ ->
-            Chat
+            Just Chat
 
         Route.Releases ->
-            Releases
+            Just Releases
 
         Route.Release _ ->
-            Releases
+            Just Releases
 
         Route.MyAgent ->
-            MyAgent
+            Nothing
 
-        Route.Connect ->
-            Connect
+        Route.Settings ->
+            Nothing
 
         Route.Docs at ->
             if isQuery at then
-                Queries
+                Just Queries
 
             else
-                Docs
+                Just Docs
 
 
 {-| Whether an address is one the page answers with these sections shown.
+The settings always are.
 -}
 allows : List Section -> Route -> Bool
 allows shown route =
@@ -160,8 +136,8 @@ allows shown route =
         Route.MyAgent ->
             isShown shown MyAgent
 
-        Route.Connect ->
-            isShown shown Connect
+        Route.Settings ->
+            True
 
         Route.Docs at ->
             isShown shown Docs && (not (isQuery at) || isShown shown Queries)

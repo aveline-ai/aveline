@@ -48,9 +48,9 @@ async function box(page, selector) {
   return b && [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)].join(",");
 }
 
-// Inside a workspace the switcher and the account are the sidebar's; on a
-// phone the sidebar is a drawer behind the slim bar's menu button.
-async function sidebar(page) {
+// Inside a workspace the switcher and the account are the top bar's; on a
+// phone they are in the drawer behind the slim bar's menu button.
+async function workspaceMenu(page) {
   if (await page.locator("#nav-open").isVisible()) {
     await page.click("#nav-open");
     await page.waitForSelector(".av-shell.is-drawer #workspace-button");
@@ -127,16 +127,16 @@ async function walk(browser, { width, height, scheme }) {
   await page.click("#new-create");
   await page.waitForSelector("#workspace.av-chat");
   check(page.url().endsWith(`/w/walk-${tag}-${run}`), `${tag}: the workspace lives at /w/walk-${tag}-${run}`);
-  check((await page.textContent("#workspace-current")) === `Walk ${tag} ${run}`, `${tag}: the sidebar names the workspace`);
+  check((await page.locator("#workspace-current, #slim-name").first().textContent()) === `Walk ${tag} ${run}`, `${tag}: the bar names the workspace`);
   await shoot(page, `${tag}-08-workspace`);
 
   // Reload: still signed in, still the workspace.
   await page.reload();
   await page.waitForSelector("#workspace.av-chat");
-  check((await page.textContent("#workspace-current")) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
+  check((await page.locator("#workspace-current, #slim-name").first().textContent()) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
   check((await page.title()) === `Chat · Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
   const wsBox = await box(page, "#page");
-  await sidebar(page);
+  await workspaceMenu(page);
   check((await box(page, "#page")) === wsBox, `${tag}: the drawer (on a phone) floats over the page`);
   await page.click("#workspace-button");
   await page.waitForSelector("#workspace-new");
@@ -215,7 +215,7 @@ async function stills(browser) {
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       check(fits, `${tag}: no sideways scroll on a workspace with a long name`);
       await shoot(page, `${tag}-workspace`);
-      await sidebar(page);
+      await workspaceMenu(page);
       await page.click("#workspace-button");
       await page.waitForSelector("#workspace-new");
       await shoot(page, `${tag}-workspace-menu`);

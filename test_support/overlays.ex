@@ -16,9 +16,9 @@ defmodule AvelineWeb.Overlays do
   def sites do
     [
       {"assets/src/Ui/Shell.elm:scrim", :tapped,
-       "the menus' clear layer (the workspace switcher, the account menu): a tap on their button"},
-      {"assets/src/Ui/Shell.elm:inWorkspace", :tapped,
-       "the phone's sidebar drawer and its scrim: a tap on the slim bar's menu button (Escape, a tap beside it or a section closes it)"},
+       "the menus' clear layer (the workspace switcher, More, the account menu): a tap on their button"},
+      {"assets/src/Ui/Shell.elm:narrow", :tapped,
+       "the phone's drawer (the workspace's menu) and its scrim: a tap on the slim bar's menu button (Escape, a tap beside it or a section closes it)"},
       {"assets/src/Main.elm:view", :tapped, "the sign-in dialog: Log in in the account menu"},
       {"assets/src/Workspace/Viewer.elm:view", :tapped,
        "the image viewer, full screen: a tap on an image or a grid's cell in a thread"},

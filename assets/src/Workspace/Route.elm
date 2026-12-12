@@ -18,7 +18,7 @@ type Route
     | Releases
     | Release String
     | MyAgent
-    | Connect
+    | Settings
     | Docs DocsAt
 
 
@@ -182,8 +182,8 @@ fromPath base path =
         Just [ "agent" ] ->
             Just MyAgent
 
-        Just [ "connect" ] ->
-            Just Connect
+        Just [ "settings" ] ->
+            Just Settings
 
         Just ("docs" :: rest) ->
             docsAt rest |> Maybe.map Docs
@@ -349,8 +349,8 @@ toPath base route =
         MyAgent ->
             root ++ "/agent"
 
-        Connect ->
-            root ++ "/connect"
+        Settings ->
+            root ++ "/settings"
 
         Docs at ->
             root

@@ -119,13 +119,25 @@ async function run(browser, ownerWidth, memberWidth) {
     who.csrf = (await (await who.page.request.get(`${base}/papi/me`)).json()).csrf;
   }
 
-  // Connect agent: the owner mints the deployer's key; the member has no way.
-  await owner.page.goto(`${base}/w/${wa.slug}`);
-  await owner.page.waitForSelector("#av-inbox");
-  if (await owner.page.locator("#nav-open").isVisible()) await owner.page.click("#nav-open");
-  await owner.page.click("#side-connect");
-  await owner.page.waitForSelector("#av-connect-mint");
-  check(!(await owner.page.locator(".av-shell").getAttribute("class")).includes("is-drawer"), "choosing a section closes the drawer");
+  // The workspace's settings: the owner mints the deployer's key there (the
+  // account menu's Settings on a wide screen, the drawer's on a phone); a
+  // member reads who manages it.
+  const toSettings = async (p) => {
+    await p.goto(`${base}/w/${wa.slug}`);
+    await p.waitForSelector("#av-inbox");
+    if (await p.locator("#nav-open").isVisible()) {
+      await p.click("#nav-open");
+      await p.click("#nav-settings");
+      await p.waitForSelector("#av-settings");
+      check(!(await p.locator(".av-shell").getAttribute("class")).includes("is-drawer"), "choosing Settings closes the drawer");
+    } else {
+      await p.click("#account-button");
+      await p.click("#account-settings");
+      await p.waitForSelector("#av-settings");
+    }
+    check(p.url().endsWith(`/w/${wa.slug}/settings`), "the settings live at /w/<slug>/settings");
+  };
+  await toSettings(owner.page);
   await owner.page.click("#av-connect-mint");
   await owner.page.click("#av-connect-confirm");
   await owner.page.waitForSelector("#av-agent-token");
@@ -133,11 +145,17 @@ async function run(browser, ownerWidth, memberWidth) {
   check(/^wsa_/.test(key), "the deployer's key is shown once, in the page");
   const lines = await owner.page.textContent("#av-connect-lines");
   check(lines.includes(`WORKSHOP_API_PATH=/api/workspaces/${wa.slug}`) && lines.includes(`WORKSHOP_TOKEN=${key}`) && lines.includes(`WORKSHOP_URL=${base}`), "with the three lines that configure an agent");
-  await shoot(owner.page, `${tag}-01-connect-key`);
+  await shoot(owner.page, `${tag}-01-settings-key`);
+  await toSettings(member.page);
+  check((await member.page.locator("#av-connect-mint").count()) === 0 && (await member.page.locator("#av-connect-owner-only").count()) === 1, "a member's settings say an owner manages the deployer");
   await member.page.goto(`${base}/w/${wa.slug}`);
   await member.page.waitForSelector("#av-inbox");
-  check((await member.page.locator("#side-connect").count()) === 0, "a member has no Connect agent");
-  check((await member.page.locator("#side-inbox .av-side-label").textContent()) === "Chat", "the sidebar's first row is Chat");
+  const narrowMember = await member.page.locator("#nav-open").isVisible();
+  if (narrowMember) await member.page.click("#nav-open");
+  await member.page.waitForSelector("#nav-inbox");
+  check((await member.page.locator("#nav-inbox .av-top-label, #nav-inbox .av-drawer-label").textContent()) === "Chat", "the first section is Chat");
+  check((await member.page.locator("#nav-releases").count()) === 1, "Releases is its own section");
+  if (narrowMember) await member.page.keyboard.press("Escape");
   const memberMint = await papiPost(member, `/papi/workspaces/${wa.slug}/agents/deployer`, {});
   check(memberMint.status === 404, "the server refuses a member the mint (the unknown answer)");
 

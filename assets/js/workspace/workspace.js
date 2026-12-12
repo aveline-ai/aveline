@@ -239,6 +239,21 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     closeIfIdle();
   });
 
+  // ---- A section's rail (Ui.TwoPane): ArrowDown and ArrowUp move between
+  // its rows (links marked data-rail-row), focus alone: Enter opens one.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const here = e.target instanceof Element ? e.target.closest("[data-rail-row]") : null;
+    const rail = here && here.closest(".av-list");
+    if (!rail) return;
+    const rows = [...rail.querySelectorAll("[data-rail-row]")];
+    const next = rows[rows.indexOf(here) + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+    }
+  });
+
   // ---- The thread pane's scroll ----
   const pane = () => document.getElementById("av-log");
   const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;

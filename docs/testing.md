@@ -194,7 +194,7 @@ no page scrolls sideways.
 `test-chat` (the second) is a workspace's page against the real server:
 an owner and a member of one workspace in two browsers (1280 and 390,
 then swapped) and an account of no workspace; the deployer's key minted
-in the page (Connect agent) and the agent driven over its own API with
+in the page (the settings' Agents panel) and the agent driven over its own API with
 it (`fetch`): its message live in both browsers, a person's image and
 reaction, a card the member cannot ship (no button; the server's 404 to
 a tap) and the owner ships, `approved` and `spend`, a release with who
@@ -214,7 +214,7 @@ socket itself (Playwright's `routeWebSocket`), for what the real server
 does not make easy to stage: a mock grid and its viewer, a builder's
 lines, 320 and 844x390.
 
-    mix assets.build && node playwright/workspace/walk.js    # stub on 4785; screenshots in /tmp/aveline-v2-sidebar
+    mix assets.build && node playwright/workspace/walk.js    # stub on 4785; screenshots in /tmp/aveline-v2-topbar
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

@@ -74,15 +74,18 @@
 .av-chat.is-open .av-list { display: none; }
 .av-chat.is-open .av-pane { display: flex; }
 
-/* One rule at every width: the section bar over everything (where you
-   are), then the list of that section, then the one item picked. From
+/* One rule at every width (Ui.TwoPane, every section's frame): the
+   section's rail, then the one item picked. From
    1024px the list is the left column and the item the rest; under it, one
    at a time (the item replaces the list, a back arrow returns). "My
    agent" has no list: it takes the whole width. Inside the item's side the
    head lines up with the reading measure. */
-.av-chat.is-agent .av-pane, .av-chat.is-wide .av-pane { grid-column: 1 / -1; }
+.av-chat.is-whole .av-pane { grid-column: 1 / -1; }
 @media (min-width: 1024px) {
   .av-chat { grid-template-columns: 340px minmax(0, 1fr); width: 100%; }
+  /* Ui.TwoPane's one property: the rail on the right. */
+  .av-chat.is-rail-right { grid-template-columns: minmax(0, 1fr) 340px; }
+  .av-chat.is-rail-right .av-list { order: 2; border-right: 0; border-left: 1px solid var(--av-line); }
   .av-chat .av-list, .av-chat.is-open .av-list { display: flex; border-right: 1px solid var(--av-line); }
   .av-chat .av-pane { display: flex; }
   .av-head .av-back { display: none; }
@@ -95,7 +98,7 @@
 /* ---- The list ---- */
 .av-list { display: flex; flex-direction: column; background: var(--av-panel); }
 /* (The Workshop's section bar is gone: a workspace's sections are the
-   sidebar's, `Ui.Sidebar`, 03-shell.) */
+   top bar's, `Ui.Topbar`, 03-shell.) */
 /* A column's head: one height in every section, so the list starts at the
    same line whatever it holds. */
 .av-col-head {
@@ -1697,11 +1700,11 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   .av-viewer-nav.is-up { top: calc(56px + env(safe-area-inset-top)); }
 }
 
-/* Aveline's frame (03-shell): the page fills the visual viewport beside
-   the sidebar (under the slim bar on a phone: `--av-offset`); the bell's
-   count is ringed in the sidebar's ground. While who is reading is not
+/* Aveline's frame (03-shell): the page fills the visual viewport under
+   the top bar (the slim bar on a phone: `--av-offset`); the bell's count
+   is ringed in the bar's ground and its panel floats under the bar. While who is reading is not
    known the bell's slot is held, unseen. */
-:root { --av-offset: 0px; --av-bell-ground: var(--surface-side); --av-bell-top: 8px; }
+:root { --av-offset: var(--bar-h); --av-bell-ground: var(--surface-page-top); --av-bell-top: calc(var(--bar-h) + 8px); }
 .av-bell.is-held { visibility: hidden; }
 .av-page.is-chat { min-height: 0; }
 
@@ -1712,3 +1715,14 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm);
   background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--av-line);
 }
+
+/* A workspace's settings (Workspace.Settings): one column of titled
+   panels at the reading measure, room to grow by adding panels. */
+.av-settings {
+  flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; width: 100%; max-width: var(--av-measure);
+  margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 28px;
+}
+.av-settings-h { margin: 0; font-size: var(--fs-2xl); font-weight: 700; color: var(--fg-strong); }
+.av-settings-panel { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--av-line); }
+.av-settings-title { margin: 0; font-size: var(--fs-md); font-weight: 700; color: var(--fg); }
+.av-settings-panel .av-agent-btn { align-self: flex-start; }
