@@ -102,7 +102,7 @@ defmodule Aveline.Chat.AgentDoors do
   defp caller(%Agent{kind: "builder"}), do: {:agent, :builder}
 
   @doc """
-  `GET whoami`: `{agent: {id, name, kind}, works_for, workspace, key}`
+  `GET whoami`: `{agent: {id, name, kind}, works_for, workspace, key, server: {version, min_cli}}`
   (`id` null and `works_for` null for the deployer, as the Workshop's
   wire; `key` is v2's: `{id, kind, minted_by}`, which key this is and
   who minted it).
@@ -122,7 +122,9 @@ defmodule Aveline.Chat.AgentDoors do
           {"id", agent.id},
           {"kind", agent.kind},
           {"minted_by", agent.minted_by && object([{"id", agent.minted_by}, {"name", Store.name(agent.minted_by)}])}
-        ])}
+        ])},
+       # The CLI handshake (`Aveline.ServerVersion`).
+       {"server", object(Aveline.ServerVersion.fields())}
      ])}
   end
 
