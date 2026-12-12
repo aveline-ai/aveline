@@ -91,8 +91,13 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    saved queries (`Aveline.Queries.Refusal`, shared reasons in
    `Aveline.Refusal`, a one-line field's shape in `Aveline.Line`;
    `test/aveline/queries_refusal_test.exs` pins every reason's wire bytes).
-   Chat, cards, forms, grids, releases and docs still carry the Workshop's
-   sentence tuples (`Aveline.Chat.Json`): they convert the same way.
+   Docs too (`Aveline.Docs.Refusal`; parse and decide in
+   `Aveline.Docs.Commands`, render in `Aveline.Docs.Json`;
+   `docs_refusals_test.exs` drives the doors to every refusal a request
+   reaches); members and invites (`Aveline.Workspaces.MemberRefusal`,
+   `members_refusals_test.exs`); builder agents and "My agent"
+   (`Aveline.Agents.Refusal`, `agents_refusals_test.exs`). Chat, cards, forms, grids and releases still carry the
+   Workshop's sentence tuples (`Aveline.Chat.Json`): they convert the same way.
 
    **A worked example door**, `POST queries` (`Aveline.Queries.create_json/3`,
    the pure steps in `Aveline.Queries.Commands`):
@@ -254,9 +259,9 @@ lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens 
                                  context, pending, signed_in, login_token (schema)
 lib/aveline/accounts/            username_rules and session_rules (pure), users and sessions (stores), reader, schemas
 lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
-lib/aveline/workspaces/          rules and member_rules (pure), store and members (stores), member_doors
-                                 (members, invites, roles), live (role changes to channels), place, invite,
-                                 new_workspace, schemas
+lib/aveline/workspaces/          rules, member_rules and member_refusal (pure), store and members (stores),
+                                 member_doors (members, invites, roles), live (role changes to channels),
+                                 place, invite, member, member_event, new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
 lib/aveline/release.ex           operator tasks (dry runs unless write: true): migrate, doctor, sign_in_link,
@@ -269,10 +274,11 @@ lib/aveline/chat/                the Chat (lifted from the Workshop): store (eve
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
                                  address_rules (pure); connections, store (scoped), dial, guard, runner, runs
-lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, search_rules, sections
-                                 (pure); store, search, views, links (scoped stores), search_slots
-lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules and builder_rules (pure), doors,
-                                 builders (store), my_agent_doors ("My agent"), agent
+lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, commands, refusal, json,
+                                 search_rules, sections (pure); version, tag, view (the facts); store,
+                                 store/tags, search, views, links (scoped stores), search_slots
+lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules, builder_rules and refusal (pure),
+                                 doors, builders (store), my_agent_doors ("My agent"), agent, request
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge

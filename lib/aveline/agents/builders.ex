@@ -13,7 +13,7 @@ defmodule Aveline.Agents.Builders do
   """
 
   alias Aveline.Agents
-  alias Aveline.Agents.BuilderRules
+  alias Aveline.Agents.{BuilderRules, Request}
   alias Aveline.Chat.Scope
   alias Aveline.Repo
 
@@ -170,10 +170,17 @@ defmodule Aveline.Agents.Builders do
   @open "(r.state = 'pending' OR (r.state = 'approved' AND #{@approval_live}))"
 
   defp request_map([id, uid, state, decided_by, at_ms, decided_ms]),
-    do: %{id: id, user_id: uid, state: state, decided_by: decided_by, at_ms: at_ms, decided_ms: decided_ms}
+    do: %Request{
+      id: id,
+      user_id: uid,
+      state: BuilderRules.request_state!(state),
+      decided_by: decided_by,
+      at_ms: at_ms,
+      decided_ms: decided_ms
+    }
 
   @doc "The person's open request (pending, or approved within the day), or nil."
-  @spec open_request(Scope.t(), String.t()) :: map() | nil
+  @spec open_request(Scope.t(), String.t()) :: Request.t() | nil
   def open_request(%Scope{} = scope, user_id) do
     case run!(
            scope,
@@ -187,7 +194,7 @@ defmodule Aveline.Agents.Builders do
   end
 
   @doc "A request here by id, or nil."
-  @spec request(Scope.t(), pos_integer()) :: map() | nil
+  @spec request(Scope.t(), pos_integer()) :: Request.t() | nil
   def request(%Scope{} = scope, id) do
     case run!(scope, "SELECT #{@request_cols} FROM agent_requests r WHERE r.workspace_id = $W AND r.id = $1", [id]).rows do
       [row] -> request_map(row)
@@ -196,7 +203,7 @@ defmodule Aveline.Agents.Builders do
   end
 
   @doc "Every open request here, oldest first."
-  @spec open_requests(Scope.t()) :: [map()]
+  @spec open_requests(Scope.t()) :: [Request.t()]
   def open_requests(%Scope{} = scope) do
     run!(
       scope,
@@ -207,7 +214,7 @@ defmodule Aveline.Agents.Builders do
   end
 
   @doc "File a request: `{:ok, request}`, or `{:error, :request_open}` (the unique index)."
-  @spec insert_request(Scope.t(), String.t(), DateTime.t()) :: {:ok, map()} | {:error, :request_open}
+  @spec insert_request(Scope.t(), String.t(), DateTime.t()) :: {:ok, Request.t()} | {:error, :request_open}
   def insert_request(%Scope{} = scope, user_id, now) do
     # An approval past its day is void: the member may ask again.
     run!(

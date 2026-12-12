@@ -16,7 +16,7 @@ defmodule Aveline.DocsRulesTest do
     assert {:error, _} = Docs.check_title(String.duplicate("t", 201))
     assert {:ok, nil} = Docs.check_summary(nil)
     assert {:error, _} = Docs.check_summary(String.duplicate("s", 256))
-    assert {:error, "Say why" <> _} = Docs.check_why(nil)
+    assert {:error, {:invalid, :why, :missing}} = Docs.check_why(nil)
     assert {:error, _} = Docs.check_why("  ")
     assert {:error, _} = Docs.check_why(String.duplicate("w", 501))
     assert {:ok, "Because."} = Docs.check_why("Because.")
@@ -56,9 +56,9 @@ defmodule Aveline.DocsRulesTest do
   test "an edit replaces exact text that occurs exactly once, in order" do
     assert {:ok, "one TWO three"} = Docs.apply_edits("one two three", [{"two", "TWO"}])
     assert {:ok, "x z"} = Docs.apply_edits("a b", [{"a", "x"}, {"b", "y"}, {"y", "z"}])
-    assert {:error, "Edit 1 matches 2 times" <> _} = Docs.apply_edits("a a", [{"a", "b"}])
+    assert {:error, {:invalid, :edits, {:matches, 1, 2}}} = Docs.apply_edits("a a", [{"a", "b"}])
 
-    assert {:error, "Edit 2 matches 0 times" <> _} =
+    assert {:error, {:invalid, :edits, {:matches, 2, 0}}} =
              Docs.apply_edits("a b", [{"a", "c"}, {"a", "d"}])
 
     assert {:error, _} = Docs.apply_edits("a", [])
@@ -90,7 +90,9 @@ defmodule Aveline.DocsRulesTest do
     assert {:ok, %{name: "Work", sort: "recent", layout: "list", group_by: nil, tags: [], edited_days: nil}} =
              Docs.check_view(%{"name" => "Work"}, known)
 
-    assert {:error, "A board groups by a scope" <> _} = Docs.check_view(%{"name" => "W", "layout" => "board"}, known)
+    assert {:error, {:invalid, :layout, :board_without_group}} =
+             Docs.check_view(%{"name" => "W", "layout" => "board"}, known)
+
     assert {:error, _} = Docs.check_view(%{"name" => "W", "edited_days" => 366}, known)
     assert {:error, _} = Docs.check_view(%{"name" => "W", "tags" => ["nope"]}, known)
     assert {:error, _} = Docs.check_view(%{"name" => String.duplicate("n", 61)}, known)

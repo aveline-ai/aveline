@@ -41,7 +41,6 @@ defmodule Aveline.Docs.Search do
   @questions 20
   @list_page 50
   @timeout_ms 2000
-  @per_minute 60
 
   @frag <<0xE002::utf8>>
   # The three taken out of a doc's text before the database marks it.
@@ -50,7 +49,7 @@ defmodule Aveline.Docs.Search do
 
   @doc "Each caller's searches a minute (people and agents alike)."
   @spec per_minute() :: pos_integer()
-  def per_minute, do: @per_minute
+  def per_minute, do: Aveline.Docs.SearchRules.per_minute()
 
   @doc """
   A search's statement timeout, and a view's or board's whole budget, in

@@ -81,14 +81,14 @@ defmodule Aveline.Agents.BuilderRulesTest do
         role <- [:owner, :member],
         agent <- [nil, 7, 9],
         starter_builder <- [nil, 7],
-        to <- ["mine", "main"] do
+        to <- [:mine, :main] do
       thread = %{created_by: "starter", agent_id: agent, starter_builder: starter_builder}
 
       expected =
         cond do
           actor != "starter" and role != :owner -> {:error, :not_found}
-          to == "main" and agent == nil -> {:error, :already}
-          to == "main" -> {:ok, nil}
+          to == :main and agent == nil -> {:error, :already}
+          to == :main -> {:ok, nil}
           starter_builder == nil -> {:error, :no_builder}
           agent == starter_builder -> {:error, :already}
           true -> {:ok, starter_builder}
@@ -100,8 +100,8 @@ defmodule Aveline.Agents.BuilderRulesTest do
 
   test "a thread nobody started (an agent's) moves only by an owner" do
     thread = %{created_by: nil, agent_id: 7, starter_builder: nil}
-    assert R.move("anyone", :member, thread, "main") == {:error, :not_found}
-    assert R.move("anyone", :owner, thread, "main") == {:ok, nil}
+    assert R.move("anyone", :member, thread, :main) == {:error, :not_found}
+    assert R.move("anyone", :owner, thread, :main) == {:ok, nil}
   end
 
   test "routing a new thread: every choice x builder x online" do
@@ -162,5 +162,27 @@ defmodule Aveline.Agents.BuilderRulesTest do
     assert R.event_line("approved", "ann", "bob") == "ann approved bob's agent"
     assert R.event_line("declined", "ann", "bob") == "ann declined bob's agent"
     assert R.event_line("removed", "ann", "bob") == "ann removed bob's agent"
+  end
+
+  describe "parse and closed sets" do
+    test "a route and a move's target are parsed into their closed sets, else not a request" do
+      for route <- ~w(auto mine main), do: assert(R.parse_route(%{"route" => route}) == {:ok, String.to_atom(route)})
+      assert R.parse_route(%{"route" => "elsewhere"}) == {:error, :not_a_request}
+      assert R.parse_route(nil) == {:error, :not_a_request}
+      assert R.parse_move_to(%{"to" => "mine"}) == {:ok, :mine}
+      assert R.parse_move_to(%{"to" => "main"}) == {:ok, :main}
+      assert R.parse_move_to(%{"to" => "auto"}) == {:error, :not_a_request}
+      assert R.parse_move_to(%{}) == {:error, :not_a_request}
+    end
+
+    test "a stored request state reads back into the closed set the rules answer over" do
+      for state <- R.request_states() do
+        assert R.request_state!(Atom.to_string(state)) == state
+        assert R.answer(:owner, state) in [:answer, {:error, :answered}]
+        assert R.answer(:member, state) == {:error, :owners_only}
+      end
+
+      assert_raise FunctionClauseError, fn -> R.request_state!("lost") end
+    end
   end
 end

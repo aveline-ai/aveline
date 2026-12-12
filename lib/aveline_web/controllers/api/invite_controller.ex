@@ -14,7 +14,10 @@ defmodule AvelineWeb.Api.InviteController do
 
   import AvelineWeb.Chat.Reply, only: [reply: 2]
 
-  alias Aveline.Workspaces.MemberDoors
+  alias Aveline.Workspaces.{MemberDoors, MemberRefusal}
+
+  # The render step: a door's refusal (a reason) said by the area's renderer.
+  defp answer(conn, result), do: reply(conn, MemberRefusal.answer(result))
   alias AvelineWeb.Doors
 
   @spec info(Plug.Conn.t(), map()) :: Plug.Conn.t()
@@ -35,7 +38,7 @@ defmodule AvelineWeb.Api.InviteController do
       reader ->
         conn
         |> delete_session(Doors.invite_key())
-        |> reply(MemberDoors.accept_json(conn.assigns.invite, reader.user_id, DateTime.utc_now()))
+        |> answer(MemberDoors.accept_json(conn.assigns.invite, reader.user_id, DateTime.utc_now()))
     end
   end
 end

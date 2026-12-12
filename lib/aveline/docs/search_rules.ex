@@ -123,19 +123,23 @@ defmodule Aveline.Docs.SearchRules do
     |> Enum.map(&String.replace(&1, ["\\", "%", "_"], fn c -> "\\" <> c end))
   end
 
+  @doc "Each caller's searches a minute (people and agents alike)."
+  @spec per_minute() :: pos_integer()
+  def per_minute, do: 60
+
   @doc """
   A search as a door reads it: nil for none, the trimmed words, or a
-  refusal past 200 characters.
+  refusal past 200 characters (`Aveline.Docs.Refusal`).
   """
-  @spec query(term()) :: {:ok, String.t() | nil} | {:error, String.t()}
+  @spec query(term()) :: {:ok, String.t() | nil} | {:error, {:invalid, :search, :too_long | :not_text}}
   def query(nil), do: {:ok, nil}
 
   def query(q) when is_binary(q) do
     case String.trim(q) do
       "" -> {:ok, nil}
-      q -> if String.length(q) <= 200, do: {:ok, q}, else: {:error, "200 characters at most."}
+      q -> if String.length(q) <= 200, do: {:ok, q}, else: {:error, {:invalid, :search, :too_long}}
     end
   end
 
-  def query(_), do: {:error, "That is not a search."}
+  def query(_), do: {:error, {:invalid, :search, :not_text}}
 end

@@ -38,6 +38,16 @@ defmodule Aveline.Agents.BuilderRules do
           | :no_builder
           | :over_budget
 
+  @typedoc "A request's state (`agent_requests.state`)."
+  @type request_state :: :pending | :approved | :declined | :revealed | :void
+
+  @typedoc "An owner's answer to a request."
+  @type answer :: :approved | :declined
+
+  @typedoc "Where a person's new threads go (`route/3`), and where a move sends a thread."
+  @type route :: :auto | :mine | :main
+  @type move_to :: :mine | :main
+
   @adds_per_day 3
   @requests_per_day 3
   @approval_hours 24
@@ -69,7 +79,7 @@ defmodule Aveline.Agents.BuilderRules do
   def ask(:member, false, false), do: :file
 
   @doc "An owner answers a request, once (`state` its state now)."
-  @spec answer(role(), :pending | :approved | :declined | :revealed | :void) :: :answer | {:error, refusal()}
+  @spec answer(role(), request_state()) :: :answer | {:error, refusal()}
   def answer(:member, _state), do: {:error, :owners_only}
   def answer(:owner, :pending), do: :answer
   def answer(:owner, :approved), do: {:error, :answered}
@@ -112,22 +122,47 @@ defmodule Aveline.Agents.BuilderRules do
         }
 
   @doc """
-  Move a thread `to` `"mine"` (its starter's builder) or `"main"` (the
+  Move a thread `to` `:mine` (its starter's builder) or `:main` (the
   deployer): its starter or an owner; never to anyone else's builder.
   `{:ok, agent_id}` (nil: the deployer).
   """
-  @spec move(String.t(), role(), thread_facts(), String.t()) :: {:ok, pos_integer() | nil} | {:error, refusal()}
+  @spec move(String.t(), role(), thread_facts(), move_to()) :: {:ok, pos_integer() | nil} | {:error, refusal()}
   def move(actor_id, role, %{created_by: starter} = thread, to) do
     if role == :owner or (starter != nil and starter == actor_id),
       do: target(thread, to),
       else: {:error, :not_found}
   end
 
-  defp target(%{agent_id: nil}, "main"), do: {:error, :already}
-  defp target(%{agent_id: _}, "main"), do: {:ok, nil}
-  defp target(%{starter_builder: nil}, "mine"), do: {:error, :no_builder}
-  defp target(%{starter_builder: id, agent_id: id}, "mine"), do: {:error, :already}
-  defp target(%{starter_builder: id}, "mine"), do: {:ok, id}
+  defp target(%{agent_id: nil}, :main), do: {:error, :already}
+  defp target(%{agent_id: _}, :main), do: {:ok, nil}
+  defp target(%{starter_builder: nil}, :mine), do: {:error, :no_builder}
+  defp target(%{starter_builder: id, agent_id: id}, :mine), do: {:error, :already}
+  defp target(%{starter_builder: id}, :mine), do: {:ok, id}
+
+  @doc "Every request state there is."
+  @spec request_states() :: [request_state()]
+  def request_states, do: [:pending, :approved, :declined, :revealed, :void]
+
+  @doc "A stored request state, read back: only the five the table holds."
+  @spec request_state!(String.t()) :: request_state()
+  def request_state!("pending"), do: :pending
+  def request_state!("approved"), do: :approved
+  def request_state!("declined"), do: :declined
+  def request_state!("revealed"), do: :revealed
+  def request_state!("void"), do: :void
+
+  @doc "A routing choice in a request (`{route}`): one of `routes/0`, else not a request."
+  @spec parse_route(term()) :: {:ok, route()} | {:error, :not_a_request}
+  def parse_route(%{"route" => "auto"}), do: {:ok, :auto}
+  def parse_route(%{"route" => "mine"}), do: {:ok, :mine}
+  def parse_route(%{"route" => "main"}), do: {:ok, :main}
+  def parse_route(_body), do: {:error, :not_a_request}
+
+  @doc "Where a move sends a thread (`{to}`): mine or main, else not a request."
+  @spec parse_move_to(term()) :: {:ok, move_to()} | {:error, :not_a_request}
+  def parse_move_to(%{"to" => "mine"}), do: {:ok, :mine}
+  def parse_move_to(%{"to" => "main"}), do: {:ok, :main}
+  def parse_move_to(_body), do: {:error, :not_a_request}
 
   @doc "The routing choices a person may make for the threads they start."
   @spec routes() :: [String.t()]
