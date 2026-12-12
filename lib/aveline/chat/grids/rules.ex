@@ -17,6 +17,9 @@ defmodule Aveline.Chat.Grids.Rules do
   @spec max_pages() :: pos_integer()
   def max_pages, do: 12
 
+  @typedoc "A grid refused, as data (`Aveline.Chat.Refusal` says it)."
+  @type refusal :: {:invalid, :grid, Aveline.Chat.Refusal.grid_reason()}
+
   @doc """
   A grid as the agent sends it, beside `count` images in order: `%{"variants"
   => [name], "pages" => [name], "cells" => [%{"variant" => name, "page" =>
@@ -25,42 +28,44 @@ defmodule Aveline.Chat.Grids.Rules do
   every image stands in exactly one cell; a cell holds one image.
   `{:ok, %{variants, pages, cells: [%{variant: i, page: j, image: k}]}}`.
   """
-  @spec check(term(), non_neg_integer()) :: {:ok, map()} | {:error, String.t()}
+  @spec check(term(), non_neg_integer()) :: {:ok, map()} | {:error, refusal()}
   def check(raw, count) when is_binary(raw) do
     case Jason.decode(raw) do
       {:ok, map} -> check(map, count)
-      _ -> {:error, "A grid is JSON: {variants, pages, cells}."}
+      _ -> grid(:not_json)
     end
   end
 
   def check(%{} = g, count) do
-    with {:ok, variants} <- names(g["variants"], max_variants(), "variant"),
-         {:ok, pages} <- names(g["pages"], max_pages(), "page"),
+    with {:ok, variants} <- names(g["variants"], max_variants(), :variant),
+         {:ok, pages} <- names(g["pages"], max_pages(), :page),
          {:ok, cells} <- cells(g["cells"], variants, pages, count) do
       {:ok, %{variants: variants, pages: pages, cells: cells}}
     end
   end
 
-  def check(_, _), do: {:error, "A grid is {variants, pages, cells}."}
+  def check(_, _), do: grid(:shape)
+
+  defp grid(reason), do: {:error, {:invalid, :grid, reason}}
 
   defp names(list, max, what) when is_list(list) and list != [] and length(list) <= max do
     Enum.reduce_while(list, {:ok, []}, fn raw, {:ok, acc} ->
-      case is_binary(raw) && Aveline.Chat.Rules.check_line(raw, 40, "A #{what}'s name") do
+      case name(raw) do
         {:ok, name} ->
           if name in acc,
-            do: {:halt, {:error, "Each #{what} once: #{name} twice."}},
+            do: {:halt, grid({:name, what, {:twice, name}})},
             else: {:cont, {:ok, acc ++ [name]}}
 
-        {:error, sentence} ->
-          {:halt, {:error, sentence}}
-
-        _ ->
-          {:halt, {:error, "A #{what}'s name is words."}}
+        {:error, line} ->
+          {:halt, grid({:name, what, line})}
       end
     end)
   end
 
-  defp names(_, max, what), do: {:error, "A grid has 1 to #{max} #{what}s."}
+  defp names(_, _max, what), do: grid({:names, what, :count})
+
+  defp name(raw) when is_binary(raw), do: Aveline.Line.check(raw, 40)
+  defp name(_raw), do: {:error, :not_words}
 
   defp cells(list, variants, pages, count) when is_list(list) do
     result =
@@ -71,31 +76,31 @@ defmodule Aveline.Chat.Grids.Rules do
 
           cond do
             vi == nil or pi == nil ->
-              {:halt, {:error, "A cell names a variant and a page of the grid."}}
+              {:halt, grid(:cell_unknown)}
 
             k < 0 or k >= count ->
-              {:halt, {:error, "A cell's image is one of the images sent (0 to #{count - 1})."}}
+              {:halt, grid({:cell_image, count})}
 
             Enum.any?(acc, &(&1.variant == vi and &1.page == pi)) ->
-              {:halt, {:error, "One image a cell: #{v} · #{p} twice."}}
+              {:halt, grid({:cell_twice, v, p})}
 
             Enum.any?(acc, &(&1.image == k)) ->
-              {:halt, {:error, "Each image in one cell."}}
+              {:halt, grid(:image_twice)}
 
             true ->
               {:cont, {:ok, acc ++ [%{variant: vi, page: pi, image: k}]}}
           end
 
         _, _ ->
-          {:halt, {:error, "A cell is {variant, page, image}."}}
+          {:halt, grid(:cell_shape)}
       end)
 
     case result do
       {:ok, cells} when length(cells) == count and count > 0 -> {:ok, cells}
-      {:ok, _} -> {:error, "Every image stands in one cell of the grid."}
+      {:ok, _} -> grid(:uncovered)
       error -> error
     end
   end
 
-  defp cells(_, _, _, _), do: {:error, "A grid's cells are a list."}
+  defp cells(_, _, _, _), do: grid(:cells_shape)
 end

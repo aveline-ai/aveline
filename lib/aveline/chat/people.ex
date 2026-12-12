@@ -30,19 +30,25 @@ defmodule Aveline.Chat.People do
   workspace alone: another workspace's id is "not there", the same
   answer as an id that names nothing.
 
-  Each function answers `{:ok, json_text}` (or `{:ok, data}` where noted)
-  or `{:error, error}` (`Aveline.Chat.Json`).
+  Each door is `parse -> load -> decide -> write -> render`: the pure
+  steps are `Aveline.Chat.Commands` (and `Aveline.Cards.Commands`,
+  `Aveline.Chat.Uploads`, `Aveline.Chat.Forms.Rules`), deciding on typed
+  facts (`Aveline.Chat.Facts`); this module loads and writes through the
+  stores. Each answers `{:ok, json_text}` (or `{:ok, data}` where noted)
+  or `{:error, reason}`: a refusal as data, said by
+  `Aveline.Chat.Refusal.render/1` in the controller.
   """
 
-  import Aveline.Chat.Json, only: [object: 1, ok: 1, invalid: 1]
+  import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
-  alias Aveline.Cards.Rules, as: Cards
+  alias Aveline.Cards.Commands, as: CardCommands
   alias Aveline.Chat.Bell.Rules, as: BellRules
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Forms.Store, as: Forms
-  alias Aveline.Chat.{Image, Json, Limiter, Member, Rules, Scope, Store, Text, Wire}
+  alias Aveline.Chat.{Commands, Facts, Json, Limiter, Member, Refusal, Rules, Scope, Store, Uploads, Wire}
 
-  @type answer :: Json.answer()
+  @typedoc "A door's answer: the JSON, or a refusal as data."
+  @type answer :: {:ok, String.t()} | {:error, Refusal.t()}
 
   @doc "Messages a page of a thread holds."
   @spec page_size() :: pos_integer()
@@ -51,20 +57,6 @@ defmodule Aveline.Chat.People do
   def per_minute, do: 30
   @spec per_hour() :: pos_integer()
   def per_hour, do: 600
-  @spec limited_message() :: String.t()
-  def limited_message, do: "That's a lot at once. Try again in a minute."
-  @spec too_many_images_message() :: String.t()
-  def too_many_images_message, do: "Up to 4 images."
-  @spec too_many_agent_images_message() :: String.t()
-  def too_many_agent_images_message, do: "Up to 10 images."
-  @spec big_image_message() :: String.t()
-  def big_image_message, do: "Each image is 6 MB at most."
-  @spec heavy_message_message() :: String.t()
-  def heavy_message_message, do: "The images on one message are 24 MB at most."
-  @spec not_an_image_message() :: String.t()
-  def not_an_image_message, do: "PNG, JPEG, WebP or GIF only."
-  @spec answered_message() :: String.t()
-  def answered_message, do: "Already answered."
   @doc "Threads a page of the list holds."
   @spec list_page_size() :: pos_integer()
   def list_page_size, do: 30
@@ -74,13 +66,9 @@ defmodule Aveline.Chat.People do
   @doc "Uploads (multipart posts) one account may start a minute."
   @spec uploads_per_minute() :: pos_integer()
   def uploads_per_minute, do: 20
-  @spec busy_message() :: String.t()
-  def busy_message, do: "One upload at a time. Try again in a moment."
   @doc "Images one account may fetch a minute."
   @spec files_per_minute() :: pos_integer()
   def files_per_minute, do: 120
-
-  defp enter(%Member{user_id: user_id, role: role}), do: {:ok, {user_id, role}}
 
   defp role_name(role), do: Aveline.Workspaces.Rules.role_name(role)
 
@@ -141,43 +129,8 @@ defmodule Aveline.Chat.People do
 
   defp next_cursor(_, _), do: nil
 
-  @doc """
-  A page cursor on the wire: `<order_us>_<id>` (the agent's), or
-  `<pinned 0|1>_<order_us>_<id>` (a person's, whose pins lead).
-  """
-  @spec cursor_to_string(tuple()) :: String.t()
-  def cursor_to_string({us, id}), do: "#{us}_#{id}"
-  def cursor_to_string({p, us, id}), do: "#{p}_#{us}_#{id}"
-
-  @doc "A cursor from the wire; anything else is the first page (nil)."
-  @spec parse_cursor(term()) :: tuple() | nil
-  def parse_cursor(raw) when is_binary(raw) do
-    case Text.split(raw, "_") do
-      [us, id] ->
-        with {:ok, us} <- Rules.parse_bounded(us),
-             {:ok, id} when id > 0 <- Rules.parse_bounded(id) do
-          {us, id}
-        else
-          _ -> nil
-        end
-
-      [p, us, id] when p in ["0", "1"] ->
-        with {:ok, us} <- Rules.parse_bounded(us),
-             {:ok, id} when id > 0 <- Rules.parse_bounded(id) do
-          {String.to_integer(p), us, id}
-        else
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
-  end
-
-  def parse_cursor(_), do: nil
-
   defp more_json(nil), do: nil
-  defp more_json(cursor), do: cursor_to_string(cursor)
+  defp more_json(cursor), do: Commands.cursor_to_string(cursor)
 
   @doc """
   `GET /?before=`: `{role, me, shortcuts, threads, more, people, skills,
@@ -188,23 +141,21 @@ defmodule Aveline.Chat.People do
   workspace overview.
   """
   @spec threads_json(Scope.t(), Member.t(), map(), String.t() | nil, integer()) :: answer()
-  def threads_json(scope, me, workspace, before, now_ms) do
-    with {:ok, {user_id, role}} <- enter(me) do
-      owner? = role == :owner
-      {shown, next} = list_page(scope, user_id, owner?, parse_cursor(before))
+  def threads_json(scope, %Member{user_id: user_id, role: role}, workspace, before, now_ms) do
+    owner? = role == :owner
+    {shown, next} = list_page(scope, user_id, owner?, Commands.parse_cursor(before))
 
-      {:ok,
-       ok([
-         {"role", role_name(role)},
-         {"me", user_id},
-         {"shortcuts", shortcuts_json(role)},
-         {"threads", listed(shown, now_ms, owner?)},
-         {"more", more_json(next)},
-         {"people", people_json(scope)},
-         skills_count(),
-         {"workspace", workspace}
-       ])}
-    end
+    {:ok,
+     ok([
+       {"role", role_name(role)},
+       {"me", user_id},
+       {"shortcuts", shortcuts_json(role)},
+       {"threads", listed(shown, now_ms, owner?)},
+       {"more", more_json(next)},
+       {"people", people_json(scope)},
+       skills_count(),
+       {"workspace", workspace}
+     ])}
   end
 
   @doc """
@@ -212,26 +163,27 @@ defmodule Aveline.Chat.People do
   newest activity first.
   """
   @spec archived_json(Scope.t(), Member.t(), map(), String.t() | nil, integer()) :: answer()
-  def archived_json(scope, me, workspace, before, now_ms) do
-    with {:ok, {user_id, role}} <- enter(me) do
-      owner? = role == :owner
-      page = Store.Threads.threads(scope, user_id, parse_cursor(before), list_page_size() + 1, archived: true)
-      more? = length(page) > list_page_size()
-      page = Enum.take(page, list_page_size())
+  def archived_json(scope, %Member{user_id: user_id, role: role}, workspace, before, now_ms) do
+    owner? = role == :owner
 
-      {:ok,
-       ok([
-         {"role", role_name(role)},
-         {"me", user_id},
-         {"shortcuts", shortcuts_json(role)},
-         {"archived", true},
-         {"threads", listed(page, now_ms, owner?)},
-         {"more", more_json(next_cursor(more?, page))},
-         {"people", people_json(scope)},
-         skills_count(),
-         {"workspace", workspace}
-       ])}
-    end
+    page =
+      Store.Threads.threads(scope, user_id, Commands.parse_cursor(before), list_page_size() + 1, archived: true)
+
+    more? = length(page) > list_page_size()
+    page = Enum.take(page, list_page_size())
+
+    {:ok,
+     ok([
+       {"role", role_name(role)},
+       {"me", user_id},
+       {"shortcuts", shortcuts_json(role)},
+       {"archived", true},
+       {"threads", listed(page, now_ms, owner?)},
+       {"more", more_json(next_cursor(more?, page))},
+       {"people", people_json(scope)},
+       skills_count(),
+       {"workspace", workspace}
+     ])}
   end
 
   @doc """
@@ -239,50 +191,45 @@ defmodule Aveline.Chat.People do
   together in one keyset page, the owners' pins first on the first page.
   """
   @spec all_json(Scope.t(), Member.t(), map(), String.t() | nil, integer()) :: answer()
-  def all_json(scope, me, workspace, before, now_ms) do
-    with {:ok, {user_id, role}} <- enter(me) do
-      owner? = role == :owner
+  def all_json(scope, %Member{user_id: user_id, role: role}, workspace, before, now_ms) do
+    owner? = role == :owner
 
-      {shown, next} =
-        pinned_page(
-          scope,
-          user_id,
-          owner?,
-          parse_cursor(before),
-          fn r, b, l -> Store.Threads.threads(scope, r, b, l, archived: :all) end,
-          true
-        )
+    {shown, next} =
+      pinned_page(
+        scope,
+        user_id,
+        owner?,
+        Commands.parse_cursor(before),
+        fn r, b, l -> Store.Threads.threads(scope, r, b, l, archived: :all) end,
+        true
+      )
 
-      {:ok,
-       ok([
-         {"role", role_name(role)},
-         {"me", user_id},
-         {"shortcuts", shortcuts_json(role)},
-         {"archived", "all"},
-         {"threads", listed(shown, now_ms, owner?)},
-         {"more", more_json(next)},
-         {"people", people_json(scope)},
-         skills_count(),
-         {"workspace", workspace}
-       ])}
-    end
+    {:ok,
+     ok([
+       {"role", role_name(role)},
+       {"me", user_id},
+       {"shortcuts", shortcuts_json(role)},
+       {"archived", "all"},
+       {"threads", listed(shown, now_ms, owner?)},
+       {"more", more_json(next)},
+       {"people", people_json(scope)},
+       skills_count(),
+       {"workspace", workspace}
+     ])}
   end
 
-  defp parse_id(raw) do
-    case Rules.parse_bounded(raw) do
-      {:ok, id} when id > 0 -> {:ok, id}
-      _ -> {:error, Rules.not_found()}
-    end
-  end
-
+  # Load: a thread of this workspace by the path's id, else not there.
   defp find_thread(scope, raw) do
-    with {:ok, id} <- parse_id(raw) do
-      case Store.Threads.thread(scope, id) do
-        nil -> {:error, Rules.not_found()}
-        thread -> {:ok, thread}
-      end
-    end
+    with {:ok, id} <- Commands.parse_id(raw), do: found(Store.Threads.thread(scope, id))
   end
+
+  # Load: a message of this workspace by the path's id, else not there.
+  defp find_message(scope, raw) do
+    with {:ok, id} <- Commands.parse_id(raw), do: found(Store.Messages.message(scope, id))
+  end
+
+  defp found(nil), do: {:error, :not_found}
+  defp found(row), do: {:ok, row}
 
   @doc """
   `GET /threads/:id?before=`: `{role, me, thread, shortcuts, messages,
@@ -291,15 +238,9 @@ defmodule Aveline.Chat.People do
   its span covers.
   """
   @spec thread_json(Scope.t(), Member.t(), term(), String.t() | nil, integer()) :: answer()
-  def thread_json(scope, me, raw_id, before, now_ms) do
-    with {:ok, {user_id, role}} <- enter(me),
-         {:ok, thread} <- find_thread(scope, raw_id) do
-      before =
-        case before && Rules.parse_bounded(before) do
-          {:ok, n} -> n
-          _ -> 0
-        end
-
+  def thread_json(scope, %Member{user_id: user_id, role: role}, raw_id, before, now_ms) do
+    with {:ok, thread} <- find_thread(scope, raw_id) do
+      before = Commands.parse_before(before)
       page = Store.Messages.messages(scope, thread.id, before, page_size() + 1)
       more? = length(page) > page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
@@ -354,64 +295,7 @@ defmodule Aveline.Chat.People do
     end)
   end
 
-  # ---------- Images ----------
-
-  @doc """
-  The files' sizes, before a byte of them is read: at most four, each at
-  most 6 MB, 24 MB together.
-  """
-  @spec check_sizes([non_neg_integer()]) :: :ok | {:error, String.t()}
-  def check_sizes(sizes), do: check_sizes_up_to(sizes, Rules.max_images(), too_many_images_message())
-
-  @doc "`check_sizes/1` with another count (the agent's ten) and its sentence; every byte cap the same."
-  @spec check_sizes_up_to([non_neg_integer()], pos_integer(), String.t()) :: :ok | {:error, String.t()}
-  def check_sizes_up_to(sizes, most, too_many) do
-    cond do
-      length(sizes) > most -> {:error, too_many}
-      Enum.any?(sizes, &(&1 > Rules.max_image_bytes())) -> {:error, big_image_message()}
-      Enum.sum(sizes) > Rules.max_message_image_bytes() -> {:error, heavy_message_message()}
-      true -> :ok
-    end
-  end
-
-  @doc "`check_sizes/1` for the controller, as the API's error."
-  @spec sizes_json([non_neg_integer()]) :: :ok | {:error, Json.error()}
-  def sizes_json(sizes) do
-    case check_sizes(sizes) do
-      :ok -> :ok
-      {:error, sentence} -> {:error, invalid(sentence)}
-    end
-  end
-
-  @doc """
-  Check every file: at most four, each at most 6 MB (24 MB together), each
-  a PNG, JPEG, WebP or GIF by its bytes. Refused whole.
-  """
-  @spec check_images([binary()]) :: {:ok, [map()]} | {:error, String.t()}
-  def check_images(files), do: check_images_up_to(files, Rules.max_images(), too_many_images_message())
-
-  @doc "`check_images/1` with another count (the agent's ten) and its sentence."
-  @spec check_images_up_to([binary()], pos_integer(), String.t()) :: {:ok, [map()]} | {:error, String.t()}
-  def check_images_up_to(files, most, too_many) do
-    with :ok <- check_sizes_up_to(Enum.map(files, &byte_size/1), most, too_many) do
-      Enum.reduce_while(files, {:ok, []}, fn bytes, {:ok, acc} ->
-        case Image.sniff(bytes) do
-          {:ok, s} -> {:cont, {:ok, [Map.put(s, :bytes, bytes) | acc]}}
-          :error -> {:halt, {:error, not_an_image_message()}}
-        end
-      end)
-      |> case do
-        {:ok, uploads} -> {:ok, Enum.reverse(uploads)}
-        error -> error
-      end
-    end
-  end
-
-  @doc "The bytes a message's images take."
-  @spec upload_bytes([map()]) :: non_neg_integer()
-  def upload_bytes(uploads), do: Enum.reduce(uploads, 0, &(&2 + byte_size(&1.bytes)))
-
-  # ---------- Budgets ----------
+  # ---------- Limits ----------
 
   @doc "The account's minute and hour of posts."
   @spec buckets(String.t()) :: [{String.t(), pos_integer(), pos_integer()}]
@@ -422,51 +306,42 @@ defmodule Aveline.Chat.People do
     ]
   end
 
-  @doc "A refusal from the limiter as the API's error."
-  @spec limited({:refused, String.t(), integer()}) :: Json.error()
-  def limited({:refused, _key, retry_after_s}),
-    do: {:limited, "rate_limited", limited_message(), max(retry_after_s, 1)}
-
+  # Spend from the buckets (IO: the limiter), or the reason to answer.
   defp allow(buckets) do
     case Limiter.allow(buckets) do
       :ok -> :ok
-      refused -> {:error, limited(refused)}
+      {:refused, _key, retry_after_s} -> {:error, {:rate_limited, max(retry_after_s, 1)}}
     end
   end
 
-  @doc "Spend one of the account's minute of acts (`:ok`, or the 429 to answer)."
-  @spec acting(String.t()) :: :ok | {:error, Json.error()}
-  def acting(user_id), do: allow([{"chat_act:" <> user_id <> ":minute", acts_per_minute(), 60}])
-
-  @doc "A day's or the store's budget spent: the sentence, an hour to wait."
-  @spec over_budget(String.t()) :: Json.error()
-  def over_budget(sentence), do: {:limited, "workshop_budget", sentence, 3600}
-
-  # Rename and archive: the thread's maker or an owner; anyone else is
-  # told it is not there.
-  defp manage(scope, me, raw_id) do
-    with {:ok, {user_id, role}} <- enter(me),
-         :ok <- acting(user_id),
-         {:ok, thread} <- find_thread(scope, raw_id) do
-      if Rules.may_manage?(user_id, role, thread.created_by),
-        do: {:ok, thread},
-        else: {:error, Rules.not_found()}
-    end
-  end
+  defp acts(user_id), do: allow([{"chat_act:" <> user_id <> ":minute", acts_per_minute(), 60}])
 
   @doc """
-  The optimistic id a client sends with a message, echoed on its copy: a
-  ref (`Aveline.Chat.Rules.check_ref/1`) of at most 40 bytes, else nil.
+  Spend one of the account's minute of acts: `:ok`, or the 429 rendered
+  (the docs', builders' and queries' doors still speak the envelope's
+  errors: `Aveline.Refusal.from_chat/1` reads it back).
   """
-  @spec clean_client_ref(term()) :: String.t() | nil
-  def clean_client_ref(ref) when is_binary(ref) do
-    case Rules.check_ref(ref) do
-      {:ok, r} when r != "" and byte_size(r) <= 40 -> r
-      _ -> nil
-    end
-  end
+  @spec acting(String.t()) :: :ok | {:error, Json.error()}
+  def acting(user_id), do: rendered(acts(user_id))
 
-  def clean_client_ref(_), do: nil
+  @doc "A refusal from the limiter as the envelope's error (for the areas still speaking it)."
+  @spec limited({:refused, String.t(), integer()}) :: Json.error()
+  def limited({:refused, _key, retry_after_s}), do: Refusal.render({:rate_limited, max(retry_after_s, 1)})
+
+  @doc "`Aveline.Chat.Commands.field/3`, its refusal rendered (for the areas still speaking the envelope's errors)."
+  @spec field(term(), String.t(), (term() -> boolean())) :: {:ok, term()} | {:error, Json.error()}
+  def field(body, key, ok?), do: rendered(Commands.field(body, key, ok?))
+
+  defp rendered({:error, reason}), do: {:error, Refusal.render(reason)}
+  defp rendered(ok), do: ok
+
+  # Rename and archive: the thread's maker or an owner (one act).
+  defp manage(scope, %Member{user_id: user_id, role: role}, raw_id) do
+    with :ok <- acts(user_id),
+         {:ok, thread} <- find_thread(scope, raw_id),
+         :ok <- Commands.may_manage(user_id, role, Facts.thread(thread)),
+         do: {:ok, thread}
+  end
 
   # ---------- Posting ----------
 
@@ -478,14 +353,13 @@ defmodule Aveline.Chat.People do
   `closed` once answered or withdrawn. `{message, answer}`.
   """
   @spec answer_form_json(Scope.t(), Member.t(), term(), term(), term()) :: answer()
-  def answer_form_json(scope, me, raw_thread, raw_form, body) do
-    with {:ok, {user_id, _role}} <- enter(me),
-         {:ok, thread} <- find_thread(scope, raw_thread),
-         {:ok, form_id} <- parse_id(raw_form),
-         %{} = form <- Forms.get(scope, form_id) || {:error, Rules.not_found()},
-         true <- form.thread_id == thread.id || {:error, Rules.not_found()},
-         :ok <- acting(user_id),
-         {:ok, answers} <- validated(FormRules.check_answers(form, answers_field(body))) do
+  def answer_form_json(scope, %Member{user_id: user_id}, raw_thread, raw_form, body) do
+    with {:ok, thread} <- find_thread(scope, raw_thread),
+         {:ok, form_id} <- Commands.parse_id(raw_form),
+         {:ok, form} <- found(Forms.get(scope, form_id)),
+         true <- form.thread_id == thread.id || {:error, :not_found},
+         :ok <- acts(user_id),
+         {:ok, answers} <- FormRules.check_answers(form, Commands.answers_field(body)) do
       draft = %{
         thread_id: thread.id,
         user_id: user_id,
@@ -500,38 +374,30 @@ defmodule Aveline.Chat.People do
 
       post = fn -> Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, 0)) end
 
-      case Forms.record_answer(scope, form.id, answers, post) do
-        {:ok, _form, said} ->
-          said = Store.Messages.message(scope, said.id) || said
-          asked = Store.Messages.message(scope, form.message_id)
-          Store.Reads.mark_read(scope, user_id, thread.id, said.id)
-          announce_message(scope, thread, said, nil)
+      with {:ok, _form, said} <- answered(Forms.record_answer(scope, form.id, answers, post)) do
+        said = Store.Messages.message(scope, said.id) || said
+        asked = Store.Messages.message(scope, form.message_id)
+        Store.Reads.mark_read(scope, user_id, thread.id, said.id)
+        announce_message(scope, thread, said, nil)
 
-          if asked,
-            do: Store.Broadcasts.announce(scope, {:thread, thread.id, "card", Wire.message_json(asked, nil)})
+        if asked,
+          do: Store.Broadcasts.announce(scope, {:thread, thread.id, "card", Wire.message_json(asked, nil)})
 
-          Store.Broadcasts.announce(scope, :inbox)
+        Store.Broadcasts.announce(scope, :inbox)
 
-          {:ok,
-           ok([
-             {"message", asked && Wire.message_json(asked, nil)},
-             {"answer", Wire.message_json(said, nil)}
-           ])}
-
-        {:error, :closed} ->
-          {:error, {:conflict, "closed", "These questions are answered or withdrawn already."}}
-
-        {:error, :not_found} ->
-          {:error, Rules.not_found()}
-
-        {:error, sentence} when is_binary(sentence) ->
-          {:error, over_budget(sentence)}
+        {:ok,
+         ok([
+           {"message", asked && Wire.message_json(asked, nil)},
+           {"answer", Wire.message_json(said, nil)}
+         ])}
       end
     end
   end
 
-  defp answers_field(%{} = body), do: body["answers"]
-  defp answers_field(_), do: nil
+  defp answered({:ok, form, said}), do: {:ok, form, said}
+  defp answered({:error, :closed}), do: {:error, {:conflict, :answers_closed}}
+  defp answered({:error, :not_found}), do: {:error, :not_found}
+  defp answered({:error, {:over_budget, _} = over}), do: {:error, over}
 
   @doc """
   `POST /threads` (`thread` nil: a new thread, titled `title` or from the
@@ -549,26 +415,18 @@ defmodule Aveline.Chat.People do
   """
   @spec post_json(Scope.t(), Member.t(), term(), String.t(), String.t() | nil, String.t() | nil, [binary()], integer()) ::
           answer()
-  def post_json(scope, me, thread, text, title, client_ref, files, now_ms) do
-    with {:ok, {user_id, role}} <- enter(me),
-         {:ok, existing} <- existing_thread(scope, thread),
+  def post_json(scope, %Member{user_id: user_id, role: role}, thread, text, title, client_ref, files, now_ms) do
+    with {:ok, existing} <- existing_thread(scope, thread),
          # The cheap refusals first: the minute's and hour's posts are spent
          # before any image is looked at.
          :ok <- allow(buckets(user_id)),
-         :ok <- validated(check_sizes(Enum.map(files, &byte_size/1))),
-         {:ok, uploads} <- validated(check_images(files)),
-         {:ok, text} <- validated(Rules.check_text(text, uploads != [])),
-         bytes = upload_bytes(uploads),
+         {:ok, uploads} <- Uploads.check_images(files, :person),
+         {:ok, text} <- Rules.check_text(text, uploads != []),
+         bytes = Uploads.bytes(uploads),
          # A first look, so a refused post makes no empty thread; the real
          # check is the write's own, under the account's lock.
-         :ok <- budgeted(Rules.budget(Store.Messages.usage(scope, user_id), bytes)) do
-      tags = Rules.tags(text, Store.role_holders(scope))
-      aside? = tags != []
-
-      # A title the person typed names the thread (the agent will not
-      # rename it); one made from the words is a default.
-      named = title && Rules.check_title(title)
-      title_for = named || if(aside?, do: Rules.aside_title(), else: Rules.title_from(text))
+         :ok <- Rules.budget(Store.Messages.usage(scope, user_id), bytes) do
+      new = Commands.decide_post(text, uploads, title, Store.role_holders(scope))
 
       # A new thread is owned by the agent the person's routing choice
       # names (their builder, or the deployer): docs/agents.md, "Routing".
@@ -576,9 +434,9 @@ defmodule Aveline.Chat.People do
         existing ||
           Store.Threads.create_thread(
             scope,
-            title_for,
+            new.title,
             user_id,
-            named != nil,
+            new.named?,
             Aveline.Agents.Builders.route_for(scope, user_id, now_ms)
           )
 
@@ -586,31 +444,27 @@ defmodule Aveline.Chat.People do
         thread_id: thread.id,
         user_id: user_id,
         kind: "text",
-        body: text,
+        body: new.text,
         replies: [],
         card: nil,
         answer_of: nil,
-        uploads: uploads,
-        tags: tags
+        uploads: new.uploads,
+        tags: new.tags
       }
 
-      case Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, bytes)) do
-        {:ok, message} ->
-          client_ref = clean_client_ref(client_ref)
-          Store.Reads.mark_read(scope, user_id, thread.id, message.id)
-          announce_message(scope, thread, message, client_ref)
-          # An aside never wakes the agent: it is not the agent's to read.
-          if not aside?, do: Store.Broadcasts.announce(scope, :inbox)
-          thread = Store.Threads.thread(scope, thread.id) || thread
+      with {:ok, message} <- Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, bytes)) do
+        client_ref = Commands.clean_client_ref(client_ref)
+        Store.Reads.mark_read(scope, user_id, thread.id, message.id)
+        announce_message(scope, thread, message, client_ref)
+        # An aside never wakes the agent: it is not the agent's to read.
+        if not new.aside?, do: Store.Broadcasts.announce(scope, :inbox)
+        thread = Store.Threads.thread(scope, thread.id) || thread
 
-          {:ok,
-           ok([
-             {"message", Wire.message_json(message, client_ref)},
-             {"thread", Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
-           ])}
-
-        {:error, sentence} ->
-          {:error, over_budget(sentence)}
+        {:ok,
+         ok([
+           {"message", Wire.message_json(message, client_ref)},
+           {"thread", Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
+         ])}
       end
     end
   end
@@ -618,12 +472,9 @@ defmodule Aveline.Chat.People do
   defp existing_thread(_scope, nil), do: {:ok, nil}
   defp existing_thread(scope, raw), do: find_thread(scope, raw)
 
-  defp validated(:ok), do: :ok
-  defp validated({:ok, value}), do: {:ok, value}
-  defp validated({:error, sentence}), do: {:error, invalid(sentence)}
-
-  defp budgeted(:ok), do: :ok
-  defp budgeted({:error, sentence}), do: {:error, over_budget(sentence)}
+  @doc "The files' sizes on disk, before a byte is read (the controller asks it): a person's four."
+  @spec sizes([non_neg_integer()]) :: :ok | {:error, Refusal.t()}
+  def sizes(sizes), do: Uploads.check_sizes(sizes, :person)
 
   @doc """
   A new message, said on its thread's channel and on every member's lobby
@@ -665,8 +516,7 @@ defmodule Aveline.Chat.People do
   @spec rename_json(Scope.t(), Member.t(), term(), term(), integer()) :: answer()
   def rename_json(scope, me, raw_id, body, now_ms) do
     with {:ok, thread} <- manage(scope, me, raw_id),
-         {:ok, title} <- field(body, "title", &is_binary/1),
-         title when is_binary(title) <- Rules.check_title(title) || {:error, invalid(Rules.title_refusal(title))},
+         {:ok, title} <- Commands.parse_title(body),
          :ok <- renamed(Store.Threads.rename_thread(scope, thread.id, title)) do
       thread = %{thread | title: title}
       Store.Broadcasts.announce(scope, {:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
@@ -681,7 +531,7 @@ defmodule Aveline.Chat.People do
   end
 
   defp renamed(:ok), do: :ok
-  defp renamed(:fixed), do: {:error, invalid("This thread keeps its name.")}
+  defp renamed(:fixed), do: {:error, {:invalid, :title, :fixed}}
 
   @doc """
   `POST /threads/:id/pin` and `/unpin` (`pin?`): the reader's own pin on a
@@ -689,9 +539,8 @@ defmodule Aveline.Chat.People do
   channels (`pinned`). `{thread_id, pinned}`.
   """
   @spec pin_json(Scope.t(), Member.t(), term(), boolean()) :: answer()
-  def pin_json(scope, me, raw_id, pin?) do
-    with {:ok, {user_id, _}} <- enter(me),
-         :ok <- acting(user_id),
+  def pin_json(scope, %Member{user_id: user_id}, raw_id, pin?) do
+    with :ok <- acts(user_id),
          {:ok, thread} <- find_thread(scope, raw_id) do
       Store.Threads.set_pin(scope, user_id, thread.id, pin?)
       payload = [{"thread_id", thread.id}, {"pinned", pin?}]
@@ -709,7 +558,7 @@ defmodule Aveline.Chat.People do
 
       # An archived thread is no work in hand: its status goes, said as the
       # agent's `idle` is.
-      if thread.status do
+      if Facts.thread(thread).status? do
         Store.Threads.set_status(scope, thread.id, nil)
         cleared = object([{"thread_id", thread.id}, {"status", nil}, {"kind", "status"}])
         Store.Broadcasts.announce(scope, {:thread, thread.id, "status", cleared})
@@ -732,14 +581,17 @@ defmodule Aveline.Chat.People do
 
   @doc "`POST /threads/:id/read {message_id}`: the reader's mark moves forward (never back)."
   @spec read_json(Scope.t(), Member.t(), term(), term()) :: answer()
-  def read_json(scope, me, raw_id, body) do
-    with {:ok, {user_id, _}} <- enter(me),
-         :ok <- acting(user_id),
+  def read_json(scope, %Member{user_id: user_id}, raw_id, body) do
+    with :ok <- acts(user_id),
          {:ok, thread} <- find_thread(scope, raw_id),
-         {:ok, message_id} <- field(body, "message_id", &is_integer/1) do
-      if message_id > 0 and message_id <= thread.last_message_id do
-        Store.Reads.mark_read(scope, user_id, thread.id, message_id)
-        tell_read(scope, user_id, [thread.id])
+         {:ok, message_id} <- Commands.parse_read(body) do
+      case Commands.decide_read(Facts.thread(thread), message_id) do
+        :mark ->
+          Store.Reads.mark_read(scope, user_id, thread.id, message_id)
+          tell_read(scope, user_id, [thread.id])
+
+        :skip ->
+          :ok
       end
 
       {:ok, ok([])}
@@ -756,23 +608,22 @@ defmodule Aveline.Chat.People do
   as a row of its own (`answer`) so the agent's inbox reads it. `{card}`.
   """
   @spec answer_json(Scope.t(), Member.t(), term(), term()) :: answer()
-  def answer_json(scope, me, raw_id, body) do
-    with {:ok, {user_id, role}} <- enter(me),
-         :ok <- owner_or_unknown(role),
-         :ok <- acting(user_id),
-         {:ok, id} <- parse_id(raw_id),
-         {:ok, card_message} <- found(Store.Messages.message(scope, id)),
-         {:ok, card} <- a_card(card_message),
-         {:ok, answer} <- field(body, "answer", &is_binary/1),
-         {:ok, {action, words}} <- answer_action(answer),
-         {:ok, {:answer, state, _role}} <- card_decision(card, action, role),
-         :ok <- write_answer(scope, id, Atom.to_string(state), user_id) do
+  def answer_json(scope, %Member{user_id: user_id, role: role}, raw_id, body) do
+    with :ok <- CardCommands.owner_only(role),
+         :ok <- acts(user_id),
+         {:ok, card_message} <- find_message(scope, raw_id),
+         {:ok, card} <- CardCommands.card(Facts.message(card_message)),
+         {:ok, answer} <- CardCommands.parse_answer(body),
+         {:ok, {:answer, state, _role}} <- CardCommands.decide(card, {:answer, answer.action}, {:person, role}),
+         :ok <- write_answer(scope, card_message.id, Atom.to_string(state), user_id) do
+      id = card_message.id
+
       answer_row =
         Store.Messages.post(scope, %{
           thread_id: card_message.thread_id,
           user_id: user_id,
           kind: "answer",
-          body: words,
+          body: answer.words,
           replies: [],
           card: nil,
           answer_of: id,
@@ -793,32 +644,16 @@ defmodule Aveline.Chat.People do
     end
   end
 
-  # A member never learns a card door is there (the Workshop's
-  # `enter_as_owner`): asked before anything else is read.
-  defp owner_or_unknown(:owner), do: :ok
-  defp owner_or_unknown(:member), do: {:error, Rules.not_found()}
-
-  defp card_decision(card, action, role) do
-    case Cards.decide(Cards.from_row(card), {:answer, action}, {:person, role}) do
-      {:ok, effect} -> {:ok, effect}
-      {:error, refusal} -> {:error, card_refusal(refusal)}
+  # The write is guarded (`WHERE approval_state = 'pending'`); one that lost
+  # a race reads the card again to say why.
+  defp write_answer(scope, id, state, user_id) do
+    if Store.Cards.answer(scope, id, state, user_id) do
+      :ok
+    else
+      now = Store.Messages.message(scope, id)
+      {:error, CardCommands.lost_answer(now && Facts.message(now))}
     end
   end
-
-  @doc "A card refusal (`Aveline.Cards.Rules.refusal/0`) as the API's error."
-  @spec card_refusal(Cards.refusal()) :: Json.error()
-  def card_refusal(:not_found), do: Rules.not_found()
-  def card_refusal(:answered), do: {:conflict, "answered", answered_message()}
-  def card_refusal(:withdrawn), do: {:conflict, "withdrawn", Rules.withdrawn_message()}
-  def card_refusal(:not_pending), do: {:conflict, "not_pending", "Only a card still waiting is withdrawn."}
-  def card_refusal(:not_approved), do: {:conflict, "not_approved", "Only an approved card is spent."}
-  def card_refusal(:spent), do: {:conflict, "spent", "That card is already spent: a card is used once."}
-  def card_refusal(:ref_taken), do: {:conflict, "ref_taken", "A card already has that ref."}
-
-  def card_refusal(:deployer_only),
-    do:
-      {:forbidden, "deployer_only",
-       "Only the deploying agent may do that. A builder hands its work over (POST handover)."}
 
   @doc """
   `POST /messages/:id/react {reaction}`: the reader's reaction of that kind
@@ -828,27 +663,24 @@ defmodule Aveline.Chat.People do
   agent. `{message_id, reactions}`.
   """
   @spec react_json(Scope.t(), Member.t(), term(), term()) :: answer()
-  def react_json(scope, me, raw_id, body) do
-    with {:ok, {user_id, _}} <- enter(me),
-         :ok <- acting(user_id),
-         {:ok, id} <- parse_id(raw_id),
-         {:ok, message} <- found(Store.Messages.message(scope, id)),
-         :ok <- reactable(message.kind),
-         {:ok, reaction} <- field(body, "reaction", &is_binary/1),
-         :ok <- known_reaction(reaction) do
+  def react_json(scope, %Member{user_id: user_id}, raw_id, body) do
+    with :ok <- acts(user_id),
+         {:ok, message} <- find_message(scope, raw_id),
+         fact = Facts.message(message),
+         {:ok, reaction} <- Commands.parse_reaction(fact, body) do
+      id = message.id
       Store.Reactions.toggle_reaction(scope, id, user_id, reaction)
       now = Store.Messages.message(scope, id) || message
       reactions = Wire.reactions_json(Map.get(now, :reactions, []))
       payload = [{"message_id", id}, {"reactions", reactions}]
       Store.Broadcasts.announce(scope, {:thread, message.thread_id, "reactions", object(payload)})
 
-      # The author's bell asks its count again, wherever they are: never
-      # for their own reaction, never on the agent's words or a card.
-      case {message.kind, message.author} do
-        {"text", %{user_id: author}} when author != user_id ->
+      # The author's bell asks its count again, wherever they are.
+      case Commands.reaction_note(fact, user_id) do
+        {:note, author} ->
           Store.Broadcasts.announce(scope, {:reader, author, "note", object([{"thread_ids", [message.thread_id]}])})
 
-        _ ->
+        :none ->
           :ok
       end
 
@@ -856,65 +688,11 @@ defmodule Aveline.Chat.People do
     end
   end
 
-  defp reactable(kind) do
-    if Rules.reactable?(kind), do: :ok, else: {:error, Rules.not_found()}
-  end
-
-  defp known_reaction(reaction) do
-    if Rules.reaction?(reaction), do: :ok, else: {:error, invalid("That is not one of the reactions.")}
-  end
-
-  defp found(nil), do: {:error, Rules.not_found()}
-  defp found(message), do: {:ok, message}
-
-  defp a_card(%{kind: "approval", card: %{} = card}), do: {:ok, card}
-  defp a_card(_), do: {:error, Rules.not_found()}
-
-  defp answer_action("approve"), do: {:ok, {:approve, "Ship it"}}
-  defp answer_action("decline"), do: {:ok, {:decline, "Not yet"}}
-  defp answer_action(_), do: {:error, invalid("Approve or decline.")}
-
-  defp write_answer(scope, id, state, user_id) do
-    if Store.Cards.answer(scope, id, state, user_id) do
-      :ok
-    else
-      # Lost a race: to the agent's withdrawal, to another owner's tap, or
-      # to the answerer's own role being taken (the card is still pending:
-      # for them it is not there, as for a member).
-      case Store.Messages.message(scope, id) do
-        %{card: %{state: "withdrawn"}} -> {:error, card_refusal(:withdrawn)}
-        %{card: %{state: "pending"}} -> {:error, Rules.not_found()}
-        _ -> {:error, card_refusal(:answered)}
-      end
-    end
-  end
-
-  @doc """
-  A field of a JSON body, of the type `ok?` accepts; anything else
-  (missing, another type, a body that is not an object) is "That is not a
-  request.".
-  """
-  @spec field(term(), String.t(), (term() -> boolean())) :: {:ok, term()} | {:error, Json.error()}
-  def field(%{} = body, key, ok?) do
-    case Map.fetch(body, key) do
-      {:ok, value} -> if ok?.(value), do: {:ok, value}, else: not_a_request()
-      :error -> not_a_request()
-    end
-  end
-
-  def field(_body, _key, _ok?), do: not_a_request()
-
-  defp not_a_request, do: {:error, invalid("That is not a request.")}
-
   # ---------- The bell ----------
 
   @doc "Entries a page of the bell holds."
   @spec bell_page_size() :: pos_integer()
   def bell_page_size, do: 20
-
-  @doc "Entries one `POST /bell/read` may name."
-  @spec bell_read_most() :: pos_integer()
-  def bell_read_most, do: 50
 
   @doc """
   `GET /bell?before=`: the bell's entries for the reader in this
@@ -923,37 +701,32 @@ defmodule Aveline.Chat.People do
   more}`. A `before` that is not a bounded whole number names nothing.
   """
   @spec bell_json(Scope.t(), Member.t(), String.t() | nil) :: answer()
-  def bell_json(scope, me, before) do
-    with {:ok, {user_id, _}} <- enter(me) do
-      items =
-        case before_ms(before) do
-          {:ok, ms} ->
-            threads =
-              scope
-              |> Store.Bell.bell_notes(user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
-              |> Enum.map(&BellRules.note(&1, Scope.page_base(scope)))
+  def bell_json(scope, %Member{user_id: user_id}, before) do
+    items =
+      case Commands.bell_before(before) do
+        {:ok, ms} ->
+          threads =
+            scope
+            |> Store.Bell.bell_notes(user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
+            |> Enum.map(&BellRules.note(&1, Scope.page_base(scope)))
 
-            # Builders added, asked for, answered and removed ring it too.
-            agents =
-              Aveline.Agents.MyAgentDoors.bell_items(scope, user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
+          # Builders added, asked for, answered and removed ring it too.
+          agents =
+            Aveline.Agents.MyAgentDoors.bell_items(scope, user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
 
-            Enum.sort_by(threads ++ agents, & &1.latest_ms, :desc)
+          Enum.sort_by(threads ++ agents, & &1.latest_ms, :desc)
 
-          :error ->
-            []
-        end
+        :error ->
+          []
+      end
 
-      {:ok,
-       ok([
-         {"unread", bell_unread(scope, user_id)},
-         {"items", items |> Enum.take(bell_page_size()) |> Enum.map(&bell_item_json/1)},
-         {"more", length(items) > bell_page_size()}
-       ])}
-    end
+    {:ok,
+     ok([
+       {"unread", bell_unread(scope, user_id)},
+       {"items", items |> Enum.take(bell_page_size()) |> Enum.map(&bell_item_json/1)},
+       {"more", length(items) > bell_page_size()}
+     ])}
   end
-
-  defp before_ms(nil), do: {:ok, 0}
-  defp before_ms(raw), do: Rules.parse_bounded(raw)
 
   defp bell_item_json(note) do
     object([
@@ -976,17 +749,10 @@ defmodule Aveline.Chat.People do
   on the lobby. `{unread}`.
   """
   @spec bell_read_json(Scope.t(), Member.t(), term()) :: answer()
-  def bell_read_json(scope, me, body) do
-    with {:ok, {user_id, _}} <- enter(me),
-         :ok <- acting(user_id),
-         {:ok, items} <- field(body, "items", &(is_list(&1) and length(&1) <= bell_read_most())),
-         {:ok, marks} <- bell_marks(items) do
-      threads = for {subject, at_ms} <- marks, {:ok, id} <- [Rules.parse_bounded(subject)], do: {id, at_ms}
-
-      agent_events =
-        for {"agent:" <> raw, _at_ms} <- marks, {:ok, id} <- [Rules.parse_bounded(raw)], id > 0, do: id
-
-      if agent_events != [], do: Aveline.Agents.Builders.mark(scope, user_id, Enum.max(agent_events))
+  def bell_read_json(scope, %Member{user_id: user_id}, body) do
+    with :ok <- acts(user_id),
+         {:ok, %Commands.BellRead{threads: threads, agent_event: event}} <- Commands.parse_bell_read(body) do
+      if event, do: Aveline.Agents.Builders.mark(scope, user_id, event)
       Enum.each(threads, fn {id, at_ms} -> Store.Bell.bell_mark(scope, user_id, id, BellRules.clamp_ms(at_ms)) end)
 
       case threads |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
@@ -1002,16 +768,6 @@ defmodule Aveline.Chat.People do
   defp bell_unread(scope, user_id),
     do: Store.Bell.bell_unread(scope, user_id) + Aveline.Agents.Builders.bell_unread(scope, user_id)
 
-  defp bell_marks(items) do
-    marks =
-      Enum.map(items, fn
-        %{"subject" => subject, "at_ms" => at_ms} when is_binary(subject) and is_integer(at_ms) -> {subject, at_ms}
-        _ -> nil
-      end)
-
-    if Enum.member?(marks, nil), do: not_a_request(), else: {:ok, marks}
-  end
-
   # The reader's own lobby channels (every tab, every machine) hear that
   # these threads were read, so each bell asks its count again.
   defp tell_read(scope, user_id, thread_ids),
@@ -1020,35 +776,23 @@ defmodule Aveline.Chat.People do
   # ---------- Files and uploads ----------
 
   @doc "`GET /files/:id`: an image of this workspace. `{:ok, stored}` with its bytes."
-  @spec file(Scope.t(), Member.t(), term()) :: {:ok, map()} | {:error, Json.error()}
-  def file(scope, me, raw_id) do
-    with {:ok, {user_id, _}} <- enter(me),
-         {:ok, id} <- parse_id(raw_id),
+  @spec file(Scope.t(), Member.t(), term()) :: {:ok, map()} | {:error, Refusal.t()}
+  def file(scope, %Member{user_id: user_id}, raw_id) do
+    with {:ok, id} <- Commands.parse_id(raw_id),
          # Each answer is up to 6 MB read into memory: a minute's worth per
          # account.
-         :ok <- allow([{"chat_file:" <> user_id <> ":minute", files_per_minute(), 60}]) do
-      case Store.Files.image(scope, id) do
-        nil -> {:error, Rules.not_found()}
-        stored -> {:ok, stored}
-      end
-    end
+         :ok <- allow([{"chat_file:" <> user_id <> ":minute", files_per_minute(), 60}]),
+         do: found(Store.Files.image(scope, id))
   end
 
   @doc """
   Before an upload's body is read: one of the member's minute's uploads,
   so a flood of large bodies is refused before it costs memory.
   """
-  @spec upload_admit(Member.t()) :: {:ok, String.t()} | {:error, Json.error()}
-  def upload_admit(me) do
-    with {:ok, {user_id, _}} <- enter(me),
-         :ok <- allow([{"chat_upload:" <> user_id <> ":minute", uploads_per_minute(), 60}]) do
-      {:ok, user_id}
-    end
+  @spec upload_admit(Member.t()) :: {:ok, String.t()} | {:error, Refusal.t()}
+  def upload_admit(%Member{user_id: user_id}) do
+    with :ok <- allow([{"chat_upload:" <> user_id <> ":minute", uploads_per_minute(), 60}]), do: {:ok, user_id}
   end
-
-  @doc "The answer when this account (or this machine) already reads as many uploads as it may at once."
-  @spec upload_busy() :: Json.error()
-  def upload_busy, do: {:limited, "upload_busy", busy_message(), 2}
 
   @doc "Distinct threads' titles, read once each (the agent's lines name them)."
   @spec titles(Scope.t(), [map()]) :: %{integer() => String.t()}

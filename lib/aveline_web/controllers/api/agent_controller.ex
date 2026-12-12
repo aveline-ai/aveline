@@ -15,17 +15,22 @@ defmodule AvelineWeb.Api.AgentController do
 
   import AvelineWeb.Chat.Reply
 
-  alias Aveline.Chat.{AgentDoors, Store}
+  alias Aveline.Chat.{AgentDoors, Refusal, Store}
   alias AvelineWeb.Chat.Conn
 
+  # The render step: a door's refusal (a reason) said by the chat's renderer.
+  defp said(conn, result), do: reply(conn, Refusal.answer(result))
+  defp image(conn, {:error, reason}), do: send_image(conn, {:error, Refusal.render(reason)})
+  defp image(conn, stored), do: send_image(conn, stored)
+
   @spec whoami(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def whoami(conn, _params), do: reply(conn, AgentDoors.whoami_json(Conn.scope(conn), Conn.agent(conn)))
+  def whoami(conn, _params), do: said(conn, AgentDoors.whoami_json(Conn.scope(conn), Conn.agent(conn)))
 
   @spec inbox(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def inbox(conn, params) do
     scope = Conn.scope(conn)
 
-    answer =
+    result =
       AgentDoors.inbox_json(
         scope,
         Conn.agent(conn),
@@ -37,7 +42,7 @@ defmodule AvelineWeb.Api.AgentController do
     # A kept-alive connection's process serves the next request too: it
     # stops listening, and nothing heard is left in its mailbox.
     Store.Broadcasts.unsubscribe_inbox(scope)
-    reply(conn, answer)
+    said(conn, result)
   end
 
   @doc "A message: JSON, or a multipart form of the same fields with up to ten `images[]`."
@@ -76,13 +81,13 @@ defmodule AvelineWeb.Api.AgentController do
 
   # A file under any other name is refused; then the sizes on disk are
   # judged before a byte is read into memory; only then are the files read.
-  defp with_files(conn, files, fields, answer, grid? \\ false) do
-    sizes = AgentDoors.sizes_json(Enum.map(files, &File.stat!(&1.path).size), grid?)
+  defp with_files(conn, files, fields, door, grid? \\ false) do
+    sizes = AgentDoors.sizes(Enum.map(files, &File.stat!(&1.path).size), grid?)
 
     cond do
-      holds_upload?(fields) -> reply(conn, {:error, AgentDoors.stray_file()})
-      sizes == :ok -> reply(conn, answer.(Enum.map(files, &File.read!(&1.path))))
-      true -> reply(conn, sizes)
+      holds_upload?(fields) -> said(conn, {:error, {:invalid, :images, :stray}})
+      sizes == :ok -> said(conn, door.(Enum.map(files, &File.read!(&1.path))))
+      true -> said(conn, sizes)
     end
   end
 
@@ -93,55 +98,52 @@ defmodule AvelineWeb.Api.AgentController do
 
   @spec status(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def status(conn, _params),
-    do: reply(conn, AgentDoors.status_json(Conn.scope(conn), Conn.agent(conn), conn.body_params, now_ms()))
+    do: said(conn, AgentDoors.status_json(Conn.scope(conn), Conn.agent(conn), conn.body_params, now_ms()))
 
   @spec threads(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def threads(conn, params),
-    do: reply(conn, AgentDoors.threads_json(Conn.scope(conn), Conn.agent(conn), opt_string(params["before"]), now_ms()))
+    do: said(conn, AgentDoors.threads_json(Conn.scope(conn), Conn.agent(conn), opt_string(params["before"]), now_ms()))
 
   @spec thread(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def thread(conn, %{"id" => id} = params),
     do:
-      reply(
-        conn,
-        AgentDoors.thread_json(Conn.scope(conn), Conn.agent(conn), id, opt_string(params["before"]), now_ms())
-      )
+      said(conn, AgentDoors.thread_json(Conn.scope(conn), Conn.agent(conn), id, opt_string(params["before"]), now_ms()))
 
   @spec handover(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def handover(conn, _params),
-    do: reply(conn, AgentDoors.handover_json(Conn.scope(conn), Conn.agent(conn), conn.body_params, now_ms()))
+    do: said(conn, AgentDoors.handover_json(Conn.scope(conn), Conn.agent(conn), conn.body_params, now_ms()))
 
   @spec rename(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def rename(conn, %{"id" => id}),
-    do: reply(conn, AgentDoors.rename_json(Conn.scope(conn), Conn.agent(conn), id, conn.body_params, now_ms()))
+    do: said(conn, AgentDoors.rename_json(Conn.scope(conn), Conn.agent(conn), id, conn.body_params, now_ms()))
 
   @doc "A card's facts by its id: the only approval there is."
   @spec card(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def card(conn, %{"id" => id}), do: reply(conn, AgentDoors.card_json(Conn.scope(conn), Conn.agent(conn), id))
+  def card(conn, %{"id" => id}), do: said(conn, AgentDoors.card_json(Conn.scope(conn), Conn.agent(conn), id))
 
   @spec ask(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def ask(conn, _params), do: reply(conn, AgentDoors.ask_json(Conn.scope(conn), Conn.agent(conn), conn.body_params))
+  def ask(conn, _params), do: said(conn, AgentDoors.ask_json(Conn.scope(conn), Conn.agent(conn), conn.body_params))
 
   @spec withdraw_form(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def withdraw_form(conn, %{"id" => id}),
-    do: reply(conn, AgentDoors.withdraw_form_json(Conn.scope(conn), Conn.agent(conn), id))
+    do: said(conn, AgentDoors.withdraw_form_json(Conn.scope(conn), Conn.agent(conn), id))
 
   @spec spend(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def spend(conn, %{"id" => id}), do: reply(conn, AgentDoors.spend_json(Conn.scope(conn), Conn.agent(conn), id))
+  def spend(conn, %{"id" => id}), do: said(conn, AgentDoors.spend_json(Conn.scope(conn), Conn.agent(conn), id))
 
   @spec withdraw(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def withdraw(conn, %{"id" => id}), do: reply(conn, AgentDoors.withdraw_json(Conn.scope(conn), Conn.agent(conn), id))
+  def withdraw(conn, %{"id" => id}), do: said(conn, AgentDoors.withdraw_json(Conn.scope(conn), Conn.agent(conn), id))
 
   @spec file(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def file(conn, %{"id" => id}), do: send_image(conn, AgentDoors.file(Conn.scope(conn), Conn.agent(conn), id))
+  def file(conn, %{"id" => id}), do: image(conn, AgentDoors.file(Conn.scope(conn), Conn.agent(conn), id))
 
   @spec releases(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def releases(conn, params),
-    do: reply(conn, Aveline.Releases.agent_list_json(Conn.scope(conn), opt_string(params["before"])))
+    do: said(conn, Aveline.Releases.agent_list_json(Conn.scope(conn), opt_string(params["before"])))
 
   @spec post_release(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def post_release(conn, _params),
-    do: reply(conn, Aveline.Releases.post_json(Conn.scope(conn), Conn.agent(conn), conn.body_params, now_ms()))
+    do: said(conn, Aveline.Releases.post_json(Conn.scope(conn), Conn.agent(conn), conn.body_params, now_ms()))
 
   defp to_s(value) when is_integer(value), do: Integer.to_string(value)
   defp to_s(value), do: value

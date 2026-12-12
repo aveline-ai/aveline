@@ -77,8 +77,8 @@ defmodule Aveline.Chat.RulesTest do
   test "budgets are one rule" do
     fresh = %{day_messages: 0, day_bytes: 0, total_bytes: 0}
     assert :ok = Rules.budget(fresh, 6_000_000)
-    day = Rules.day_full_message()
-    store = Rules.store_full_message()
+    day = {:over_budget, :day}
+    store = {:over_budget, :store}
     assert {:error, ^day} = Rules.budget(%{fresh | day_messages: Rules.day_messages()}, 0)
     assert {:error, ^day} = Rules.budget(%{fresh | day_bytes: Rules.day_bytes() - 10}, 11)
     assert {:error, ^store} = Rules.budget(%{fresh | total_bytes: Rules.total_bytes()}, 1)
@@ -160,10 +160,10 @@ defmodule Aveline.Chat.RulesTest do
   end
 
   test "a line of plain text" do
-    assert Rules.check_line(" Yes ", 10, "A label") == {:ok, "Yes"}
-    assert {:error, "A label cannot be empty."} = Rules.check_line(" ", 10, "A label")
-    assert {:error, "A label is one line."} = Rules.check_line("a\nb", 10, "A label")
-    assert {:error, _} = Rules.check_line("a\u202Eb", 10, "A label")
-    assert {:error, "A label is 3 characters at most."} = Rules.check_line("abcd", 3, "A label")
+    assert Aveline.Line.check(" Yes ", 10) == {:ok, "Yes"}
+    assert {:error, :empty} = Aveline.Line.check(" ", 10)
+    assert {:error, :multiline} = Aveline.Line.check("a\nb", 10)
+    assert {:error, :controls} = Aveline.Line.check("a\u202Eb", 10)
+    assert {:error, {:too_long, 3}} = Aveline.Line.check("abcd", 3)
   end
 end

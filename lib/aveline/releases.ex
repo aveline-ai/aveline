@@ -19,11 +19,15 @@ defmodule Aveline.Releases do
   have.
   """
 
-  import Aveline.Chat.Json, only: [object: 1, ok: 1, invalid: 1]
+  import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Agents.Agent
-  alias Aveline.Chat.{AgentDoors, Json, Member, Rules, Scope, Store, Wire}
+  alias Aveline.Chat.{AgentCommands, Facts, Member, Rules, Scope, Store, Wire}
+  alias Aveline.Releases.Commands
   alias Aveline.Releases.Rules, as: ReleaseRules
+
+  @typedoc "A door's answer: the JSON, or a refusal as data (`Aveline.Chat.Refusal.render/1` says it)."
+  @type answer :: {:ok, String.t()} | {:error, Aveline.Chat.Refusal.t()}
 
   defp parse_before(raw) do
     case raw && Rules.parse_bounded(raw) do
@@ -53,31 +57,12 @@ defmodule Aveline.Releases do
   end
 
   @doc "`GET /papi/workspaces/<slug>/releases?before=`: a member's."
-  @spec list_json(Scope.t(), Member.t(), String.t() | nil) :: Json.answer()
+  @spec list_json(Scope.t(), Member.t(), String.t() | nil) :: answer()
   def list_json(scope, %Member{}, before), do: {:ok, page_json(scope, before)}
 
   @doc "`GET agent/releases?before=`: the same page, for an agent."
-  @spec agent_list_json(Scope.t(), String.t() | nil) :: Json.answer()
+  @spec agent_list_json(Scope.t(), String.t() | nil) :: answer()
   def agent_list_json(scope, before), do: {:ok, page_json(scope, before, false)}
-
-  defp decode(%{"version" => version, "sha" => sha, "text" => text} = body)
-       when is_binary(version) and is_binary(sha) and is_binary(text) do
-    thread_ids = Map.get(body, "thread_ids", [])
-    shipped_at = Map.get(body, "shipped_at")
-
-    if is_list(thread_ids) and Enum.all?(thread_ids, &is_integer/1) and (is_nil(shipped_at) or is_binary(shipped_at)) do
-      {:ok, {version, sha, text, thread_ids, shipped_at}}
-    else
-      refused()
-    end
-  end
-
-  defp decode(_), do: refused()
-
-  defp refused, do: {:error, invalid("A release is {version, sha, text, thread_ids?, shipped_at?}.")}
-
-  defp validated({:ok, value}), do: {:ok, value}
-  defp validated({:error, sentence}), do: {:error, invalid(sentence)}
 
   @doc """
   `POST agent/releases {version, sha, text, thread_ids?, shipped_at?}`:
@@ -87,24 +72,22 @@ defmodule Aveline.Releases do
   again to its thread (`card`), now live in this version. Threads it
   names must be this workspace's. `{release, live}`.
   """
-  @spec post_json(Scope.t(), Agent.t(), term(), integer()) :: Json.answer()
+  @spec post_json(Scope.t(), Agent.t(), term(), integer()) :: answer()
   def post_json(scope, agent, body, now_ms) do
-    with :ok <- AgentDoors.deployer_only(agent),
-         {:ok, {version, sha, text, thread_ids, shipped_at}} <- decode(body),
-         {:ok, {version, number}} <- validated(ReleaseRules.check_version(version)),
-         {:ok, sha} <- validated(ReleaseRules.check_sha(sha)),
-         {:ok, text} <- validated(ReleaseRules.check_body(text)),
-         {:ok, thread_ids} <- validated(ReleaseRules.check_thread_ids(thread_ids)),
-         {:ok, shipped_ms} <- validated(ReleaseRules.check_time(shipped_at, now_ms)),
-         :ok <- threads_exist(scope, thread_ids) do
+    with :ok <- AgentCommands.deployer_only(Facts.agent(agent)),
+         {:ok, command} <- Commands.parse_post(body, now_ms),
+         # Threads the agent can see in this workspace: one holding only
+         # asides, and another workspace's, is not there for it.
+         found = Enum.map(command.thread_ids, &(Store.Threads.agent_thread(scope, &1) != nil)),
+         {:ok, release} <- Commands.decide_post(command, found) do
       written =
         Store.Releases.put_release(scope, %{
-          version: version,
-          number: number,
-          sha: sha,
-          body: text,
-          thread_ids: thread_ids,
-          shipped_ms: shipped_ms,
+          version: release.version,
+          number: release.number,
+          sha: release.sha,
+          body: release.text,
+          thread_ids: release.thread_ids,
+          shipped_ms: release.shipped_ms,
           agent_id: agent.id
         })
 
@@ -120,13 +103,5 @@ defmodule Aveline.Releases do
 
       {:ok, ok([{"release", ReleaseRules.release_json(written, live?, false)}, {"live", ReleaseRules.live_json(live)}])}
     end
-  end
-
-  # Threads the agent can see in this workspace: one holding only asides,
-  # and another workspace's, is not there for it.
-  defp threads_exist(scope, ids) do
-    if Enum.all?(ids, &Store.Threads.agent_thread(scope, &1)),
-      do: :ok,
-      else: {:error, invalid("No thread has that id.")}
   end
 end

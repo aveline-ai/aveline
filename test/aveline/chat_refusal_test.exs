@@ -8,7 +8,7 @@ defmodule Aveline.ChatRefusalTest do
   """
   use ExUnit.Case, async: true
 
-  alias Aveline.Chat.{AgentDoors, Json, People, Rules}
+  alias Aveline.Chat.{Json, Refusal}
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Grids.Rules, as: GridRules
   alias Aveline.Releases.Rules, as: ReleaseRules
@@ -278,7 +278,7 @@ defmodule Aveline.ChatRefusalTest do
 
   test "every reason renders exactly as the doors said it" do
     for {reason, status, body} <- @rendered do
-      assert Json.error(was(reason)) == {status, body}, inspect(reason)
+      assert Json.error(Refusal.render(reason)) == {status, body}, inspect(reason)
     end
   end
 
@@ -286,67 +286,41 @@ defmodule Aveline.ChatRefusalTest do
     assert Enum.map(@rendered, &elem(&1, 0)) == reasons()
   end
 
-  defp invalid(s), do: Json.invalid(s)
-  defp err({:error, e}), do: e
-  defp said({:error, s}) when is_binary(s), do: invalid(s)
+  @area ~w(
+    lib/aveline/chat/people.ex lib/aveline/chat/agent_doors.ex lib/aveline/chat/rules.ex
+    lib/aveline/chat/commands.ex lib/aveline/chat/agent_commands.ex lib/aveline/chat/uploads.ex
+    lib/aveline/chat/facts.ex lib/aveline/chat/forms/rules.ex lib/aveline/chat/forms/store.ex
+    lib/aveline/chat/grids/rules.ex lib/aveline/chat/grids/store.ex lib/aveline/cards/rules.ex
+    lib/aveline/cards/commands.ex lib/aveline/releases.ex lib/aveline/releases/rules.ex
+    lib/aveline/releases/commands.ex lib/aveline_web/controllers/api/chat_controller.ex
+    lib/aveline_web/controllers/api/agent_controller.ex lib/aveline_web/plugs/agent_door.ex
+    lib/aveline_web/plugs/chat_uploads.ex
+  ) ++ Path.wildcard("lib/aveline/chat/store/*.ex")
 
-  # The current code's answer for each reason: what the snapshot was
-  # generated from (a private sentence is copied from its source).
-  defp was(:not_found), do: Rules.not_found()
-  defp was(:not_a_request), do: err(People.field(nil, "x", &is_binary/1))
-  defp was({:rate_limited, s}), do: People.limited({:refused, "k", s})
-  defp was({:invalid, :text, :empty}), do: said(Rules.check_text(" ", false))
-  defp was({:invalid, :text, :too_long}), do: said(Rules.check_text(String.duplicate("a", 8001), false))
-  defp was({:invalid, :images, {:too_many, 4}}), do: err(People.sizes_json([1, 1, 1, 1, 1]))
-  defp was({:invalid, :images, {:too_many, 10}}), do: err(AgentDoors.sizes_json(List.duplicate(1, 11)))
-  defp was({:invalid, :images, {:too_many_in_grid, 24}}), do: err(AgentDoors.sizes_json(List.duplicate(1, 25), true))
-  defp was({:invalid, :images, :too_big}), do: err(People.sizes_json([6_000_001]))
-  defp was({:invalid, :images, :too_heavy}), do: err(AgentDoors.sizes_json(List.duplicate(6_000_000, 4) ++ [1]))
-  defp was({:invalid, :images, :not_an_image}), do: said(People.check_images(["nope"]))
-  defp was({:invalid, :images, :stray}), do: AgentDoors.stray_file()
-  defp was({:invalid, :title, :reserved}), do: invalid(Rules.title_refusal("wrong-3"))
-  defp was({:invalid, :title, :empty}), do: invalid(Rules.title_refusal(" "))
-  defp was({:invalid, :title, :fixed}), do: invalid("This thread keeps its name.")
-  defp was({:invalid, :replies, :too_many}), do: said(Rules.check_replies(~w(a b c d e)))
-  defp was({:invalid, :replies, :length}), do: said(Rules.check_replies([""]))
-  defp was({:invalid, :ref, :shape}), do: said(Rules.check_ref(""))
-  defp was({:invalid, :handover_ref, :shape}), do: said(Rules.check_handover_ref(""))
-  defp was({:invalid, :state, :unknown}), do: said(Rules.check_status("napping", "", 0))
-  defp was({:invalid, :kind, :unknown}), do: invalid("A kind is text or status.")
-  defp was({:invalid, :card_title, :missing}), do: invalid("A card needs a title.")
-  defp was({:invalid, :answer, :unknown}), do: invalid("Approve or decline.")
-  defp was({:invalid, :reaction, :unknown}), do: invalid("That is not one of the reactions.")
-  defp was({:invalid, :handover, :shape}), do: invalid("A handover is {thread_id, ref, text}.")
-  defp was({:invalid, :form, _} = r), do: said(FormRules.check(form_input(r)))
-  defp was({:invalid, :answers, _} = r), do: said(FormRules.check_answers(form(), answers_input(r)))
-  defp was({:invalid, :grid, _} = r), do: grid_was(r)
-  defp was({:invalid, :release, _} = r), do: release_was(r)
+  test "the area's lib holds no refusal sentence but its renderer's" do
+    for file <- @area do
+      text = File.read!(file)
+      refute text =~ ~r/\{:(conflict|limited|invalid|not_found|forbidden), "/, file
+      refute text =~ ~r/\{:error, "[A-Z]/, file
+      refute text =~ ~r/(invalid|over_budget)\("/, file
+    end
+  end
 
-  defp was({:over_budget, :day}),
-    do: People.over_budget(err(Rules.budget(%{day_messages: 2000, day_bytes: 0, total_bytes: 0}, 0)))
+  # The forms', grids' and releases' rules give each reason for the input
+  # the snapshot was generated from: the reason is the rules' answer.
+  test "the rules answer each input with its reason" do
+    for {:invalid, area, _} = reason <- reasons(), area in [:form, :answers, :grid] do
+      assert input_answer(reason) == {:error, reason}, inspect(reason)
+    end
 
-  defp was({:over_budget, :store}),
-    do: People.over_budget(err(Rules.budget(%{day_messages: 0, day_bytes: 0, total_bytes: 2_000_000_000}, 1)))
+    for {:invalid, :release, r} = reason <- reasons(), r not in [:shape, :no_thread] do
+      assert release_answer(reason) == {:error, reason}, inspect(reason)
+    end
+  end
 
-  defp was({:card, refusal}), do: People.card_refusal(refusal)
-  defp was(:deployer_only), do: AgentDoors.deployer_only_error()
-  defp was(:builder_only), do: AgentDoors.builder_only_error()
-  defp was(:not_your_thread), do: AgentDoors.not_yours_error()
-  defp was({:conflict, :named}), do: {:conflict, "named", AgentDoors.named_message()}
-
-  defp was({:conflict, :answers_closed}),
-    do: {:conflict, "closed", "These questions are answered or withdrawn already."}
-
-  defp was({:conflict, :form_closed}), do: {:conflict, "closed", "That form is answered or withdrawn already."}
-
-  defp was({:conflict, {:forms_open, n}}),
-    do: {:conflict, "forms_open", "This thread has #{n} open forms: wait for an answer, or withdraw one."}
-
-  defp was({:forms_limited, n}), do: {:limited, "forms_limited", "#{n} forms an hour at most.", 3600}
-  defp was(:upload_busy), do: People.upload_busy()
-
-  defp was({:agent_limited, n, s}),
-    do: {:limited, "rate_limited", "This agent is over its #{n} requests a minute. Slow down.", s}
+  defp input_answer({:invalid, :form, _} = r), do: FormRules.check(form_input(r))
+  defp input_answer({:invalid, :answers, _} = r), do: FormRules.check_answers(form(), answers_input(r))
+  defp input_answer({:invalid, :grid, _} = r), do: grid_answer(r)
 
   # ---------- Forms ----------
 
@@ -420,55 +394,51 @@ defmodule Aveline.ChatRefusalTest do
         fields
       )
 
-  defp grid_was({:invalid, :grid, :not_json}), do: said(GridRules.check("{", 1))
-  defp grid_was({:invalid, :grid, :shape}), do: said(GridRules.check(3, 1))
+  defp grid_answer({:invalid, :grid, :not_json}), do: GridRules.check("{", 1)
+  defp grid_answer({:invalid, :grid, :shape}), do: GridRules.check(3, 1)
 
-  defp grid_was({:invalid, :grid, {:names, what, :count}}),
-    do: said(GridRules.check(grid(%{names_key(what) => []}), 1))
+  defp grid_answer({:invalid, :grid, {:names, what, :count}}),
+    do: GridRules.check(grid(%{names_key(what) => []}), 1)
 
-  defp grid_was({:invalid, :grid, {:name, what, {:twice, name}}}),
-    do: said(GridRules.check(grid(%{names_key(what) => [name, name]}), 1))
+  defp grid_answer({:invalid, :grid, {:name, what, {:twice, name}}}),
+    do: GridRules.check(grid(%{names_key(what) => [name, name]}), 1)
 
-  defp grid_was({:invalid, :grid, {:name, what, l}}),
-    do: said(GridRules.check(grid(%{names_key(what) => [line_input(l, 40)]}), 1))
+  defp grid_answer({:invalid, :grid, {:name, what, l}}),
+    do: GridRules.check(grid(%{names_key(what) => [line_input(l, 40)]}), 1)
 
-  defp grid_was({:invalid, :grid, :cell_unknown}),
-    do: said(GridRules.check(grid(%{"cells" => [%{"variant" => "Two", "page" => "Home", "image" => 0}]}), 1))
+  defp grid_answer({:invalid, :grid, :cell_unknown}),
+    do: GridRules.check(grid(%{"cells" => [%{"variant" => "Two", "page" => "Home", "image" => 0}]}), 1)
 
-  defp grid_was({:invalid, :grid, {:cell_image, count}}),
-    do: said(GridRules.check(grid(%{"cells" => [%{"variant" => "One", "page" => "Home", "image" => count}]}), count))
+  defp grid_answer({:invalid, :grid, {:cell_image, count}}),
+    do: GridRules.check(grid(%{"cells" => [%{"variant" => "One", "page" => "Home", "image" => count}]}), count)
 
-  defp grid_was({:invalid, :grid, {:cell_twice, v, p}}),
+  defp grid_answer({:invalid, :grid, {:cell_twice, v, p}}),
     do:
-      said(
-        GridRules.check(
-          grid(%{
-            "variants" => [v],
-            "pages" => [p],
-            "cells" => [%{"variant" => v, "page" => p, "image" => 0}, %{"variant" => v, "page" => p, "image" => 1}]
-          }),
-          2
-        )
+      GridRules.check(
+        grid(%{
+          "variants" => [v],
+          "pages" => [p],
+          "cells" => [%{"variant" => v, "page" => p, "image" => 0}, %{"variant" => v, "page" => p, "image" => 1}]
+        }),
+        2
       )
 
-  defp grid_was({:invalid, :grid, :image_twice}),
+  defp grid_answer({:invalid, :grid, :image_twice}),
     do:
-      said(
-        GridRules.check(
-          grid(%{
-            "pages" => ["Home", "About"],
-            "cells" => [
-              %{"variant" => "One", "page" => "Home", "image" => 0},
-              %{"variant" => "One", "page" => "About", "image" => 0}
-            ]
-          }),
-          2
-        )
+      GridRules.check(
+        grid(%{
+          "pages" => ["Home", "About"],
+          "cells" => [
+            %{"variant" => "One", "page" => "Home", "image" => 0},
+            %{"variant" => "One", "page" => "About", "image" => 0}
+          ]
+        }),
+        2
       )
 
-  defp grid_was({:invalid, :grid, :cell_shape}), do: said(GridRules.check(grid(%{"cells" => ["x"]}), 1))
-  defp grid_was({:invalid, :grid, :uncovered}), do: said(GridRules.check(grid(), 2))
-  defp grid_was({:invalid, :grid, :cells_shape}), do: said(GridRules.check(grid(%{"cells" => "x"}), 1))
+  defp grid_answer({:invalid, :grid, :cell_shape}), do: GridRules.check(grid(%{"cells" => ["x"]}), 1)
+  defp grid_answer({:invalid, :grid, :uncovered}), do: GridRules.check(grid(), 2)
+  defp grid_answer({:invalid, :grid, :cells_shape}), do: GridRules.check(grid(%{"cells" => "x"}), 1)
 
   defp names_key(:variant), do: "variants"
   defp names_key(:page), do: "pages"
@@ -477,23 +447,19 @@ defmodule Aveline.ChatRefusalTest do
 
   @now 1_800_000_000_000
 
-  defp release_was({:invalid, :release, :shape}),
-    do: invalid("A release is {version, sha, text, thread_ids?, shipped_at?}.")
+  defp release_answer({:invalid, :release, :version}), do: ReleaseRules.check_version("553")
+  defp release_answer({:invalid, :release, :sha}), do: ReleaseRules.check_sha("abc")
+  defp release_answer({:invalid, :release, :body_empty}), do: ReleaseRules.check_body(" ")
+  defp release_answer({:invalid, :release, :body_char}), do: ReleaseRules.check_body("a\0b")
+  defp release_answer({:invalid, :release, :body_long}), do: ReleaseRules.check_body(String.duplicate("x", 2001))
 
-  defp release_was({:invalid, :release, :no_thread}), do: invalid("No thread has that id.")
-  defp release_was({:invalid, :release, :version}), do: said(ReleaseRules.check_version("553"))
-  defp release_was({:invalid, :release, :sha}), do: said(ReleaseRules.check_sha("abc"))
-  defp release_was({:invalid, :release, :body_empty}), do: said(ReleaseRules.check_body(" "))
-  defp release_was({:invalid, :release, :body_char}), do: said(ReleaseRules.check_body("a\0b"))
-  defp release_was({:invalid, :release, :body_long}), do: said(ReleaseRules.check_body(String.duplicate("x", 2001)))
+  defp release_answer({:invalid, :release, :too_many_threads}),
+    do: ReleaseRules.check_thread_ids(Enum.to_list(1..11))
 
-  defp release_was({:invalid, :release, :too_many_threads}),
-    do: said(ReleaseRules.check_thread_ids(Enum.to_list(1..11)))
-
-  defp release_was({:invalid, :release, :thread_id}), do: said(ReleaseRules.check_thread_ids([0]))
-  defp release_was({:invalid, :release, :future}), do: said(ReleaseRules.check_time("2040-01-01T00:00:00Z", @now))
-  defp release_was({:invalid, :release, :too_early}), do: said(ReleaseRules.check_time("2025-01-01T00:00:00Z", @now))
-  defp release_was({:invalid, :release, :time_format}), do: said(ReleaseRules.check_time("soon", @now))
+  defp release_answer({:invalid, :release, :thread_id}), do: ReleaseRules.check_thread_ids([0])
+  defp release_answer({:invalid, :release, :future}), do: ReleaseRules.check_time("2040-01-01T00:00:00Z", @now)
+  defp release_answer({:invalid, :release, :too_early}), do: ReleaseRules.check_time("2025-01-01T00:00:00Z", @now)
+  defp release_answer({:invalid, :release, :time_format}), do: ReleaseRules.check_time("soon", @now)
 
   @lines [:not_words, :empty, :multiline, :nul, :controls]
 

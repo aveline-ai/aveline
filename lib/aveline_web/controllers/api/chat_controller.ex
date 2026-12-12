@@ -10,15 +10,20 @@ defmodule AvelineWeb.Api.ChatController do
 
   import AvelineWeb.Chat.Reply
 
-  alias Aveline.Chat.People
+  alias Aveline.Chat.{People, Refusal}
   alias AvelineWeb.Chat.Conn
 
   defp workspace(conn), do: AvelineWeb.Who.place(conn.assigns.place)
 
+  # The render step: a door's refusal (a reason) said by the chat's renderer.
+  defp said(conn, result), do: reply(conn, Refusal.answer(result))
+  defp image(conn, {:error, reason}), do: send_image(conn, {:error, Refusal.render(reason)})
+  defp image(conn, stored), do: send_image(conn, stored)
+
   @spec index(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def index(conn, %{"archived" => "1"} = params),
     do:
-      reply(
+      said(
         conn,
         People.archived_json(
           Conn.scope(conn),
@@ -31,14 +36,14 @@ defmodule AvelineWeb.Api.ChatController do
 
   def index(conn, %{"archived" => "all"} = params),
     do:
-      reply(
+      said(
         conn,
         People.all_json(Conn.scope(conn), Conn.member(conn), workspace(conn), opt_string(params["before"]), now_ms())
       )
 
   def index(conn, params),
     do:
-      reply(
+      said(
         conn,
         People.threads_json(
           Conn.scope(conn),
@@ -51,11 +56,11 @@ defmodule AvelineWeb.Api.ChatController do
 
   @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def show(conn, %{"id" => id} = params),
-    do: reply(conn, People.thread_json(Conn.scope(conn), Conn.member(conn), id, opt_string(params["before"]), now_ms()))
+    do: said(conn, People.thread_json(Conn.scope(conn), Conn.member(conn), id, opt_string(params["before"]), now_ms()))
 
   @spec releases(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def releases(conn, params),
-    do: reply(conn, Aveline.Releases.list_json(Conn.scope(conn), Conn.member(conn), opt_string(params["before"])))
+    do: said(conn, Aveline.Releases.list_json(Conn.scope(conn), Conn.member(conn), opt_string(params["before"])))
 
   @spec create(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def create(conn, params), do: post(conn, nil, params)
@@ -67,9 +72,9 @@ defmodule AvelineWeb.Api.ChatController do
     files = upload_list(params["images"])
 
     # The sizes on disk are judged before a byte is read into memory.
-    case People.sizes_json(Enum.map(files, &File.stat!(&1.path).size)) do
+    case People.sizes(Enum.map(files, &File.stat!(&1.path).size)) do
       :ok ->
-        reply(
+        said(
           conn,
           People.post_json(
             Conn.scope(conn),
@@ -83,54 +88,54 @@ defmodule AvelineWeb.Api.ChatController do
           )
         )
 
-      {:error, error} ->
-        error(conn, error)
+      {:error, reason} ->
+        error(conn, Refusal.render(reason))
     end
   end
 
   @spec rename(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def rename(conn, %{"id" => id}),
-    do: reply(conn, People.rename_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params, now_ms()))
+    do: said(conn, People.rename_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params, now_ms()))
 
   @spec archive(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def archive(conn, %{"id" => id}), do: reply(conn, People.archive_json(Conn.scope(conn), Conn.member(conn), id))
+  def archive(conn, %{"id" => id}), do: said(conn, People.archive_json(Conn.scope(conn), Conn.member(conn), id))
 
   @spec unarchive(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def unarchive(conn, %{"id" => id}),
-    do: reply(conn, People.unarchive_json(Conn.scope(conn), Conn.member(conn), id, now_ms()))
+    do: said(conn, People.unarchive_json(Conn.scope(conn), Conn.member(conn), id, now_ms()))
 
   @spec pin(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def pin(conn, %{"id" => id}), do: reply(conn, People.pin_json(Conn.scope(conn), Conn.member(conn), id, true))
+  def pin(conn, %{"id" => id}), do: said(conn, People.pin_json(Conn.scope(conn), Conn.member(conn), id, true))
 
   @spec unpin(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def unpin(conn, %{"id" => id}), do: reply(conn, People.pin_json(Conn.scope(conn), Conn.member(conn), id, false))
+  def unpin(conn, %{"id" => id}), do: said(conn, People.pin_json(Conn.scope(conn), Conn.member(conn), id, false))
 
   @spec answer_form(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def answer_form(conn, %{"id" => id, "form_id" => form_id}),
-    do: reply(conn, People.answer_form_json(Conn.scope(conn), Conn.member(conn), id, form_id, conn.body_params))
+    do: said(conn, People.answer_form_json(Conn.scope(conn), Conn.member(conn), id, form_id, conn.body_params))
 
   @spec read(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def read(conn, %{"id" => id}),
-    do: reply(conn, People.read_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
+    do: said(conn, People.read_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
 
   @spec answer(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def answer(conn, %{"id" => id}),
-    do: reply(conn, People.answer_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
+    do: said(conn, People.answer_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
 
   @spec react(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def react(conn, %{"id" => id}),
-    do: reply(conn, People.react_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
+    do: said(conn, People.react_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
 
   @spec file(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def file(conn, %{"id" => id}), do: send_image(conn, People.file(Conn.scope(conn), Conn.member(conn), id))
+  def file(conn, %{"id" => id}), do: image(conn, People.file(Conn.scope(conn), Conn.member(conn), id))
 
   @spec bell(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def bell(conn, params),
-    do: reply(conn, People.bell_json(Conn.scope(conn), Conn.member(conn), opt_string(params["before"])))
+    do: said(conn, People.bell_json(Conn.scope(conn), Conn.member(conn), opt_string(params["before"])))
 
   @spec bell_read(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def bell_read(conn, _params),
-    do: reply(conn, People.bell_read_json(Conn.scope(conn), Conn.member(conn), conn.body_params))
+    do: said(conn, People.bell_read_json(Conn.scope(conn), Conn.member(conn), conn.body_params))
 
   @doc """
   `POST /agents/deployer`: an owner mints (or rotates) the workspace's

@@ -61,21 +61,14 @@ defmodule Aveline.Chat.Rules do
   @spec max_message_image_bytes() :: pos_integer()
   def max_message_image_bytes, do: 24_000_000
 
-  @spec empty_message() :: String.t()
-  def empty_message, do: "Say something."
-  @spec long_message() :: String.t()
-  def long_message, do: "Keep it under 8,000 characters."
-  @spec not_found_message() :: String.t()
-  def not_found_message, do: "Not found"
-  @spec withdrawn_message() :: String.t()
-  def withdrawn_message, do: "That card was withdrawn."
-
   @doc """
-  The one answer for anybody the Workshop does not exist for, and for
-  anything in it that is not there: the same as an unknown address.
+  The one answer for anybody the workspace does not exist for, and for
+  anything in it that is not there, rendered (the same as an unknown
+  address): what the areas still speaking the envelope's errors return.
+  The chat's own doors return the reason, `:not_found`.
   """
-  @spec not_found() :: {:not_found, String.t()}
-  def not_found, do: {:not_found, not_found_message()}
+  @spec not_found() :: Aveline.Chat.Json.error()
+  def not_found, do: Aveline.Chat.Refusal.render(:not_found)
 
   @doc """
   The largest number a cursor or an id from a request may be (2^62): an id
@@ -133,23 +126,19 @@ defmodule Aveline.Chat.Rules do
   @spec total_bytes() :: pos_integer()
   def total_bytes, do: 2_000_000_000
 
-  @spec day_full_message() :: String.t()
-  def day_full_message, do: "That's a lot for one day. Try again tomorrow."
-
-  @spec store_full_message() :: String.t()
-  def store_full_message,
-    do: "This workspace is out of room for images. Ask an owner to clear some."
+  @typedoc "Which budget a message does not fit."
+  @type over_budget :: {:over_budget, :day | :store}
 
   @doc """
   The budgets, counted in Postgres (the same on every machine): one more
   message carrying `bytes` of images fits the account's day and the
-  Workshop's store, or the sentence that says which does not.
+  workspace's store, or the reason that says which does not.
   `usage` is `%{day_messages, day_bytes, total_bytes}`.
   """
   @spec budget(
           %{day_messages: non_neg_integer(), day_bytes: non_neg_integer(), total_bytes: non_neg_integer()},
           non_neg_integer()
-        ) :: :ok | {:error, String.t()}
+        ) :: :ok | {:error, over_budget()}
   def budget(usage, bytes) do
     day_over =
       usage.day_messages + 1 > day_messages() or usage.day_bytes + bytes > day_bytes()
@@ -157,8 +146,8 @@ defmodule Aveline.Chat.Rules do
     store_over = bytes > 0 and usage.total_bytes + bytes > total_bytes()
 
     cond do
-      day_over -> {:error, day_full_message()}
-      store_over -> {:error, store_full_message()}
+      day_over -> {:error, {:over_budget, :day}}
+      store_over -> {:error, {:over_budget, :store}}
       true -> :ok
     end
   end
@@ -175,16 +164,16 @@ defmodule Aveline.Chat.Rules do
   `max_text/0`, never a NUL (Postgres text refuses it). Line breaks are
   `\\n` whatever the door sent (`newlines/1`: a multipart form's CRLF).
   """
-  @spec check_text(String.t(), boolean()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_text(String.t(), boolean()) :: {:ok, String.t()} | {:error, {:invalid, :text, :empty | :too_long}}
   def check_text(text, may_be_empty?) do
     trimmed = text |> newlines() |> Text.trim()
     n = Text.length(trimmed)
 
     cond do
-      n == 0 and not may_be_empty? -> {:error, empty_message()}
-      n > max_text() -> {:error, long_message()}
-      byte_size(trimmed) > max_text_bytes() -> {:error, long_message()}
-      Text.contains?(trimmed, <<0>>) -> {:error, empty_message()}
+      n == 0 and not may_be_empty? -> {:error, {:invalid, :text, :empty}}
+      n > max_text() -> {:error, {:invalid, :text, :too_long}}
+      byte_size(trimmed) > max_text_bytes() -> {:error, {:invalid, :text, :too_long}}
+      Text.contains?(trimmed, <<0>>) -> {:error, {:invalid, :text, :empty}}
       true -> {:ok, trimmed}
     end
   end
@@ -239,12 +228,13 @@ defmodule Aveline.Chat.Rules do
 
   def reserved_title?(_), do: false
 
-  @doc "Why a rename's title is refused: a kept name, or no words."
-  @spec title_refusal(String.t()) :: String.t()
-  def title_refusal(title) do
-    if reserved_title?(title),
-      do: "wrong-<number> is kept for correction threads.",
-      else: "Give it a name."
+  @doc "A rename's title: one line (`check_title/1`), or why it is refused: a kept name, or no words."
+  @spec rename_title(String.t()) :: {:ok, String.t()} | {:error, {:invalid, :title, :reserved | :empty}}
+  def rename_title(title) do
+    case check_title(title) do
+      nil -> {:error, {:invalid, :title, if(reserved_title?(title), do: :reserved, else: :empty)}}
+      t -> {:ok, t}
+    end
   end
 
   @doc """
@@ -287,19 +277,19 @@ defmodule Aveline.Chat.Rules do
   The agent's quick replies: at most four, each one line of 1 to 40
   characters; any other list is refused whole.
   """
-  @spec check_replies([String.t()]) :: {:ok, [String.t()]} | {:error, String.t()}
+  @spec check_replies([String.t()]) :: {:ok, [String.t()]} | {:error, {:invalid, :replies, :too_many | :length}}
   def check_replies(replies) do
     cleaned = Enum.map(replies, &one_line(&1, max_reply() + 1))
 
     cond do
       length(replies) > max_replies() ->
-        {:error, "At most 4 replies."}
+        {:error, {:invalid, :replies, :too_many}}
 
       Enum.all?(cleaned, fn r -> Text.length(r) >= 1 and Text.length(r) <= max_reply() end) ->
         {:ok, cleaned}
 
       true ->
-        {:error, "A reply is 1 to 40 characters."}
+        {:error, {:invalid, :replies, :length}}
     end
   end
 
@@ -311,11 +301,11 @@ defmodule Aveline.Chat.Rules do
   (docs/workshop.md, "Approvals"). Those two shapes with a SHA-256 commit
   (70 and 71 characters) are the only refs over 64.
   """
-  @spec check_ref(term()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_ref(term()) :: {:ok, String.t()} | {:error, {:invalid, :ref, :shape}}
   def check_ref(ref) do
     if ref_chars?(ref, max_ref()) or commit_ref?(ref),
       do: {:ok, ref},
-      else: {:error, "A ref is 1 to 64 letters, digits or -_.:/#@, or deploy- or merge- and a full commit."}
+      else: {:error, {:invalid, :ref, :shape}}
   end
 
   defp commit_ref?(ref) when is_binary(ref),
@@ -328,11 +318,11 @@ defmodule Aveline.Chat.Rules do
   def max_handover_ref, do: 120
 
   @doc "A handover's `ref`: 1 to 120 of letters, digits and `-_.:/#@`."
-  @spec check_handover_ref(term()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_handover_ref(term()) :: {:ok, String.t()} | {:error, {:invalid, :handover_ref, :shape}}
   def check_handover_ref(ref) do
     if ref_chars?(ref, max_handover_ref()),
       do: {:ok, ref},
-      else: {:error, "A handover's ref is 1 to 120 letters, digits or -_.:/#@."}
+      else: {:error, {:invalid, :handover_ref, :shape}}
   end
 
   defp ref_chars?(ref, most) when is_binary(ref) do
@@ -348,17 +338,13 @@ defmodule Aveline.Chat.Rules do
   A status as the agent sends it: a known state and a line, as
   `%{state, text, at_ms}`; `idle` is nil (the line goes).
   """
-  @spec check_status(String.t(), String.t(), integer()) :: {:ok, map() | nil} | {:error, String.t()}
+  @spec check_status(String.t(), String.t(), integer()) ::
+          {:ok, map() | nil} | {:error, {:invalid, :state, :unknown}}
   def check_status(state, text, now_ms) do
-    cond do
-      state not in states() ->
-        {:error, "A state is one of idle, thinking, building, gate, deploying, waiting, queued."}
-
-      state == "idle" ->
-        {:ok, nil}
-
-      true ->
-        {:ok, %{state: state, text: one_line(text, max_status()), at_ms: now_ms}}
+    case Aveline.Chat.Facts.status_state(state) do
+      {:ok, :idle} -> {:ok, nil}
+      {:ok, known} -> {:ok, %{state: Atom.to_string(known), text: one_line(text, max_status()), at_ms: now_ms}}
+      :error -> {:error, {:invalid, :state, :unknown}}
     end
   end
 
@@ -556,37 +542,4 @@ defmodule Aveline.Chat.Rules do
   @spec online?(integer() | nil, integer()) :: boolean()
   def online?(nil, _now_ms), do: false
   def online?(seen_ms, now_ms) when is_integer(seen_ms), do: now_ms - seen_ms < online_window_ms()
-
-  @controls ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u
-
-  @doc """
-  One line of plain text, `what` naming it in the sentence (lifted from
-  the Workshop's `Workshop.Docs.check_line/3`: a form's header and
-  options, a grid's names): trimmed, not empty, one line, no control
-  character, separator or bidirectional mark, at most `max` characters.
-  """
-  @spec check_line(String.t(), pos_integer(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
-  def check_line(raw, max, what) when is_binary(raw) do
-    words = raw |> newlines() |> Text.trim()
-
-    cond do
-      words == "" ->
-        {:error, what <> " cannot be empty."}
-
-      String.contains?(words, "\n") ->
-        {:error, what <> " is one line."}
-
-      Text.contains?(words, <<0>>) ->
-        {:error, "Plain text only."}
-
-      not String.valid?(words) or Regex.match?(@controls, words) ->
-        {:error, what <> " is plain text on one line: no tabs or control characters."}
-
-      Text.length(words) > max ->
-        {:error, what <> " is #{max} characters at most."}
-
-      true ->
-        {:ok, words}
-    end
-  end
 end
