@@ -147,7 +147,10 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     for (const name of events) channel.on(name, (payload) => to({ type: name, payload }));
     channel
       .join()
-      .receive("ok", () => onJoined && onJoined())
+      .receive("ok", () => {
+        channel.avJoined = true;
+        if (onJoined) onJoined();
+      })
       .receive("error", () => channel.leave());
     return channel;
   };
@@ -174,15 +177,27 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   };
   const ensureLobby = () => {
     if (lobby || !topic) return;
-    lobby = joinOnce(
+    const mine = joinOnce(
       `${topic}:lobby`,
-      ["activity", "read", "note", "pinned"],
+      ["activity", "read", "note", "pinned", "role"],
       () => bellUp && sendBell({ type: "joined", payload: {} }),
       (message) => {
-        if (pageUp && (message.type === "activity" || message.type === "pinned")) send(message);
-        if (bellUp) sendBell(message);
+        if (pageUp && ["activity", "pinned", "role"].includes(message.type)) send(message);
+        if (bellUp && message.type !== "role") sendBell(message);
       },
     );
+    lobby = mine;
+    // The server closed a lobby it had let in (the reader was removed, or
+    // left in another tab): the page asks again, and the unknown answer
+    // sends it home. A lobby this page left itself is no longer `lobby`.
+    mine.onClose(() => {
+      if (lobby !== mine || !mine.avJoined) return;
+      lobby = null;
+      if (thread) thread.leave();
+      thread = null;
+      threadId = 0;
+      if (pageUp) send({ type: "left", payload: {} });
+    });
   };
   const closeIfIdle = () => {
     if (pageUp || bellUp) return;

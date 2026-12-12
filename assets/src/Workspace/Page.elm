@@ -66,7 +66,6 @@ import Task
 import Time
 import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
-import Workspace.AgentPanel as AgentPanel
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
@@ -79,6 +78,7 @@ import Workspace.Releases as R
 import Workspace.Route as Route
 import Workspace.Sections as Sections
 import Workspace.Settings as Settings
+import Workspace.Team as Team
 import Workspace.Text as Text
 import Workspace.Time exposing (clock, month, weekday)
 import Workspace.Viewer as Viewer
@@ -195,7 +195,13 @@ type alias Model =
     , selected : Maybe Int
     , showArchived : Bool
     , releasesOpen : Bool
-    , agentPanel : Maybe AgentPanel.Model
+
+    -- Team (`Workspace.Team`), while its address is open
+    , team : Maybe Team.Model
+
+    -- The lobby closed under the page: the next 404 means the reader is no
+    -- longer in this workspace (removed, or left in another tab)
+    , leaving : Bool
 
     -- The workspace's settings (`Workspace.Settings`), while their address
     -- is open: the deployer's key lives here, shown once
@@ -302,6 +308,10 @@ type Out
     | Go String
     | NotFound
     | LogOutEverywhere
+      -- the reader is no longer in this workspace: removed, or they left
+    | Gone
+      -- the reader's role here changed (`role` on their channels)
+    | RoleChanged String
 
 
 {-| A Workspace address under the host's base (`Config.pageBase`).
@@ -396,14 +406,15 @@ threadTitle model id =
         |> Maybe.map .title
 
 
-{-| "My agent" (`Route.MyAgent`) is open while the address names it: its
-view starts fresh each time (a token shown there goes with it).
+{-| The settings (`Route.Settings`, and "My agent"'s address, which
+shows them) and Team (`Route.Team`, `Route.TeamMember`) are open while
+the address names them; each is kept while it stays open.
 -}
 panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
 panelFor at model =
     let
         ( settings, settingsCmd ) =
-            case ( at == Route.Settings, model.settings ) of
+            case ( at == Route.Settings || at == Route.MyAgent, model.settings ) of
                 ( True, Just kept ) ->
                     ( Just kept, Cmd.none )
 
@@ -412,26 +423,37 @@ panelFor at model =
 
                 ( False, _ ) ->
                     ( Nothing, Cmd.none )
+
+        picked =
+            case at of
+                Route.TeamMember m ->
+                    Just (Just m)
+
+                Route.Team ->
+                    Just Nothing
+
+                _ ->
+                    Nothing
+
+        ( team, teamCmd ) =
+            case ( picked, model.team ) of
+                ( Just p, Just kept ) ->
+                    ( Just (Team.show p kept), Cmd.none )
+
+                ( Just p, Nothing ) ->
+                    Team.init model.config (isOwner model) p |> Tuple.mapBoth Just (Cmd.map TeamMsg)
+
+                ( Nothing, _ ) ->
+                    ( Nothing, Cmd.none )
     in
-    panelForAgent at { model | settings = settings } |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, settingsCmd ])
+    ( { model | settings = settings, team = team, composing = model.composing && settings == Nothing && team == Nothing }
+    , Cmd.batch [ settingsCmd, teamCmd ]
+    )
 
 
-panelForAgent : Route.Route -> Model -> ( Model, Cmd Msg )
-panelForAgent at model =
-    if at == Route.MyAgent then
-        case model.agentPanel of
-            Just _ ->
-                ( { model | composing = False }, Cmd.none )
-
-            Nothing ->
-                let
-                    ( panel, cmd ) =
-                        AgentPanel.init model.config
-                in
-                ( { model | agentPanel = Just panel, composing = False }, Cmd.map AgentPanelMsg cmd )
-
-    else
-        ( { model | agentPanel = Nothing }, Cmd.none )
+isOwner : Model -> Bool
+isOwner model =
+    model.role == "owner"
 
 
 initPlain : Config -> Route.Route -> ( Model, Cmd Msg )
@@ -446,7 +468,8 @@ initPlain config at =
             , showArchived = False
             , releasesOpen = isReleases at
             , releasePick = pickOf at
-            , agentPanel = Nothing
+            , team = Nothing
+            , leaving = False
             , settings = Nothing
             , moving = False
             , releases = Nothing
@@ -712,7 +735,14 @@ token once.
 -}
 onAgent : Model -> Bool
 onAgent model =
-    (model.agentPanel /= Nothing || model.settings /= Nothing) && model.selected == Nothing && not model.composing
+    model.settings /= Nothing && model.selected == Nothing && not model.composing
+
+
+{-| Team is up: its rail and the member picked.
+-}
+onTeam : Model -> Bool
+onTeam model =
+    model.team /= Nothing && model.selected == Nothing && not model.composing
 
 
 {-| The Docs pane fills the pane while its address is open.
@@ -732,6 +762,7 @@ detailOpen model =
         /= Nothing
         || model.composing
         || onAgent model
+        || (onTeam model && (model.team |> Maybe.andThen .picked) /= Nothing)
         || (onReleases model && model.releasePick /= Nothing)
         || (onDocs model && (model.docs |> Maybe.map Docs.detailOpen) == Just True)
 
@@ -792,7 +823,7 @@ type Msg
     | GotReleases (Result Api.Error R.Page)
     | PickRelease String
     | ReleaseBack
-    | AgentPanelMsg AgentPanel.Msg
+    | TeamMsg Team.Msg
     | SettingsMsg Settings.Msg
     | Move String
     | Moved (Result Api.Error { message : Message, thread : Thread })
@@ -852,7 +883,11 @@ updatePage : Msg -> Model -> ( Model, Cmd Msg, Out )
 updatePage msg model =
     case msg of
         GotListing (Ok listing) ->
-            if model.showArchived then
+            if model.leaving then
+                -- The lobby closed and came back: still in here.
+                update (GotListing (Ok listing)) { model | leaving = False }
+
+            else if model.showArchived then
                 -- Asked before the toggle: the open list alone is not shown.
                 ( model, Cmd.none, NoOut )
 
@@ -1600,14 +1635,22 @@ updatePage msg model =
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
-        AgentPanelMsg m ->
-            case model.agentPanel of
-                Just panel ->
+        TeamMsg m ->
+            case model.team of
+                Just team ->
                     let
-                        ( next, cmd ) =
-                            AgentPanel.update m panel
+                        ( next, cmd, out ) =
+                            Team.update (isOwner model) m team
                     in
-                    ( { model | agentPanel = Just next }, Cmd.map AgentPanelMsg cmd, NoOut )
+                    ( { model | team = Just next }
+                    , Cmd.map TeamMsg cmd
+                    , case out of
+                        Team.NoOut ->
+                            NoOut
+
+                        Team.Left ->
+                            Gone
+                    )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -1901,7 +1944,10 @@ refetch model =
 
 refused : Api.Error -> Model -> ( Model, Cmd Msg, Out )
 refused err model =
-    if Api.errorCode err == "not_found" then
+    if Api.errorCode err == "not_found" && model.leaving then
+        ( { model | listLoad = Missing, threadLoad = Missing }, Cmd.none, Gone )
+
+    else if Api.errorCode err == "not_found" then
         ( { model | listLoad = Missing, threadLoad = Missing }, Cmd.none, NotFound )
 
     else
@@ -2414,6 +2460,31 @@ incoming value model =
             else
                 activityLine payload model
 
+        -- The reader's role here changed (any of their channels says so):
+        -- what an owner alone sees comes or goes now, no reload.
+        Ok ( "role", payload ) ->
+            case D.decodeValue (D.field "role" D.string) payload of
+                Ok role ->
+                    let
+                        config =
+                            model.config
+
+                        reader =
+                            config.reader
+
+                        ( withTeam, teamCmd, _ ) =
+                            refreshTeam { model | role = role, config = { config | reader = { reader | role = Config.roleOf role } } }
+                    in
+                    ( withTeam, teamCmd, RoleChanged role )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- The lobby closed under the page (`workspace.js`): if the next
+        -- read is the unknown answer, the reader is no longer in here.
+        Ok ( "left", _ ) ->
+            ( { model | leaving = True }, W.fetchThreads model.config Nothing GotListing, NoOut )
+
         Ok ( "joined", _ ) ->
             -- After a drop: anything missed while away.
             ( model
@@ -2835,17 +2906,22 @@ activity a model =
 
         "agents" ->
             -- Someone's agent was added, asked for, answered or removed:
-            -- the panel, when open, reads itself again.
-            case model.agentPanel of
+            -- "My agent", when the settings are open, reads itself again.
+            case model.settings of
                 Just panel ->
                     let
                         ( next, cmd ) =
-                            AgentPanel.refresh panel
+                            Settings.refreshAgents panel
                     in
-                    ( { model | agentPanel = Just next }, Cmd.map AgentPanelMsg cmd, NoOut )
+                    ( { model | settings = Just next }, Cmd.map SettingsMsg cmd, NoOut )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
+
+        "members" ->
+            -- Someone joined, left or changed role: Team, when open, reads
+            -- itself again.
+            refreshTeam model
 
         kind ->
             let
@@ -3316,11 +3392,30 @@ archivedSwitch model =
         ]
 
 
+{-| Team reads itself again, when it is open.
+-}
+refreshTeam : Model -> ( Model, Cmd Msg, Out )
+refreshTeam model =
+    case model.team of
+        Just team ->
+            let
+                ( next, cmd ) =
+                    Team.refresh (isOwner model) team
+            in
+            ( { model | team = Just next }, Cmd.map TeamMsg cmd, NoOut )
+
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+
 {-| The rail's name, for a screen reader: the section's items.
 -}
 railLabel : Model -> String
 railLabel model =
-    if onReleases model then
+    if onTeam model then
+        "Members"
+
+    else if onReleases model then
         "Releases"
 
     else if onDocs model && (model.docs |> Maybe.map (.at >> Q.onQueries)) == Just True then
@@ -3337,7 +3432,15 @@ railLabel model =
 -}
 railView : Model -> List (Html Msg)
 railView model =
-    if onReleases model then
+    if onTeam model then
+        case model.team of
+            Just team ->
+                Team.railView { me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
+
+            Nothing ->
+                []
+
+    else if onReleases model then
         R.columnView (releasesConfig model)
 
     else
@@ -3582,9 +3685,9 @@ facts people thread =
 
 
 {-| Whether the reader may move this thread, and where: its starter (or
-any owner) between the starter's own agent and the main agent, and only
-while the starter has one. `("mine", its name)` or `("main", "the main
-agent")`. The server decides; this only offers it.
+any owner) between the starter's own agent and the deployer, and only
+while the starter has one. `("mine", "my agent" or its name)` or
+`("main", the deployer's name)`. The server decides; this only offers it.
 -}
 moveFor : Model -> Thread -> Maybe ( String, String )
 moveFor model t =
@@ -3593,10 +3696,17 @@ moveFor model t =
             if model.role == "owner" || t.startedBy == Just model.me then
                 case t.agent of
                     Nothing ->
-                        Just ( "mine", starters.name )
+                        Just
+                            ( "mine"
+                            , if t.startedBy == Just model.me then
+                                "my agent"
+
+                              else
+                                starters.name
+                            )
 
                     Just _ ->
-                        Just ( "main", "the main agent" )
+                        Just ( "main", model.config.deployerName )
 
             else
                 Nothing
@@ -3872,12 +3982,12 @@ contentView : Model -> List (Html Msg)
 contentView model =
     case ( onReleases model, model.selected, model.composing ) of
         ( False, Nothing, False ) ->
-            case ( ( model.settings, model.agentPanel ), ( onDocs model, model.docs ) ) of
+            case ( ( model.settings, model.team ), ( onDocs model, model.docs ) ) of
                 ( ( Just panel, _ ), _ ) ->
-                    Settings.view { owner = model.role == "owner", slug = model.config.slug, username = model.config.reader.name } panel |> List.map (Html.map SettingsMsg)
+                    Settings.view { owner = isOwner model, slug = model.config.slug, username = model.config.reader.name, now = model.now, zone = model.zone } panel |> List.map (Html.map SettingsMsg)
 
-                ( ( Nothing, Just panel ), _ ) ->
-                    AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
+                ( ( Nothing, Just team ), _ ) ->
+                    Team.contentView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
 
                 ( ( Nothing, Nothing ), ( True, Just d ) ) ->
                     Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
@@ -4038,7 +4148,7 @@ headView model =
                                 )
 
                         ( Nothing, Just _ ) ->
-                            Just "Listening: the main agent"
+                            Just ("Listening: " ++ model.config.deployerName)
 
                         ( Nothing, Nothing ) ->
                             Nothing

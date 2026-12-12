@@ -32,6 +32,7 @@ import Html exposing (Html)
 import Html.Attributes exposing (class, id)
 import Json.Decode as D
 import Page.Home as Home
+import Page.Invite as Invite
 import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
 import Route exposing (Route)
@@ -54,15 +55,17 @@ import Workspace.Sections as Sections exposing (Section)
 type alias Flags =
     { session : Session
     , login : Maybe String
+    , invite : Maybe Invite.Info
     , width : Int
     }
 
 
 flagsDecoder : D.Decoder Flags
 flagsDecoder =
-    D.map3 Flags
+    D.map4 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "invite" (D.nullable Invite.infoDecoder), D.succeed Nothing ])
         (D.oneOf [ D.field "width" D.int, D.succeed 1280 ])
 
 
@@ -72,6 +75,7 @@ type Page
     | WorkspacePage { slug : String, chat : Chat.Model }
     | WorkspaceHeld
     | LoginPage Login.Model
+    | InvitePage Invite.Model
     | NotFoundPage
 
 
@@ -83,6 +87,14 @@ type alias Model =
     , menu : Maybe Shell.Menu
     , dialog : Maybe SignIn.Model
     , loginFlags : Maybe String
+
+    -- What the invite page's shell said (`<meta name="invite">`), for its
+    -- first draw
+    , inviteFlags : Maybe Invite.Info
+
+    -- One plain line for the home page, once: a workspace the reader is
+    -- no longer in
+    , notice : Maybe String
 
     -- The instance's own address (`https://host`), for the deployer key's lines
     , origin : String
@@ -120,6 +132,7 @@ type Msg
     | ChatMsg Chat.Msg
     | BellMsg Bell.Msg
     | LoginMsg Login.Msg
+    | InviteMsg Invite.Msg
     | Focused
 
 
@@ -140,7 +153,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing, width = 1280 }
+                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing, invite = Nothing, width = 1280 }
 
         ( model, cmd ) =
             go flags.login
@@ -152,6 +165,8 @@ init raw url key =
                 , menu = Nothing
                 , dialog = Nothing
                 , loginFlags = flags.login
+                , inviteFlags = flags.invite
+                , notice = Nothing
                 , origin = originOf url
                 , bell = Nothing
                 , chrome = Chrome.init
@@ -182,7 +197,8 @@ go loginFlags route model =
                     Cmd.none
 
         ( belled, bellCmd ) =
-            syncBell { model | route = route, page = page }
+            -- The shell's invite and the home's line are each drawn once.
+            syncBell { model | route = route, page = page, inviteFlags = Nothing, notice = Nothing }
     in
     ( belled, Cmd.batch [ leaving, cmd, bellCmd ] )
 
@@ -198,7 +214,7 @@ enter model loginFlags route =
     in
     case route of
         Route.Home ->
-            Home.init session |> Tuple.mapBoth HomePage (Cmd.map HomeMsg)
+            Home.init session model.notice |> Tuple.mapBoth HomePage (Cmd.map HomeMsg)
 
         Route.NewWorkspace ->
             NewWorkspace.init session |> Tuple.mapBoth NewPage (Cmd.map NewMsg)
@@ -229,6 +245,18 @@ enter model loginFlags route =
 
         Route.Login token ->
             Login.init { token = token, flags = loginFlags } |> Tuple.mapBoth LoginPage (Cmd.map LoginMsg)
+
+        Route.Invite token ->
+            case model.page of
+                InvitePage kept ->
+                    if kept.token == token then
+                        ( InvitePage kept, Cmd.none )
+
+                    else
+                        Invite.init session token Nothing |> Tuple.mapBoth InvitePage (Cmd.map InviteMsg)
+
+                _ ->
+                    Invite.init session token model.inviteFlags |> Tuple.mapBoth InvitePage (Cmd.map InviteMsg)
 
         Route.NotFound ->
             ( NotFoundPage, Cmd.none )
@@ -435,6 +463,30 @@ update msg model =
                             )
                                 |> andThen syncBell
 
+                        Chat.Gone ->
+                            -- Removed (or they left): home, with one line.
+                            ( { withPage
+                                | session = Session.dropPlace current.slug model.session
+                                , notice = Just "You're no longer a member of that workspace."
+                              }
+                            , Cmd.batch [ Cmd.map ChatMsg (Cmd.batch [ cmd, Chat.leave ]), Nav.pushUrl model.key "/" ]
+                            )
+
+                        Chat.RoleChanged role ->
+                            ( { withPage
+                                | session =
+                                    Session.withRole current.slug
+                                        (if role == "owner" then
+                                            Session.Owner
+
+                                         else
+                                            Session.Member
+                                        )
+                                        model.session
+                              }
+                            , Cmd.map ChatMsg cmd
+                            )
+
                 _ ->
                     ( model, Cmd.none )
 
@@ -458,6 +510,40 @@ update msg model =
                     )
 
                 Nothing ->
+                    ( model, Cmd.none )
+
+        InviteMsg sub ->
+            case model.page of
+                InvitePage page ->
+                    let
+                        ( next, cmd, out ) =
+                            Invite.update model.session sub page
+
+                        withPage =
+                            { model | page = InvitePage next }
+                    in
+                    case out of
+                        Invite.NoOut ->
+                            ( withPage, Cmd.map InviteMsg cmd )
+
+                        Invite.NotFound ->
+                            ( { model | page = NotFoundPage, route = Route.NotFound }, Cmd.none )
+
+                        Invite.Entered place ->
+                            ( { withPage | session = Session.addPlace place model.session }
+                            , Nav.pushUrl model.key (Route.workspaceBase place.slug)
+                            )
+
+                        Invite.Go path ->
+                            ( withPage, Nav.pushUrl model.key path )
+
+                        Invite.SignedIn user csrf ->
+                            ( signedIn (Just ( user, Just csrf )) withPage, Cmd.map InviteMsg cmd )
+
+                        Invite.Renamed user ->
+                            ( signedIn (Just ( user, Nothing )) withPage, Cmd.map InviteMsg cmd )
+
+                _ ->
                     ( model, Cmd.none )
 
         LoginMsg sub ->
@@ -832,6 +918,9 @@ viewPage model =
 
         LoginPage login ->
             Html.map LoginMsg (Login.view login)
+
+        InvitePage invite ->
+            Html.map InviteMsg (Invite.view model.session invite)
 
         NotFoundPage ->
             Html.p [ id "not-found", class "av-missing" ] [ Html.text "Nothing is here." ]

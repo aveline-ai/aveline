@@ -17,6 +17,7 @@ import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Encode
 import Workspace.AgentPanel as AgentPanel
+import Workspace.AgentSetup as AgentSetup
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 
@@ -144,7 +145,7 @@ body who model =
 keyView : { owner : Bool, slug : String } -> Config -> { key : String, revoked : Bool, copied : Bool } -> Html Msg
 keyView who config m =
     Html.div [ class "av-agent-token", id "av-connect-key", A.attribute "role" "region", A.attribute "aria-label" "The deployer's key" ]
-        [ Html.p [ class "av-agent-warn" ]
+        ([ Html.p [ class "av-agent-warn" ]
             [ Html.text
                 ("The deployer's key, shown once. Copy it now: leaving this page loses it, and it is never shown again."
                     ++ (if m.revoked then
@@ -155,8 +156,8 @@ keyView who config m =
                        )
                 )
             ]
-        , Html.div [ class "av-agent-token-row" ]
-            [ Html.input [ A.readonly True, class "av-agent-token-input", id "av-agent-token", A.value m.key, A.attribute "aria-label" "Key" ] []
+         , Html.div [ class "av-agent-token-row" ]
+            [ Html.input [ A.readonly True, class "av-agent-token-input", id "av-connect-token", A.value m.key, A.attribute "aria-label" "Key" ] []
             , Html.button [ A.type_ "button", class "av-agent-btn is-primary", id "av-agent-copy", E.onClick Copy ]
                 [ Html.text
                     (if m.copied then
@@ -167,16 +168,7 @@ keyView who config m =
                     )
                 ]
             ]
-        , Html.p [ class "av-agent-quiet" ] [ Html.text "Configure the agent (the Workshop's bin/workshop, until the aveline CLI learns these verbs) with, in its env file (mode 600):" ]
-        , Html.pre [ class "av-connect-lines", id "av-connect-lines" ]
-            [ Html.text
-                ("WORKSHOP_URL="
-                    ++ config.origin
-                    ++ "\nWORKSHOP_API_PATH=/api/workspaces/"
-                    ++ who.slug
-                    ++ "\nWORKSHOP_TOKEN="
-                    ++ m.key
-                )
-            ]
-        , Html.button [ A.type_ "button", class "av-link-btn", id "av-connect-done", E.onClick Forget ] [ Html.text "Done: forget it" ]
-        ]
+         ]
+            ++ AgentSetup.view config "av-connect"
+            ++ [ Html.button [ A.type_ "button", class "av-link-btn", id "av-connect-done", E.onClick Forget ] [ Html.text "Done: forget it" ] ]
+        )

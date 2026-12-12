@@ -22,6 +22,14 @@ import Workspace.Config as Config
 import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..), Row(..))
 import Workspace.Route as Route
+import Workspace.Settings as Settings
+
+
+{-| A message to "My agent", which lives in the settings.
+-}
+mine : AgentPanel.Msg -> Msg
+mine m =
+    SettingsMsg (Settings.MineMsg m)
 
 
 bo : W.ThreadAgent
@@ -79,7 +87,7 @@ panel me =
     in
     case Api.parseBody AgentPanel.panelDecoder (panelJson me) of
         Ok p ->
-            Page.update (AgentPanelMsg (AgentPanel.Got (Ok p))) model |> (\( m, _, _ ) -> m)
+            Page.update (mine (AgentPanel.Got (Ok p))) model |> (\( m, _, _ ) -> m)
 
         Err _ ->
             model
@@ -108,23 +116,23 @@ suite =
                         , \_ -> opened "member" "kim" (thread (Just { bo | online = True }) (Just bo)) [] |> head |> Query.find [ id "av-head-agent" ] |> Query.has [ text "Listening: Bo's agent · online" ]
                         ]
                         ()
-            , test "its starter may move a main-agent thread to their agent; the line says the main agent listens" <|
+            , test "its starter may move a deployer's thread to their agent; the line says the deployer listens" <|
                 \_ ->
                     let
                         h =
                             opened "member" "bo" (thread Nothing (Just bo)) [] |> head
                     in
                     Expect.all
-                        [ \q -> q |> Query.find [ id "av-head-agent" ] |> Query.has [ text "Listening: the main agent" ]
-                        , \q -> q |> Query.find [ id "av-move" ] |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Move to Bo's agent") ]
+                        [ \q -> q |> Query.find [ id "av-head-agent" ] |> Query.has [ text "Listening: the deployer" ]
+                        , \q -> q |> Query.find [ id "av-move" ] |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Move to my agent") ]
                         ]
                         h
-            , test "an owner may move it back to the main agent" <|
+            , test "an owner may move it back to the deployer" <|
                 \_ ->
                     opened "owner" "sam" (thread (Just bo) (Just bo)) []
                         |> head
                         |> Query.find [ id "av-move" ]
-                        |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Move to the main agent") ]
+                        |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Move to the deployer") ]
             , test "another member gets no control; a deployer's thread with no starter's agent reads as it always did" <|
                 \_ ->
                     Expect.all
@@ -160,7 +168,7 @@ suite =
                     after
                         |> head
                         |> Query.find [ id "av-move" ]
-                        |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Move to the main agent") ]
+                        |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Move to the deployer") ]
             , test "a move is a quiet line in the thread" <|
                 \_ ->
                     let
@@ -187,20 +195,20 @@ suite =
                             panel """{"id":"sam","role":"owner","agent":null,"route":"auto","request":null}"""
 
                         confirmed =
-                            Page.update (AgentPanelMsg (AgentPanel.Ask AgentPanel.ConfirmAdd)) p |> (\( m, _, _ ) -> m)
+                            Page.update (mine (AgentPanel.Ask AgentPanel.ConfirmAdd)) p |> (\( m, _, _ ) -> m)
                     in
                     Expect.all
-                        [ \_ -> view p |> Query.find [ id "av-agent-add" ] |> Query.has [ text "Add my Claude" ]
+                        [ \_ -> view p |> Query.find [ id "av-agent-add" ] |> Query.has [ text "Add my agent" ]
                         , \_ -> view confirmed |> Query.find [ id "av-agent-confirm" ] |> Query.has [ text "Yes" ]
-                        , \_ -> view p |> Query.find [ id "av-agent-main" ] |> Query.has [ text "Main agent: Online" ]
+                        , \_ -> view p |> Query.find [ id "av-agent-main" ] |> Query.has [ text "The deployer: Online" ]
                         ]
                         ()
             , test "a member asks; once approved, reveals" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> panel """{"id":"bo","role":"member","agent":null,"route":"auto","request":null}""" |> view |> Query.find [ id "av-agent-ask" ] |> Query.has [ text "Add my Claude" ]
+                        [ \_ -> panel """{"id":"bo","role":"member","agent":null,"route":"auto","request":null}""" |> view |> Query.find [ id "av-agent-ask" ] |> Query.has [ text "Add my agent" ]
                         , \_ -> panel """{"id":"bo","role":"member","agent":null,"route":"auto","request":{"id":1,"state":"pending","user":null,"at_ms":1,"decided_by":null}}""" |> view |> Query.find [ id "av-agent-asked" ] |> Query.has [ text "Asked: waiting for an owner." ]
-                        , \_ -> panel """{"id":"bo","role":"member","agent":null,"route":"auto","request":{"id":1,"state":"approved","user":null,"at_ms":1,"decided_by":{"id":"sam","name":"Sam"}}}""" |> view |> Query.find [ id "av-agent-reveal" ] |> Query.has [ text "Show my token" ]
+                        , \_ -> panel """{"id":"bo","role":"member","agent":null,"route":"auto","request":{"id":1,"state":"approved","user":null,"at_ms":1,"decided_by":{"id":"sam","name":"Sam"}}}""" |> view |> Query.find [ id "av-agent-reveal" ] |> Query.has [ text "Show my key" ]
                         ]
                         ()
             , test "an owner sees an approval not yet shown, with Cancel" <|
@@ -215,7 +223,7 @@ suite =
                         p =
                             case Api.parseBody AgentPanel.panelDecoder json of
                                 Ok panelData ->
-                                    Page.update (AgentPanelMsg (AgentPanel.Got (Ok panelData))) model |> (\( m, _, _ ) -> m)
+                                    Page.update (mine (AgentPanel.Got (Ok panelData))) model |> (\( m, _, _ ) -> m)
 
                                 Err _ ->
                                     model
@@ -238,14 +246,14 @@ suite =
                         , \q -> q |> Query.find [ id "av-route-auto" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false") ]
                         ]
                         v
-            , test "the token is shown once, said so, and gone when the reader leaves the view" <|
+            , test "the key is shown once, said so, and gone when the reader leaves the view" <|
                 \_ ->
                     let
                         p =
                             panel """{"id":"sam","role":"owner","agent":null,"route":"auto","request":null}"""
 
                         shown =
-                            Page.update (AgentPanelMsg (AgentPanel.Minted (Ok { name = "Sam's agent", token = "wsa_secret" }))) p |> (\( m, _, _ ) -> m)
+                            Page.update (mine (AgentPanel.Minted (Ok { name = "Sam's agent", token = "wsa_secret" }))) p |> (\( m, _, _ ) -> m)
 
                         away =
                             Page.open Route.Inbox shown |> Tuple.first
@@ -255,7 +263,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> view shown |> Query.find [ id "av-agent-token" ] |> Query.has [ attribute (Html.Attributes.value "wsa_secret") ]
-                        , \_ -> view shown |> Query.find [ class "av-agent-warn" ] |> Query.has [ text "The token for Sam's agent, shown once. Copy it now: leaving this page loses it, and it is never shown again." ]
+                        , \_ -> view shown |> Query.find [ id "av-agent-reveal-box" ] |> Query.find [ class "av-agent-warn" ] |> Query.has [ text "The key for Sam's agent, shown once. Copy it now: leaving this page loses it, and it is never shown again." ]
                         , \_ -> view back |> Query.findAll [ id "av-agent-token" ] |> Query.count (Expect.equal 0)
                         ]
                         ()

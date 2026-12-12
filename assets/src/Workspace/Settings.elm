@@ -1,55 +1,95 @@
-module Workspace.Settings exposing (Model, Msg, Out(..), Panel(..), init, panels, update, view)
+module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), init, panels, refreshAgents, update, view, visiblePanels)
 
 {-| A workspace's settings (`<base>/settings`, reached from the account
 menu): one column of titled panels, in the order of `panels`, the one list
-a later part adds to (Members and invites, Connections, a danger zone)
-without touching the layout.
+a later part adds to (Connections, a danger zone) without touching the
+layout. Each panel says whether every member sees it or an owner alone.
 
-  - **Agents**: the deployer's key (`Workspace.DeployerKey`), an owner's;
-    a member reads who manages it. Later it gains "My agent" (a builder's
-    key).
+  - **Agents**: the deployer's key (`Workspace.DeployerKey`), an owner's
+    (a member reads who manages it); then "My agent" (`Workspace.AgentPanel`):
+    the reader's own builder (an owner adds theirs, a member asks and
+    reveals theirs once approved), where their new threads go, and for an
+    owner the requests and everyone's builders.
+  - **Members and invites** (owners): the invite link (`Workspace.Invites`);
+    the members themselves are the Team section's.
   - **Connections**: the databases its saved queries read
     (`Workspace.Connections`): an owner's to add, test, rotate and delete;
     a member reads the names and hosts.
-  - **Account**: the reader's username, and Log out everywhere.
+  - **Account**: the reader's username, Log out everywhere, and Revoke my
+    agent keys (logging out never revokes them).
 
 -}
 
 import Html exposing (Html)
 import Html.Attributes as A exposing (class, id)
 import Html.Events as E
+import Json.Decode as D
+import Json.Encode as Enc
+import Time
+import Workspace.AgentPanel as AgentPanel
 import Workspace.Config exposing (Config)
 import Workspace.Connections as Conns
 import Workspace.DeployerKey as DeployerKey
+import Workspace.Http as Api
+import Workspace.Invites as Invites
 
 
 type Panel
     = Agents
+    | Invites
     | Connections
     | Account
 
 
-{-| The panels, in order: each its key (its section's id, `settings-<key>`)
-and its title.
+{-| The panels, in order: each its key (its section's id, `settings-<key>`),
+its title, and whether an owner alone sees it.
 -}
-panels : List { panel : Panel, key : String, title : String }
+panels : List { panel : Panel, key : String, title : String, ownersOnly : Bool }
 panels =
-    [ { panel = Agents, key = "agents", title = "Agents" }
-    , { panel = Connections, key = "connections", title = "Connections" }
-    , { panel = Account, key = "account", title = "Account" }
+    [ { panel = Agents, key = "agents", title = "Agents", ownersOnly = False }
+    , { panel = Invites, key = "invites", title = "Members and invites", ownersOnly = True }
+    , { panel = Connections, key = "connections", title = "Connections", ownersOnly = False }
+    , { panel = Account, key = "account", title = "Account", ownersOnly = False }
     ]
 
 
+{-| The panels a reader sees.
+-}
+visiblePanels : Bool -> List { panel : Panel, key : String, title : String, ownersOnly : Bool }
+visiblePanels owner =
+    List.filter (\p -> owner || not p.ownersOnly) panels
+
+
 type alias Model =
-    { deployer : DeployerKey.Model
+    { config : Config
+    , deployer : DeployerKey.Model
+    , mine : AgentPanel.Model
+    , invites : Invites.Model
     , connections : Conns.Model
+    , revoke : Revoke
     }
+
+
+{-| Revoke my agent keys: asked, on its way, done (how many), refused.
+-}
+type Revoke
+    = NotAsked
+    | Confirming
+    | Revoking
+    | RevokedKeys Int
+    | RevokeFailed String
 
 
 type Msg
     = DeployerMsg DeployerKey.Msg
+    | MineMsg AgentPanel.Msg
+    | InvitesMsg Invites.Msg
     | ConnectionsMsg Conns.Msg
     | PressedLogOutEverywhere
+    | AskRevokeKeys
+    | CancelRevokeKeys
+    | RevokeKeys
+    | GotRevoked (Result Api.Error Int)
 
 
 {-| What the page is asked to do for the settings: nothing, or sign this
@@ -63,10 +103,34 @@ type Out
 init : Config -> ( Model, Cmd Msg )
 init config =
     let
-        ( conns, cmd ) =
+        ( conns, connsCmd ) =
             Conns.init config
+
+        ( mine, mineCmd ) =
+            AgentPanel.init config
+
+        ( invites, invitesCmd ) =
+            Invites.init config
     in
-    ( { deployer = DeployerKey.init config, connections = conns }, Cmd.map ConnectionsMsg cmd )
+    ( { config = config, deployer = DeployerKey.init config, mine = mine, invites = invites, connections = conns, revoke = NotAsked }
+    , Cmd.batch
+        [ Cmd.map ConnectionsMsg connsCmd
+        , Cmd.map MineMsg mineCmd
+        , if config.reader.role == Workspace.Config.ownerRole then
+            Cmd.map InvitesMsg invitesCmd
+
+          else
+            Cmd.none
+        ]
+    )
+
+
+{-| Someone's agent was added, asked for, answered or removed: "My agent"
+reads itself again.
+-}
+refreshAgents : Model -> ( Model, Cmd Msg )
+refreshAgents model =
+    AgentPanel.refresh model.mine |> Tuple.mapBoth (\m -> { model | mine = m }) (Cmd.map MineMsg)
 
 
 update : Msg -> Model -> ( Model, Cmd Msg, Out )
@@ -79,6 +143,20 @@ update msg model =
             in
             ( { model | deployer = next }, Cmd.map DeployerMsg cmd, NoOut )
 
+        MineMsg m ->
+            let
+                ( next, cmd ) =
+                    AgentPanel.update m model.mine
+            in
+            ( { model | mine = next }, Cmd.map MineMsg cmd, NoOut )
+
+        InvitesMsg m ->
+            let
+                ( next, cmd ) =
+                    Invites.update m model.invites
+            in
+            ( { model | invites = next }, Cmd.map InvitesMsg cmd, NoOut )
+
         ConnectionsMsg m ->
             let
                 ( next, cmd ) =
@@ -89,8 +167,30 @@ update msg model =
         PressedLogOutEverywhere ->
             ( model, Cmd.none, LogOutEverywhere )
 
+        AskRevokeKeys ->
+            ( { model | revoke = Confirming }, Cmd.none, NoOut )
 
-view : { owner : Bool, slug : String, username : String } -> Model -> List (Html Msg)
+        CancelRevokeKeys ->
+            ( { model | revoke = NotAsked }, Cmd.none, NoOut )
+
+        RevokeKeys ->
+            ( { model | revoke = Revoking }
+            , Api.post model.config "/papi/me/agents/revoke" (Enc.object []) (D.field "revoked" D.int) GotRevoked
+            , NoOut
+            )
+
+        GotRevoked (Ok n) ->
+            let
+                ( mine, cmd ) =
+                    AgentPanel.refresh model.mine
+            in
+            ( { model | revoke = RevokedKeys n, mine = mine }, Cmd.map MineMsg cmd, NoOut )
+
+        GotRevoked (Err e) ->
+            ( { model | revoke = RevokeFailed (Api.errorMessage e) }, Cmd.none, NoOut )
+
+
+view : { owner : Bool, slug : String, username : String, now : Int, zone : Time.Zone } -> Model -> List (Html Msg)
 view who model =
     [ Html.div [ class "av-settings", id "av-settings" ]
         (Html.h2 [ class "av-settings-h" ] [ Html.text "Settings" ]
@@ -101,16 +201,22 @@ view who model =
                             :: panelView who model p.panel
                         )
                 )
-                panels
+                (visiblePanels who.owner)
         )
     ]
 
 
-panelView : { owner : Bool, slug : String, username : String } -> Model -> Panel -> List (Html Msg)
+panelView : { owner : Bool, slug : String, username : String, now : Int, zone : Time.Zone } -> Model -> Panel -> List (Html Msg)
 panelView who model panel =
     case panel of
         Agents ->
-            DeployerKey.view { owner = who.owner, slug = who.slug } model.deployer |> List.map (Html.map DeployerMsg)
+            (Html.h4 [ class "av-agent-sub" ] [ Html.text "The deployer" ]
+                :: (DeployerKey.view { owner = who.owner, slug = who.slug } model.deployer |> List.map (Html.map DeployerMsg))
+            )
+                ++ (AgentPanel.view { now = who.now } model.mine |> List.map (Html.map MineMsg))
+
+        Invites ->
+            Invites.view { now = who.now, zone = who.zone } model.invites |> List.map (Html.map InvitesMsg)
 
         Connections ->
             Conns.view { owner = who.owner } model.connections |> List.map (Html.map ConnectionsMsg)
@@ -120,6 +226,41 @@ panelView who model panel =
                 [ Html.text "Signed in as "
                 , Html.strong [ id "settings-username" ] [ Html.text who.username ]
                 ]
-            , Html.button [ A.type_ "button", class "av-agent-btn", id "settings-logout-everywhere", E.onClick PressedLogOutEverywhere ]
-                [ Html.text "Log out everywhere" ]
+            , Html.div [ class "av-agent-token-row" ]
+                [ Html.button [ A.type_ "button", class "av-agent-btn", id "settings-logout-everywhere", E.onClick PressedLogOutEverywhere ]
+                    [ Html.text "Log out everywhere" ]
+                , Html.button [ A.type_ "button", class "av-agent-btn", id "settings-revoke-keys", A.disabled (model.revoke == Revoking), E.onClick AskRevokeKeys ]
+                    [ Html.text "Revoke my agent keys" ]
+                ]
+            , Html.p [ class "av-agent-quiet" ]
+                [ Html.text "Logging out never revokes an agent's key: an agent keeps working until its key is revoked here (every workspace), by an owner, or by rotating it." ]
+            , case model.revoke of
+                Confirming ->
+                    Html.div [ class "av-agent-confirm" ]
+                        [ Html.p [ class "av-agent-warn" ] [ Html.text "Revoke every agent key you hold, in every workspace? Those agents stop at once." ]
+                        , Html.div [ class "av-agent-token-row" ]
+                            [ Html.button [ A.type_ "button", class "av-agent-btn is-primary", id "settings-revoke-keys-yes", E.onClick RevokeKeys ] [ Html.text "Revoke them" ]
+                            , Html.button [ A.type_ "button", class "av-agent-btn", E.onClick CancelRevokeKeys ] [ Html.text "Cancel" ]
+                            ]
+                        ]
+
+                RevokedKeys n ->
+                    Html.p [ class "av-agent-quiet", id "settings-revoked" ]
+                        [ Html.text
+                            (if n == 0 then
+                                "You held no agent key."
+
+                             else if n == 1 then
+                                "Revoked 1 agent key."
+
+                             else
+                                "Revoked " ++ String.fromInt n ++ " agent keys."
+                            )
+                        ]
+
+                RevokeFailed e ->
+                    Html.p [ class "av-doc-error-line", A.attribute "role" "alert" ] [ Html.text e ]
+
+                _ ->
+                    Html.text ""
             ]

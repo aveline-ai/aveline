@@ -3,7 +3,8 @@ module Route exposing (Route(..), fromUrl, fromUrlWith, title, workspaceBase)
 {-| Every address the app answers, as the server's router does: `/` home,
 `/new` a new workspace, `/w/<slug>/...` a workspace's page (the server's
 door: a non-member gets the unknown page), `/login/<token>` the page a
-mailed link opens, anything else the unknown page.
+mailed link opens, `/invite/<token>` an invite link's page, anything else
+the unknown page.
 
 Under `/w/<slug>` the workspace's own addresses (`Workspace.Route`: the
 Inbox, a thread, the releases, ...) are the page's; one the page does not
@@ -23,6 +24,7 @@ type Route
     | NewWorkspace
     | Workspace String WRoute.Route
     | Login String
+    | Invite String
     | NotFound
 
 
@@ -32,6 +34,7 @@ parser =
         [ Parser.map Home Parser.top
         , Parser.map NewWorkspace (Parser.s "new")
         , Parser.map Login (Parser.s "login" </> Parser.string)
+        , Parser.map Invite (Parser.s "invite" </> Parser.string)
         ]
 
 
@@ -85,6 +88,9 @@ title route =
 
         Login _ ->
             "Log in · Aveline"
+
+        Invite _ ->
+            "Join · Aveline"
 
         NotFound ->
             "Not found · Aveline"

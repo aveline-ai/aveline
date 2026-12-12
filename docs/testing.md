@@ -253,6 +253,24 @@ the queries half, and says so); a query saved on it and run; a chart of it in a 
 this machine, so a connection may reach it. `bin/smokes-for` picks it when
 `lib/aveline/{docs,queries}`, `lib/aveline_web/` or `assets/` change.
 
+`test-team` (the fourth) is a workspace's people against the real
+server: the owner (1280) makes an invite link in Settings; a signed-out
+browser (390) opens it, signs up there by the six-digit code (the start
+carries `invite`, `next` comes back to the link) and joins; Team's rail
+(role, who invited, "you") and the member's own row (Leave, no owner's
+controls); the owner promotes the member and Ship it appears in the
+member's open thread with no reload, then a demote takes it away; the
+member asks for an agent, the owner approves it in Settings, the member
+reveals the key once with the CLI's login line and a line written with it
+reads "<them>'s agent", AGENT; the last owner can neither demote nor
+leave; at 768 the five sections need More; a removal sends the member's
+browser home with one line. The lane's server runs `SIGNUP=open` (one
+server a lane; a setting per smoke would need a server per smoke), so the
+sign-up proves the flow and the held link, not an invite-only instance
+(the server's tests do). `bin/smokes-for` picks it when
+`lib/aveline/{workspaces,agents,sign_in}`, `lib/aveline_web/` or
+`assets/` change.
+
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should
 run when some file changes, teach `bin/smokes-for` (its rules are at its

@@ -51,11 +51,22 @@ fetchMe session toMsg =
 
 {-| Ask for the mail. The answer is `ok` whatever the address.
 -}
-start : Session -> { email : String, next : String } -> (Result Error () -> msg) -> Cmd msg
-start session { email, next } toMsg =
+start : Session -> { email : String, next : String, invite : Maybe String } -> (Result Error () -> msg) -> Cmd msg
+start session { email, next, invite } toMsg =
     Api.post session
         "/papi/auth/start"
-        (E.object [ ( "email", E.string email ), ( "next", E.string next ) ])
+        (E.object
+            (( "email", E.string email )
+                :: ( "next", E.string next )
+                :: (case invite of
+                        Just token ->
+                            [ ( "invite", E.string token ) ]
+
+                        Nothing ->
+                            []
+                   )
+            )
+        )
         (D.succeed ())
         toMsg
 

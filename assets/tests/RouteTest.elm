@@ -37,10 +37,12 @@ suite =
         , test "an address under a workspace that names nothing is unknown" <|
             \_ -> [ route "/w/acme/nope", route "/w/acme/t/x", route "/w/acme/skills", route "/w/acme/knowledge" ] |> Expect.equal [ NotFound, NotFound, NotFound, NotFound ]
         , test "the settings have their address, whatever is shipped" <| \_ -> [ route "/w/acme/settings", route "/w/acme/connect" ] |> Expect.equal [ Workspace "acme" W.Settings, NotFound ]
-        , test "this build shows Docs and Queries; My agent has no address yet" <|
+        , test "this build shows Docs, Queries, Team and My agent's address (the settings)" <|
             \_ ->
-                [ route "/w/acme/docs", route "/w/acme/docs/queries", route "/w/acme/agent" ]
-                    |> Expect.equal [ Workspace "acme" (W.Docs W.DocList), Workspace "acme" (W.Docs W.QueryList), NotFound ]
+                [ route "/w/acme/docs", route "/w/acme/docs/queries", route "/w/acme/agent", route "/w/acme/team", route "/w/acme/team/0b6c-9f" ]
+                    |> Expect.equal [ Workspace "acme" (W.Docs W.DocList), Workspace "acme" (W.Docs W.QueryList), Workspace "acme" W.MyAgent, Workspace "acme" W.Team, Workspace "acme" (W.TeamMember "0b6c-9f") ]
+        , test "an invite link is its own page" <|
+            \_ -> route "/invite/inv_abc" |> Expect.equal (Invite "inv_abc")
         , test "shown, they are the page's; Queries only with Docs" <|
             \_ ->
                 [ routeWith Sections.all "/w/acme/docs"

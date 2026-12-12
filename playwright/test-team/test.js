@@ -1,0 +1,314 @@
+// The team smoke (playwright/lanes.txt, lane 1): a workspace's people
+// against the real server. An owner (1280) makes an invite link in
+// Settings; a second browser (390, signed out) opens it, signs up there by
+// the six-digit code (the link held on the start) and joins as a member.
+// Team: the owner promotes the member and the card's Ship it appears in
+// the member's open thread with no reload; a demote takes it away. The
+// member asks for an agent of their own, the owner approves it in
+// Settings, the member reveals the key once (with the CLI's login line)
+// and a line written with it reads as "<them>'s agent", AGENT. The owner
+// removes the member: the member's browser lands home with one line. The
+// last owner cannot demote or leave, said plainly. At 768 the top bar's
+// five sections need More. Dark (the one scheme). It throws on the first
+// thing that is wrong.
+//
+// The lane's server runs SIGNUP=open (one server for the lane: a setting
+// per smoke would need a server per smoke), so the sign-up here proves the
+// flow and that the link rides on the start, not that an invite-only
+// instance lets the holder in (the server's tests do: test/aveline/sign_in).
+//
+//   bin/check --smokes                  # or --browser: the lane, made fresh
+//   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-team/test.js
+//
+// Screenshots go to playwright/screenshots/test-team (or $SHOTS).
+const { BASE: base, launch, serverUp } = require("../lib/browser");
+const fs = require("fs");
+const path = require("path");
+
+const shots = process.env.SHOTS || path.join(__dirname, "..", "screenshots", "test-team");
+fs.mkdirSync(shots, { recursive: true });
+
+function check(ok, what) {
+  if (!ok) throw new Error(`FAILED: ${what}`);
+  console.log(`  ok  ${what}`);
+}
+
+// Polls a condition (no fixed sleep): resolves when it holds, throws after 8 s.
+async function until(what, holds) {
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    if (await holds()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`FAILED: waited for ${what}`);
+}
+
+async function shoot(page, name) {
+  await page.waitForTimeout(200); // lint-ok: lets a transition settle before a still, asserts nothing
+  await page.screenshot({ path: `${shots}/${name}.png` });
+}
+
+async function contextFor(browser, width) {
+  const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 800 }, colorScheme: "dark", hasTouch: width < 600 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  return { ctx, page, errors };
+}
+
+async function csrfOf(who) {
+  const me = await (await who.page.request.get(`${base}/papi/me`)).json();
+  who.csrf = me.csrf;
+  who.user = me.user;
+  return me;
+}
+
+async function papi(who, method, pathname, body) {
+  const res = await who.page.request.fetch(`${base}${pathname}`, {
+    method,
+    headers: { "x-csrf-token": who.csrf, "content-type": "application/json" },
+    data: body === undefined ? undefined : body,
+  });
+  return { status: res.status(), json: await res.json().catch(() => null) };
+}
+
+async function lastLogin(page, email) {
+  for (let i = 0; i < 80; i++) {
+    const res = await page.request.get(`${base}/dev/last-login`);
+    if (res.ok()) {
+      const body = await res.json();
+      if (body.email === email) return body;
+    }
+    await page.waitForTimeout(100); // lint-ok: polls the dev mailbox, asserts nothing
+  }
+  throw new Error(`no sign-in mail for ${email}`);
+}
+
+// A section of the workspace: the drawer's row on a phone, the bar's tab
+// (or More's) on a wide screen.
+async function section(page, key) {
+  if (await page.locator("#nav-open").isVisible()) {
+    await page.click("#nav-open");
+    await page.click(`#nav-${key}`);
+  } else if (await page.locator(`.av-top #nav-${key}, .av-bar #nav-${key}`).first().isVisible().catch(() => false)) {
+    await page.click(`#nav-${key}`);
+  } else {
+    await page.click("#nav-more");
+    await page.click(`#more-menu #nav-${key}`);
+  }
+}
+
+async function main() {
+  await serverUp();
+  const browser = await launch();
+  const id = Date.now().toString(36);
+  try {
+    // ---- The owner, a workspace, the deployer's key (for a card).
+    const owner = await contextFor(browser, 1280);
+    await owner.page.goto(`${base}/dev/login-as/${encodeURIComponent(`owner-${id}@example.com`)}?to=/`);
+    await owner.page.waitForSelector("#home");
+    await csrfOf(owner);
+    const made = await papi(owner, "POST", "/papi/workspaces", { name: `Team ${id}`, slug: `team-${id}` });
+    check(made.status === 200, "the owner makes a workspace");
+    const ws = made.json.workspace;
+    const minted = await papi(owner, "POST", `/papi/workspaces/${ws.slug}/agents/deployer`, {});
+    check(minted.status === 200, "the owner mints the deployer's key");
+    const agentWith = (key) => async (method, pathname, body) => {
+      const res = await fetch(`${base}/api/workspaces/${ws.slug}/agent${pathname}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`agent ${method} ${pathname}: ${res.status} ${text}`);
+      return JSON.parse(text);
+    };
+    const deployer = agentWith(minted.json.key);
+
+    // ---- The invite link, made in Settings, shown once.
+    await owner.page.goto(`${base}/w/${ws.slug}/settings`);
+    await owner.page.waitForSelector("#settings-invites");
+    await owner.page.waitForSelector("#invite-none");
+    await owner.page.click("#invite-create");
+    await owner.page.waitForSelector("#invite-link");
+    const link = await owner.page.inputValue("#invite-link");
+    check(link.startsWith(`${base}/invite/`), "Create link shows the link, once, with Copy");
+    await owner.page.waitForSelector("#invite-current");
+    check(/made by/.test(await owner.page.textContent("#invite-current")), "the open link says who made it and when it stops");
+    await owner.page.locator("#settings-invites").scrollIntoViewIfNeeded();
+    await shoot(owner.page, "01-owner-invite-link");
+
+    // ---- The member signs up through it at 390 and joins.
+    const member = await contextFor(browser, 390);
+    const email = `member-${id}@example.com`;
+    let startBody = null;
+    member.page.on("request", (r) => {
+      if (r.url().endsWith("/papi/auth/start")) startBody = r.postDataJSON();
+    });
+    await member.page.goto(link);
+    await member.page.waitForSelector("#signin-email");
+    check((await member.page.textContent("#invite-title")) === `Join Team ${id}`, "the invite page names the workspace");
+    await shoot(member.page, "02-member-invite-signed-out");
+    await member.page.fill("#signin-email", email);
+    await member.page.keyboard.press("Enter");
+    await member.page.waitForSelector("#signin-code");
+    const token = link.split("/invite/")[1];
+    check(startBody && startBody.invite === token && startBody.next === `/invite/${token}`, "the start carries the link and comes back to it");
+    const mail = await lastLogin(member.page, email);
+    await member.page.fill("#signin-code", mail.code);
+    await member.page.waitForSelector("#signin-continue");
+    await member.page.click("#signin-continue");
+    await member.page.waitForSelector("#invite-join");
+    await shoot(member.page, "03-member-invite-join");
+    await member.page.click("#invite-join");
+    await member.page.waitForURL(new RegExp(`/w/${ws.slug}$`));
+    await member.page.waitForSelector("#av-inbox");
+    await csrfOf(member);
+    const memberName = member.user.username;
+    check(true, `${memberName} joined through the link, into the workspace`);
+    await member.page.goto(link);
+    await member.page.waitForSelector("#invite-already");
+    check(true, "the link again: already a member, with a way in");
+    await member.page.click("#invite-open");
+    await member.page.waitForSelector("#av-inbox");
+    await section(member.page, "team");
+    await member.page.waitForURL(new RegExp(`/w/${ws.slug}/team$`));
+    await member.page.locator(".av-member-row", { hasText: "(you)" }).click();
+    await member.page.waitForSelector("#av-member-leave");
+    check((await member.page.locator("#av-member-promote, #av-member-demote, #av-member-remove").count()) === 0, "a member's own row: Leave, and no owner's controls");
+    await shoot(member.page, "03b-member-team-own-row");
+
+    // ---- Team: the owner's rail and the member picked.
+    await owner.page.goto(`${base}/w/${ws.slug}`);
+    await owner.page.waitForSelector("#av-inbox");
+    await section(owner.page, "team");
+    await owner.page.waitForURL(new RegExp(`/w/${ws.slug}/team$`));
+    await owner.page.waitForSelector(".av-member-row >> nth=1");
+    const rows = await owner.page.locator(".av-member-row").allInnerTexts();
+    check(rows.some((r) => r.includes(memberName) && /MEMBER/.test(r) && r.includes("invited by")), "the rail: the member, their role, who invited them");
+    check(rows.some((r) => r.includes("(you)") && /OWNER/.test(r)), "the reader is marked");
+    await owner.page.waitForSelector("#av-team-events");
+    check(/joined/.test(await owner.page.textContent("#av-team-events")), "the owner reads who joined");
+    await shoot(owner.page, "04-owner-team");
+
+    // A thread of the member's with a card waiting: no Ship it for a member.
+    await member.page.goto(`${base}/w/${ws.slug}`);
+    await member.page.click("#av-new");
+    await member.page.fill("#av-input", "Can the logo be bigger?");
+    await member.page.click("#av-send");
+    await member.page.waitForURL(/\/t\/\d+$/);
+    const threadId = Number(member.page.url().split("/").pop());
+    const card = await deployer("POST", "/approvals", { thread_id: threadId, title: "Ship it", body: "A bigger logo.", ref: `deploy-${"ab".repeat(20)}` });
+    const cardId = card.message.id;
+    await member.page.waitForSelector(`[data-msg-id='${cardId}']`, { timeout: 8000 });
+    check((await member.page.locator(`#av-ship-${cardId}`).count()) === 0, "a member has no Ship it");
+
+    // Promote: Ship it appears in the member's open thread, no reload.
+    const memberRow = owner.page.locator(".av-member-row", { hasText: memberName });
+    await memberRow.click();
+    await owner.page.waitForSelector("#av-member-promote");
+    await owner.page.click("#av-member-promote");
+    await member.page.waitForSelector(`#av-ship-${cardId}`, { timeout: 8000 });
+    check(true, "promoted: the member's Ship it appears live");
+    await shoot(member.page, "05-member-promoted-live");
+    await owner.page.waitForSelector("#av-member-demote");
+    await owner.page.click("#av-member-demote");
+    await until("Ship it to go", async () => (await member.page.locator(`#av-ship-${cardId}`).count()) === 0);
+    check(true, "demoted: it goes, live");
+
+    // ---- The member's own agent: asked, approved, revealed once, used.
+    await member.page.goto(`${base}/w/${ws.slug}/settings`);
+    await member.page.waitForSelector("#av-agent-ask");
+    check((await member.page.locator("#settings-invites").count()) === 0, "a member has no Members and invites");
+    await member.page.click("#av-agent-ask");
+    await member.page.click("#av-agent-confirm");
+    await member.page.waitForSelector("#av-agent-asked");
+    check(/waiting for an owner/.test(await member.page.textContent("#av-agent-asked")), "asked: waiting for an owner");
+    await shoot(member.page, "06-member-asked");
+    await owner.page.goto(`${base}/w/${ws.slug}/settings`);
+    await owner.page.waitForSelector("#av-agent-requests button[id^='av-req-approve-']");
+    await owner.page.locator("#av-agent-requests").scrollIntoViewIfNeeded();
+    await shoot(owner.page, "07-owner-request");
+    await owner.page.locator("#av-agent-requests button[id^='av-req-approve-']").first().click();
+    await member.page.waitForSelector("#av-agent-reveal", { timeout: 8000 });
+    await member.page.click("#av-agent-reveal");
+    await member.page.waitForSelector("#av-agent-token");
+    const builderKey = await member.page.inputValue("#av-agent-token");
+    check(builderKey.length > 20, "the member's key is shown once");
+    const lines = await member.page.textContent("#av-agent-lines");
+    check(lines.trim() === `aveline login --api-url ${base} --workspace ${ws.slug}`, "with the CLI's login line, not env lines");
+    await member.page.locator("#av-agent-reveal-box").scrollIntoViewIfNeeded();
+    await shoot(member.page, "08-member-key-once");
+    await member.page.click("#av-agent-done");
+    await member.page.waitForSelector("#av-route-mine");
+    await member.page.click("#av-route-mine");
+    await until("the route to be mine", async () => (await member.page.getAttribute("#av-route-mine", "aria-pressed")) === "true");
+
+    const builder = agentWith(builderKey);
+    const who = await builder("GET", "/whoami");
+    check(who.agent.kind === "builder", "the key is a builder's (whoami)");
+    await member.page.goto(`${base}/w/${ws.slug}`);
+    await member.page.click("#av-new");
+    await member.page.fill("#av-input", "Over to my agent");
+    await member.page.click("#av-send");
+    await member.page.waitForURL(/\/t\/\d+$/);
+    const mine = Number(member.page.url().split("/").pop());
+    await builder("POST", "/messages", { thread_id: mine, text: "Working on it locally." });
+    await member.page.waitForFunction(() => /Working on it locally/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });
+    const heads = await member.page.locator(".av-group-head").allInnerTexts();
+    check(heads.some((h) => h.includes(`${memberName}'s agent`) && /AGENT/.test(h)), `the line is ${memberName}'s agent's, marked AGENT`);
+    await shoot(member.page, "09-member-agent-line");
+
+    // ---- The last owner: no demote, no leave.
+    const ownerId = (await papi(owner, "GET", `/papi/workspaces/${ws.slug}/members`)).json.members.find((m) => m.role === "owner").id;
+    await owner.page.goto(`${base}/w/${ws.slug}/team/${ownerId}`);
+    await owner.page.waitForSelector("#av-member-demote");
+    await owner.page.click("#av-member-demote");
+    await until("the refusal", async () => /always has an owner/.test((await owner.page.textContent("#av-member-error")) || ""));
+    check(true, "the last owner cannot demote themselves, said plainly");
+    await owner.page.click("#av-member-leave");
+    await owner.page.click("#av-member-leave-yes");
+    await until("the refusal", async () => /always has an owner/.test((await owner.page.textContent("#av-member-error")) || ""));
+    check(true, "nor leave");
+    await shoot(owner.page, "10-owner-last-owner");
+
+    // ---- More at 768: five sections need it.
+    await owner.page.setViewportSize({ width: 768, height: 800 });
+    await owner.page.goto(`${base}/w/${ws.slug}`);
+    await owner.page.waitForSelector("#nav-more");
+    check(await owner.page.locator("#nav-more").isVisible(), "at 768 the bar shows More");
+    await owner.page.click("#nav-more");
+    await owner.page.waitForSelector("#more-menu");
+    check((await owner.page.locator("#more-menu #nav-team").count()) === 1, "Team is in More at 768");
+    await shoot(owner.page, "11-owner-768-more");
+    await owner.page.keyboard.press("Escape");
+    await owner.page.setViewportSize({ width: 1280, height: 800 });
+
+    // ---- Remove: the member's browser goes home, with a line.
+    await member.page.goto(`${base}/w/${ws.slug}`);
+    await member.page.waitForSelector("#av-inbox");
+    const memberId = (await papi(owner, "GET", `/papi/workspaces/${ws.slug}/members`)).json.members.find((m) => m.role === "member").id;
+    await owner.page.goto(`${base}/w/${ws.slug}/team/${memberId}`);
+    await owner.page.waitForSelector("#av-member-remove");
+    await owner.page.click("#av-member-remove");
+    await owner.page.click("#av-member-remove-yes");
+    await member.page.waitForURL(`${base}/`, { timeout: 8000 });
+    await member.page.waitForSelector("#home-notice");
+    check(/no longer a member/.test(await member.page.textContent("#home-notice")), "removed: the member lands home with one line");
+    await shoot(member.page, "12-member-removed-home");
+    await owner.page.waitForSelector(".av-member-row");
+    await until("the rail to lose them", async () => (await owner.page.locator(".av-member-row").count()) === 1);
+    check(true, "the owner's rail has one member left");
+
+    for (const [w, name] of [[owner, "owner"], [member, "member"]]) {
+      check(w.errors.length === 0, `no page errors for the ${name} (${w.errors.join("; ")})`);
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

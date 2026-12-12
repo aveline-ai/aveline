@@ -6,6 +6,7 @@ module Workspace.Http exposing
     , parseBody
     , post
     , refusedAsForged
+    , send
     , sendParts
     )
 

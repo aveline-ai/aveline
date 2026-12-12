@@ -12,9 +12,10 @@ phone (`Ui.Drawer`).
   - `Docs`: the docs, their tags and views.
   - `Queries`: saved queries and their runs (charts draw in docs and in
     the chat).
-  - `MyAgent`: "My agent", a builder's own agent (PR 5). No entry: its
-    place is to be a panel of the workspace's settings
-    (`Workspace.Settings`); until then its address is shown or not here.
+  - `Team`: the workspace's members (`Workspace.Team`).
+  - `MyAgent`: "My agent", a builder's own agent. No entry: it is a panel
+    of the workspace's settings (`Workspace.Settings`), and its address
+    (the bell's agent events link there) shows the settings.
 
 The workspace's settings (`<base>/settings`) are no section: the account
 menu reaches them. A section not shown has no entry and no address: the
@@ -31,6 +32,7 @@ type Section
     | Releases
     | Docs
     | Queries
+    | Team
     | MyAgent
 
 
@@ -55,21 +57,23 @@ entries =
     , { section = Releases, key = "releases", label = "Releases", route = Route.Releases, icon = "rocket-launch" }
     , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text" }
     , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar" }
+    , { section = Team, key = "team", label = "Team", route = Route.Team, icon = "users" }
     ]
 
 
-{-| What this build shows: Chat, Releases, Docs and Queries.
+{-| What this build shows: Chat, Releases, Docs, Queries and Team; and
+"My agent", which lives in the settings (its address shows them).
 -}
 shipped : List Section
 shipped =
-    [ Chat, Releases, Docs, Queries ]
+    [ Chat, Releases, Docs, Queries, Team, MyAgent ]
 
 
 {-| Every section there is (the tests draw the page with all of them).
 -}
 all : List Section
 all =
-    [ Chat, Releases, Docs, Queries, MyAgent ]
+    [ Chat, Releases, Docs, Queries, Team, MyAgent ]
 
 
 isShown : List Section -> Section -> Bool
@@ -108,6 +112,12 @@ activeFor route =
         Route.Settings ->
             Nothing
 
+        Route.Team ->
+            Just Team
+
+        Route.TeamMember _ ->
+            Just Team
+
         Route.Docs at ->
             if isQuery at then
                 Just Queries
@@ -139,6 +149,12 @@ allows shown route =
 
         Route.Settings ->
             True
+
+        Route.Team ->
+            isShown shown Team
+
+        Route.TeamMember _ ->
+            isShown shown Team
 
         Route.Docs at ->
             isShown shown Docs && (not (isQuery at) || isShown shown Queries)

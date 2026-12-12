@@ -19,6 +19,8 @@ type Route
     | Release String
     | MyAgent
     | Settings
+    | Team
+    | TeamMember String
     | Docs DocsAt
 
 
@@ -184,6 +186,16 @@ fromPath base path =
 
         Just [ "settings" ] ->
             Just Settings
+
+        Just [ "team" ] ->
+            Just Team
+
+        Just [ "team", member ] ->
+            if String.length member <= 64 && String.all (\c -> Char.isAlphaNum c || c == '-') member then
+                Just (TeamMember member)
+
+            else
+                Nothing
 
         Just ("docs" :: rest) ->
             docsAt rest |> Maybe.map Docs
@@ -351,6 +363,12 @@ toPath base route =
 
         Settings ->
             root ++ "/settings"
+
+        Team ->
+            root ++ "/team"
+
+        TeamMember member ->
+            root ++ "/team/" ++ member
 
         Docs at ->
             root

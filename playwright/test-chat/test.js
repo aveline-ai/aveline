@@ -140,11 +140,11 @@ async function run(browser, ownerWidth, memberWidth) {
   await toSettings(owner.page);
   await owner.page.click("#av-connect-mint");
   await owner.page.click("#av-connect-confirm");
-  await owner.page.waitForSelector("#av-agent-token");
-  const key = await owner.page.inputValue("#av-agent-token");
+  await owner.page.waitForSelector("#av-connect-token");
+  const key = await owner.page.inputValue("#av-connect-token");
   check(/^wsa_/.test(key), "the deployer's key is shown once, in the page");
   const lines = await owner.page.textContent("#av-connect-lines");
-  check(lines.includes(`WORKSHOP_API_PATH=/api/workspaces/${wa.slug}`) && lines.includes(`WORKSHOP_TOKEN=${key}`) && lines.includes(`WORKSHOP_URL=${base}`), "with the three lines that configure an agent");
+  check(lines.trim() === `aveline login --api-url ${base} --workspace ${wa.slug}`, "with the CLI's login line that configures an agent");
   await shoot(owner.page, `${tag}-01-settings-key`);
   await toSettings(member.page);
   check((await member.page.locator("#av-connect-mint").count()) === 0 && (await member.page.locator("#av-connect-owner-only").count()) === 1, "a member's settings say an owner manages the deployer");
