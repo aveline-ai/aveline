@@ -143,6 +143,26 @@ uses dev's pool of 10.
 | the full gate (`bin/gate`) | 4788 (`GATE_PORT`) | `aveline_gate_tmpl`, `aveline_gate_l1`, `aveline_gate_test` (`GATE_DB`) |
 | the merge check (`bin/merge`) | 4789 (`MERGE_PORT`) | `aveline_merge_tmpl`, `aveline_merge_l1`, `aveline_merge_test` (`MERGE_DB`) |
 
+**The saved queries' suite** (`Aveline.QueryDB`, tests tagged
+`:pg_query_role`) uses a second database, `<test database>_q`, and a login
+role named from the test database, `aveline_qt_<10 hex of
+sha256(test database)>`, with helper roles `<that role>_<name>` a test
+makes and drops. Roles are the cluster's, not a database's: a fixed name
+was shared by every suite running at once on this Postgres (a merge check,
+a gate, a builder's check), and the tests that GRANT `pg_monitor` or a
+superuser chain to it turned a plain `SELECT` in another run into "queries
+are off". `mix test` makes them fresh at its start and drops them at its
+end; `bin/fresh-test-db` drops them with the test database. A test never
+grants to or alters a role another run can see.
+
+**The sandbox's queue.** All of a test's processes share ONE sandbox
+connection, so a request made while another holds it in a transaction
+waits its turn. config/test.exs sets `queue_target: 2_000` and
+`queue_interval: 10_000` for that: DBConnection's defaults (50 ms / 1 s)
+drop a waiter after about 100 ms, which a loaded machine reaches in a race
+test or a channel's reply. Race tests run their requests with
+`Aveline.Concurrently.run/2` (every task awaited before the test ends).
+
 A smoke refuses 4780 always, and any port outside 4786-4789 unless
 `AVELINE_SMOKE_PORT_OK=1`; it refuses a database that is not a fresh lane
 (`<base>_l<N>`) or is the owner's.

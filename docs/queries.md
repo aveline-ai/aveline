@@ -114,7 +114,12 @@ a DNS answer cannot change in between):
   separated, to change the list);
 - **always** the instance's own database (the same address, port and
   database, or a session whose database and cluster identifier are the
-  instance's), whatever the allow list says;
+  instance's), whatever the allow list says. This check fails closed: a
+  session that will not say which database and cluster it is
+  (`current_database()`, `pg_control_system()`), or a moment when the
+  instance cannot read its own, refuses the run ("Could not tell whether
+  that is this Aveline instance's own database"); the instance's own
+  identity is kept once read, a failed read never;
 - without TLS (`sslmode=disable`), every address the operator did not
   allow.
 
