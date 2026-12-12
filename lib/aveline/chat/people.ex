@@ -359,12 +359,13 @@ defmodule Aveline.Chat.People do
          {:ok, form} <- found(Forms.get(scope, form_id)),
          true <- form.thread_id == thread.id || {:error, :not_found},
          :ok <- acts(user_id),
-         {:ok, answers} <- FormRules.check_answers(form, Commands.answers_field(body)) do
+         asked = Aveline.Chat.Forms.Form.from_row(form),
+         {:ok, answers} <- FormRules.check_answers(asked, Commands.answers_field(body)) do
       draft = %{
         thread_id: thread.id,
         user_id: user_id,
         kind: "text",
-        body: FormRules.answer_words(form, answers),
+        body: FormRules.answer_words(asked, answers),
         replies: [],
         card: nil,
         answer_of: nil,

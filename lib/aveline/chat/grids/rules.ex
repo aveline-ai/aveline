@@ -17,6 +17,9 @@ defmodule Aveline.Chat.Grids.Rules do
   @spec max_pages() :: pos_integer()
   def max_pages, do: 12
 
+  alias Aveline.Chat.Grids.Grid
+  alias Aveline.Chat.Grids.Grid.Cell
+
   @typedoc "A grid refused, as data (`Aveline.Chat.Refusal` says it)."
   @type refusal :: {:invalid, :grid, Aveline.Chat.Refusal.grid_reason()}
 
@@ -26,9 +29,9 @@ defmodule Aveline.Chat.Grids.Rules do
   name, "image" => index}]}` (or the same as a JSON string, from a
   multipart form). Names are one line of 1 to 40 characters, each once;
   every image stands in exactly one cell; a cell holds one image.
-  `{:ok, %{variants, pages, cells: [%{variant: i, page: j, image: k}]}}`.
+  `{:ok, %Grid{variants, pages, cells: [%Cell{variant: i, page: j, image: k}]}}`.
   """
-  @spec check(term(), non_neg_integer()) :: {:ok, map()} | {:error, refusal()}
+  @spec check(term(), non_neg_integer()) :: {:ok, Grid.t()} | {:error, refusal()}
   def check(raw, count) when is_binary(raw) do
     case Jason.decode(raw) do
       {:ok, map} -> check(map, count)
@@ -40,7 +43,7 @@ defmodule Aveline.Chat.Grids.Rules do
     with {:ok, variants} <- names(g["variants"], max_variants(), :variant),
          {:ok, pages} <- names(g["pages"], max_pages(), :page),
          {:ok, cells} <- cells(g["cells"], variants, pages, count) do
-      {:ok, %{variants: variants, pages: pages, cells: cells}}
+      {:ok, %Grid{variants: variants, pages: pages, cells: cells}}
     end
   end
 
@@ -88,7 +91,7 @@ defmodule Aveline.Chat.Grids.Rules do
               {:halt, grid(:image_twice)}
 
             true ->
-              {:cont, {:ok, acc ++ [%{variant: vi, page: pi, image: k}]}}
+              {:cont, {:ok, acc ++ [%Cell{variant: vi, page: pi, image: k}]}}
           end
 
         _, _ ->
