@@ -171,8 +171,20 @@ defmodule Aveline.Queries.AddressRules do
     end)
   end
 
-  @typedoc "Where the instance's own database is: its resolved addresses, port and database name."
-  @type instance :: %{ips: [ip()], port: pos_integer(), database: String.t()}
+  @typedoc """
+  Where the instance's own database is: its host as configured, the
+  addresses it resolves to now, its port and database name. `exact` is
+  the suite's alone (config/test.exs, read at compile time): its queries'
+  database lives on the instance's own server, so there only the same
+  address, port AND database name is refused.
+  """
+  @type instance :: %{
+          required(:ips) => [ip()],
+          required(:port) => pos_integer(),
+          required(:database) => String.t(),
+          optional(:host) => String.t(),
+          optional(:exact) => boolean()
+        }
 
   @doc """
   The rule, at dial time, for a connection to `host` (as written) that
@@ -180,8 +192,12 @@ defmodule Aveline.Queries.AddressRules do
   `:on` or `:verify`): `:ok` with how to dial (`{:ok, :tls | :plain}`), or
   `{:error, refusal}`.
 
-    * The instance's own database (same address, port and name) is
-      refused always, allow list or not.
+    * The instance's own database SERVER is refused always, allow list or
+      not: its host name as configured, every address it resolves to, at
+      any port and any database name (else an owner could point a
+      connection at the server with another name or port and guess
+      passwords through the test door); when it is on a loopback address,
+      every loopback address.
     * A port outside `ports` is refused.
     * An address that is not public is refused unless allowed by name or
       range.
@@ -193,12 +209,22 @@ defmodule Aveline.Queries.AddressRules do
     allowed = allowed?(host, ip, allow)
 
     cond do
-      ip in instance.ips and port == instance.port and database == instance.database -> {:error, :instance}
+      instance_server?(host, ip, port, database, instance) -> {:error, :instance}
       port not in ports -> {:error, :port}
       not allowed and classify(ip) != :public -> {:error, classify(ip)}
       not allowed and tls == :off -> {:error, :tls_required}
       tls == :off -> {:ok, :plain}
       true -> {:ok, :tls}
+    end
+  end
+
+  defp instance_server?(host, ip, port, database, instance) do
+    if Map.get(instance, :exact, false) do
+      ip in instance.ips and port == instance.port and database == instance.database
+    else
+      named = is_binary(instance[:host]) and String.downcase(host) == String.downcase(instance.host)
+      loopback = Enum.any?(instance.ips, &(classify(&1) == :loopback)) and classify(ip) == :loopback
+      named or ip in instance.ips or loopback
     end
   end
 

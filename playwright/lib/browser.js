@@ -14,8 +14,42 @@ const { chromium } = require('playwright');
 
 const BASE = `http://localhost:${process.env.PORT}`;
 
-function launch(opts = {}) {
-  return chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, ...opts });
+/**
+ * Chromium, watched: every page of every context reports Content Security
+ * Policy violations (the console's "Content Security Policy" errors), and
+ * browser.close() throws when there were any, so a smoke that ends
+ * through it fails on a violation.
+ */
+const violations = [];
+
+function watch(page) {
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && /Content Security Policy/i.test(msg.text())) {
+      violations.push(`${page.url()}: ${msg.text()}`);
+    }
+  });
+}
+
+async function launch(opts = {}) {
+  const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, ...opts });
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const ctx = await newContext(...args);
+    ctx.on("page", watch);
+    return ctx;
+  };
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (...args) => {
+    const page = await newPage(...args);
+    watch(page);
+    return page;
+  };
+  const close = browser.close.bind(browser);
+  browser.close = async () => {
+    await close();
+    if (violations.length) throw new Error(`Content Security Policy violations:\n${violations.join("\n")}`);
+  };
+  return browser;
 }
 
 /**

@@ -33,3 +33,8 @@ config :aveline, sweeper: false
 
 config :logger, level: :warning
 config :phoenix, :plug_init_mode, :runtime
+
+# The suite's queries database lives on the instance's own Postgres
+# server: refuse only the instance's exact database there (compiled in;
+# prod and dev refuse the whole server, docs/queries.md).
+config :aveline, :queries_exact_instance_rule, true

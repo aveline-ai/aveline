@@ -34,6 +34,49 @@ defmodule Aveline.Agents do
   def new_key, do: Rules.key_from_bytes(:crypto.strong_rand_bytes(Rules.key_bytes()))
 
   @doc """
+  The agent door's one read: the workspace the slug names and its live
+  agent the presented key names, as `{scope, agent}`, or nil (no such
+  workspace, a deleted one, no such key, another workspace's, a revoked
+  key, a builder whose person left). One indexed read (`token_hash` is
+  unique) whatever is wrong, so neither the answer nor its cost says
+  whether the slug exists; a key of another shape is never looked up
+  (`Rules.bearer/1`).
+  """
+  @spec by_slug_and_key(String.t(), key()) :: {Scope.t(), Agent.t()} | nil
+  def by_slug_and_key(slug, key) when is_binary(slug) and is_binary(key) do
+    hashed = hash(key)
+
+    %{rows: rows} =
+      Repo.query!(
+        "SELECT w.id::text, w.slug, a.id, a.kind, a.user_id::text, a.minted_by::text, a.token_hash, " <>
+          "(SELECT u.username FROM users u WHERE u.id = a.user_id) " <>
+          "FROM agents a JOIN workspaces w ON w.id = a.workspace_id " <>
+          "WHERE a.token_hash = $1 AND w.slug = $2 AND w.deleted_at IS NULL AND a.revoked_at IS NULL " <>
+          "AND (a.kind = 'deployer' OR EXISTS (SELECT 1 FROM memberships ms " <>
+          "WHERE ms.workspace_id = a.workspace_id AND ms.user_id = a.user_id))",
+        [hashed, slug]
+      )
+
+    case rows do
+      [[workspace_id, slug, id, kind, user_id, minted_by, stored, username]] ->
+        if Plug.Crypto.secure_compare(stored, hashed) do
+          {Scope.of(workspace_id, slug),
+           %Agent{
+             id: id,
+             workspace_id: workspace_id,
+             kind: kind,
+             user_id: user_id,
+             minted_by: minted_by,
+             name: Rules.name(kind, username)
+           }}
+        end
+
+      [] ->
+        nil
+    end
+  end
+
+  @doc """
   The live agent a presented key names in this workspace, or nil: never a
   revoked one, never one of another workspace, never a builder whose
   person no longer holds a role here. The stored hash is compared again in

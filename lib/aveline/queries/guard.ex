@@ -123,6 +123,9 @@ defmodule Aveline.Queries.Guard do
 
     case query.(sql, [@refused_roles]) do
       {:ok, %{rows: [[super?, supers, replication?, roles, dblink?, fdw?, emit?]]}} ->
+        # Role names come from the server: kept short, whatever it sends.
+        {supers, roles} = {clip(supers), clip(roles)}
+
         cond do
           super? ->
             off("this connection logs in as a superuser.")
@@ -160,4 +163,7 @@ defmodule Aveline.Queries.Guard do
   end
 
   defp off(why), do: {:off, @off_prefix <> why <> " Connect with a read-only login: see docs/queries.md."}
+
+  defp clip(text) when is_binary(text), do: String.slice(text, 0, 200)
+  defp clip(_), do: ""
 end

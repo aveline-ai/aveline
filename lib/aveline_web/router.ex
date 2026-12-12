@@ -10,6 +10,7 @@ defmodule AvelineWeb.Router do
     plug AvelineWeb.Plugs.Reader
     plug :protect_from_forgery
     plug :put_secure_browser_headers
+    plug AvelineWeb.Plugs.ContentSecurity
   end
 
   # The JSON the Elm client reads: the session (who is reading) and forgery

@@ -10,32 +10,56 @@ defmodule Aveline.Vault do
   instead of a migration crisis.
 
   Dev/test fall back to a fixed key: nothing real is encrypted there.
+
+  Without a usable CLOAK_KEY in production the instance still starts (no
+  crash loop): `usable?/0` is false, and connections answer a sentence
+  saying an operator must set it (docs/queries.md, "The key"). A key that
+  changed (rotated without re-encrypting) leaves passwords unreadable:
+  each connection then says so, and an owner sets its password again.
   """
   use Cloak.Vault, otp_app: :aveline
 
+  require Logger
+
   @impl GenServer
   def init(config) do
-    config =
-      Keyword.put(config, :ciphers, default: {Cloak.Ciphers.AES.GCM, tag: "AES.GCM.V1", key: key!(), iv_length: 12})
+    key =
+      case key() do
+        {:ok, key} ->
+          :persistent_term.put({__MODULE__, :usable}, true)
+          key
 
+        {:error, why} ->
+          # Never a crash loop: the instance starts, and connections are
+          # unavailable with a sentence (Aveline.Queries) until an operator
+          # sets the key. The throwaway key below never encrypts anything:
+          # every write and read of a password asks `usable?/0` first.
+          Logger.error("Aveline.Vault: #{why}. Connections are unavailable until it is set (docs/queries.md).")
+          :persistent_term.put({__MODULE__, :usable}, false)
+          :crypto.strong_rand_bytes(32)
+      end
+
+    config = Keyword.put(config, :ciphers, default: {Cloak.Ciphers.AES.GCM, tag: "AES.GCM.V1", key: key, iv_length: 12})
     {:ok, config}
   end
 
-  defp key! do
-    case System.get_env("CLOAK_KEY") do
-      nil ->
-        if Application.get_env(:aveline, :env, :dev) in [:dev, :test] do
-          # Fixed, public dev key. Real deployments set CLOAK_KEY.
-          :crypto.hash(:sha256, "aveline-dev-only-cloak-key")
-        else
-          raise "CLOAK_KEY is not set — required outside dev/test"
-        end
+  @doc "Whether the instance has its key (CLOAK_KEY): passwords may be written and read."
+  @spec usable?() :: boolean()
+  def usable?, do: :persistent_term.get({__MODULE__, :usable}, false)
 
-      b64 ->
-        case Base.decode64(b64) do
-          {:ok, key} when byte_size(key) == 32 -> key
-          _ -> raise "CLOAK_KEY must be base64 of exactly 32 bytes"
-        end
+  @doc false
+  @spec key() :: {:ok, binary()} | {:error, String.t()}
+  def key, do: key(System.get_env("CLOAK_KEY"), Application.get_env(:aveline, :env, :dev))
+
+  @doc "The key from CLOAK_KEY's value (dev and test fall back to a fixed, public one)."
+  @spec key(String.t() | nil, atom()) :: {:ok, binary()} | {:error, String.t()}
+  def key(nil, env) when env in [:dev, :test], do: {:ok, :crypto.hash(:sha256, "aveline-dev-only-cloak-key")}
+  def key(nil, _env), do: {:error, "CLOAK_KEY is not set"}
+
+  def key(b64, _env) do
+    case Base.decode64(b64) do
+      {:ok, key} when byte_size(key) == 32 -> {:ok, key}
+      _ -> {:error, "CLOAK_KEY is not base64 of exactly 32 bytes"}
     end
   end
 end

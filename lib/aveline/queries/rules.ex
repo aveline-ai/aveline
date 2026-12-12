@@ -159,6 +159,16 @@ defmodule Aveline.Queries.Rules do
   is sent as null with the cut column true, so the app knows the result
   was cut and never receives more than the cap. The newline before the
   closing parenthesis ends a trailing `--` comment.
+
+  The remote server is not trusted to keep its catalogue honest: every
+  function, operator, cast and type the wrapper names is written with its
+  schema (`pg_catalog.octet_length`, `OPERATOR(pg_catalog.<=)`,
+  `CAST(... AS pg_catalog.text)`), so a role that creates
+  `public.octet_length` or puts `public` before `pg_catalog` in its
+  `search_path` cannot change what is counted. (The numbers are literals:
+  bigint compared with an integer literal resolves to pg_catalog's
+  operators.) A server that lies anyway (a hand-written one) is bounded by
+  the instance itself: `Aveline.Queries.Runner` runs with a heap limit.
   """
   @spec wrapped(String.t(), String.t()) :: String.t()
   def wrapped(sql, tag) do
@@ -166,7 +176,8 @@ defmodule Aveline.Queries.Rules do
 
     wrapper_prefix(tag) <>
       body(sql) <>
-      "\n) AS q_#{tag} LIMIT #{max_rows() + 1}) x_#{tag}) w_#{tag} WHERE w_#{tag}.n_#{tag} - w_#{tag}.l_#{tag} <= #{cap}"
+      "\n) AS q_#{tag} LIMIT #{max_rows() + 1}) x_#{tag}) w_#{tag} " <>
+      "WHERE (w_#{tag}.n_#{tag} OPERATOR(pg_catalog.-) w_#{tag}.l_#{tag}) OPERATOR(pg_catalog.<=) #{cap}"
   end
 
   @doc "The part of the wrapper before the saved SQL (positions in errors count from after it)."
@@ -175,10 +186,11 @@ defmodule Aveline.Queries.Rules do
     cap = max_result_bytes()
     {w, x, j, n, l} = {"w_" <> tag, "x_" <> tag, "j_" <> tag, "n_" <> tag, "l_" <> tag}
 
-    "SELECT CASE WHEN #{w}.#{n} <= #{cap} THEN #{w}.#{j} END, #{w}.#{n} > #{cap} FROM (" <>
-      "SELECT #{x}.#{j}, sum(octet_length(#{x}.#{j})) OVER (ROWS UNBOUNDED PRECEDING) AS #{n}, " <>
-      "octet_length(#{x}.#{j}) AS #{l} FROM (" <>
-      "SELECT row_to_json(q_#{tag})::text AS #{j} FROM (\n"
+    "SELECT CASE WHEN #{w}.#{n} OPERATOR(pg_catalog.<=) #{cap} THEN #{w}.#{j} END, " <>
+      "#{w}.#{n} OPERATOR(pg_catalog.>) #{cap} FROM (" <>
+      "SELECT #{x}.#{j}, pg_catalog.sum(pg_catalog.octet_length(#{x}.#{j})) OVER (ROWS UNBOUNDED PRECEDING) AS #{n}, " <>
+      "pg_catalog.octet_length(#{x}.#{j}) AS #{l} FROM (" <>
+      "SELECT CAST(pg_catalog.row_to_json(q_#{tag}) AS pg_catalog.text) AS #{j} FROM (\n"
   end
 
   @doc "The statement timeout a run gets, in ms."
@@ -188,6 +200,29 @@ defmodule Aveline.Queries.Rules do
   @doc "How many runs this node holds at once."
   @spec concurrency() :: pos_integer()
   def concurrency, do: 2
+
+  @doc "How many runs one workspace holds at once (so no workspace holds every slot)."
+  @spec workspace_concurrency() :: pos_integer()
+  def workspace_concurrency, do: 1
+
+  @doc """
+  The most a run's processes (its task, its connection) may hold, in
+  bytes, binaries they reference included: past it the process is killed,
+  never the node. The database is asked to send ~1 MB at most; a server
+  that lies (or a flood of notices or a huge error) meets this instead. A
+  legitimate run at the cap peaks far below it (docs/queries.md).
+  """
+  @spec run_heap_bytes() :: pos_integer()
+  def run_heap_bytes, do: 64_000_000
+
+  @doc "The heap limit as `Process.flag(:max_heap_size, ...)` takes it."
+  @spec max_heap() :: map()
+  def max_heap,
+    do: %{size: div(run_heap_bytes(), 8), kill: true, error_logger: false, include_shared_binaries: true}
+
+  @doc "What a run killed at the heap limit is told."
+  @spec too_large() :: String.t()
+  def too_large, do: "That result was too large: the run was stopped."
 
   # ---------- Connections ----------
 

@@ -87,18 +87,49 @@ defmodule Aveline.Queries.Connections do
     |> List.first()
   end
 
-  @doc "The password, decrypted, for a dial alone; nil for a deleted connection."
-  @spec password(Scope.t(), integer()) :: String.t() | nil
+  @doc """
+  The password, decrypted, for a dial alone: `{:ok, password}`;
+  `{:error, :no_key}` when the instance has no usable CLOAK_KEY;
+  `{:error, :unreadable}` when this key cannot read it (the key changed);
+  `{:error, :gone}` for a deleted connection.
+  """
+  @spec password(Scope.t(), integer()) :: {:ok, String.t()} | {:error, :no_key | :unreadable | :gone}
   def password(scope, id) do
-    case Store.run!(scope, "SELECT password_enc FROM connections WHERE workspace_id = $W AND id = $1", [id]).rows do
-      [[enc]] when is_binary(enc) -> Aveline.Vault.decrypt!(enc)
-      _ -> nil
+    if Aveline.Vault.usable?() do
+      case Store.run!(scope, "SELECT password_enc FROM connections WHERE workspace_id = $W AND id = $1", [id]).rows do
+        [[enc]] when is_binary(enc) -> decrypt(enc)
+        _ -> {:error, :gone}
+      end
+    else
+      {:error, :no_key}
     end
   end
 
+  defp decrypt(enc) do
+    case Aveline.Vault.decrypt(enc) do
+      {:ok, password} when is_binary(password) -> {:ok, password}
+      _ -> {:error, :unreadable}
+    end
+  rescue
+    _ -> {:error, :unreadable}
+  end
+
+  @doc "What a person is told when a password cannot be written or read."
+  @spec key_sentence(:no_key | :unreadable) :: String.t()
+  def key_sentence(:no_key),
+    do: "Connections are unavailable: this instance's CLOAK_KEY is not set. Its operator sets it (docs/queries.md)."
+
+  def key_sentence(:unreadable),
+    do:
+      "This connection's password cannot be read with this instance's key (CLOAK_KEY changed). An owner sets its password again."
+
   @doc "A new connection: `{:ok, connection}` or `{:error, :taken}`."
-  @spec create(Scope.t(), map(), String.t()) :: {:ok, map()} | {:error, :taken}
+  @spec create(Scope.t(), map(), String.t()) :: {:ok, map()} | {:error, :taken | :no_key}
   def create(scope, f, user_id) do
+    if Aveline.Vault.usable?(), do: insert(scope, f, user_id), else: {:error, :no_key}
+  end
+
+  defp insert(scope, f, user_id) do
     case Store.run(
            scope,
            "INSERT INTO connections (workspace_id, name, description, url_template, host, port, database, password_enc, " <>
@@ -137,8 +168,13 @@ defmodule Aveline.Queries.Connections do
   end
 
   @doc "A new password (the version moves). `{:ok, c}` or `{:error, :not_found}`."
-  @spec rotate(Scope.t(), String.t(), String.t(), String.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec rotate(Scope.t(), String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :no_key}
   def rotate(scope, name, password, user_id, why) do
+    if Aveline.Vault.usable?(), do: set_password(scope, name, password, user_id, why), else: {:error, :no_key}
+  end
+
+  defp set_password(scope, name, password, user_id, why) do
     case Store.run!(
            scope,
            "UPDATE connections SET password_enc = $2, version = version + 1, updated_by = $3::text::uuid, " <>

@@ -1,0 +1,107 @@
+defmodule Aveline.FakePg do
+  @moduledoc """
+  A hostile "Postgres" for the queries' tests: it speaks just enough of
+  the protocol to be dialled (trust sign-in), then misbehaves without any
+  SQL: `:flood_rows` answers the first statement (the driver's type
+  bootstrap) with well-formed type rows, each 1 MB, forever, which the
+  driver keeps; `:huge_error` refuses the sign-in with a
+  100 MB error message; `:notice_flood` sends 1 MB notices forever after
+  the sign-in. It serves until the test ends (linked to the test).
+  """
+
+  @spec start(:flood_rows | :huge_error | :notice_flood) :: {:inet.port_number(), pid()}
+  def start(mode) do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listen)
+    pid = spawn(fn -> accept(listen, mode) end)
+    :ok = :gen_tcp.controlling_process(listen, pid)
+    {port, pid}
+  end
+
+  @doc "Stop the server and every connection it serves (they are linked to it)."
+  @spec stop(pid()) :: :ok
+  def stop(pid) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, _, _} -> :ok
+    end
+  end
+
+  defp accept(listen, mode) do
+    case :gen_tcp.accept(listen) do
+      {:ok, sock} ->
+        server = spawn_link(fn -> receive(do: (:go -> serve(sock, mode))) end)
+        :ok = :gen_tcp.controlling_process(sock, server)
+        send(server, :go)
+        accept(listen, mode)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp serve(sock, mode) do
+    with {:ok, <<len::32>>} <- :gen_tcp.recv(sock, 4, 5_000),
+         {:ok, _startup} <- :gen_tcp.recv(sock, len - 4, 5_000) do
+      case mode do
+        :huge_error ->
+          # Streamed: the message says 100 MB and comes 1 MB at a time.
+          size = 100_000_000
+          head = ["SFATAL", 0, "C28P01", 0, "M"]
+          :gen_tcp.send(sock, [?E, <<IO.iodata_length(head) + size + 2 + 4::32>> | head])
+          chunk = :binary.copy("x", 1_000_000)
+
+          Enum.reduce_while(1..100, :ok, fn _, _ ->
+            if :gen_tcp.send(sock, chunk) == :ok, do: {:cont, :ok}, else: {:halt, :ok}
+          end)
+
+          :gen_tcp.send(sock, [0, 0])
+
+        :notice_flood ->
+          ready(sock)
+          notice = ["SNOTICE", 0, "C00000", 0, "M", :binary.copy("n", 1_000_000), 0, 0]
+          forever(fn -> send_msg(sock, ?N, notice) end)
+
+        :flood_rows ->
+          ready(sock)
+          # Whatever the first statement is (the driver's type bootstrap):
+          # a text column, then rows until the client goes.
+          {:ok, _} = :gen_tcp.recv(sock, 0, 5_000)
+
+          send_msg(sock, ?T, [
+            <<10::16>>
+            | for(n <- 1..10, do: ["c#{n}", 0, <<0::32, 0::16, 25::32, -1::signed-16, -1::signed-32, 0::16>>])
+          ])
+
+          # Rows the driver keeps (a type each, its name 1 MB long).
+          cols = ["1", :binary.copy("r", 1_000_000), "S", "textsend", "textrecv", "textout", "textin", "0", "0", "{}"]
+          row = [<<10::16>> | Enum.map(cols, &[<<byte_size(&1)::32>>, &1])]
+          forever(fn -> send_msg(sock, ?D, row) end)
+      end
+    end
+
+    :gen_tcp.close(sock)
+  end
+
+  defp ready(sock) do
+    send_msg(sock, ?R, <<0::32>>)
+    send_msg(sock, ?S, ["server_version", 0, "16.0", 0])
+    send_msg(sock, ?S, ["client_encoding", 0, "UTF8", 0])
+    send_msg(sock, ?K, <<1::32, 2::32>>)
+    send_msg(sock, ?Z, "I")
+  end
+
+  defp forever(fun) do
+    case fun.() do
+      :ok -> forever(fun)
+      _ -> :ok
+    end
+  end
+
+  defp send_msg(sock, type, body) do
+    body = IO.iodata_to_binary(body)
+    :gen_tcp.send(sock, [type, <<byte_size(body) + 4::32>>, body])
+  end
+end

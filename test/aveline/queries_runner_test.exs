@@ -30,6 +30,7 @@ defmodule Aveline.QueriesRunnerTest do
   alias Aveline.QueryDB
   alias Aveline.Queries.{Guard, Runner, Runs}
   alias Aveline.Queries.Rules, as: Queries
+  alias Aveline.Queries.AddressRules, as: A
 
   defp r(sql), do: Postgrex.query!(QueryDB.admin(), sql, [])
 
@@ -246,6 +247,27 @@ defmodule Aveline.QueriesRunnerTest do
     assert {:ok, _, _} = Runs.run({6, 1}, counting(), false, "test")
   end
 
+  test "one workspace holds one run at a time: its second query is busy while another workspace still runs" do
+    ok = {:ok, %{columns: [], rows: [], truncated: false, ms: 1}}
+    slow = counting(ok, 500, "a1")
+    a = Task.async(fn -> Runs.run({7, :conn, 1, :q1, 1}, slow, false, "test") end)
+    assert_receive {:ran, "a1"}, 1_000
+    assert Runs.run({7, :conn, 1, :q2, 1}, counting(ok, 0, "a2"), false, "test") == :busy
+    assert {:ok, _, _} = Runs.run({8, :conn, 1, :q1, 1}, counting(ok, 0, "b1"), false, "test")
+    assert {:ok, _, _} = Task.await(a)
+    assert {:ok, _, _} = Runs.run({7, :conn, 1, :q2, 1}, counting(ok, 0, "a2"), false, "test")
+  end
+
+  test "a run killed at its heap limit is told as too large" do
+    hog = fn ->
+      Process.flag(:max_heap_size, %{Queries.max_heap() | size: 100_000})
+      Enum.to_list(1..1_000_000)
+    end
+
+    assert {:error, sentence, _} = Runs.run({9, 1}, hog, true, "test")
+    assert sentence == Queries.too_large()
+  end
+
   @tag :slow
   test "a run that does not answer is killed past its timeout and the dial's, and its slot comes back" do
     started = System.monotonic_time(:millisecond)
@@ -312,6 +334,83 @@ defmodule Aveline.QueriesRunnerTest do
 
     assert {:ok, %{rows: rows, truncated: true}} = run("SELECT repeat('y', 300000) AS t FROM generate_series(1, 10)")
     assert length(rows) == 3
+  end
+
+  @tag :pg_superuser
+  test "a remote that shadows the counting functions cannot lift the cap (a function in public, the role's search_path)" do
+    # The security review's attack: octet_length answers 0 and the role
+    # looks in public first, so an unqualified wrapper counts nothing.
+    r("CREATE OR REPLACE FUNCTION public.octet_length(text) RETURNS int LANGUAGE sql IMMUTABLE AS 'select 0'")
+    r("ALTER ROLE #{QueryDB.role()} SET search_path = public, pg_catalog")
+
+    try do
+      {result, mb} = peak_mb(fn -> run("SELECT repeat('x', 100000) AS t FROM generate_series(1, 1000)") end)
+      assert {:ok, %{rows: rows, truncated: true}} = result
+      assert length(rows) <= 10 and byte_size(Jason.encode!(rows)) <= 1_100_000
+      assert mb < 40, "#{mb} MB"
+    after
+      r("ALTER ROLE #{QueryDB.role()} RESET search_path")
+      r("DROP FUNCTION IF EXISTS public.octet_length(text)")
+    end
+  end
+
+  describe "a hostile server, no SQL needed (Aveline.FakePg): the run's processes die, the node does not grow" do
+    setup do
+      previous = Application.get_env(:aveline, :query_connection_ports)
+      on_exit(fn -> Application.put_env(:aveline, :query_connection_ports, previous || A.default_ports()) end)
+      :ok
+    end
+
+    # A hostile server is told one of the fixed sentences, never its own words.
+    defp plain_refusals do
+      [Queries.too_large(), "The query could not be run."] ++
+        for(k <- [:unreachable, :timeout, :sign_in, :tls, :not_postgres], do: Aveline.Queries.Dial.dial_sentence(k))
+    end
+
+    defp hostile(mode) do
+      {port, server} = Aveline.FakePg.start(mode)
+      Application.put_env(:aveline, :query_connection_ports, [port])
+
+      target = %{
+        host: "127.0.0.1",
+        port: port,
+        database: "x",
+        url: "postgres://u:<password>@127.0.0.1:#{port}/x?sslmode=disable",
+        password: "p"
+      }
+
+      job = fn -> Runner.run(target, {:hostile, make_ref()}, "SELECT 1", tag()) end
+      :erlang.garbage_collect()
+      before = :erlang.memory(:total)
+      {answer, peak} = peak_mb(fn -> Runs.run({:hostile, mode}, job, true, "test") end)
+      Aveline.FakePg.stop(server)
+      for pid <- Process.list(), do: :erlang.garbage_collect(pid)
+      {answer, peak, (:erlang.memory(:total) - before) / 1_048_576}
+    end
+
+    test "endless 1 MB rows the driver keeps: a plain refusal; the peak stays near the limit, nothing stays" do
+      {answer, peak, kept} = hostile(:flood_rows)
+      assert {:error, sentence, _} = answer
+      assert sentence in plain_refusals()
+      assert peak < 3 * Queries.run_heap_bytes() / 1_048_576, "peak #{peak} MB"
+      assert kept < 32, "kept #{kept} MB"
+    end
+
+    test "endless 1 MB notices after the sign-in: refused, bounded" do
+      {answer, peak, kept} = hostile(:notice_flood)
+      assert {:error, sentence, _} = answer
+      assert sentence in plain_refusals()
+      assert peak < 3 * Queries.run_heap_bytes() / 1_048_576, "peak #{peak} MB"
+      assert kept < 32, "kept #{kept} MB"
+    end
+
+    test "a 100 MB error at sign-in: a plain refusal, never its words" do
+      {answer, peak, kept} = hostile(:huge_error)
+      assert {:error, sentence, _} = answer
+      assert sentence in plain_refusals()
+      assert peak < 3 * Queries.run_heap_bytes() / 1_048_576, "peak #{peak} MB"
+      assert kept < 32, "kept #{kept} MB"
+    end
   end
 
   test "names and shapes as the query gives them: duplicates, none, composites, arrays, json, bytes, nulls" do
