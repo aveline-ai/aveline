@@ -40,4 +40,13 @@ defmodule Aveline.Settings do
       mail: mail()
     }
   end
+
+  @doc "The hosts and CIDRs a connection may reach although not public (QUERY_CONNECTION_ALLOW)."
+  @spec query_allow() :: [Aveline.Queries.AddressRules.allow()]
+  def query_allow, do: Application.get_env(:aveline, :query_connection_allow, [])
+
+  @doc "The ports a connection may use (QUERY_CONNECTION_PORTS)."
+  @spec query_ports() :: [pos_integer()]
+  def query_ports,
+    do: Application.get_env(:aveline, :query_connection_ports, Aveline.Queries.AddressRules.default_ports())
 end

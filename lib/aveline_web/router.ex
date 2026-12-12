@@ -128,6 +128,24 @@ defmodule AvelineWeb.Router do
     post "/doc-views", DocsController, :create_view
     post "/doc-views/:doc", DocsController, :update_view
     post "/doc-views/:doc/delete", DocsController, :delete_view
+
+    # Connections (an owner's writes) and saved queries (docs/api.md, "Queries").
+    get "/connections", QueriesController, :connections
+    post "/connections", QueriesController, :create_connection
+    post "/connections/:name", QueriesController, :update_connection
+    post "/connections/:name/password", QueriesController, :rotate
+    post "/connections/:name/delete", QueriesController, :delete_connection
+    post "/connections/:name/test", QueriesController, :test_connection
+    get "/queries", QueriesController, :list
+    post "/queries", QueriesController, :create
+    get "/queries/:name", QueriesController, :show
+    get "/queries/:name/history", QueriesController, :history
+    get "/queries/:name/docs", QueriesController, :docs
+    post "/queries/:name", QueriesController, :save
+    post "/queries/:name/restore", QueriesController, :restore
+    post "/queries/:name/delete", QueriesController, :delete
+    post "/queries/:name/undelete", QueriesController, :undelete
+    post "/queries/:name/run", QueriesController, :run
   end
 
   # The agents' doors (docs/agents.md). Each route says which kinds of
@@ -178,6 +196,19 @@ defmodule AvelineWeb.Router do
     post "/doc-views", DocsController, :create_view, private: %{agent_kinds: :both}
     post "/doc-views/:doc", DocsController, :update_view, private: %{agent_kinds: :both}
     post "/doc-views/:doc/delete", DocsController, :delete_view, private: %{agent_kinds: :both}
+
+    # Connections (names to use) and saved queries: both kinds.
+    get "/connections", QueriesController, :connections, private: %{agent_kinds: :both}
+    get "/queries", QueriesController, :list, private: %{agent_kinds: :both}
+    post "/queries", QueriesController, :create, private: %{agent_kinds: :both}
+    get "/queries/:name", QueriesController, :show, private: %{agent_kinds: :both}
+    get "/queries/:name/history", QueriesController, :history, private: %{agent_kinds: :both}
+    get "/queries/:name/docs", QueriesController, :docs, private: %{agent_kinds: :both}
+    post "/queries/:name", QueriesController, :save, private: %{agent_kinds: :both}
+    post "/queries/:name/restore", QueriesController, :restore, private: %{agent_kinds: :both}
+    post "/queries/:name/delete", QueriesController, :delete, private: %{agent_kinds: :both}
+    post "/queries/:name/undelete", QueriesController, :undelete, private: %{agent_kinds: :both}
+    post "/queries/:name/run", QueriesController, :run, private: %{agent_kinds: :both}
   end
 
   scope "/papi", AvelineWeb.Api do

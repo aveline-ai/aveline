@@ -68,7 +68,30 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"GET", "/doc-views", :member, nil},
     {"POST", "/doc-views", :member, %{"name" => "Another"}},
     {"POST", "/doc-views/:view", :member, %{"name" => "Renamed"}},
-    {"POST", "/doc-views/:view/delete", :member, %{}}
+    {"POST", "/doc-views/:view/delete", :member, %{}},
+    {"GET", "/connections", :member, nil},
+    {"POST", "/connections", :owner,
+     %{
+       "name" => "another",
+       "description" => "d",
+       "url" => "postgres://u:<password>@db.example.com/x",
+       "password" => "p"
+     }},
+    {"POST", "/connections/:conn", :owner, %{"description" => "changed"}},
+    {"POST", "/connections/:conn/password", :owner, %{"password" => "new"}},
+    {"POST", "/connections/:conn/delete", :owner, %{}},
+    {"POST", "/connections/:conn/test", :owner, %{}},
+    {"GET", "/queries", :member, nil},
+    {"POST", "/queries", :member,
+     %{"name" => "fresh-one", "description" => "d", "connection" => :conn, "sql" => "SELECT 1", "why" => "w"}},
+    {"GET", "/queries/:query", :member, nil},
+    {"GET", "/queries/:query/history", :member, nil},
+    {"GET", "/queries/:query/docs", :member, nil},
+    {"POST", "/queries/:query", :member, %{"base" => 1, "sql" => "SELECT 2", "why" => "w"}},
+    {"POST", "/queries/:query/restore", :member, %{"version" => 1, "why" => "w"}},
+    {"POST", "/queries/:query/delete", :member, %{"why" => "w"}},
+    {"POST", "/queries/:query/undelete", :member, %{"why" => "w"}},
+    {"POST", "/queries/:query/run", :member, %{}}
   ]
 
   @agents [
@@ -116,7 +139,19 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"GET", "/doc-views", :both, nil},
     {"POST", "/doc-views", :both, %{"name" => "Agent view"}},
     {"POST", "/doc-views/:view", :both, %{"name" => "Renamed"}},
-    {"POST", "/doc-views/:view/delete", :both, %{}}
+    {"POST", "/doc-views/:view/delete", :both, %{}},
+    {"GET", "/connections", :both, nil},
+    {"GET", "/queries", :both, nil},
+    {"POST", "/queries", :both,
+     %{"name" => "agent-one", "description" => "d", "connection" => :conn, "sql" => "SELECT 1", "why" => "w"}},
+    {"GET", "/queries/:query", :both, nil},
+    {"GET", "/queries/:query/history", :both, nil},
+    {"GET", "/queries/:query/docs", :both, nil},
+    {"POST", "/queries/:query", :both, %{"base" => 1, "sql" => "SELECT 2", "why" => "w"}},
+    {"POST", "/queries/:query/restore", :both, %{"version" => 1, "why" => "w"}},
+    {"POST", "/queries/:query/delete", :both, %{"why" => "w"}},
+    {"POST", "/queries/:query/undelete", :both, %{"why" => "w"}},
+    {"POST", "/queries/:query/run", :both, %{}}
   ]
 
   test "the matrix is the router: every workspace door has a row, every row a door" do
@@ -191,12 +226,44 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
 
     agent_post(ws, key, "/messages", %{"thread_id" => thread, "text" => "See #doc:#{doc}."}) |> ok!()
 
+    conn = "db-#{name}"
+
+    person_post(ws, owner, "/connections", %{
+      "name" => conn,
+      "description" => "#{name}'s database",
+      "url" => Aveline.QueryDB.url(),
+      "password" => Aveline.QueryDB.role()
+    })
+    |> ok!()
+
+    query = "q-#{name}"
+
+    person_post(ws, owner, "/queries", %{
+      "name" => query,
+      "description" => "#{name}'s query",
+      "connection" => conn,
+      "sql" => "SELECT 1 AS one",
+      "why" => "w"
+    })
+    |> ok!()
+
     %{
       ws: ws,
       owner: owner,
       member: member,
       key: key,
-      ids: %{thread: thread, message: message, card: card, file: file, form: form, doc: doc, tag: tag, view: view}
+      ids: %{
+        thread: thread,
+        message: message,
+        card: card,
+        file: file,
+        form: form,
+        doc: doc,
+        tag: tag,
+        view: view,
+        conn: conn,
+        query: query
+      }
     }
   end
 
@@ -230,6 +297,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     Map.new(body, fn
       {k, :thread} -> {k, ids.thread}
       {k, [:thread]} -> {k, [ids.thread]}
+      {k, :conn} -> {k, ids.conn}
       pair -> pair
     end)
   end
@@ -327,11 +395,13 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     form: 999_999_999,
     doc: "no-such-doc",
     tag: "status:nothing",
-    view: "no-such-view"
+    view: "no-such-view",
+    conn: "no-such-conn",
+    query: "no-such-query"
   }
 
   defp with_ids?(path, body),
-    do: path =~ ":" or (is_map(body) and Enum.any?(Map.values(body), &(&1 in [:thread, [:thread]])))
+    do: path =~ ":" or (is_map(body) and Enum.any?(Map.values(body), &(&1 in [:thread, [:thread], :conn])))
 
   test "A's owner passing B's ids reads as an id that names nothing", ctx do
     unknown = expected_unknown()
@@ -431,6 +501,15 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         %{"docs" => links, "views" => views} = get.("/doc-links") |> ok!()
         refute Enum.any?(links, &(&1["slug"] == ctx.b.ids.doc)), who
         refute Enum.any?(views, &(&1["slug"] == ctx.b.ids.view)), who
+
+        %{"queries" => qs_linked} = get.("/doc-links") |> ok!()
+        refute Enum.any?(qs_linked, &(&1["name"] == ctx.b.ids.query)), who
+
+        %{"queries" => queries} = get.("/queries") |> ok!()
+        assert Enum.map(queries, & &1["name"]) == [ctx.a.ids.query], who
+
+        %{"connections" => conns} = get.("/connections") |> ok!()
+        assert Enum.map(conns, & &1["name"]) == [ctx.a.ids.conn], who
 
         %{"tags" => tags} = get.("/doc-tags") |> ok!()
         refute Enum.any?(tags, &(&1["slug"] == ctx.b.ids.tag)), who

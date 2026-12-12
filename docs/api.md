@@ -139,6 +139,38 @@ by an agent with `thread` adds a quiet line, `doc_events` on
 `{id, thread_id, after_id, doc: {slug, title}, change, why, by: {kind,
 name, agent_key_id, for}, changes, at_ms, updated_ms}`.
 
+### Connections and saved queries (docs/queries.md)
+
+People under `/papi/workspaces/<slug>`, agents (both kinds) under
+`/api/workspaces/<slug>/agent` for every door but the connections'
+writes, which are an owner's in a browser (a member is told the address
+is not there; agents have no such doors).
+
+| door | body | answer |
+|---|---|---|
+| `GET connections` | | `{connections: [{name, description, host, port, database, queries, version, by, at_ms}]}`; owners also `url` (the template, with `<password>`), `why`, `has_password` |
+| `POST connections` (owner) | `{name, description, url, password, why?}` | `{connection}`; 409 `taken` |
+| `POST connections/:name` (owner) | `{description?, url?, why?}` | `{connection}` (the password stays) |
+| `POST connections/:name/password` (owner) | `{password, why?}` | `{connection}` |
+| `POST connections/:name/delete` (owner) | `{why?}` | `{}`; 409 `in_use` while a query names it |
+| `POST connections/:name/test` (owner) | | `{test: {reachable, tls, off, warnings, server, error}}` |
+| `GET queries` | | `{queries: [{name, description, connection, version, deleted, docs, by, at_ms}], off: null, warnings: []}` |
+| `GET queries/:name?v=` | | `{query: {name, description, sql, connection, connection_gone, version, latest, deleted, why, by, at_ms}}` |
+| `GET queries/:name/history?before=` | | `{query: {name, latest, deleted}, versions, more}` |
+| `GET queries/:name/docs` | | `{docs: [{slug, title}]}` whose chart blocks name it |
+| `POST queries` | `{name, description, connection, sql, why}` | `{query}`; 409 `taken` |
+| `POST queries/:name` | `{base, why, description?, sql?, connection?}` | `{query}`; 409 `changed` |
+| `POST queries/:name/restore` | `{version, why}` | `{query}` |
+| `POST queries/:name/delete`, `/undelete` | `{why}` | `{query}` |
+| `POST queries/:name/run` | `{fresh?}` | `{run: {name, version, connection, columns, rows, truncated, ms, at_ms}}` or `{run: {..., error, at_ms}}`; 409 `deleted`, `connection_gone`, `queries_off`; 429 `queries_busy`, `queries_limited` |
+
+A password is never returned by any door. Agents' answers carrying a
+query's SQL or rows have `note`. Every query version returns `by` as a
+doc's does (who, role at write, the agent's key and for whom) and `why`;
+a connection returns who changed it last (an owner) and why. A
+`#query:<name>` reference resolves (as a link) to a current query of the
+same workspace, and `doc-links` lists the workspace's queries.
+
 ### Who wrote it (traceability)
 
 Every line says who wrote it, human or agent, in what role, and when:

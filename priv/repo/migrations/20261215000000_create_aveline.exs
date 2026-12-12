@@ -9,7 +9,7 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   workspaces, memberships. Workspace-scoped (PR 2, the chat): agents,
   threads, messages, files, reads, aside_tags, reactions, pins, presence,
   releases, forms, grids; (PR 4, docs): docs, doc_tags, doc_views,
-  doc_mentions, doc_events. Every table a later PR adds inside a workspace carries
+  doc_mentions, doc_events; (PR 6) connections, queries. Every table a later PR adds inside a workspace carries
   `workspace_id NOT NULL` and `UNIQUE (workspace_id, id)`, and its
   children reference it by composite key.
   """
@@ -637,6 +637,103 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
                "change IN ('created', 'updated', 'retagged', 'deleted') AND changes >= 1 " <>
                  "AND char_length(why) BETWEEN 1 AND 500 AND actor_kind IN ('deployer', 'builder')"
            )
+
+    # ---------- Connections and saved queries (docs/queries.md; lifted from the Workshop at v17) ----------
+
+    # A database a workspace's owners connect, read through a read-only
+    # login: a URL template with a literal `<password>`, the password
+    # encrypted (Aveline.Vault, AES-GCM; never returned by any door). The
+    # host, port and database are parsed out of the template for the
+    # address rule and for people to see; `version` moves on every edit
+    # and rotation (the guard's and the runs' caches are keyed by it).
+    create table(:connections, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :name, :text, null: false
+      add :description, :text, null: false
+      add :url_template, :text, null: false
+      add :host, :text, null: false
+      add :port, :integer, null: false
+      add :database, :text, null: false
+      add :password_enc, :binary
+      add :version, :integer, null: false, default: 1
+      add :created_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :updated_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :updated_role, :text
+      add :why, :text, null: false
+      add :deleted_at, :utc_datetime_usec
+      add :inserted_at, :utc_datetime_usec, null: false
+      add :updated_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:connections, [:workspace_id, :id])
+
+    create unique_index(:connections, [:workspace_id, :name],
+             where: "deleted_at IS NULL",
+             name: :connections_live_name
+           )
+
+    create constraint(:connections, :connections_name, check: "name ~ '^[a-z][a-z0-9-]{0,39}$'")
+
+    create constraint(:connections, :connections_description,
+             check: "char_length(description) BETWEEN 1 AND 280 AND description !~ #{plain}"
+           )
+
+    create constraint(:connections, :connections_template,
+             check: "char_length(url_template) BETWEEN 1 AND 2000 AND position('<password>' in url_template) > 0"
+           )
+
+    create constraint(:connections, :connections_port, check: "port BETWEEN 1 AND 65535")
+    create constraint(:connections, :connections_why, check: "char_length(why) BETWEEN 1 AND 500 AND why !~ #{plain}")
+    # Only an owner changes a connection; a deleted one keeps no password.
+    create constraint(:connections, :connections_owner, check: "updated_role IS NULL OR updated_role = 'owner'")
+    create constraint(:connections, :connections_deleted, check: "deleted_at IS NULL OR password_enc IS NULL")
+
+    # A saved query is its versions, as a doc is (base id, version,
+    # superseded), and names the connection it reads.
+    create table(:queries, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :base_id, :bigint, null: false
+      add :version, :integer, null: false
+      add :superseded, :boolean, null: false, default: false
+      add :name, :text, null: false
+      add :description, :text, null: false
+      add :sql, :text, null: false
+      add :connection_id, :bigint, null: false
+      add :why, :text, null: false
+      add :actor_kind, :text, null: false
+      add :actor_role, :text
+      add :actor_user, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :actor_agent, :bigint
+      add :actor_person, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :deleted_at, :utc_datetime_usec
+      add :inserted_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:queries, [:workspace_id, :id])
+    create unique_index(:queries, [:workspace_id, :base_id, :version], name: :queries_base_version)
+    create unique_index(:queries, [:workspace_id, :base_id], where: "NOT superseded", name: :queries_one_current)
+    create unique_index(:queries, [:workspace_id, :name], where: "NOT superseded", name: :queries_current_name)
+    composite_fk(:queries, :base_id, :queries, "NO ACTION")
+    composite_fk(:queries, :connection_id, :connections, "NO ACTION")
+    composite_fk(:queries, :actor_agent, :agents, "NO ACTION")
+    create constraint(:queries, :queries_version, check: "version >= 1")
+    create constraint(:queries, :queries_name, check: "name ~ '^[a-z][a-z0-9-]{0,39}$'")
+
+    create constraint(:queries, :queries_description,
+             check: "char_length(description) BETWEEN 1 AND 280 AND description !~ #{plain}"
+           )
+
+    create constraint(:queries, :queries_sql, check: "char_length(sql) BETWEEN 1 AND 10000")
+    create constraint(:queries, :queries_why, check: "char_length(why) BETWEEN 1 AND 500 AND why !~ #{plain}")
+
+    create constraint(:queries, :queries_actor,
+             check:
+               "(actor_kind = 'user' AND actor_role IN ('owner', 'member') AND actor_agent IS NULL) OR " <>
+                 "(actor_kind IN ('deployer', 'builder') AND actor_agent IS NOT NULL AND actor_user IS NULL " <>
+                 "AND actor_role IS NULL)"
+           )
   end
 
   # A child names its parent by `(workspace_id, column)`, so it can only
@@ -652,7 +749,7 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   end
 
   def down do
-    for table <- ~w(doc_events doc_mentions doc_views doc_tags docs grids forms releases presence pins reactions aside_tags reads files messages threads agents),
+    for table <- ~w(queries connections doc_events doc_mentions doc_views doc_tags docs grids forms releases presence pins reactions aside_tags reads files messages threads agents),
         do: execute("DROP TABLE IF EXISTS #{table} CASCADE")
 
     drop table(:memberships)

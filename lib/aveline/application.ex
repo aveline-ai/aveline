@@ -21,6 +21,8 @@ defmodule Aveline.Application do
         Aveline.Chat.Presence,
         # How many docs searches this node runs at once.
         Aveline.Docs.SearchSlots,
+        # Saved queries' runs: the cache, single flight, the cap, the hard stop.
+        Aveline.Queries.Runs,
         Application.get_env(:aveline, :sweeper, true) && Aveline.Sweeper,
         # The last mailed sign-in, for /dev/last-login: only where the dev
         # routes exist.

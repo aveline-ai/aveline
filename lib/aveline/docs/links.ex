@@ -6,7 +6,7 @@ defmodule Aveline.Docs.Links do
   (`resolve/2`), where each doc is mentioned (`doc_mentions`, written
   with the message or release that mentions it), and a doc's changes
   recorded against a thread (`doc_events`: a quiet line in its flow, not
-  a message). `#query:` references resolve once saved queries exist (PR 6).
+  a message), and `#query:` references to the workspace's saved queries.
   """
 
   alias Aveline.Agents.Agent
@@ -20,7 +20,8 @@ defmodule Aveline.Docs.Links do
 
   @doc """
   The titles of the references that exist now in this workspace, keyed
-  by `{kind, key}`: a current, undeleted doc's title; a view's name. A
+  by `{kind, key}`: a current, undeleted doc's title; a view's name; a
+  current, undeleted query's name. A
   reference to nothing (or to another workspace's doc) is not in the map.
   """
   @spec resolve(Scope.t(), [{String.t(), String.t()}]) :: %{{String.t(), String.t()} => String.t()}
@@ -54,7 +55,13 @@ defmodule Aveline.Docs.Links do
           |> Enum.map(fn [k, t] -> {{"view", k}, t} end)
       end
 
-    Map.new(docs ++ views)
+    queries =
+      case keys.("query") do
+        [] -> []
+        names -> scope |> Aveline.Queries.Store.existing(names) |> Enum.map(&{{"query", &1}, &1})
+      end
+
+    Map.new(docs ++ views ++ queries)
   end
 
   @doc "A text's references that exist, in the order written: `[%{kind, key, title}]`."
