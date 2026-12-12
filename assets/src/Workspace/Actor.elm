@@ -1,4 +1,4 @@
-module Workspace.Actor exposing (Actor(..), agentName, chip, deployerLabel, sentence)
+module Workspace.Actor exposing (Actor(..), Writer, agentName, chip, deployerLabel, sentence, writerDecoder, writerName, writerView)
 
 {-| Who did something, said plainly (Aveline's decision 12: traceability).
 Every write is a person in a browser or an agent with a key, and the page
@@ -17,6 +17,7 @@ Where it shows: a message's group head and the list's preview (with
 
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class)
+import Json.Decode as D
 import Workspace.Api as W
 import Workspace.Config exposing (Config)
 
@@ -69,3 +70,70 @@ sentence words =
 
         Nothing ->
             words
+
+
+{-| Who wrote a version of a doc or a query (`by` on the wire): a person
+(`user`, their role when they wrote it), the deployer or a builder (an
+agent, the person behind it), or Aveline itself (`library`: the starter
+orientation).
+-}
+type alias Writer =
+    { kind : String
+    , name : String
+    , role : Maybe String
+    , for : Maybe String
+    }
+
+
+writerDecoder : D.Decoder Writer
+writerDecoder =
+    D.map4 Writer
+        (D.field "kind" D.string)
+        (D.field "name" D.string)
+        (D.oneOf [ D.field "role_at_write" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "for" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])
+
+
+{-| A writer's name in words: the deployer by the workspace's name for it.
+-}
+writerName : Config -> Writer -> String
+writerName config w =
+    if w.kind == "deployer" then
+        config.deployerName
+
+    else
+        w.name
+
+
+{-| A writer as a line: the name and what they are (PERSON with their role
+then, or AGENT and for whom), never one passing for the other.
+-}
+writerView : Config -> Writer -> Html msg
+writerView config w =
+    Html.span [ class "av-writer" ]
+        ([ Html.span [ class "av-writer-name" ] [ Html.text (writerName config w) ] ]
+            ++ (case w.kind of
+                    "user" ->
+                        [ chip Person
+                        , case w.role of
+                            Just role ->
+                                Html.span [ class "av-writer-role" ] [ Html.text role ]
+
+                            Nothing ->
+                                Html.text ""
+                        ]
+
+                    "library" ->
+                        []
+
+                    _ ->
+                        [ chip Agent
+                        , case w.for of
+                            Just person ->
+                                Html.span [ class "av-writer-for" ] [ Html.text ("for " ++ person) ]
+
+                            Nothing ->
+                                Html.text ""
+                        ]
+               )
+        )

@@ -199,7 +199,7 @@ form =
         , test "a query's page has a quiet Delete that asks why" <|
             \_ ->
                 start (QueryPage "by-day")
-                    |> step (DocsMsg (Docs.QueriesMsg (Q.GotQuery "by-day" (Ok { name = "by-day", description = "d", sql = "SELECT 1", version = 1, latest = 1, deleted = False, why = "w", by = { kind = "user", name = "Ann" }, atMs = 0 }))))
+                    |> step (DocsMsg (Docs.QueriesMsg (Q.GotQuery "by-day" (Ok { name = "by-day", description = "d", sql = "SELECT 1", version = 1, latest = 1, deleted = False, why = "w", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, connection = "app", connectionGone = False }))))
                     |> step (DocsMsg (Docs.QueriesMsg (Q.AskDelete True)))
                     |> step (DocsMsg (Docs.QueriesMsg (Q.Delete "by-day")))
                     |> Page.view

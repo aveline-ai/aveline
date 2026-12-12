@@ -36,7 +36,10 @@ through a read-only login (the password encrypted, write-only); saved
 queries run on that connection under the Workshop's protocol and guard,
 never on the instance's own database, and only at public addresses
 unless the operator allows more (docs/queries.md); charts resolve
-`#query:`. See "Not built yet".
+`#query:`. Their client halves: Docs and Queries are sections of the top
+bar on the shared two-pane frame (`Ui.TwoPane`), charts draw in docs and
+messages, and the settings gain Connections (docs/client.md). See "Not
+built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -259,7 +262,6 @@ docs/                            identity, api, agents, queries, testing, design
 
 ## Not built yet
 
-PR 4 docs (the client half, on Ui.TwoPane); the "My agent" panel's client (PR 5's server is in:
-docs/agents.md, "Builder agents"); PR 6 queries and connections (the client half, on Ui.TwoPane); the
+The "My agent" panel's client (PR 5's server is in: docs/agents.md, "Builder agents"); the
 members page and the invite page's client (the server half of PR 7 is in: docs/api.md, "Members"); PR 9
 the first instance.

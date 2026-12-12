@@ -112,7 +112,7 @@ suite =
                         |> html
                         |> Expect.all
                             [ Query.findAll [ class "av-doc-line" ] >> Query.count (Expect.equal 1)
-                            , Query.find [ class "av-doc-line" ] >> Query.has [ text "The agent updated ", text "Pricing", text ": Added the yearly prices.", text " · 3 changes" ]
+                            , Query.find [ class "av-doc-line" ] >> Query.has [ text "The deployer updated ", text "Pricing", text ": Added the yearly prices.", text " · 3 changes" ]
                             , Query.findAll [ class "av-msg" ] >> Query.count (Expect.equal 2)
 
                             -- It ends the agent's group: two groups around it.

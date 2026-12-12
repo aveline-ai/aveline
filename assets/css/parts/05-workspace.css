@@ -1726,3 +1726,24 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-settings-panel { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--av-line); }
 .av-settings-title { margin: 0; font-size: var(--fs-md); font-weight: 700; color: var(--fg); }
 .av-settings-panel .av-agent-btn { align-self: flex-start; }
+
+/* Who wrote a version (Workspace.Actor.writerView): the name, then PERSON
+   and the role then, or AGENT and for whom. */
+.av-writer { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.av-writer-name { color: var(--fg); font-weight: 600; }
+.av-writer-role, .av-writer-for { color: var(--av-muted); }
+
+/* A query's connection in the rail and on its page. */
+.av-query-conn { font-size: var(--fs-xs); color: var(--av-muted); }
+
+/* The settings' Connections panel (Workspace.Connections). */
+.av-conns { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.av-conn { padding: 12px; border: 1px solid var(--av-line); border-radius: var(--round-lg); background: var(--av-panel); display: flex; flex-direction: column; gap: 6px; }
+.av-conn-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.av-conn-name { color: var(--fg); }
+.av-conn-where, .av-conn-meta { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-xs); color: var(--av-muted); overflow-wrap: anywhere; }
+.av-conn-desc { margin: 0; font-size: var(--fs-sm); color: var(--fg-secondary); }
+.av-conn-meta { margin: 0; }
+.av-conn-act, .av-conn-field { display: flex; flex-direction: column; gap: 6px; }
+.av-conn-test { margin: 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--fg-secondary); }
+.av-conn-test.is-error { padding-left: 0; color: var(--fg-error); }

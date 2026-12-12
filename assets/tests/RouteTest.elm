@@ -37,10 +37,10 @@ suite =
         , test "an address under a workspace that names nothing is unknown" <|
             \_ -> [ route "/w/acme/nope", route "/w/acme/t/x", route "/w/acme/skills", route "/w/acme/knowledge" ] |> Expect.equal [ NotFound, NotFound, NotFound, NotFound ]
         , test "the settings have their address, whatever is shipped" <| \_ -> [ route "/w/acme/settings", route "/w/acme/connect" ] |> Expect.equal [ Workspace "acme" W.Settings, NotFound ]
-        , test "a section this build does not show has no address: Docs, Queries, My agent" <|
+        , test "this build shows Docs and Queries; My agent has no address yet" <|
             \_ ->
                 [ route "/w/acme/docs", route "/w/acme/docs/queries", route "/w/acme/agent" ]
-                    |> Expect.equal [ NotFound, NotFound, NotFound ]
+                    |> Expect.equal [ Workspace "acme" (W.Docs W.DocList), Workspace "acme" (W.Docs W.QueryList), NotFound ]
         , test "shown, they are the page's; Queries only with Docs" <|
             \_ ->
                 [ routeWith Sections.all "/w/acme/docs"

@@ -21,3 +21,9 @@
 # ship, approved and spent, a release, a form, the bell, pin, archive,
 # another workspace, the unknown page.
 1 test-chat    # 14s (bin/check --browser on port 4784, a fresh database, 2026-12-11)
+# A workspace's Docs and Queries against the real server: a doc made and
+# edited (a person, then the deployer through its key), History's authors,
+# a search finding a question, a doc in the chat, a tag's position, a
+# board; a connection in Settings to a scratch database, a query run, a
+# chart in a doc and in a message.
+1 test-docs    # 22s (bin/check --browser on port 4784, a fresh database, 2026-12-11)

@@ -30,6 +30,7 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Enc
+import Workspace.Actor as Actor
 import Workspace.Chart as Chart exposing (RunState(..))
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
@@ -42,12 +43,17 @@ type alias Context =
     { config : Config, now : Int }
 
 
+{-| Who wrote a version (`Workspace.Actor.Writer`).
+-}
 type alias By =
-    { kind : String, name : String }
+    Actor.Writer
 
 
+{-| A query in the rail: its name, what it answers, the connection it runs
+on, how many docs chart it.
+-}
 type alias Item =
-    { name : String, description : String, docs : Int, deleted : Bool }
+    { name : String, description : String, connection : String, docs : Int, deleted : Bool }
 
 
 type alias Query =
@@ -60,6 +66,11 @@ type alias Query =
     , why : String
     , by : By
     , atMs : Int
+
+    -- The connection it runs on (a name), and whether it is gone (the
+    -- query cannot run until it names another)
+    , connection : String
+    , connectionGone : Bool
     }
 
 
@@ -73,6 +84,7 @@ type alias Draft =
     { name : String
     , description : String
     , sql : String
+    , connection : String
     , why : String
     , base : Maybe Int
     , busy : Bool
@@ -101,6 +113,9 @@ type alias Model =
     , runs : Dict String RunState
     , acting : Maybe String
     , deleting : Maybe { why : String, busy : Bool, error : Maybe String }
+
+    -- The workspace's connections (names), for the editor's choice
+    , connections : List String
     }
 
 
@@ -116,6 +131,8 @@ type Msg
     | DraftName String
     | DraftDescription String
     | DraftSql String
+    | DraftConnection String
+    | GotConnections (Result Api.Error (List String))
     | DraftWhy String
     | Save
     | Saved String (Result Api.Error Query)
@@ -142,6 +159,7 @@ init =
     , runs = Dict.empty
     , acting = Nothing
     , deleting = Nothing
+    , connections = []
     }
 
 
@@ -177,7 +195,7 @@ show ctx at model0 =
 
         withList ( m, cmd ) =
             if m.list == Waiting || at == QueryList then
-                ( m, Cmd.batch [ cmd, fetchList ctx ] )
+                ( m, Cmd.batch [ cmd, fetchList ctx, fetchConnections ctx ] )
 
             else
                 ( m, cmd )
@@ -210,10 +228,10 @@ blank : Maybe Query -> Maybe Int -> Draft
 blank query base =
     case query of
         Just q ->
-            { name = q.name, description = q.description, sql = q.sql, why = "", base = base, busy = False, error = Nothing }
+            { name = q.name, description = q.description, sql = q.sql, connection = q.connection, why = "", base = base, busy = False, error = Nothing }
 
         Nothing ->
-            { name = "", description = "", sql = "", why = "", base = Nothing, busy = False, error = Nothing }
+            { name = "", description = "", sql = "", connection = "", why = "", base = Nothing, busy = False, error = Nothing }
 
 
 detailOpen : Model -> Bool
@@ -281,7 +299,22 @@ fetchHistory ctx name =
 
 itemDecoder : D.Decoder Item
 itemDecoder =
-    D.map4 Item (D.field "name" D.string) (D.field "description" D.string) (D.field "docs" D.int) (D.field "deleted" D.bool)
+    D.map5 Item
+        (D.field "name" D.string)
+        (D.field "description" D.string)
+        (D.oneOf [ D.field "connection" (D.nullable D.string) |> D.map (Maybe.withDefault ""), D.succeed "" ])
+        (D.field "docs" D.int)
+        (D.field "deleted" D.bool)
+
+
+{-| The workspace's connections, by name (`GET connections`).
+-}
+fetchConnections : Context -> Cmd Msg
+fetchConnections ctx =
+    Api.get ctx.config
+        (ctx.config.apiBase ++ "/connections")
+        (D.field "connections" (D.list (D.field "name" D.string)))
+        GotConnections
 
 
 queryDecoder : D.Decoder Query
@@ -294,8 +327,14 @@ queryDecoder =
         (D.field "latest" D.int)
         (D.field "deleted" D.bool)
         (D.field "why" D.string)
-        (D.field "by" (D.map2 By (D.field "kind" D.string) (D.field "name" D.string)))
-        |> D.andThen (\q -> D.map q (D.field "at_ms" D.int))
+        (D.field "by" Actor.writerDecoder)
+        |> D.andThen
+            (\q ->
+                D.map3 q
+                    (D.field "at_ms" D.int)
+                    (D.oneOf [ D.field "connection" (D.nullable D.string) |> D.map (Maybe.withDefault ""), D.succeed "" ])
+                    (D.oneOf [ D.field "connection_gone" D.bool, D.succeed False ])
+            )
 
 
 {-| Ask for a query's rows: once a page for a query (charts naming the same
@@ -446,6 +485,15 @@ update ctx msg model =
         DraftSql v ->
             withDraft (\d -> { d | sql = v, error = Nothing })
 
+        DraftConnection v ->
+            withDraft (\d -> { d | connection = v, error = Nothing })
+
+        GotConnections (Ok names) ->
+            ( { model | connections = names }, Cmd.none, Nothing )
+
+        GotConnections (Err _) ->
+            ( model, Cmd.none, Nothing )
+
         DraftWhy v ->
             withDraft (\d -> { d | why = v, error = Nothing })
 
@@ -464,12 +512,12 @@ update ctx msg model =
                                 case d.base of
                                     Just b ->
                                         ( apiOf ctx ++ "/" ++ k
-                                        , [ ( "base", Enc.int b ), ( "description", Enc.string d.description ), ( "sql", Enc.string d.sql ), ( "why", Enc.string d.why ) ]
+                                        , [ ( "base", Enc.int b ), ( "description", Enc.string d.description ), ( "sql", Enc.string d.sql ), ( "connection", Enc.string d.connection ), ( "why", Enc.string d.why ) ]
                                         )
 
                                     Nothing ->
                                         ( apiOf ctx
-                                        , [ ( "name", Enc.string d.name ), ( "description", Enc.string d.description ), ( "sql", Enc.string d.sql ), ( "why", Enc.string d.why ) ]
+                                        , [ ( "name", Enc.string d.name ), ( "description", Enc.string d.description ), ( "sql", Enc.string d.sql ), ( "connection", Enc.string d.connection ), ( "why", Enc.string d.why ) ]
                                         )
                         in
                         ( { model | drafts = Dict.insert k { d | busy = True, error = Nothing } model.drafts }
@@ -667,13 +715,13 @@ columnView ctx model =
             in
             Html.div [ class "av-sk-rows", id "av-queries-rows" ]
                 (Html.p [ class "av-kn-note av-queries-note" ]
-                    [ Html.text (String.fromInt (List.length items) ++ " queries · read-only, against this app's database") ]
+                    [ Html.text (String.fromInt (List.length items) ++ " queries · read-only, each on a connection") ]
                     :: statusView model
                     ++ (if shown == [] then
                             [ Html.p [ class "av-sk-none", id "av-queries-none" ]
                                 [ Html.text
                                     (if items == [] then
-                                        "No saved queries yet. New query writes one: SQL that reads this app's own database, for a doc's charts."
+                                        "No saved queries yet. New query writes one: SQL that reads one of this workspace's connections, for a doc's charts."
 
                                      else
                                         "No query matches."
@@ -698,6 +746,7 @@ row ctx model q =
         ]
         [ Html.span [ class "av-doc-row-title av-query-name" ] [ Html.text q.name ]
         , Html.span [ class "av-query-desc" ] [ Html.text q.description ]
+        , Html.span [ class "av-query-conn" ] [ Html.text ("on " ++ q.connection) ]
         , Html.span [ class "av-doc-row-meta" ]
             [ Html.span [ classList [ ( "av-query-failed", isFailed model q.name ) ] ] [ Html.text (ranLine ctx model q.name) ]
             , Html.span [] [ Html.text ("· " ++ docs q.docs) ]
@@ -752,7 +801,7 @@ detailView ctx model =
                     [ head ctx
                         { back = QueryList
                         , title = q.name
-                        , sub = "Query · saved by " ++ q.by.name ++ ", " ++ WTime.ago ctx.now q.atMs
+                        , sub = "Query on " ++ q.connection ++ " · v" ++ String.fromInt q.version ++ ", " ++ WTime.ago ctx.now q.atMs
                         , action =
                             if q.deleted || isOff model name then
                                 Html.text ""
@@ -763,6 +812,16 @@ detailView ctx model =
                     , Html.div [ class "av-log av-detail-log", id "av-query-page" ]
                         [ Html.div [ class "av-detail av-doc av-query-card" ]
                             [ Html.p [ class "av-doc-why av-query-description" ] [ Html.text q.description ]
+                            , Html.p [ class "av-doc-meta av-query-by", id "av-query-by" ]
+                                [ Actor.writerView ctx.config q.by
+                                , Html.text (", " ++ WTime.ago ctx.now q.atMs ++ " · " ++ q.why)
+                                ]
+                            , if q.connectionGone then
+                                Html.p [ class "av-kn-refused", id "av-query-gone" ]
+                                    [ Html.text ("Its connection, " ++ q.connection ++ ", is gone: edit the query to run it on another.") ]
+
+                              else
+                                Html.p [ class "av-doc-meta av-query-on", id "av-query-on" ] [ Html.text ("Runs on " ++ q.connection) ]
                             , Html.pre [ class "av-md-pre av-query-sql", id "av-query-sql" ] [ Html.code [] [ Html.text q.sql ] ]
                             , Html.p [ class "av-doc-meta av-query-links" ]
                                 [ Html.text ("v" ++ String.fromInt q.version ++ " · ")
@@ -809,7 +868,7 @@ detailView ctx model =
                                                 , Html.div [ class "av-doc-ver-main" ]
                                                     [ Html.p [ class "av-doc-ver-why" ] [ Html.text v.why ]
                                                     , Html.p [ class "av-doc-meta" ]
-                                                        ([ Html.text (v.by.name ++ ", " ++ WTime.ago ctx.now v.atMs) ]
+                                                        ([ Actor.writerView ctx.config v.by, Html.text (", " ++ WTime.ago ctx.now v.atMs) ]
                                                             ++ (if i == 0 then
                                                                     []
 
@@ -843,7 +902,7 @@ detailView ctx model =
             [ Html.div [ class "av-pane-empty", id "av-queries-pick" ]
                 [ Html.div [ class "av-empty-words" ]
                     [ Html.p [ class "av-empty-title" ] [ Html.text "Pick a query to see its rows" ]
-                    , Html.p [] [ Html.text "A saved query is SQL that reads this app's own database, read-only and bounded. A doc draws it as a chart: a fenced chart block naming it." ]
+                    , Html.p [] [ Html.text "A saved query is SQL that reads one of this workspace's connections, read-only and bounded. A doc draws it as a chart: a fenced chart block naming it." ]
                     ]
                 ]
             ]
@@ -1005,6 +1064,22 @@ editor ctx model key =
                      )
                         ++ [ Html.label [ class "av-doc-label", A.for "av-query-description" ] [ Html.text "What it answers" ]
                            , Html.input [ id "av-query-description", class "av-input av-doc-field", A.value d.description, A.maxlength 280, E.onInput DraftDescription ] []
+                           , Html.label [ class "av-doc-label", A.for "av-query-connection" ] [ Html.text "Connection" ]
+                           , Html.select [ id "av-query-connection", class "av-input av-doc-field", E.onInput DraftConnection ]
+                                (Html.option [ A.value "", A.selected (d.connection == "") ] [ Html.text "Pick a connection" ]
+                                    :: List.map (\c -> Html.option [ A.value c, A.selected (c == d.connection) ] [ Html.text c ])
+                                        (if List.member d.connection model.connections || d.connection == "" then
+                                            model.connections
+
+                                         else
+                                            d.connection :: model.connections
+                                        )
+                                )
+                           , if List.isEmpty model.connections then
+                                Html.p [ class "av-doc-meta av-doc-hint", id "av-query-no-connection" ] [ Html.text "No connection yet: an owner adds one in Settings, Connections." ]
+
+                             else
+                                Html.text ""
                            , Html.label [ class "av-doc-label", A.for "av-query-sql-input" ] [ Html.text "SQL" ]
                            , Html.textarea [ id "av-query-sql-input", class "av-doc-text av-query-sql-input", A.value d.sql, A.spellcheck False, E.onInput DraftSql ] []
                            , Html.p [ class "av-doc-meta av-doc-hint" ] [ Html.text "One SELECT, read-only: it runs in a read-only transaction, at most 5 seconds, 1,000 rows." ]

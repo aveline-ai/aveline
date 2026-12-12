@@ -86,6 +86,24 @@ defmodule Aveline.Tooling.SmokesForTest do
     refute "test-chat" in smokes_for(s, base)
   end
 
+  test "6. the docs' or queries' server, the web edge or the client: test-docs", %{s: s} do
+    S.write!(s, "playwright/lanes.txt", "1 test-signin\n1 test-docs\n")
+    S.write!(s, "playwright/test-docs/test.js", "// the docs\n")
+    S.commit!(s, "the docs' smoke")
+    base = S.head(s)
+
+    for path <-
+          ~w(lib/aveline/docs/rules.ex lib/aveline/queries.ex lib/aveline_web/x.ex assets/src/Workspace/DocsPane.elm) do
+      S.write!(s, path, "x")
+      assert "test-docs" in smokes_for(s, base), path
+      S.git!(s.checkout, ["checkout", "-q", "--", "."])
+      S.git!(s.checkout, ["clean", "-qfd"])
+    end
+
+    S.write!(s, "lib/aveline/chat/store.ex", "x")
+    refute "test-docs" in smokes_for(s, base)
+  end
+
   test "a smoke not in lanes.txt is never picked", %{s: s, base: base} do
     S.write!(s, "playwright/test-other/test.js", "page.click('#signin-email')\n")
     assert smokes_for(s, base) == []

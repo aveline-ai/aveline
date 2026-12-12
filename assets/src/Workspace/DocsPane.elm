@@ -8,6 +8,7 @@ module Workspace.DocsPane exposing
     , Model
     , Msg(..)
     , Tag
+    , boardShown
     , columnView
     , detailOpen
     , detailView
@@ -53,6 +54,7 @@ import Json.Decode as D
 import Json.Encode as Enc
 import Process
 import Task
+import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.Found as Found
 import Workspace.Http as Api
@@ -80,8 +82,11 @@ type alias Context =
     }
 
 
+{-| Who wrote a version (`Workspace.Actor.Writer`): a person and their
+role then, an agent and for whom, or Aveline (the starter orientation).
+-}
 type alias By =
-    { kind : String, name : String }
+    Actor.Writer
 
 
 type alias Item =
@@ -693,7 +698,7 @@ fetchHistory ctx slug =
 
 byDecoder : D.Decoder By
 byDecoder =
-    D.map2 By (D.field "kind" D.string) (D.field "name" D.string)
+    Actor.writerDecoder
 
 
 {-| A row of the list, as the server answers it (exposed for the tests:
@@ -1387,11 +1392,16 @@ columnHead ctx model withLayout =
                 ]
                 [ Html.text label ]
     in
-    [ Html.nav [ class "av-seg", A.attribute "aria-label" "Docs" ]
-        [ seg "docs" "Docs" DocList (not onTags && not onQueries)
-        , seg "queries" "Queries" QueryList onQueries
-        , seg "tags" "Tags" DocTags onTags
-        ]
+    [ -- Queries is a section of its own (the top bar's): its rail's head
+      -- holds New query alone; Docs' holds Docs | Tags.
+      if onQueries then
+        Html.span [ class "av-col-meta" ] [ Html.text "Saved queries" ]
+
+      else
+        Html.nav [ class "av-seg", A.attribute "aria-label" "Docs" ]
+            [ seg "docs" "Docs" DocList (not onTags)
+            , seg "tags" "Tags" DocTags onTags
+            ]
     , if withLayout then
         layoutSwitch ctx model
 
@@ -1672,7 +1682,7 @@ row ctx model shown item =
                         []
                      )
                         ++ List.map (tagChip model) item.tags
-                        ++ [ Html.span [ class "av-doc-row-by" ] [ Html.text (item.by.name ++ ", " ++ WTime.ago ctx.now item.atMs) ] ]
+                        ++ [ Html.span [ class "av-doc-row-by" ] [ Html.text (Actor.writerName ctx.config item.by ++ ", " ++ WTime.ago ctx.now item.atMs) ] ]
                     )
                ]
         )
@@ -1811,7 +1821,7 @@ detailView ctx model =
             [ Html.div [ class "av-pane-empty", id "av-docs-pick" ]
                 [ Html.div [ class "av-empty-words" ]
                     [ Html.p [ class "av-empty-title" ] [ Html.text "Pick a doc to read it" ]
-                    , Html.p [] [ Html.text "Docs are this app's own notes, written by people and agents. Every change is a version that says why it was made." ]
+                    , Html.p [] [ Html.text "Docs are this workspace's notes, written by people and agents. Every change is a version that says why it was made." ]
                     ]
                 ]
             ]
@@ -1872,7 +1882,15 @@ head ctx h =
 
 byLine : Context -> By -> Int -> String
 byLine ctx by at =
-    by.name ++ ", " ++ WTime.ago ctx.now at
+    Actor.writerName ctx.config by ++ ", " ++ WTime.ago ctx.now at
+
+
+{-| Who wrote a version and when, plainly (decision 12): the name with
+PERSON and the role then, or AGENT and for whom; then when.
+-}
+byView : Context -> By -> Int -> List (Html msg)
+byView ctx by at =
+    [ Actor.writerView ctx.config by, Html.text (", " ++ WTime.ago ctx.now at) ]
 
 
 docView : Context -> Model -> String -> Maybe Int -> List (Html Msg)
@@ -1909,7 +1927,9 @@ docView ctx model slug version =
                         Html.div [ class "av-doc-old", id "av-doc-old" ]
                             [ Html.p [ class "av-doc-old-line" ]
                                 [ Html.strong [] [ Html.text ("You are reading v" ++ String.fromInt d.version ++ " of " ++ String.fromInt d.latest) ]
-                                , Html.text (", saved by " ++ byLine ctx d.by d.atMs ++ ".")
+                                , Html.text ", saved by "
+                                , Html.span [] (byView ctx d.by d.atMs)
+                                , Html.text "."
                                 ]
                             , Html.p [ class "av-doc-old-line" ] [ Html.strong [] [ Html.text "Why: " ], Html.text d.why ]
                             , Html.div [ class "av-doc-old-acts" ]
@@ -1946,7 +1966,9 @@ docView ctx model slug version =
                             )
                         , Html.p [ class "av-doc-meta av-doc-version", id "av-doc-version" ]
                             [ Html.strong [] [ Html.text ("v" ++ String.fromInt d.version) ]
-                            , Html.text (" · " ++ byLine ctx d.by d.atMs ++ " · ")
+                            , Html.text " · "
+                            , Html.span [ id "av-doc-by" ] (byView ctx d.by d.atMs)
+                            , Html.text " · "
                             , Html.a [ class "av-doc-history-link", id "av-doc-history", A.href (path (DocHistory slug)) ]
                                 [ Html.text ("History (" ++ String.fromInt d.latest ++ ")") ]
                             ]
@@ -2067,7 +2089,7 @@ historyView ctx model slug =
                                 , Html.div [ class "av-doc-ver-main" ]
                                     [ Html.p [ class "av-doc-ver-why" ] [ Html.text v.why ]
                                     , Html.p [ class "av-doc-meta" ]
-                                        ([ Html.text (byLine ctx v.by v.atMs) ]
+                                        (byView ctx v.by v.atMs
                                             ++ (if v.deleted then
                                                     [ Html.text " · deleted" ]
 
@@ -2353,7 +2375,7 @@ mentionsView ctx d =
 
 emptyDoc : Doc
 emptyDoc =
-    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "" }, atMs = 0, questions = [], mentions = [], links = [] }
+    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [] }
 
 
 tagDetail : Context -> Model -> List (Html Msg)
