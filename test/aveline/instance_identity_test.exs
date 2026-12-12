@@ -20,7 +20,9 @@ defmodule Aveline.InstanceIdentityTest do
   end
 
   test "a failed lookup is :error and is not kept; the next one reads it" do
-    # No sandbox connection for this process: the Repo refuses it.
+    # No sandbox connection for this process (manual mode, no owner, so no
+    # shared owner left by an earlier test): the Repo refuses it.
+    Ecto.Adapters.SQL.Sandbox.mode(Aveline.Repo, :manual)
     assert Aveline.Queries.Dial.instance_identity() == :error
 
     owner = Ecto.Adapters.SQL.Sandbox.start_owner!(Aveline.Repo, shared: false)
@@ -34,5 +36,15 @@ defmodule Aveline.InstanceIdentityTest do
 
     # Kept once read: no database needed now.
     assert {:ok, {_, _}} = Aveline.Queries.Dial.instance_identity()
+  end
+
+  test "a session that answers anything but its name and cluster, or fails, or is gone, is not known" do
+    alias Aveline.Queries.Dial
+    assert Dial.identity(fn _ -> {:ok, %{rows: [["db", "1"]]}} end) == {:ok, {"db", "1"}}
+    assert Dial.identity(fn _ -> {:ok, %{rows: [["db", nil]]}} end) == :error
+    assert Dial.identity(fn _ -> {:ok, %{rows: []}} end) == :error
+    assert Dial.identity(fn _ -> {:error, :denied} end) == :error
+    assert Dial.identity(fn _ -> raise "the connection failed" end) == :error
+    assert Dial.identity(fn _ -> exit(:noproc) end) == :error
   end
 end

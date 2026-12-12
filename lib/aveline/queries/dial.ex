@@ -160,9 +160,14 @@ defmodule Aveline.Queries.Dial do
           {:ok, {String.t(), String.t()}} | :error
   def identity(query) do
     case query.(@identity_sql) do
-      {:ok, %{rows: [[db, sys]]}} -> {:ok, {db, sys}}
+      {:ok, %{rows: [[db, sys]]}} when is_binary(db) and is_binary(sys) -> {:ok, {db, sys}}
       _ -> :error
     end
+  rescue
+    # A pool that is gone or a connection that failed mid-ask: not known.
+    _ -> :error
+  catch
+    :exit, _ -> :error
   end
 
   @doc """
