@@ -269,6 +269,12 @@ defmodule AvelineWeb.SignInHardeningTest do
       assert String.starts_with?(location, "https://")
     end
 
+    test "the health check is never redirected: 200 over plain http" do
+      conn = get(build_conn(), "/api/heartbeat")
+      assert conn.status == 200
+      assert %{"ok" => true, "service" => "aveline"} = Jason.decode!(conn.resp_body)
+    end
+
     test "behind the proxy, https is served with HSTS" do
       conn = build_conn() |> put_req_header("x-forwarded-proto", "https") |> get("/")
       assert conn.status == 200

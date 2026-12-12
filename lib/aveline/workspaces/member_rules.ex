@@ -76,6 +76,24 @@ defmodule Aveline.Workspaces.MemberRules do
   defp unless_last(owners, effect) when owners > 1, do: {:ok, effect}
   defp unless_last(_owners, _effect), do: {:error, :last_owner}
 
+  @typedoc "What an operator's grant or revoke does (`operator_decide/3`)."
+  @type operator_effect :: :add | :promote | :demote | :remove | :unchanged
+
+  @doc """
+  An operator (`Aveline.Release.grant/4`, `revoke/3`) sets a person's role
+  (`to`: a role, or nil to take it away), the last-owner rule held: never
+  a workspace with no owner. An operator is no member: no actor role.
+  """
+  @spec operator_decide(role() | nil, role() | nil, non_neg_integer()) ::
+          {:ok, operator_effect()} | {:error, :last_owner | :no_such_member}
+  def operator_decide(nil, nil, _owners), do: {:error, :no_such_member}
+  def operator_decide(nil, to, _owners) when to in [:owner, :member], do: {:ok, :add}
+  def operator_decide(same, same, _owners), do: {:ok, :unchanged}
+  def operator_decide(:member, :owner, _owners), do: {:ok, :promote}
+  def operator_decide(:owner, :member, owners), do: unless_last(owners, :demote)
+  def operator_decide(:member, nil, _owners), do: {:ok, :remove}
+  def operator_decide(:owner, nil, owners), do: unless_last(owners, :remove)
+
   @doc "What an effect writes: the role the target holds after it (nil: none)."
   @spec role_after(effect(), role() | nil) :: role() | nil
   def role_after(:leave, _before), do: nil

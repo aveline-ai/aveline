@@ -152,6 +152,12 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
   A database that ran it once never runs the edit: `bin/check` rebuilds a
   stale test database itself (`bin/fresh-test-db`) and says when your dev
   database needs `mix ecto.reset` (docs/testing.md, "The one migration").
+  **The first production deploy freezes it**: right after it, write
+  `priv/repo/FROZEN` (the file's sha256: docs/deploy.md, "Upgrades") and
+  from then on every schema change is a NEW migration, expand-only (a
+  rolling deploy runs old code on the new schema);
+  `test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
+  migration.
 - **No LiveView, no Gleam** anywhere (`guards_test.exs`). No
   `Phoenix.Component`; the shell is `AvelineWeb.Shell`, plain functions.
 - **UI**: phone first. Screenshots at 390 and 320 portrait and 844x390
@@ -197,7 +203,7 @@ AVELINE_TEST_DATABASE=aveline_v2_test mix test   # MIX_TEST_PARTITION suffixes t
 cd assets && ../node_modules/.bin/elm make src/Main.elm --output=/dev/null
 bin/smoke-dbs aveline_<you>                       # aveline_<you>_l1, fresh, for a smoke by hand:
 PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-signin/test.js   # against your server
-mix aveline.sign_in_link you@example.com [--create]   # a one-time sign-in link (no mail)
+mix aveline.sign_in_link you@example.com [--create] --write   # a one-time sign-in link (no mail)
 ```
 
 Dev mail is at `/dev/mailbox` (and `GET /dev/last-login` for a script);
@@ -224,7 +230,9 @@ lib/aveline/workspaces/          rules and member_rules (pure), store and member
                                  new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
-lib/aveline/release.ex           migrate, sign_in_link, mint_deployer (operator); lib/mix/tasks/aveline.sign_in_link.ex
+lib/aveline/release.ex           operator tasks (dry runs unless write: true): migrate, doctor, sign_in_link,
+                                 create_workspace, mint_deployer, grant, revoke; mix twins in lib/mix/tasks/
+lib/aveline/boot_config.ex       the production settings, parsed and checked (pure); doctor.ex: the boot's self-check
 lib/aveline/chat/                the Chat (lifted from the Workshop): store (every query scoped), people
                                  and agent_doors (the doors), rules, wire, json, text, image (pure),
                                  forms/ and grids/ (rules + store), bell/rules, limiter, upload_slots,
@@ -263,7 +271,7 @@ playwright/                      the smokes test-signin, test-chat, test-docs, t
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
                                  smoke-dbs, merge, gate, deploy; lib/ (trunk, worktrees)
-docs/                            identity, api, agents, queries, testing, design-system, client
+docs/                            identity, api, agents, queries, testing, design-system, client, deploy (the runbook)
 ```
 
 ## Not built yet

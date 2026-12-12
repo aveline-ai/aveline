@@ -247,6 +247,22 @@ defmodule Aveline.SignIn do
     end
   end
 
+  @doc """
+  What `operator_link/3` would do, writing nothing (an operator's dry
+  run): `{:ok, :existing | :create}` for the account the link would sign
+  in, or why it would refuse.
+  """
+  @spec operator_plan(String.t(), boolean(), Context.t()) ::
+          {:ok, :existing | :create} | {:error, :not_an_address | :signup_closed}
+  def operator_plan(email, create?, %Context{} = ctx) do
+    with {:ok, address} <- Rules.parse_address(email) do
+      case Users.by_email(address) do
+        %User{} -> {:ok, :existing}
+        nil -> with(:ok <- may_reach(nil, create?, ctx.signup_mode), do: {:ok, :create})
+      end
+    end
+  end
+
   defp may_reach(%User{}, _create?, _mode), do: :ok
 
   defp may_reach(nil, create?, mode) do

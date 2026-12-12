@@ -209,9 +209,11 @@ An instance with no `POSTMARK_TOKEN` sends no mail (`Aveline.Mail.Off`;
 the start still answers the same, and the log says the mail was not
 sent). Its operator prints a one-time link instead:
 
-    bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com")'
-    bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com", create: true)'
-    mix aveline.sign_in_link you@example.com [--create]      # from a checkout
+    bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com", write: true)'
+    bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com", create: true, write: true)'
+    mix aveline.sign_in_link you@example.com [--create] --write   # from a checkout
+
+(Without `write: true` / `--write` each only says what it would do.)
 
 The link is a token like a mailed one (15 minutes, single use, spent by
 the page's POST) with no code and no browser, and **no rate limit applies

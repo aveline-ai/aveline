@@ -22,4 +22,7 @@ playwright/screenshots/
 .env
 .DS_Store
 pgdata/
+# A real instance's names and settings stay out of the repo: the deploy
+# script's app name, and a fly.toml made from fly.toml.example.
 .aveline-deploy
+/fly.toml

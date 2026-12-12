@@ -11,7 +11,7 @@ defmodule Aveline.Agents do
 
   The deployer: one live key a workspace, minted or rotated by an owner in
   the page (`POST /papi/workspaces/<slug>/agents/deployer`) or by an
-  operator (`Aveline.Release.mint_deployer/1`); a rotation revokes the old
+  operator (`Aveline.Release.mint_deployer/2`); a rotation revokes the old
   key in the same transaction. Builders (one a person a workspace) arrive
   in PR 5.
   """

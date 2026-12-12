@@ -17,6 +17,18 @@ for forbidden in Elixir.AvelineWeb.ConnCase.beam Elixir.Aveline.DataCase.beam; d
   fi
 done
 
+# The charts' ECharts file is served from priv/static/vendor: it must ship.
+if [[ -z "$(find "$release/lib" -path '*/aveline-*/priv/static/vendor/echarts.esm.min.js' -size +500k -print -quit)" ]]; then
+  echo "production release: priv/static/vendor/echarts.esm.min.js is missing" >&2
+  exit 1
+fi
+
+# No Gleam was ever meant to come back.
+if [[ -n "$(find "$release/lib" -maxdepth 1 -name 'gleam*' -print -quit)" ]]; then
+  echo "production release: a Gleam package entered it" >&2
+  exit 1
+fi
+
 if [[ -n "$(find "$release/lib" -maxdepth 1 -name 'phoenix_live_view-*' -print -quit)" ]]; then
   echo "LiveView entered the production release" >&2
   exit 1
@@ -39,4 +51,12 @@ if [[ "$answer" != '{{:ok, "a@b.co"}, false}' ]]; then
   exit 1
 fi
 
-echo "production release: no test support, no LiveView, no dev routes; runs its own code"
+# A boot with a required setting missing stops with every problem named,
+# never a value (Aveline.BootConfig).
+refusal="$(env -u DATABASE_URL -u SECRET_KEY_BASE -u PHX_HOST PHX_HOST= "$release/bin/aveline" eval 'IO.puts(:unreachable)' 2>&1 || true)"
+if [[ "$refusal" != *"DATABASE_URL is required"* || "$refusal" != *"SECRET_KEY_BASE is required"* || "$refusal" != *"PHX_HOST is required"* ]]; then
+  echo "production release: a boot without its settings did not name them all" >&2
+  exit 1
+fi
+
+echo "production release: no test support, no LiveView, no Gleam, no dev routes; ships ECharts; refuses a boot without its settings; runs its own code"

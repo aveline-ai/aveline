@@ -1,0 +1,228 @@
+# Deploying an instance
+
+How the owner of an Aveline v2 instance stands it up on Fly, by hand, in
+order. Nothing in the repo names anyone's instance: the app's name lives
+in your untracked `fly.toml` and `.aveline-deploy`. Each step says what it
+does and how to undo it. Read "Settings" and "Before going live" first.
+
+## Settings
+
+Read once at boot (config/runtime.exs) and checked together
+(`Aveline.BootConfig`): a missing required setting or a malformed one
+stops the boot with every problem named (never a value); a degraded mode
+boots, and the boot logs one line for it (`config: ...`), as does
+`Aveline.Release.doctor()`.
+
+| setting | required | default | without it / notes |
+|---|---|---|---|
+| `DATABASE_URL` | **yes** | | the boot stops. `ecto://USER:PASS@HOST:PORT/DB` (or `postgres://`); connections use unnamed prepared statements, so a pooler in transaction mode is fine |
+| `SECRET_KEY_BASE` | **yes** | | the boot stops. 64+ characters: `mix phx.gen.secret` (or `openssl rand -base64 64`) |
+| `PHX_HOST` | **yes** | | the boot stops. The host name people use (`arie.aveline.ai`), no scheme |
+| `PHX_SCHEME` | no | `https` | `https`: HTTPS forced with HSTS (the health check excepted). `http` only for compose on localhost |
+| `PHX_URL_PORT` | no | 443 (80 for http) | the port in links the instance writes |
+| `PORT` | no | 4000 | the port the release listens on (fly.toml.example: 8080) |
+| `POOL_SIZE` | no | 10 | database connections, 1..200 |
+| `ECTO_IPV6` | no | off | `true` on Fly (rel/env.sh sets it there) |
+| `CHECK_ORIGIN` | no | `<scheme>://<host>` | allowed websocket origins, comma-separated |
+| `CLOAK_KEY` | no | | **degraded**: connections and charts are unavailable (docs/queries.md, "The key"). 32 bytes, base64: `openssl rand -base64 32`. Losing it loses every saved connection password |
+| `SIGNUP` | no | `closed` | `closed`, `invite` (only with an invite link) or `open` (logged as a warning) |
+| `CLIENT_IP_HEADER` | no | none | **on Fly: `fly-client-ip`** (fly.toml.example sets it). Without it every request through the proxy shares one address for the sign-in and agent-door budgets (logged on Fly). Name a header only if your proxy always sets it and strips a visitor's copy |
+| `POSTMARK_TOKEN` | no | none | **degraded**: no mail; people sign in by the operator's link (below; logged) |
+| `MAIL_FROM` | no | `aveline@<host>` | the sender; a Postmark sender signature must exist for it |
+| `POSTMARK_STREAM` | no | `outbound` | Postmark's message stream |
+| `QUERY_CONNECTION_ALLOW` | no | none | hosts and CIDRs a connection may reach though not public (`10.0.0.0/8, db.internal`); malformed stops the boot (docs/queries.md) |
+| `QUERY_CONNECTION_PORTS` | no | `5432,5433,6432` | ports a connection may use; malformed stops the boot |
+| `PHX_SERVER` | set by `bin/server` | | serve HTTP |
+
+Health: `GET /api/heartbeat` answers 200 (`{ok, service, version,
+min_cli}`) while the server runs; it reads no database and is never
+redirected.
+
+## The runbook
+
+Commands run on your machine, in a checkout of `v2` (or `main` once v2
+ships), with `flyctl` logged in. Replace `YOUR-APP`, `arie.aveline.ai`,
+`you@example.com`.
+
+### 1. The Fly app
+
+    fly apps create YOUR-APP
+    cp fly.toml.example fly.toml            # then set app = 'YOUR-APP' in it
+    echo 'AVELINE_FLY_APP=YOUR-APP' > .aveline-deploy
+
+Makes an empty app (nothing runs yet). Both files are untracked. Undo:
+`fly apps destroy YOUR-APP`.
+
+### 2. The database: a new database and a login that owns only it
+
+On your existing Postgres cluster, as its superuser (`fly postgres connect
+-a YOUR-PG-APP`, or `psql` to your provider):
+
+```sql
+CREATE ROLE aveline_arie LOGIN PASSWORD 'GENERATED'   -- openssl rand -base64 24
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+CREATE DATABASE aveline_arie OWNER aveline_arie;
+REVOKE CONNECT ON DATABASE aveline_arie FROM PUBLIC;
+GRANT CONNECT ON DATABASE aveline_arie TO aveline_arie;
+-- the citext extension the migration creates needs it present on the server;
+-- if the login may not create extensions, create it now:
+\c aveline_arie
+CREATE EXTENSION IF NOT EXISTS citext;
+```
+
+Then the two checks, still as the superuser:
+
+```sql
+SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication FROM pg_roles WHERE rolname = 'aveline_arie';
+-- all four: f
+SELECT datname FROM pg_database WHERE has_database_privilege('aveline_arie', datname, 'CONNECT');
+-- only aveline_arie (and template1/postgres only if PUBLIC still has CONNECT there:
+-- REVOKE CONNECT ON DATABASE postgres FROM PUBLIC; if you want it closed)
+```
+
+Undo: `DROP DATABASE aveline_arie; DROP ROLE aveline_arie;`.
+
+### 3. Secrets
+
+    fly secrets set --app YOUR-APP --stage \
+      DATABASE_URL='ecto://aveline_arie:GENERATED@YOUR-PG-APP.flycast:5432/aveline_arie' \
+      SECRET_KEY_BASE="$(openssl rand -base64 64 | tr -d '\n')" \
+      CLOAK_KEY="$(openssl rand -base64 32)" \
+      PHX_HOST='arie.aveline.ai'
+    # optional, for mail:
+    fly secrets set --app YOUR-APP --stage POSTMARK_TOKEN='...' MAIL_FROM='aveline@aveline.ai'
+
+`--stage` keeps them for the first deploy (nothing runs yet). Keep a copy
+of `CLOAK_KEY` in your password manager: without it saved connection
+passwords cannot be read. Undo: `fly secrets unset NAME`.
+
+### 4. DNS and the certificate
+
+At your DNS provider: a `CNAME` record `arie` -> `YOUR-APP.fly.dev`
+(Cloudflare: **DNS only**, the grey cloud, so Fly terminates TLS). Then:
+
+    fly certs add arie.aveline.ai --app YOUR-APP
+    fly certs show arie.aveline.ai --app YOUR-APP     # until it says Issued
+
+Undo: `fly certs remove arie.aveline.ai`, delete the record.
+
+### 5. The first deploy
+
+    bin/deploy --dry-run          # every guard, and what it would run
+    bin/deploy                    # or: bin/deploy --expect <the tip's full sha>
+
+`bin/deploy` refuses without an app name, refuses `aveline` (the v1
+instance), refuses a dirty checkout or a moved trunk, runs the full gate
+(`bin/gate`: every suite and every smoke) on the trunk's tip unless that
+tree passed, then `fly deploy --app YOUR-APP --ha=false --remote-only`
+from a clean worktree; Fly runs `bin/migrate` once (the release command)
+and starts one machine; it then checks one machine runs that image and
+the home page answers 200. Undo: see "Rollback".
+
+**Then freeze the migration** (see "Upgrades"):
+
+    shasum -a 256 priv/repo/migrations/20261215000000_create_aveline.exs | cut -d' ' -f1 > priv/repo/FROZEN
+    # commit it in a pull request into the trunk
+
+### 6. Bootstrap: the first account, the workspace, the agent
+
+    fly ssh console --app YOUR-APP -C "/app/bin/aveline rpc 'Aveline.Release.doctor()'"
+    fly ssh console --app YOUR-APP -C "/app/bin/aveline rpc 'Aveline.Release.sign_in_link(\"you@example.com\", create: true, write: true)'"
+
+The second prints a one-time link (15 minutes, single use): open it,
+press **Log in**, keep or change the username you are given. (Each
+operator task without `write: true` only says what it would do.) Then in
+the page: **New workspace** (or `Aveline.Release.create_workspace("acme",
+"Acme", "<your username>", write: true)`), then **Settings -> Mint the
+deployer key** (or `Aveline.Release.mint_deployer("acme", write: true)`):
+the key is shown once. On the agent's machine:
+
+    printf '%s\n' "$KEY" | aveline login --api-url https://arie.aveline.ai --workspace acme
+    aveline whoami
+
+### 7. Charts: connecting a project's database
+
+Make the project's read-only login with docs/queries.md, "A read-only
+login for your project's database", then in the workspace's Settings add
+the connection. A database on a private address (Fly's `.flycast` or
+`.internal`, a 10.x address) is refused until you allow it:
+
+    fly secrets set --app YOUR-APP QUERY_CONNECTION_ALLOW='YOUR-DB-APP.flycast'
+
+## Operator tasks
+
+`Aveline.Release` by `rpc` (`fly ssh console -C "/app/bin/aveline rpc '...'"`),
+each a dry run unless `write: true`, each printing what it did; mix twins
+for a checkout (`mix aveline.<task> ... --write`):
+
+| task | does |
+|---|---|
+| `doctor()` | the degraded modes, the database, migrations not run, the key (writes nothing) |
+| `sign_in_link(email, create: bool)` | a one-time sign-in link; `create: true` makes the account whatever SIGNUP says |
+| `create_workspace(slug, name, owner_username)` | a workspace and its owner |
+| `mint_deployer(slug)` | a new deployer key, shown once; the old one stops |
+| `grant(slug, username, "owner" \| "member")` | a role (recorded as the operator's) |
+| `revoke(slug, username)` | takes a role away, never the last owner's; their builders are revoked |
+| `migrate()` | runs pending migrations (what every deploy's `bin/migrate` does); writes |
+
+## Backups
+
+The one database holds everything (accounts, workspaces, chat, files,
+docs, queries; connection passwords encrypted under `CLOAK_KEY`). Take a
+dump on a schedule, from a machine that can reach it:
+
+    pg_dump --format=custom --no-owner --dbname="$DATABASE_URL_FOR_BACKUPS" > aveline-$(date +%F).dump
+    # restore into an empty database: pg_restore --no-owner --dbname=... aveline-YYYY-MM-DD.dump
+
+Keep `CLOAK_KEY` with the backups' secrets: a restore without it has
+unreadable connection passwords (owners can set them again).
+
+## Upgrades
+
+Until the first production deploy, v2 has one migration file edited in
+place. **The first production deploy freezes it**: write
+`priv/repo/FROZEN` (step 5) and from then on every schema change is a new
+migration, **expand-only** (add tables and nullable columns, backfill,
+switch readers; drop only in a later release), because a deploy runs the
+new migration while the old code still serves.
+`test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
+migration. An upgrade is then step 5 again: `bin/deploy`.
+
+## Rollback
+
+    fly releases --app YOUR-APP                         # find the image of the release before
+    fly deploy --app YOUR-APP --image <that image> --ha=false
+
+Expand-only migrations mean the old code runs on the new schema; a
+migration is never rolled back on production (fix forward). `bin/deploy`
+is the normal path; this is the emergency one.
+
+## Logs
+
+    fly logs --app YOUR-APP
+
+Look for `config:` lines at boot (degraded modes), `sign-in mail` lines
+(mail failures, by kind only), `limited` lines (a rate budget refused). No
+line ever holds a token, a code, a key or an invite link.
+
+## No mail
+
+Without `POSTMARK_TOKEN` the instance mails nothing; a sign-in started in
+the page answers as usual and the log says the mail was not sent. Every
+sign-in is then the operator's link (step 6, without `create: true` for
+an existing account). Invite links still work: the person opens the link,
+the operator prints their sign-in link, they come back to the link.
+
+## Before going live
+
+- [ ] `SIGNUP` is `closed` or `invite` (`doctor` warns on `open`).
+- [ ] `CLIENT_IP_HEADER=fly-client-ip` (fly.toml.example sets it).
+- [ ] HTTPS forced: `PHX_SCHEME` unset (https) and `force_https` in fly.toml;
+      `curl -sI http://arie.aveline.ai/` answers a redirect.
+- [ ] `curl -s https://arie.aveline.ai/api/heartbeat` answers 200.
+- [ ] The CSP is present: `curl -sI https://arie.aveline.ai/ | grep -i content-security-policy`.
+- [ ] `CLOAK_KEY` set and saved in your password manager.
+- [ ] Two-factor on the owner's email account: whoever reads that inbox can
+      sign in as the owner, and an owner's tap approves a deploy.
+- [ ] `doctor()` reports nothing you did not choose.
+- [ ] `priv/repo/FROZEN` committed after the first deploy.

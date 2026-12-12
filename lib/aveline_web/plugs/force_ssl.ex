@@ -6,7 +6,7 @@ defmodule AvelineWeb.Plugs.ForceSSL do
   [:x_forwarded_proto]`). Phoenix's own `force_ssl` is read at compile
   time; this reads the runtime setting, so one image serves https and a
   compose instance over plain http alike. Nothing configured: a no-op
-  (dev, test, compose over http).
+  (dev, test, compose over http). The health check is never redirected.
   """
   @behaviour Plug
 
@@ -14,6 +14,10 @@ defmodule AvelineWeb.Plugs.ForceSSL do
   def init(opts), do: opts
 
   @impl true
+  # The health check (`GET /api/heartbeat`) is never redirected: a proxy
+  # asks it over plain http inside its own network.
+  def call(%Plug.Conn{path_info: ["api", "heartbeat"]} = conn, _opts), do: conn
+
   def call(conn, _opts) do
     case Application.get_env(:aveline, :force_ssl) do
       nil -> conn

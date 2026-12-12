@@ -7,8 +7,7 @@ if System.get_env("PHX_SERVER") do
 end
 
 # SIGNUP: who may create an account on this instance (docs/identity.md,
-# "Sign-up mode"): open, invite (treated as closed until invites exist) or
-# closed. Production defaults to closed: a fresh instance's first account
+# "Sign-up mode"): open, invite (only with a valid invite link) or closed. Production defaults to closed: a fresh instance's first account
 # is made by its operator (`Aveline.Release.sign_in_link(email, create:
 # true)`). Development defaults to open. Tests set the mode per case.
 if config_env() != :test do
@@ -43,69 +42,51 @@ end
 
 case System.get_env("QUERY_CONNECTION_PORTS") do
   ports when is_binary(ports) and ports != "" ->
-    config :aveline,
-           :query_connection_ports,
-           ports |> String.split(",", trim: true) |> Enum.map(&String.to_integer(String.trim(&1)))
+    parsed = ports |> String.split(",", trim: true) |> Enum.map(&Integer.parse(String.trim(&1)))
+
+    if parsed != [] and Enum.all?(parsed, &match?({n, ""} when n in 1..65_535, &1)),
+      do: config(:aveline, :query_connection_ports, Enum.map(parsed, &elem(&1, 0))),
+      else: raise("QUERY_CONNECTION_PORTS is not a comma-separated list of ports (5432,6432)")
 
   _ ->
     :ok
 end
 
+# Production: every setting read and checked at once (Aveline.BootConfig;
+# the table in docs/deploy.md, "Settings"). A missing required setting or a
+# malformed one stops the boot with every problem named (never a value);
+# a degraded mode (no mail, no CLOAK_KEY, ...) boots and is logged, one
+# line each (Aveline.Doctor).
 if config_env() == :prod do
-  database_url =
-    System.get_env("DATABASE_URL") ||
-      raise "environment variable DATABASE_URL is missing (ecto://USER:PASS@HOST/DATABASE)"
-
-  maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
-
-  config :aveline, Aveline.Repo,
-    url: database_url,
-    pool_size: String.to_integer(System.get_env("POOL_SIZE", "10")),
-    socket_options: maybe_ipv6
-
-  secret_key_base =
-    System.get_env("SECRET_KEY_BASE") ||
-      raise "environment variable SECRET_KEY_BASE is missing (mix phx.gen.secret)"
-
-  host = System.get_env("PHX_HOST") || raise "environment variable PHX_HOST is missing"
-  port = String.to_integer(System.get_env("PORT", "4000"))
-  scheme = System.get_env("PHX_SCHEME", "https")
-  url_port = String.to_integer(System.get_env("PHX_URL_PORT", if(scheme == "https", do: "443", else: "80")))
-
-  # Websocket origins: this instance's own address, unless CHECK_ORIGIN
-  # (comma separated, scheme included) says otherwise.
-  check_origin =
-    case System.get_env("CHECK_ORIGIN") do
-      nil -> ["#{scheme}://#{host}"]
-      raw -> String.split(raw, ",", trim: true)
+  settings =
+    case Aveline.BootConfig.parse(System.get_env()) do
+      {:ok, settings} -> settings
+      {:error, problems} -> raise "Aveline cannot start: " <> Enum.join(problems, "; ")
     end
 
-  # HTTPS only (and HSTS) when the instance's address is https, which is
-  # the default: a request that reached the proxy over http is redirected,
-  # read from the proxy's x-forwarded-proto. An instance served over plain
-  # http (docker compose on localhost: PHX_SCHEME=http) has none of it.
-  config :aveline,
-         :force_ssl,
-         if(scheme == "https", do: [rewrite_on: [:x_forwarded_proto], hsts: true, host: host], else: nil)
+  # `prepare: :unnamed`: no named prepared statements, so a connection
+  # pooler in transaction mode (pgbouncer) in front of Postgres is safe.
+  config :aveline, Aveline.Repo,
+    url: settings.database_url,
+    pool_size: settings.pool_size,
+    prepare: :unnamed,
+    socket_options: if(settings.ipv6, do: [:inet6], else: [])
+
+  config :aveline, :force_ssl, settings.force_ssl
 
   config :aveline, AvelineWeb.Endpoint,
-    url: [host: host, port: url_port, scheme: scheme],
-    http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}, port: port],
-    secret_key_base: secret_key_base,
-    check_origin: check_origin
+    url: [host: settings.host, port: settings.url_port, scheme: settings.scheme],
+    http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}, port: settings.port],
+    secret_key_base: settings.secret_key_base,
+    check_origin: settings.check_origin
 
-  # Mail: Postmark when POSTMARK_TOKEN is set. Without it the instance
-  # sends no mail and its operator prints a sign-in link instead
-  # (`Aveline.Release.sign_in_link/2`, docs/identity.md, "No mail").
-  case System.get_env("POSTMARK_TOKEN") do
-    token when is_binary(token) and token != "" ->
-      config :aveline, Aveline.Mailer, adapter: Swoosh.Adapters.Postmark, api_key: token
-
-    _ ->
-      config :aveline, Aveline.Mailer, adapter: Aveline.Mail.Off
+  # Mail: Postmark when POSTMARK_TOKEN is set; without it the instance
+  # sends no mail and its operator prints sign-in links (docs/identity.md,
+  # "No mail").
+  case settings.mail do
+    {:postmark, token} -> config :aveline, Aveline.Mailer, adapter: Swoosh.Adapters.Postmark, api_key: token
+    :off -> config :aveline, Aveline.Mailer, adapter: Aveline.Mail.Off
   end
 
-  config :aveline,
-    mail_from: System.get_env("MAIL_FROM", "aveline@#{host}"),
-    postmark_stream: System.get_env("POSTMARK_STREAM", "outbound")
+  config :aveline, mail_from: settings.mail_from, postmark_stream: settings.postmark_stream
 end

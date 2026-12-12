@@ -1,0 +1,53 @@
+# A Fly app for one Aveline v2 instance (docs/deploy.md). Copy it to
+# fly.toml (git ignores fly.toml) and set `app` to your Fly app's name; the
+# deploy script reads the name from .aveline-deploy (AVELINE_FLY_APP=...).
+# Nothing here is secret or names anyone: the secrets are set with
+# `fly secrets set` (docs/deploy.md, "Settings").
+
+app = 'YOUR-FLY-APP'
+primary_region = 'sjc'
+kill_signal = 'SIGTERM'
+
+[build]
+
+# Each deploy runs the migrations once, before the new machine starts.
+[deploy]
+  release_command = '/app/bin/migrate'
+
+# Defaults that are neither secret nor anyone's: the scheme, the port the
+# release listens on inside the machine, SIGNUP closed, and the header Fly
+# sets to the visitor's address (and strips from the visitor's own).
+[env]
+  PHX_SCHEME = 'https'
+  PORT = '8080'
+  SIGNUP = 'closed'
+  CLIENT_IP_HEADER = 'fly-client-ip'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Exactly one machine, always on: Fly never stops it for idleness and
+  # never starts another for load (bin/deploy passes --ha=false).
+  auto_stop_machines = 'off'
+  auto_start_machines = false
+  min_machines_running = 1
+  processes = ['app']
+
+  [http_service.concurrency]
+    type = 'connections'
+    hard_limit = 1000
+    soft_limit = 1000
+
+  # The health check: 200 while the server answers; it reads no database
+  # and is never redirected to https (AvelineWeb.Plugs.ForceSSL).
+  [[http_service.checks]]
+    grace_period = '20s'
+    interval = '30s'
+    method = 'GET'
+    timeout = '5s'
+    path = '/api/heartbeat'
+
+[[vm]]
+  memory = '1gb'
+  cpu_kind = 'shared'
+  cpus = 1

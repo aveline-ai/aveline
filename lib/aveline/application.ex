@@ -7,6 +7,9 @@ defmodule Aveline.Application do
     AvelineWeb.ClientSource.boot!()
     AvelineWeb.SourceKey.boot!()
 
+    # The self-check: one line per degraded mode (docs/deploy.md, "Settings").
+    if Application.get_env(:aveline, :env) == :prod, do: Aveline.Doctor.log(System.get_env())
+
     children =
       [
         AvelineWeb.Telemetry,
