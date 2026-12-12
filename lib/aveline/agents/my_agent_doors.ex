@@ -23,14 +23,19 @@ defmodule Aveline.Agents.MyAgentDoors do
   (`private, no-store`), never stored but as its hash, never logged.
   Every add, request, answer and removal is an agent event in the same
   transaction, ringing every owner's bell (and the person it is about).
+  A door answers the JSON or a refusal as data (`Aveline.Agents.Refusal`,
+  which the controller renders).
   """
 
-  import Aveline.Chat.Json, only: [object: 1, ok: 1, invalid: 1]
+  import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Agents
-  alias Aveline.Agents.{BuilderRules, Builders}
-  alias Aveline.Chat.{Json, Member, People, Rules, Scope, Store, Wire}
+  alias Aveline.Agents.{BuilderRules, Builders, Refusal, Request}
+  alias Aveline.Chat.{Member, People, Rules, Scope, Store, Wire}
   alias Aveline.Repo
+
+  @typedoc "A door's answer: the JSON, or a refusal as data (`Aveline.Agents.Refusal.render/1` says it)."
+  @type answer :: {:ok, String.t()} | {:error, Refusal.t()}
 
   @doc "Moves one account may make a minute."
   @spec moves_per_minute() :: pos_integer()
@@ -43,7 +48,7 @@ defmodule Aveline.Agents.MyAgentDoors do
   {name, online, last_seen_ms}, requests, agents}`; `requests` and
   `agents` are an owner's (empty for a member). No key is ever here.
   """
-  @spec panel_json(Scope.t(), Member.t(), integer()) :: Json.answer()
+  @spec panel_json(Scope.t(), Member.t(), integer()) :: answer()
   def panel_json(%Scope{} = scope, %Member{user_id: me, role: role}, now_ms) do
     owner? = role == :owner
     seen = Store.Presence.seen_ms(scope, "deployer")
@@ -68,11 +73,11 @@ defmodule Aveline.Agents.MyAgentDoors do
   # ---------- Adding ----------
 
   @doc "`POST agents/mine`: an owner adds their own builder (`BuilderRules.add/2`). `{agent, key}`."
-  @spec mine_json(Scope.t(), Member.t(), DateTime.t()) :: Json.answer()
+  @spec mine_json(Scope.t(), Member.t(), DateTime.t()) :: answer()
   def mine_json(%Scope{} = scope, %Member{user_id: me, role: role}, now) do
     with :ok <- acting(me),
-         :mint <- refused(BuilderRules.add(role, Builders.unrevoked_of(scope, me) != nil)),
-         :ok <- refused(BuilderRules.within_day(Builders.events_today(scope, me, ["added"], now), per_day(:adds))),
+         :mint <- BuilderRules.add(role, Builders.unrevoked_of(scope, me) != nil),
+         :ok <- BuilderRules.within_day(Builders.events_today(scope, me, ["added"], now), per_day(:adds)),
          {:ok, {agent, key}} <-
            evented(scope, "added", me, now, fn ->
              key = Agents.new_key()
@@ -88,15 +93,15 @@ defmodule Aveline.Agents.MyAgentDoors do
   end
 
   @doc "`POST agents/requests`: a member asks for a builder (`BuilderRules.ask/3`). `{request}`."
-  @spec ask_json(Scope.t(), Member.t(), DateTime.t()) :: Json.answer()
+  @spec ask_json(Scope.t(), Member.t(), DateTime.t()) :: answer()
   def ask_json(%Scope{} = scope, %Member{user_id: me, role: role}, now) do
     has_agent = Builders.unrevoked_of(scope, me) != nil
     open = Builders.open_request(scope, me) != nil
 
     with :ok <- acting(me),
-         :file <- refused(BuilderRules.ask(role, has_agent, open)),
+         :file <- BuilderRules.ask(role, has_agent, open),
          :ok <-
-           refused(BuilderRules.within_day(Builders.events_today(scope, me, ["requested"], now), per_day(:requests))),
+           BuilderRules.within_day(Builders.events_today(scope, me, ["requested"], now), per_day(:requests)),
          {:ok, request} <-
            evented(scope, "requested", me, now, fn ->
              case Builders.insert_request(scope, me, now) do
@@ -109,13 +114,15 @@ defmodule Aveline.Agents.MyAgentDoors do
   end
 
   @doc "`POST agents/requests/:id/approve` and `/decline`: an owner answers a pending request, once. `{request}`."
-  @spec answer_json(Scope.t(), Member.t(), term(), String.t(), DateTime.t()) :: Json.answer()
-  def answer_json(%Scope{} = scope, %Member{user_id: me, role: role}, raw_id, state, now)
-      when state in ["approved", "declined"] do
+  @spec answer_json(Scope.t(), Member.t(), term(), BuilderRules.answer(), DateTime.t()) :: answer()
+  def answer_json(%Scope{} = scope, %Member{user_id: me, role: role}, raw_id, answer, now)
+      when answer in [:approved, :declined] do
+    state = Atom.to_string(answer)
+
     with :ok <- acting(me),
          {:ok, id} <- parse_id(raw_id),
-         %{} = request <- Builders.request(scope, id) || {:error, Rules.not_found()},
-         :answer <- refused(BuilderRules.answer(role, String.to_existing_atom(request.state))),
+         %Request{} = request <- Builders.request(scope, id) || {:error, :not_found},
+         :answer <- BuilderRules.answer(role, request.state),
          {:ok, _} <-
            evented(scope, state, me, now, fn ->
              if Builders.decide_request(scope, id, state, me, now),
@@ -127,13 +134,13 @@ defmodule Aveline.Agents.MyAgentDoors do
   end
 
   @doc "`POST agents/reveal`: the member's approved request, minted now (`BuilderRules.reveal/1`). `{agent, key}`."
-  @spec reveal_json(Scope.t(), Member.t(), DateTime.t()) :: Json.answer()
+  @spec reveal_json(Scope.t(), Member.t(), DateTime.t()) :: answer()
   def reveal_json(%Scope{} = scope, %Member{user_id: me}, now) do
     key = Agents.new_key()
 
     with :ok <- acting(me),
-         :ok <- refused(BuilderRules.within_day(Builders.events_today(scope, me, ["added"], now), per_day(:adds))),
-         {:ok, agent} <- refused(Builders.reveal(scope, me, key, now)) do
+         :ok <- BuilderRules.within_day(Builders.events_today(scope, me, ["added"], now), per_day(:adds)),
+         {:ok, agent} <- Builders.reveal(scope, me, key, now) do
       rang(scope)
       key_answer(agent, key)
     end
@@ -142,26 +149,26 @@ defmodule Aveline.Agents.MyAgentDoors do
   # ---------- Revoking ----------
 
   @doc "`POST agents/mine/revoke`: the reader's own builder. `{revoked: agent_id}`; 409 with none."
-  @spec revoke_mine_json(Scope.t(), Member.t(), DateTime.t()) :: Json.answer()
+  @spec revoke_mine_json(Scope.t(), Member.t(), DateTime.t()) :: answer()
   def revoke_mine_json(%Scope{} = scope, %Member{user_id: me} = member, now) do
     case Builders.unrevoked_of(scope, me) do
-      nil -> {:error, {:conflict, "no_agent", "You have no agent here."}}
+      nil -> {:error, :no_agent}
       agent -> revoke(scope, member, agent, now)
     end
   end
 
   @doc "`POST agents/:id/revoke`: an owner revokes anyone's builder (its person their own). `{revoked: agent_id}`."
-  @spec revoke_json(Scope.t(), Member.t(), term(), DateTime.t()) :: Json.answer()
+  @spec revoke_json(Scope.t(), Member.t(), term(), DateTime.t()) :: answer()
   def revoke_json(%Scope{} = scope, %Member{} = member, raw_id, now) do
     with {:ok, id} <- parse_id(raw_id),
-         %{} = agent <- Builders.unrevoked_by_id(scope, id) || {:error, Rules.not_found()} do
+         %{} = agent <- Builders.unrevoked_by_id(scope, id) || {:error, :not_found} do
       revoke(scope, member, agent, now)
     end
   end
 
   defp revoke(scope, %Member{user_id: me, role: role}, agent, now) do
     with :ok <- acting(me),
-         :revoke <- refused(BuilderRules.revoke(me, role, agent.user_id)),
+         :revoke <- BuilderRules.revoke(me, role, agent.user_id),
          {:ok, _} <-
            evented(scope, "removed", me, now, fn ->
              if Builders.revoke(scope, agent.id, now),
@@ -178,7 +185,7 @@ defmodule Aveline.Agents.MyAgentDoors do
   its workspace. Log out everywhere does not do this: agent keys are not
   sessions. `{revoked: n}`.
   """
-  @spec revoke_all_json(String.t(), DateTime.t()) :: Json.answer()
+  @spec revoke_all_json(String.t(), DateTime.t()) :: answer()
   def revoke_all_json(user_id, now) do
     {:ok, revoked} =
       Repo.transaction(fn ->
@@ -198,12 +205,12 @@ defmodule Aveline.Agents.MyAgentDoors do
   # ---------- Routing and moving ----------
 
   @doc "`POST agents/route {route}`: auto, mine or main, for the threads the reader starts here. `{route}`."
-  @spec route_json(Scope.t(), Member.t(), term(), DateTime.t()) :: Json.answer()
+  @spec route_json(Scope.t(), Member.t(), term(), DateTime.t()) :: answer()
   def route_json(%Scope{} = scope, %Member{user_id: me}, body, now) do
     with :ok <- acting(me),
-         {:ok, route} <- People.field(body, "route", &(&1 in BuilderRules.routes())) do
-      :ok = Builders.put_route_pref(scope, me, route, now)
-      {:ok, ok([{"route", route}])}
+         {:ok, route} <- BuilderRules.parse_route(body) do
+      :ok = Builders.put_route_pref(scope, me, Atom.to_string(route), now)
+      {:ok, ok([{"route", Atom.to_string(route)}])}
     end
   end
 
@@ -214,17 +221,17 @@ defmodule Aveline.Agents.MyAgentDoors do
   visible line ("Moved to Ann's agent by Bob") the new owner's inbox
   hears; a move is information, never an approval. `{message, thread}`.
   """
-  @spec move_json(Scope.t(), Member.t(), term(), term(), integer()) :: Json.answer()
+  @spec move_json(Scope.t(), Member.t(), term(), term(), integer()) :: answer()
   def move_json(%Scope{} = scope, %Member{user_id: me, role: role}, raw_id, body, now_ms) do
     with {:ok, id} <- parse_id(raw_id),
-         %{} = thread <- Store.Threads.thread(scope, id) || {:error, Rules.not_found()},
-         {:ok, to} <- People.field(body, "to", &(&1 in ["mine", "main"])),
+         %{} = thread <- Store.Threads.thread(scope, id) || {:error, :not_found},
+         {:ok, to} <- BuilderRules.parse_move_to(body),
          facts = %{
            created_by: thread.created_by,
            agent_id: thread.agent && thread.agent.id,
            starter_builder: thread.starter_agent && thread.starter_agent.id
          },
-         {:ok, target} <- refused(BuilderRules.move(me, role, facts, to)),
+         {:ok, target} <- BuilderRules.move(me, role, facts, to),
          :ok <- for_an_agent(scope, id),
          :ok <- allow([{"agent_move:" <> me <> ":minute", moves_per_minute(), 60}]),
          target_name = if(target, do: thread.starter_agent.name, else: "the main agent"),
@@ -247,11 +254,11 @@ defmodule Aveline.Agents.MyAgentDoors do
 
   # A thread of asides only is no agent's: a move must not make it one.
   defp for_an_agent(scope, id) do
-    if Store.Threads.agent_thread(scope, id), do: :ok, else: {:error, invalid("Nothing here is for an agent yet.")}
+    if Store.Threads.agent_thread(scope, id), do: :ok, else: {:error, :not_for_an_agent}
   end
 
   defp moved({:ok, message}), do: {:ok, message}
-  defp moved({:error, :gone}), do: {:error, invalid("That agent is no longer there.")}
+  defp moved({:error, :gone}), do: {:error, :agent_gone}
 
   # ---------- The bell ----------
 
@@ -301,7 +308,7 @@ defmodule Aveline.Agents.MyAgentDoors do
         {:ok, value}
 
       {:error, reason} ->
-        refused({:error, reason})
+        {:error, reason}
     end
   end
 
@@ -322,47 +329,27 @@ defmodule Aveline.Agents.MyAgentDoors do
 
   defp per_day(which), do: Map.fetch!(BuilderRules.per_day(), which)
 
-  defp acting(user_id), do: People.acting(user_id)
+  # An account's minute of acts (the chat's bucket), as this area's reason.
+  defp acting(user_id) do
+    with {:error, chat} <- People.acting(user_id) do
+      {:ok, reason} = Aveline.Refusal.from_chat(chat)
+      {:error, reason}
+    end
+  end
 
   defp allow(buckets) do
     case Aveline.Chat.Limiter.allow(buckets) do
       :ok -> :ok
-      refused -> {:error, People.limited(refused)}
+      {:refused, _key, retry_after_s} -> {:error, {:rate_limited, max(retry_after_s, 1)}}
     end
   end
 
   defp parse_id(raw) do
     case Rules.parse_bounded(raw) do
       {:ok, id} when id > 0 -> {:ok, id}
-      _ -> {:error, Rules.not_found()}
+      _ -> {:error, :not_found}
     end
   end
-
-  # A rule's refusal as the API's error; anything else passes through.
-  defp refused({:error, reason}) when is_atom(reason), do: {:error, refusal(reason)}
-  defp refused(other), do: other
-
-  @spec refusal(BuilderRules.refusal()) :: Json.error()
-  defp refusal(:owners_only), do: Rules.not_found()
-  defp refusal(:not_found), do: Rules.not_found()
-  defp refusal(:ask_instead), do: {:conflict, "ask_instead", "A member asks for an agent: an owner approves it."}
-  defp refusal(:owner_adds), do: {:conflict, "owner_adds", "An owner adds their own agent: no request needed."}
-  defp refusal(:has_agent), do: {:conflict, "has_agent", "You have an agent: remove it first."}
-  defp refusal(:request_open), do: {:conflict, "request_open", "You have asked already: an owner will answer."}
-  defp refusal(:answered), do: {:conflict, "answered", "That request was answered already."}
-  defp refusal(:not_approved), do: {:conflict, "not_approved", "No approved request to reveal."}
-
-  defp refusal(:approver_gone),
-    do: {:conflict, "approver_gone", "The owner who approved it is no longer one: ask again."}
-
-  defp refusal(:no_role), do: Rules.not_found()
-  defp refusal(:already), do: {:conflict, "already", "That agent has this thread already."}
-
-  defp refusal(:no_builder),
-    do: invalid("Only a thread whose starter has an agent of their own moves to that agent.")
-
-  defp refusal(:over_budget),
-    do: {:limited, "agent_budget", "That's enough agents for one day. Try again tomorrow.", 3600}
 
   # ---------- JSON ----------
 
@@ -395,7 +382,7 @@ defmodule Aveline.Agents.MyAgentDoors do
   defp request_json(r) do
     object([
       {"id", r.id},
-      {"state", r.state},
+      {"state", Atom.to_string(r.state)},
       {"user", named(r.user_id)},
       {"at_ms", r.at_ms},
       {"decided_by", named(r.decided_by)}

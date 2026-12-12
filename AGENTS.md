@@ -95,7 +95,8 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    `Aveline.Docs.Commands`, render in `Aveline.Docs.Json`;
    `docs_refusals_test.exs` drives the doors to every refusal a request
    reaches); members and invites (`Aveline.Workspaces.MemberRefusal`,
-   `members_refusals_test.exs`). Chat, cards, forms, grids and releases still carry the
+   `members_refusals_test.exs`); builder agents and "My agent"
+   (`Aveline.Agents.Refusal`, `agents_refusals_test.exs`). Chat, cards, forms, grids and releases still carry the
    Workshop's sentence tuples (`Aveline.Chat.Json`): they convert the same way.
 
    **A worked example door**, `POST queries` (`Aveline.Queries.create_json/3`,
@@ -276,8 +277,8 @@ lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the 
 lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, commands, refusal, json,
                                  search_rules, sections (pure); version, tag, view (the facts); store,
                                  store/tags, search, views, links (scoped stores), search_slots
-lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules and builder_rules (pure), doors,
-                                 builders (store), my_agent_doors ("My agent"), agent
+lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules, builder_rules and refusal (pure),
+                                 doors, builders (store), my_agent_doors ("My agent"), agent, request
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge

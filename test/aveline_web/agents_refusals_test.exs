@@ -53,6 +53,27 @@ defmodule AvelineWeb.AgentsRefusalsTest do
     %{owner: owner, ws: ws}
   end
 
+  test "every reason renders exactly as the doors said it; a stranger's is the unknown answer" do
+    for {reason, status, body} <- @rendered do
+      assert Aveline.Chat.Json.error(Aveline.Agents.Refusal.render(reason)) == {status, body}, inspect(reason)
+    end
+
+    for reason <- [:owners_only, :no_role] do
+      assert Aveline.Agents.Refusal.render(reason) == Aveline.Agents.Refusal.render(:not_found)
+    end
+  end
+
+  test "the area's lib holds no refusal sentence but its renderer's" do
+    for file <- ~w(lib/aveline/agents/my_agent_doors.ex lib/aveline/agents/builder_rules.ex
+                   lib/aveline/agents/builders.ex lib/aveline/agents/rules.ex
+                   lib/aveline_web/controllers/api/my_agent_controller.ex) do
+      text = File.read!(file)
+      refute text =~ ~r/\{:(conflict|limited|invalid|not_found|forbidden), "/, file
+      refute text =~ ~r/\{:error, "[A-Z]/, file
+      refute text =~ ~r/invalid\("/, file
+    end
+  end
+
   defp bytes(conn), do: {conn.status, conn.resp_body}
 
   defp member(ws), do: member!(ws, account("mem"), "member")
