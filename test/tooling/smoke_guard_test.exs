@@ -69,6 +69,9 @@ defmodule Aveline.Tooling.SmokeGuardTest do
           {[{"PORT", "4786"}, {"AVELINE_DEV_DATABASE", "aveline_v2_dev"}], "the owner's own"}
         ],
         mode <- ["--browser", "--smokes"] do
+      # AVELINE_SMOKE_PORT_OK from the caller's own run (a port of theirs
+      # on purpose) would let "4700" through and run every suite inside.
+      env = [{"AVELINE_SMOKE_PORT_OK", nil} | env]
       {out, 2} = System.cmd(Path.join(@root, "bin/check"), [mode], env: env, stderr_to_stdout: true)
       assert out =~ says
       refute out =~ "=="

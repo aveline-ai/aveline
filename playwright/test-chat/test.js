@@ -1,29 +1,35 @@
-// A workspace's page against the REAL server (PR 2's chat, PR 3's page):
-// an owner and a member of one workspace in two browsers, and a third
+// The chat smoke (playwright/lanes.txt, lane 1, after test-signin): a
+// workspace's page against the real server. An owner and a member of one
+// workspace in two browsers (1280 and 390, then swapped) and a third
 // account that is a member of nothing; the deployer's key minted in the
-// page; the agent driven over its own API with that key (fetch). Run it
-// against a dev server of yours, on a database of yours:
+// page (Connect agent); the agent driven over its own API with that key
+// (fetch). The agent's message live in both browsers; a person's image
+// and reaction; a card the member cannot ship and the server refuses
+// them, the owner ships, `approved` and `spend`; a release with who
+// recorded it; a form answered in the browser and read by the agent;
+// unread and the bell; pin and archive; another workspace's list and
+// topics; the unknown page for the stranger and for a thread id that
+// names nothing. Dark (the one scheme). It throws on the first thing that
+// is wrong.
 //
-//   AVELINE_DEV_DATABASE=aveline_<you> mix ecto.setup
-//   PORT=4784 AVELINE_DEV_DATABASE=aveline_<you> mix phx.server       # in one shell
-//   PORT=4784 AVELINE_DEV_DATABASE=aveline_<you> node playwright/workspace/real.js
+// It runs on a server of its own on a fresh lane database
+// (playwright/lib/guard.js):
 //
-// The member is made with one INSERT into `memberships` on that database
-// (psql; invites arrive in PR 7). Screenshots to $SHOTS (default
-// /tmp/aveline-v2-pr3/real). It throws on the first thing wrong. The
-// second smoke, later (PR 8).
-const { chromium } = require("playwright");
+//   bin/check --smokes                  # or --browser: the lane, made fresh
+//   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-chat/test.js
+//
+// The member is made by one INSERT into `memberships` on that lane
+// database (psql, as bin/smoke-dbs reaches Postgres): there is no door
+// that adds a member until invites (PR 7). The guard has already refused
+// any database that is not a fresh lane's. Screenshots go to
+// playwright/screenshots/test-chat (or $SHOTS).
+const { BASE: base, launch, serverUp } = require("../lib/browser");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
-const port = process.env.PORT || 4784;
-const base = `http://localhost:${port}`;
 const database = process.env.AVELINE_DEV_DATABASE;
-if (!database || /^aveline_(v2_)?dev$|^aveline_test$/.test(database)) {
-  throw new Error("set AVELINE_DEV_DATABASE to a database of your own");
-}
-const shots = process.env.SHOTS || "/tmp/aveline-v2-pr3/real";
+const shots = process.env.SHOTS || path.join(__dirname, "..", "screenshots", "test-chat");
 fs.mkdirSync(shots, { recursive: true });
 
 function check(ok, what) {
@@ -41,6 +47,16 @@ fs.writeFileSync(
   png,
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNkYPjPwMDAxMDAwMDAAAAZBAEBn8aqTQAAAABJRU5ErkJggg==", "base64"),
 );
+
+// Polls a condition (no fixed sleep): resolves when it holds, throws after 8 s.
+async function until(what, holds) {
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    if (await holds()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`FAILED: waited for ${what}`);
+}
 
 async function box(page, selector) {
   const b = await page.locator(selector).first().boundingBox();
@@ -143,8 +159,8 @@ async function run(browser, ownerWidth, memberWidth) {
   const threadId = Number(owner.page.url().split("/").pop());
   await member.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
   await member.page.waitForSelector("#av-log");
-  await owner.page.waitForTimeout(400);
-  check(owner.joins.includes(`w:${wa.id}:lobby`) && owner.joins.includes(`w:${wa.id}:t:${threadId}`), "the owner's socket joined w:<id>:lobby and w:<id>:t:<thread>");
+  await until("the owner's socket to join", () => owner.joins.includes(`w:${wa.id}:lobby`) && owner.joins.includes(`w:${wa.id}:t:${threadId}`));
+  check(true, "the owner's socket joined w:<id>:lobby and w:<id>:t:<thread>");
 
   // The agent writes: live in both browsers.
   await agent("POST", "/messages", { thread_id: threadId, text: "On it: bigger tiles, five a row." });
@@ -239,6 +255,7 @@ async function run(browser, ownerWidth, memberWidth) {
   await member.page.keyboard.press("Escape");
   const bellBefore = await box(member.page, "#av-bell");
   await agent("POST", "/messages", { thread_id: other.thread.id, text: "Still here." });
+  // lint-ok: an absence (the bell must not move as the news lands); nothing to poll for
   await member.page.waitForTimeout(600);
   check((await box(member.page, "#av-bell")) === bellBefore, "the bell holds still as news lands");
 
@@ -262,7 +279,7 @@ async function run(browser, ownerWidth, memberWidth) {
   await owner.page.click("#workspace-button");
   await owner.page.click(`a[data-slug='${wb.slug}']`);
   await owner.page.waitForSelector(".av-list-empty");
-  await owner.page.waitForTimeout(400);
+  await until("the second workspace's lobby", () => owner.joins.includes(`w:${wb.id}:lobby`) && owner.leaves.includes(`w:${wa.id}:lobby`));
   check((await owner.page.locator(".av-item").count()) === 0, "the second workspace shows none of the first's threads");
   check(owner.joins.includes(`w:${wb.id}:lobby`) && owner.leaves.includes(`w:${wa.id}:lobby`), "its lobby joined, the first's left");
   await shoot(owner.page, `${tag}-13-second-workspace`);
@@ -287,11 +304,12 @@ async function run(browser, ownerWidth, memberWidth) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  await serverUp();
+  const browser = await launch();
   try {
     await run(browser, 1280, 390);
     await run(browser, 390, 1280);
-    console.log(`the real walk passed; screenshots in ${shots}`);
+    console.log(`test-chat passed; screenshots in ${shots}`);
   } finally {
     await browser.close();
   }

@@ -228,8 +228,8 @@ assets/js/                       app.js (the Elm boot, the workspace's install),
 priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
-playwright/walk/test.js          the browser walk of PR 1 (PR 8 brings the smoke suite)
-playwright/workspace/            the workspace page's walk and its stub server (test-only; docs/testing.md)
+playwright/                      the smokes (test-signin, test-chat; lanes.txt, lib/), and workspace/: the
+                                 workspace page's walk against its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories
 docs/                            identity, api, agents, testing, design-system, client
 ```
@@ -238,5 +238,4 @@ docs/                            identity, api, agents, testing, design-system, 
 
 The workspace's sidebar shell (decision 14); PR 4 docs; PR 5 builder agents; PR 6
 connections, saved queries, charts; PR 7 members and invites (until then
-`SIGNUP=invite` is closed); PR 8 smokes and the merge/gate/deploy
-tooling; PR 9 the first instance.
+`SIGNUP=invite` is closed); PR 9 the first instance.

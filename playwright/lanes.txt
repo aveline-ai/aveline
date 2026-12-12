@@ -11,7 +11,13 @@
 # to be worth splitting (docs/testing.md, "Left out, and when to add it").
 
 # ---- lane 1
-# Sign-in end to end at 390 and 1280, light and dark, with stills at 320
+# Sign-in end to end at 390 and 1280, dark, with stills at 320
 # and 844x390: code, link, the username, the session cookie, a workspace,
 # log out, log out everywhere, a stranger meets the unknown page.
 1 test-signin  # 8s (bin/check --smokes on port 4786, a fresh database, alone, 2026-12-11)
+# A workspace's chat against the real server: an owner, a member and a
+# stranger; the deployer's key minted in the page and the agent driven
+# with it; live messages, an image, a reaction, a card the member cannot
+# ship, approved and spent, a release, a form, the bell, pin, archive,
+# another workspace, the unknown page.
+1 test-chat    # 14s (bin/check --browser on port 4784, a fresh database, 2026-12-11)

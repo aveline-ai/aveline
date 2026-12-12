@@ -9,7 +9,7 @@
 #                              working tree
 #   bin/smokes-for -v [BASE]   the same, each smoke's reason on stderr
 #
-# Four rules, ermwut's, in this order:
+# Five rules, ermwut's four and the chat's, in this order:
 #
 #   1. a smoke's own folder changed            -> that smoke
 #   2. a changed Elm line (with three lines of context) carries a string a
@@ -22,6 +22,9 @@
 #      endpoint, the plugs and controllers, sign-in, accounts, workspaces,
 #      the migration, config, the lockfiles, the smokes' lib and lanes,
 #      bin/check, bin/smoke-dbs)               -> the sentinel set (test-signin)
+#   5. the chat's server or anything of the client or the web edge
+#      changed (lib/aveline/{chat,cards,releases,agents}, lib/aveline_web/,
+#      assets/)                                -> test-chat
 #
 # Only the smokes in playwright/lanes.txt count: it is the list the gate
 # runs.
@@ -93,6 +96,12 @@ if grep -qE "$shared" <<<"$changed"; then
   for s in test-signin; do
     if grep -qx "$s" <<<"$smokes"; then pick "$s" "a shared file changed ($(grep -E "$shared" <<<"$changed" | head -1))"; fi
   done
+fi
+
+# 5. The chat: its server, the web edge, the client.
+chat='^(lib/aveline/(chat|cards|releases|agents)(\.ex$|/)|lib/aveline_web/|assets/)'
+if grep -qE "$chat" <<<"$changed" && grep -qx test-chat <<<"$smokes"; then
+  pick test-chat "the chat's server, the web edge or the client changed ($(grep -E "$chat" <<<"$changed" | head -1))"
 fi
 
 # In the order picked, each once.
