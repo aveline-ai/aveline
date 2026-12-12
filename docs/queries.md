@@ -139,7 +139,11 @@ QUERY_CONNECTION_ALLOW=db.internal,10.0.0.0/8,fd00::/8
 ```
 
 An allowed address may also use `sslmode=disable`. Allow only what your
-workspaces' owners should reach: an allowed range is every database in it.
+workspaces' owners should reach: an allowed range is every database in it. **Never allow the range (or the host) your Aveline database is on**:
+the instance refuses its own database server by name and by every address
+it resolves to (an IPv4-mapped IPv6 address, `::ffff:a.b.c.d`, compared as
+the IPv4 address it is), but an allowed range is the owners' to reach,
+neighbours of your Aveline database included.
 
 **What a failed dial says** is one of a few fixed sentences, never the
 driver's or the server's own words: "Could not connect to that database:

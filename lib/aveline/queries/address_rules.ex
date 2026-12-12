@@ -110,6 +110,11 @@ defmodule Aveline.Queries.AddressRules do
     end
   end
 
+  @doc "An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) as the IPv4 address it is; any other as it is."
+  @spec normalize(ip()) :: ip()
+  def normalize({0, 0, 0, 0, 0, 0xFFFF, hi, lo}), do: {hi >>> 8, hi &&& 0xFF, lo >>> 8, lo &&& 0xFF}
+  def normalize(ip), do: ip
+
   defp max_bits({_, _, _, _}), do: 32
   defp max_bits({_, _, _, _, _, _, _, _}), do: 128
 
@@ -206,6 +211,10 @@ defmodule Aveline.Queries.AddressRules do
   @spec check(String.t(), ip(), pos_integer(), String.t(), :off | :on | :verify, [allow()], [pos_integer()], instance()) ::
           {:ok, :tls | :plain} | {:error, refusal()}
   def check(host, ip, port, database, tls, allow, ports, instance) do
+    # An IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4
+    # address, for every comparison below.
+    ip = normalize(ip)
+    instance = %{instance | ips: Enum.map(instance.ips, &normalize/1)}
     allowed = allowed?(host, ip, allow)
 
     cond do

@@ -149,6 +149,9 @@ the connection. A database on a private address (Fly's `.flycast` or
 
     fly secrets set --app YOUR-APP QUERY_CONNECTION_ALLOW='YOUR-DB-APP.flycast'
 
+Allow your projects' databases only, never the range or host your Aveline
+database is on (docs/queries.md, "Where a connection may point").
+
 ## Operator tasks
 
 `Aveline.Release` by `rpc` (`fly ssh console -C "/app/bin/aveline rpc '...'"`),

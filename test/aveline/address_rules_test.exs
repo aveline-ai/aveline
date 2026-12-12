@@ -138,6 +138,31 @@ defmodule Aveline.AddressRulesTest do
     end
   end
 
+  test "an IPv4-mapped IPv6 address is the IPv4 address it names, for every rule" do
+    instance = %{ips: [{10, 0, 0, 5}], host: "db.internal", port: 5432, database: "aveline"}
+    mapped = fn v4 -> ip!("::ffff:" <> v4) end
+
+    assert A.normalize(mapped.("10.0.0.5")) == {10, 0, 0, 5}
+    assert A.normalize({0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}) == {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}
+
+    for {allow, ip, expected} <- [
+          # The instance's own server, written mapped: refused, allowed or not.
+          {"10.0.0.0/8", mapped.("10.0.0.5"), {:error, :instance}},
+          {"::ffff:0:0/96", mapped.("10.0.0.5"), {:error, :instance}},
+          {"", mapped.("10.0.0.5"), {:error, :instance}},
+          # An instance listed mapped, reached plainly: the same server.
+          {"10.0.0.0/8", ip!("10.0.0.5"), {:error, :instance}},
+          # A neighbour, mapped: judged as the IPv4 address it is.
+          {"10.0.0.0/8", mapped.("10.0.0.6"), {:ok, :plain}},
+          {"", mapped.("10.0.0.6"), {:error, :private}},
+          {"", mapped.("127.0.0.1"), {:error, :loopback}}
+        ] do
+      {:ok, list} = A.parse_allow(allow)
+      inst = if ip == ip!("10.0.0.5"), do: %{instance | ips: [mapped.("10.0.0.5")]}, else: instance
+      assert A.check("x", ip, 5432, "app", :off, list, @ports, inst) == expected, "#{allow} #{inspect(ip)}"
+    end
+  end
+
   test "check: the suite's and dev's exact rule (never a release) refuses the exact database alone" do
     assert check("localhost", "127.0.0.1", db: "aveline", allow: "localhost,127.0.0.0/8") == {:error, :instance}
     assert check("localhost", "127.0.0.1", db: "aveline", allow: "localhost", tls: :off) == {:error, :instance}
