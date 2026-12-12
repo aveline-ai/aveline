@@ -18,7 +18,7 @@ defmodule AvelineWeb.OperatorLinkTest do
   end
 
   test "prints a link that signs in the browser that opens it and presses Log in" do
-    output = capture_io(fn -> assert Aveline.Release.sign_in_link("Op@Example.com") == :ok end)
+    output = capture_io(fn -> assert Aveline.Release.sign_in_link("Op@Example.com", write: true) == :ok end)
     token = printed_token(output)
 
     assert build_conn() |> get("/login/#{token}") |> html_response(200) |> meta("login") =~ ~s("state":"confirm")
@@ -34,10 +34,17 @@ defmodule AvelineWeb.OperatorLinkTest do
 
   test "closed: no link for an unknown address, unless create: true" do
     with_signup(:closed)
-    output = capture_io(fn -> assert Aveline.Release.sign_in_link("new@example.com") == {:error, :signup_closed} end)
+
+    output =
+      capture_io(fn ->
+        assert Aveline.Release.sign_in_link("new@example.com", write: true) == {:error, :signup_closed}
+      end)
+
     refute output =~ "/login/"
 
-    output = capture_io(fn -> assert Aveline.Release.sign_in_link("new@example.com", create: true) == :ok end)
+    output =
+      capture_io(fn -> assert Aveline.Release.sign_in_link("new@example.com", create: true, write: true) == :ok end)
+
     token = printed_token(output)
     with_csrf(build_conn()) |> post("/papi/auth/link", %{"token" => token}) |> json_response(200)
     assert Repo.get_by!(User, email: "new@example.com")
@@ -46,7 +53,14 @@ defmodule AvelineWeb.OperatorLinkTest do
   test "closed: an existing account gets its link" do
     Repo.insert!(%User{email: "her@example.com", username: "her"})
     with_signup(:closed)
-    assert capture_io(fn -> Aveline.Release.sign_in_link("her@example.com") end) =~ "/login/"
+    assert capture_io(fn -> Aveline.Release.sign_in_link("her@example.com", write: true) end) =~ "/login/"
+  end
+
+  test "a dry run prints no link and writes no row" do
+    output = capture_io(fn -> assert Aveline.Release.sign_in_link("op@example.com") == :ok end)
+    assert output =~ "dry run"
+    refute output =~ "/login/"
+    assert Repo.aggregate(Aveline.SignIn.LoginToken, :count) == 0
   end
 
   test "not an address: nothing printed but the refusal" do

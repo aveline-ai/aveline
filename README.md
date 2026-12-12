@@ -46,7 +46,7 @@ link the operator prints (this is also how anyone signs in when no mail
 is configured):
 
 ```bash
-docker compose exec app bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com", create: true)'
+docker compose exec app bin/aveline rpc 'Aveline.Release.sign_in_link("you@example.com", create: true, write: true)'
 ```
 
 Open it, press Log in, and set `SIGNUP=open` only if strangers should be

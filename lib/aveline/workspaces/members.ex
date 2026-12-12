@@ -76,6 +76,62 @@ defmodule Aveline.Workspaces.Members do
     end)
   end
 
+  @doc """
+  An operator sets `target`'s role here (`to`: a role, or nil to take it
+  away), decided by `MemberRules.operator_decide/3` under the workspace
+  row's lock; `write?` false decides and rolls back (a dry run). Each
+  change is a membership event with no actor (the operator); a removal
+  revokes the person's builders here. `{:ok, %{effect, from, to}}`.
+  """
+  @spec operator_set(Scope.t(), String.t(), role() | nil, boolean(), DateTime.t()) ::
+          {:ok, %{effect: MemberRules.operator_effect(), from: role() | nil, to: role() | nil}}
+          | {:error, :last_owner | :no_such_member}
+  def operator_set(%Scope{} = scope, target_id, to, write?, now) do
+    result =
+      Repo.transaction(fn ->
+        lock(scope)
+        from = role_or_nil(scope, target_id)
+
+        case MemberRules.operator_decide(from, to, owners(scope)) do
+          {:ok, effect} ->
+            if write?, do: operator_write(scope, target_id, effect, to, from, now)
+            outcome = %{effect: effect, from: from, to: if(effect == :unchanged, do: from, else: to)}
+            if write?, do: outcome, else: Repo.rollback({:dry, outcome})
+
+          {:error, reason} ->
+            Repo.rollback(reason)
+        end
+      end)
+
+    case result do
+      {:error, {:dry, outcome}} -> {:ok, outcome}
+      other -> other
+    end
+  end
+
+  defp operator_write(_scope, _target, :unchanged, _to, _from, _now), do: :ok
+
+  defp operator_write(scope, target, :add, to, _from, now) do
+    run!(
+      scope,
+      "INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) " <>
+        "VALUES ($W, $1::text::uuid, $2, $3, $3)",
+      [target, Atom.to_string(to), now]
+    )
+
+    record(scope, target, nil, "joined", nil, to, now)
+  end
+
+  defp operator_write(scope, target, :remove, nil, from, now) do
+    :ok = write(scope, nil, target, :remove, nil, now)
+    record(scope, target, nil, "removed", from, nil, now)
+  end
+
+  defp operator_write(scope, target, effect, to, from, now) when effect in [:promote, :demote] do
+    :ok = write(scope, nil, target, effect, to, now)
+    record(scope, target, nil, MemberRules.event(effect), from, to, now)
+  end
+
   @doc "Whether the actor may do an action that touches nobody (make the invite, read the events)."
   @spec may?(Scope.t(), String.t(), :invite | :read_events) :: :ok | {:error, MemberRules.refusal() | :not_a_member}
   def may?(%Scope{} = scope, actor_id, action) do

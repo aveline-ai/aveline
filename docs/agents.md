@@ -14,7 +14,7 @@ There are two kinds:
 
 - **The deployer**: one key a workspace, minted by an owner of that
   workspace in the page (`POST /papi/workspaces/<slug>/agents/deployer`)
-  or by an operator (`Aveline.Release.mint_deployer/1` by `rpc`). It is the
+  or by an operator (`Aveline.Release.mint_deployer(slug, write: true)` by `rpc`). It is the
   only agent that ships. Minting again rotates it: the old key stops at
   once.
 - **A builder**: a person's own session on their own machine,
@@ -305,7 +305,7 @@ Words never approve; only an owner's tap on a card does.
 ## Keys, and keeping them safe
 
 1. **Mint** the deployer key in the workspace's page (an owner) or with
-   `Aveline.Release.mint_deployer("<slug>")` by `rpc` (an operator). It is
+   `Aveline.Release.mint_deployer("<slug>", write: true)` by `rpc` (an operator). It is
    shown once; the instance keeps only its sha256 and its last four
    characters (`suffix`).
 2. **Where it lives**: in the agent machine's `workshop.env` (mode 600),

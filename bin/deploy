@@ -34,8 +34,9 @@
 # and it verifies: exactly one machine is started, it runs the image
 # git-<sha>, its health checks (if Fly has any) pass, and the app answers
 # its home page with a 200 (AVELINE_HEALTH_URL, default
-# https://<app>.fly.dev/; v2 has no health path yet, so the home page,
-# which reads the database for who is reading, stands in). A deploy that
+# https://<app>.fly.dev/: the home page reads the database for who is
+# reading, so it says more than Fly's own check of /api/heartbeat, which
+# reads none). A deploy that
 # rolled out but fails verification exits 1 and says what it saw.
 #
 # When bin/lib/trunk names a shipped branch (main, once v2 replaces v1),
