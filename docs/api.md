@@ -46,9 +46,9 @@ a door that needs an account is `401 signed_out`.
 
 The chat is the Workshop's (lifted at 0.15.0): its people's JSON exactly,
 with the prefix `/papi/workspaces/<slug>` where the Workshop had
-`/papi/workshop`. Every door's decisions are `Aveline.Chat.People`'s (and
-`Aveline.Releases`', `Aveline.Agents.Doors`'); the card's are
-`Aveline.Cards.Rules`'.
+`/papi/workshop`. The doors are `Aveline.Chat.People`'s (and
+`Aveline.Releases`', `Aveline.Agents.Doors`'), their pure steps
+`Aveline.Chat.Commands`'; the card's are `Aveline.Cards.Rules`'.
 
 | door | body | answer |
 |---|---|---|
@@ -101,7 +101,9 @@ validation_failed`, `409 answered | withdrawn | closed | named |
 ref_taken | not_pending | not_approved | forms_open`, `429 rate_limited
 | workshop_budget | upload_busy | forms_limited` (with `retry_after_s`
 and `retry-after`), `403 deployer_only | builder_only |
-not_your_thread` (an agent, never a stranger), `400 bad_request`.
+not_your_thread` (an agent, never a stranger), `400 bad_request`. Each
+is a reason in the code, said once by `Aveline.Chat.Refusal`
+(`test/aveline/chat_refusal_test.exs` pins every one, byte for byte).
 
 ### Docs (`/papi/workspaces/<slug>/...` and `/api/workspaces/<slug>/agent/...`)
 

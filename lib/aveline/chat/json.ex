@@ -11,9 +11,10 @@ defmodule Aveline.Chat.Json do
   error. Objects keep the order their fields are written in, so an answer
   reads the same whichever node wrote it.
 
-  The chat's refusals carry their sentence with them (the Workshop's
-  shape, kept so the lifted rules and their tests stay as they were; the
-  sign-in and workspace doors use `AvelineWeb.Envelope.explain/1`):
+  An error here carries its sentence: an area's renderer
+  (`Aveline.Chat.Refusal`, `Aveline.Queries.Refusal`) makes one from a
+  reason, and the areas not yet converted still write them (the sign-in
+  and workspace doors use `AvelineWeb.Envelope.explain/1`):
 
       {:not_found, message}                     404, code "not_found"
       {:invalid, code, message}                 422
