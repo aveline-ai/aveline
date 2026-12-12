@@ -151,7 +151,7 @@ defmodule AvelineWeb.Chat.QueriesSequenceTest do
     # A session on the instance's own database says who it is: the dial's
     # second check refuses it whatever address the rule let through.
     {:ok, id} = Aveline.Queries.Dial.identity(fn sql -> Aveline.Repo.query(sql, []) end)
-    assert id == Aveline.Queries.Dial.instance_identity()
+    assert {:ok, id} == Aveline.Queries.Dial.instance_identity()
 
     {:ok, other} = Aveline.Queries.Dial.identity(fn sql -> Postgrex.query(QueryDB.admin(), sql, []) end)
     refute other == id

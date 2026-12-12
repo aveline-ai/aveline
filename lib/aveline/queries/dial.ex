@@ -143,11 +143,13 @@ defmodule Aveline.Queries.Dial do
   end
 
   # The instance's own database, by what the session says it is: the same
-  # database name and the same cluster (system identifier).
+  # database name and the same cluster (system identifier). Fails closed:
+  # a session that will not say who it is, or an instance whose own
+  # identity could not be read just now, is refused, never let through.
   defp not_the_instance(pid) do
-    case identity(fn sql -> Postgrex.query(pid, sql, []) end) do
-      {:ok, id} -> if id == instance_identity(), do: stop(pid, {:error, AddressRules.sentence(:instance)}), else: :ok
-      :error -> :ok
+    case AddressRules.instance_check(identity(fn sql -> Postgrex.query(pid, sql, []) end), instance_identity()) do
+      :ok -> :ok
+      {:error, refusal} -> stop(pid, {:error, AddressRules.sentence(refusal)})
     end
   end
 
@@ -163,22 +165,23 @@ defmodule Aveline.Queries.Dial do
     end
   end
 
-  @doc "The instance's own database's identity (asked of `Aveline.Repo` once a node)."
-  @spec instance_identity() :: {String.t(), String.t()} | nil
+  @doc """
+  The instance's own database's identity, asked of `Aveline.Repo`:
+  `{:ok, {database, system identifier}}`, kept for the node once read; a
+  lookup that failed (the pool busy, the database restarting) is
+  `:error` and is NOT kept, so the next dial asks again.
+  """
+  @spec instance_identity() :: {:ok, {String.t(), String.t()}} | :error
   def instance_identity do
     case :persistent_term.get({__MODULE__, :identity}, :unknown) do
-      :unknown ->
-        id =
-          case identity(fn sql -> Aveline.Repo.query(sql, []) end) do
-            {:ok, id} -> id
-            :error -> nil
-          end
+      {:ok, _} = known ->
+        known
 
-        :persistent_term.put({__MODULE__, :identity}, id)
-        id
-
-      id ->
-        id
+      _ ->
+        with {:ok, _} = known <- identity(fn sql -> Aveline.Repo.query(sql, []) end) do
+          :persistent_term.put({__MODULE__, :identity}, known)
+          known
+        end
     end
   end
 

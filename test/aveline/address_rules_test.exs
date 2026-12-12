@@ -205,4 +205,21 @@ defmodule Aveline.AddressRulesTest do
       refute wrapped =~ "SELECT 1;"
     end
   end
+
+  describe "the identity check fails closed (instance_check/2)" do
+    test "the instance's own database is refused; a different one passes; anything unknown is refused" do
+      me = {"aveline_prod", "7691056949800126966"}
+
+      assert A.instance_check({:ok, me}, {:ok, me}) == {:error, :instance}
+      assert A.instance_check({:ok, {"analytics", "1"}}, {:ok, me}) == :ok
+      assert A.instance_check({:ok, {"aveline_prod", "1"}}, {:ok, me}) == :ok
+      # The instance's own identity could not be read: never skipped.
+      assert A.instance_check({:ok, me}, :error) == {:error, :identity}
+      assert A.instance_check({:ok, {"analytics", "1"}}, :error) == {:error, :identity}
+      # The session would not say who it is.
+      assert A.instance_check(:error, {:ok, me}) == {:error, :identity}
+      assert A.instance_check(:error, :error) == {:error, :identity}
+      assert A.sentence(:identity) =~ "not queried"
+    end
+  end
 end

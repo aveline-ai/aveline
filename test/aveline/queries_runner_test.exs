@@ -3,7 +3,7 @@ defmodule Aveline.QueriesRunnerTest do
   How a saved query runs (ported from the Workshop's
   `Workshop.QueriesRunnerTest`), against the suite's own second database
   (`Aveline.QueryDB`), dialled afresh per run as the plain login role
-  `aveline_query_test`: a read-only transaction that is always rolled
+  `Aveline.QueryDB.role/0`: a read-only transaction that is always rolled
   back; one statement; writes, locks, sequences, `COPY` and a second
   statement refused; session state and advisory locks never outlive the
   run; rows and the result's size capped; every value as text JSON can
@@ -45,6 +45,10 @@ defmodule Aveline.QueriesRunnerTest do
   end
 
   setup do
+    # The dial asks the instance's own database who it is (the own-database
+    # check), from the run's task: a sandbox connection every process shares.
+    owner = Ecto.Adapters.SQL.Sandbox.start_owner!(Aveline.Repo, shared: true)
+    on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(owner) end)
     Runs.clear()
     Guard.forget()
     :ok
@@ -177,7 +181,7 @@ defmodule Aveline.QueriesRunnerTest do
   test "an error is the database's own words, where in the query, nothing about the connection" do
     assert {:error, sentence} = run("SELECT * FROM nope")
     assert sentence == ~s[relation "nope" does not exist (at character 15)]
-    refute sentence =~ ~r/localhost|password|postgres:\/\/|Postgrex|DBConnection|aveline_query_test/
+    refute sentence =~ ~r/localhost|password|postgres:\/\/|Postgrex|DBConnection|aveline_qt_/
   end
 
   # ---------- The node's runs ----------
@@ -221,8 +225,7 @@ defmodule Aveline.QueriesRunnerTest do
 
   test "single flight: asked twice while running, it runs once and answers both" do
     job = counting({:ok, %{columns: [], rows: [], truncated: false, ms: 1}}, 300, "slow")
-    tasks = for _ <- 1..5, do: Task.async(fn -> Runs.run({3, 1}, job, false, "test") end)
-    answers = Enum.map(tasks, &Task.await/1)
+    answers = Aveline.Concurrently.run(List.duplicate(fn -> Runs.run({3, 1}, job, false, "test") end, 5))
     assert answers |> Enum.uniq() |> length() == 1
     assert_received {:ran, "slow"}
     refute_received {:ran, "slow"}
@@ -584,23 +587,25 @@ defmodule Aveline.QueriesRunnerTest do
 
   @tag :pg_superuser
   test "every role the session can become is checked: a NOINHERIT chain up to a superuser" do
-    r("DROP ROLE IF EXISTS ws_chain_mid")
-    r("DROP ROLE IF EXISTS ws_chain_admin")
-    r("CREATE ROLE ws_chain_admin NOLOGIN SUPERUSER")
-    r("CREATE ROLE ws_chain_mid NOLOGIN NOINHERIT")
-    r("GRANT ws_chain_admin TO ws_chain_mid")
-    r("GRANT ws_chain_mid TO #{QueryDB.role()}")
+    admin = QueryDB.helper_role("chain_admin")
+    mid = QueryDB.helper_role("chain_mid")
+    r("CREATE ROLE #{admin} NOLOGIN SUPERUSER")
+    r("CREATE ROLE #{mid} NOLOGIN NOINHERIT")
+    r("GRANT #{admin} TO #{mid}")
+    r("GRANT #{mid} TO #{QueryDB.role()}")
     r("ALTER ROLE #{QueryDB.role()} NOINHERIT")
 
     try do
-      assert {:off, "Queries are off: this connection's role can become ws_chain_admin, a superuser." <> _} =
+      assert {:off, sentence} =
                run(
-                 "SELECT set_config('role', 'ws_chain_admin', true), query_to_xml('select pg_read_file(''postgresql.conf'')', false, false, '')"
+                 "SELECT set_config('role', '#{admin}', true), query_to_xml('select pg_read_file(''postgresql.conf'')', false, false, '')"
                )
+
+      assert sentence =~ "Queries are off: this connection's role can become #{admin}, a superuser."
     after
       r("ALTER ROLE #{QueryDB.role()} INHERIT")
-      r("DROP ROLE ws_chain_mid")
-      r("DROP ROLE ws_chain_admin")
+      r("DROP ROLE #{mid}")
+      r("DROP ROLE #{admin}")
     end
 
     # A superuser's session that SET ROLEs down is still a superuser's.
