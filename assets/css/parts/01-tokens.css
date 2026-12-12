@@ -52,11 +52,6 @@
   color-scheme: dark;
   --surface-page: var(--ink-bg);
   --surface-page-top: var(--ink-sidebar);
-  /* the workspace's sidebar (Ui.Sidebar): v1's sidebar ground, its row
-     under the pointer and its lit row */
-  --surface-side: var(--ink-sidebar);
-  --surface-side-hover: rgba(255, 255, 255, 0.04);
-  --surface-side-active: rgba(255, 255, 255, 0.07);
   --surface-raised: var(--ink-card);
   --surface-sunken: var(--ink-input);
   --surface-float: var(--ink-card);

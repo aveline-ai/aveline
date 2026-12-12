@@ -1,23 +1,19 @@
 module Ui.Chrome exposing (Chrome, Effect(..), Msg(..), init, update)
 
 {-| The workspace frame's own state, apart from the page's: whether the
-phone's drawer is open and whether the sidebar is collapsed (remembered
-per browser). Pure: a message in, the state and one effect out; `Main`
-runs the effect (a focus, the browser's memory).
+phone's menu (the drawer) is open. Pure: a message in, the state and one
+effect out; `Main` runs the effect (a focus).
 
   - Opening the drawer moves focus into it (the switcher, its first
     control); closing it (the scrim, Escape) gives focus back to the menu
     button that opened it.
   - Choosing a section, or any move to another address, closes it.
-  - The collapse toggle flips the sidebar and asks the browser to
-    remember it.
 
 -}
 
 
 type alias Chrome =
     { drawer : Bool
-    , collapsed : Bool
     }
 
 
@@ -27,20 +23,18 @@ type Msg
     | PressedEscape
     | Picked
     | Navigated
-    | ToggledCollapse
 
 
 type Effect
     = NoEffect
     | FocusOn String
-    | Remember Bool
 
 
-{-| The drawer shut; the sidebar collapsed as this browser remembers it.
+{-| The drawer shut.
 -}
-init : Bool -> Chrome
-init collapsed =
-    { drawer = False, collapsed = collapsed }
+init : Chrome
+init =
+    { drawer = False }
 
 
 update : Msg -> Chrome -> ( Chrome, Effect )
@@ -60,9 +54,6 @@ update msg chrome =
 
         Navigated ->
             ( { chrome | drawer = False }, NoEffect )
-
-        ToggledCollapse ->
-            ( { chrome | collapsed = not chrome.collapsed }, Remember (not chrome.collapsed) )
 
 
 closed : Chrome -> ( Chrome, Effect )

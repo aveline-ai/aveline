@@ -1,4 +1,4 @@
-port module Main exposing (main)
+module Main exposing (main)
 
 {-| The whole client: one `Browser.application` that owns every URL. The
 shell's flags say who is reading (`Session`), and `/papi/me` is asked on
@@ -40,8 +40,8 @@ import Ui.Chrome as Chrome exposing (Chrome)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
 import Ui.Shell as Shell
-import Ui.Sidebar as Sidebar
 import Ui.SignIn as SignIn
+import Ui.Topbar as Topbar
 import Url exposing (Url)
 import Workspace.Bell as Bell
 import Workspace.Config
@@ -51,15 +51,10 @@ import Workspace.Route as WRoute
 import Workspace.Sections as Sections exposing (Section)
 
 
-{-| Remember the sidebar collapsed (True) or not, in this browser.
--}
-port storeSidebar : Bool -> Cmd msg
-
-
 type alias Flags =
     { session : Session
     , login : Maybe String
-    , sidebarCollapsed : Bool
+    , width : Int
     }
 
 
@@ -68,7 +63,7 @@ flagsDecoder =
     D.map3 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
-        (D.oneOf [ D.field "sidebarCollapsed" D.bool, D.succeed False ])
+        (D.oneOf [ D.field "width" D.int, D.succeed 1280 ])
 
 
 type Page
@@ -89,14 +84,17 @@ type alias Model =
     , dialog : Maybe SignIn.Model
     , loginFlags : Maybe String
 
-    -- The instance's own address (`https://host`), for "Connect agent"'s lines
+    -- The instance's own address (`https://host`), for the deployer key's lines
     , origin : String
 
     -- The bell of the workspace on screen, a member's alone.
     , bell : Maybe { slug : String, bell : Bell.Model }
 
-    -- The workspace frame's drawer and collapse (`Ui.Chrome`)
+    -- The workspace frame's drawer (`Ui.Chrome`), and the window's width,
+    -- which says whether a workspace draws its top bar or the phone's
+    -- slim bar and drawer
     , chrome : Chrome
+    , width : Int
     }
 
 
@@ -118,6 +116,7 @@ type Msg
     | ChromeMsg Chrome.Msg
     | PickedSection Section
     | Trapped String
+    | Resized Int
     | ChatMsg Chat.Msg
     | BellMsg Bell.Msg
     | LoginMsg Login.Msg
@@ -141,7 +140,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing, sidebarCollapsed = False }
+                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing, width = 1280 }
 
         ( model, cmd ) =
             go flags.login
@@ -155,7 +154,8 @@ init raw url key =
                 , loginFlags = flags.login
                 , origin = originOf url
                 , bell = Nothing
-                , chrome = Chrome.init flags.sidebarCollapsed
+                , chrome = Chrome.init
+                , width = flags.width
                 }
     in
     ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] )
@@ -275,6 +275,9 @@ update msg model =
 
         Trapped target ->
             ( model, Focus.after target Focused )
+
+        Resized width ->
+            ( { model | width = width }, Cmd.none )
 
         GotMe (Ok me) ->
             settle { model | session = model.session |> Session.withUser me.user |> Session.withCsrf me.csrf }
@@ -421,6 +424,9 @@ update msg model =
                         Chat.Go path ->
                             ( withPage, Cmd.batch [ Cmd.map ChatMsg cmd, Nav.pushUrl model.key path ] )
 
+                        Chat.LogOutEverywhere ->
+                            ( { withPage | menu = Nothing }, Cmd.batch [ Cmd.map ChatMsg cmd, Auth.logoutEverywhere model.session GotLogout ] )
+
                         Chat.NotFound ->
                             -- A door said 404: for this reader the workspace
                             -- is no address, and its page is the unknown page.
@@ -512,9 +518,6 @@ chrome msg model =
 
         Chrome.FocusOn target ->
             Focus.after target Focused
-
-        Chrome.Remember collapsed ->
-            storeSidebar collapsed
     )
 
 
@@ -675,6 +678,7 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
         [ shellKeys model
+        , Browser.Events.onResize (\w _ -> Resized w)
         , case model.page of
             WorkspacePage current ->
                 Sub.map ChatMsg (Chat.subscriptions current.chat)
@@ -758,7 +762,7 @@ view model =
     }
 
 
-{-| The chrome a page sits in: a workspace's (the sidebar), for a member at
+{-| The chrome a page sits in: a workspace's (its top bar, or the phone's slim bar and drawer), for a member at
 its address while its page is up or held; the plain bar anywhere else.
 -}
 frame : Model -> Shell.Frame Msg
@@ -786,14 +790,15 @@ workspaceFrame model slug at live =
                 { place = place
                 , places = Session.workspaces model.session
                 , pageBase = Route.workspaceBase slug
-                , entries = Sections.forReader Sections.shipped (place.role == Session.Owner)
+                , entries = Sections.visible Sections.shipped
                 , active = Sections.activeFor at
-                , count = Sidebar.counts { unread = unread, live = live }
+                , settingsActive = at == WRoute.Settings
+                , count = Topbar.counts { unread = unread, live = live }
                 , nested = always []
                 , onPick = PickedSection
-                , collapsed = model.chrome.collapsed
+                , onSettings = ChromeMsg Chrome.Picked
+                , width = model.width
                 , drawer = model.chrome.drawer
-                , onCollapse = ChromeMsg Chrome.ToggledCollapse
                 , onDrawer =
                     \open ->
                         ChromeMsg

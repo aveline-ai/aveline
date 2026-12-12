@@ -36,7 +36,7 @@ suite =
                     |> Expect.equal [ Workspace "acme" W.Releases, Workspace "acme" (W.Release "v12") ]
         , test "an address under a workspace that names nothing is unknown" <|
             \_ -> [ route "/w/acme/nope", route "/w/acme/t/x", route "/w/acme/skills", route "/w/acme/knowledge" ] |> Expect.equal [ NotFound, NotFound, NotFound, NotFound ]
-        , test "Connect agent has its address" <| \_ -> route "/w/acme/connect" |> Expect.equal (Workspace "acme" W.Connect)
+        , test "the settings have their address, whatever is shipped" <| \_ -> [ route "/w/acme/settings", route "/w/acme/connect" ] |> Expect.equal [ Workspace "acme" W.Settings, NotFound ]
         , test "a section this build does not show has no address: Docs, Queries, My agent" <|
             \_ ->
                 [ route "/w/acme/docs", route "/w/acme/docs/queries", route "/w/acme/agent" ]

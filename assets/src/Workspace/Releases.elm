@@ -35,6 +35,7 @@ import Html.Events as E
 import Html.Keyed as Keyed
 import Json.Decode as D exposing (Decoder)
 import Time
+import Ui.TwoPane as TwoPane
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 import Workspace.Icon as Icon
@@ -339,6 +340,7 @@ row config selected release =
         [ Html.a
             [ A.href (config.href release.version)
             , class "av-rel-row"
+            , A.attribute "data-rail-row" ""
             , id ("av-rel-row-" ++ release.version)
             , A.attribute "aria-current"
                 (if selected then
@@ -383,8 +385,12 @@ detailView config =
     in
     case release of
         Nothing ->
-            [ Html.div [ class "av-pane-empty", id "av-rel-detail-empty" ]
-                [ Html.p [] [ Html.text "Each release is written up here as it ships: what changed, and which threads asked for it." ] ]
+            [ TwoPane.empty
+                { id = "av-rel-detail-empty"
+                , title = "No release yet."
+                , words = "Each release is written up here as it ships: what changed, and which threads asked for it."
+                , action = Nothing
+                }
             ]
 
         Just r ->

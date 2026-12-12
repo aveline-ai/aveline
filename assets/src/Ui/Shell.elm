@@ -5,23 +5,25 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
   - **Plain** (outside a workspace: home, a new workspace, the sign-in
     pages, the unknown page): a minimal bar, the mark home and the account
     menu, over the page.
-  - **In a workspace** (`/w/<slug>/...`, a member's): the sidebar
-    (`Ui.Sidebar`, Aveline v1's) beside the page from 768px, collapsible
-    to icons (remembered per browser); on a phone a slim bar (the menu
-    button, the workspace's name, the bell) and the same sidebar as a
-    drawer over the page (focus kept inside it, Escape or a tap beside it
-    closes it, choosing a section closes it). The workspace switcher sits
-    at the sidebar's top, the account (username, Log out, Log out
-    everywhere) at its foot.
+  - **In a workspace** (`/w/<slug>/...`, a member's; the owner's decision
+    14): on a wide screen ONE top bar: the switcher (the mark and the
+    workspace's name with a chevron), the sections side by side
+    (`Ui.Topbar`: Chat, Releases, and Docs, Queries, Team as they ship;
+    "More" for what does not fit), and at its right end the bell and the
+    account (its menu: Settings, Log out, Log out everywhere). Each
+    section owns everything under the bar. On a phone a slim bar (the menu
+    button, the workspace's name, the bell) whose menu button opens the
+    drawer (`Ui.Drawer`): the switcher, the sections, Settings, the account;
+    focus kept inside it, Escape or a tap beside it closes it, choosing a
+    section closes it.
 
-Rule of the shell: nothing moves when a control changes. The bar and the
-slim bar are one fixed height (`--bar-h`, `--slim-h`), the sidebar one
-fixed width (`--side-w`, `--side-w-collapsed`); the menus and the drawer
-float over the page; the bell is one element in one fixed slot that the
-sheet places (the sidebar's head, under the mark when collapsed, the slim
-bar's end on a phone), so its count never pushes anything; while the
-server has not said who is reading (`Session.me` is Nothing) the account's
-place is held, unseen.
+Which of the two a workspace draws is the shell's reading of the window's
+width (`narrow`, under 768px), so every control is drawn once, under one
+id. Rule of the shell: nothing moves when a control changes. The bars are
+one fixed height (`--bar-h`, `--slim-h`), every count keeps its room, the
+menus and the drawer float over the page; while the server has not said
+who is reading (`Session.me` is Nothing) the account's place is held,
+unseen.
 
 -}
 
@@ -31,13 +33,17 @@ import Html.Events exposing (onClick, onFocus)
 import Session exposing (Place, Session)
 import Svg
 import Svg.Attributes as SvgAttr
-import Ui.Sidebar as Sidebar
+import Ui.Drawer as Drawer
+import Ui.Topbar as Topbar
+import Workspace.Icon as Icon
+import Workspace.Route as WRoute
 import Workspace.Sections as Sections exposing (Section)
 
 
 type Menu
     = Workspaces
     | Account
+    | More
 
 
 {-| The bell's slot in a workspace: held unseen (who is reading not yet
@@ -54,22 +60,23 @@ type Frame msg
     | InWorkspace (WorkspaceFrame msg)
 
 
-{-| A workspace's frame: the workspace, the sidebar's data (its switcher
-and account are the shell's), whether it is collapsed, whether the
-phone's drawer is open.
+{-| A workspace's frame: the workspace, its sections as the reader sees
+them (the ONE list's), the lit one and what each counts, the window's
+width, whether the phone's drawer is open.
 -}
 type alias WorkspaceFrame msg =
     { place : Place
     , places : List Place
     , pageBase : String
     , entries : List Sections.Entry
-    , active : Section
+    , active : Maybe Section
+    , settingsActive : Bool
     , count : Section -> Maybe String
-    , nested : Section -> List Sidebar.Nested
+    , nested : Section -> List Drawer.Nested
     , onPick : Section -> msg
-    , collapsed : Bool
+    , onSettings : msg
+    , width : Int
     , drawer : Bool
-    , onCollapse : msg
     , onDrawer : Bool -> msg
     , onTrap : String -> msg
     }
@@ -99,6 +106,16 @@ menuId menu =
         Account ->
             "account-menu"
 
+        More ->
+            "more-menu"
+
+
+{-| Under this width a workspace draws the slim bar and the drawer.
+-}
+narrowBelow : Int
+narrowBelow =
+    768
+
 
 view : Config msg -> List (Html msg) -> Html msg
 view config content =
@@ -111,7 +128,11 @@ view config content =
                 ]
 
         InWorkspace frame ->
-            inWorkspace config frame content
+            if frame.width < narrowBelow then
+                narrow config frame content
+
+            else
+                wide config frame content
 
 
 scrim : Config msg -> Html msg
@@ -140,87 +161,94 @@ mark =
     Html.img [ Html.Attributes.src "/favicon.svg", Html.Attributes.width 24, Html.Attributes.height 24, Html.Attributes.alt "" ] []
 
 
-inWorkspace : Config msg -> WorkspaceFrame msg -> List (Html msg) -> Html msg
-inWorkspace config frame content =
-    Html.div
-        [ class "av-shell"
-        , classList [ ( "is-collapsed", frame.collapsed ), ( "is-drawer", frame.drawer ) ]
+bellSlot : Config msg -> Html msg
+bellSlot config =
+    case config.bell of
+        NoBell ->
+            Html.text ""
+
+        HeldBell ->
+            Html.div [ class "av-bell is-held", attribute "aria-hidden" "true" ] []
+
+        Bell bell ->
+            bell
+
+
+{-| A wide screen: one top bar.
+-}
+wide : Config msg -> WorkspaceFrame msg -> List (Html msg) -> Html msg
+wide config frame content =
+    let
+        tab e =
+            { entry = e, active = Just e.section == frame.active, count = frame.count e.section }
+
+        tabs =
+            List.map tab frame.entries
+    in
+    Html.div [ class "av-shell is-wide" ]
+        [ Html.header [ class "av-bar av-topbar" ]
+            [ switcher config frame "av-menu-left"
+            , Topbar.view
+                { pageBase = frame.pageBase
+                , fit = Topbar.fit (Topbar.budget frame.width) tabs
+                , moreOpen = config.open == Just More
+                , onMore = config.onToggle More
+                , onPick = frame.onPick
+                }
+            , Html.span [ class "av-spacer" ] []
+            , bellSlot config
+            , accountButton config frame "av-menu-right"
+            ]
+        , scrim config
+        , Html.main_ [ id "page", class "av-page is-chat" ] content
         ]
+
+
+{-| A phone: the slim bar, and the drawer while it is open.
+-}
+narrow : Config msg -> WorkspaceFrame msg -> List (Html msg) -> Html msg
+narrow config frame content =
+    Html.div [ class "av-shell is-narrow", classList [ ( "is-drawer", frame.drawer ) ] ]
         [ Html.header [ class "av-slim" ]
             [ Html.button
                 [ type_ "button"
                 , id "nav-open"
                 , class "av-bar-btn"
                 , attribute "aria-label" "Menu"
-                , attribute "aria-controls" "sidebar"
+                , attribute "aria-controls" "drawer"
                 , attribute "aria-expanded" (boolWord frame.drawer)
                 , onClick (frame.onDrawer True)
                 ]
                 [ burger ]
             , Html.span [ class "av-slim-name", id "slim-name" ] [ Html.text frame.place.name ]
+            , bellSlot config
             ]
-        , Html.aside
-            ([ id "sidebar", class "av-side" ]
-                ++ (if frame.drawer then
-                        [ attribute "role" "dialog", attribute "aria-modal" "true", attribute "aria-label" "Workspace" ]
-
-                    else
-                        [ attribute "aria-label" "Workspace" ]
-                   )
-            )
-            (trap frame.drawer (frame.onTrap "account-button")
-                :: Sidebar.view
+        , if frame.drawer then
+            Html.aside [ id "drawer", class "av-drawer", attribute "role" "dialog", attribute "aria-modal" "true", attribute "aria-label" "Workspace" ]
+                [ trap (frame.onTrap "account-button")
+                , Drawer.view
                     { pageBase = frame.pageBase
                     , entries = frame.entries
                     , active = frame.active
                     , count = frame.count
                     , nested = frame.nested
-                    , collapsed = frame.collapsed && not frame.drawer
                     , onPick = frame.onPick
-                    , switcher = switcher config frame
-                    , account = accountFoot config frame
+                    , settingsActive = frame.settingsActive
+                    , onSettings = frame.onSettings
+                    , switcher = switcher config frame "av-drawer-menu"
+                    , account = accountButton config frame "av-drawer-menu is-up"
                     }
-                :: [ trap frame.drawer (frame.onTrap "workspace-button") ]
-            )
-        , Html.button
-            [ type_ "button"
-            , id "side-collapse"
-            , class "av-side-edge"
-            , attribute "aria-label"
-                (if frame.collapsed then
-                    "Expand the sidebar"
+                , trap (frame.onTrap "workspace-button")
+                ]
 
-                 else
-                    "Collapse the sidebar"
-                )
-            , attribute "data-tip"
-                (if frame.collapsed then
-                    "Expand"
-
-                 else
-                    "Collapse"
-                )
-            , attribute "aria-expanded" (boolWord (not frame.collapsed))
-            , onClick frame.onCollapse
-            ]
-            [ edgeChevron frame.collapsed ]
+          else
+            Html.text ""
         , if frame.drawer then
             Html.div [ class "av-drawer-scrim", id "drawer-scrim", onClick (frame.onDrawer False), attribute "aria-hidden" "true" ] []
 
           else
             Html.text ""
         , scrim config
-        , Html.div [ class "av-bell-slot" ]
-            [ case config.bell of
-                NoBell ->
-                    Html.text ""
-
-                HeldBell ->
-                    Html.div [ class "av-bell is-held", attribute "aria-hidden" "true" ] []
-
-                Bell bell ->
-                    bell
-            ]
         , Html.main_ [ id "page", class "av-page is-chat" ] content
         ]
 
@@ -229,37 +257,32 @@ inWorkspace config frame content =
 control, or Shift-Tab before the first), sends focus round to the other
 end.
 -}
-trap : Bool -> msg -> Html msg
-trap on msg =
-    if on then
-        Html.span [ class "av-trap", attribute "tabindex" "0", onFocus msg, attribute "aria-hidden" "true" ] []
-
-    else
-        Html.text ""
+trap : msg -> Html msg
+trap msg =
+    Html.span [ class "av-trap", attribute "tabindex" "0", onFocus msg, attribute "aria-hidden" "true" ] []
 
 
 {-| The workspace switcher: the mark and the workspace's name with a
 chevron; the reader's workspaces, New workspace, All workspaces.
 -}
-switcher : Config msg -> WorkspaceFrame msg -> Html msg
-switcher config frame =
-    Html.div [ class "av-side-switch" ]
+switcher : Config msg -> WorkspaceFrame msg -> String -> Html msg
+switcher config frame menuClass =
+    Html.div [ class "av-switch" ]
         [ Html.button
             [ type_ "button"
             , id "workspace-button"
-            , class "av-side-switch-btn"
+            , class "av-switch-btn"
             , attribute "aria-haspopup" "menu"
             , attribute "aria-expanded" (boolWord (config.open == Just Workspaces))
             , attribute "aria-label" ("Workspace: " ++ frame.place.name)
-            , attribute "data-tip" frame.place.name
             , onClick (config.onToggle Workspaces)
             ]
             [ mark
-            , Html.span [ id "workspace-current", class "av-side-name" ] [ Html.text frame.place.name ]
-            , Html.span [ class "av-side-chev" ] [ chevron ]
+            , Html.span [ id "workspace-current", class "av-switch-name" ] [ Html.text frame.place.name ]
+            , Html.span [ class "av-switch-chev" ] [ chevron ]
             ]
         , if config.open == Just Workspaces then
-            Html.div [ id (menuId Workspaces), class "av-menu av-side-menu", attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Workspaces" ]
+            Html.div [ id (menuId Workspaces), class ("av-menu " ++ menuClass), attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Workspaces" ]
                 (List.map (placeRow frame.place.slug) frame.places
                     ++ [ Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
                        , Html.a [ href "/new", id "workspace-new", attribute "role" "menuitem", class "av-menu-row" ]
@@ -299,32 +322,42 @@ placeRow current place =
         ]
 
 
-{-| The account at the sidebar's foot, as v1 has it: the username, and
-on it a small menu (Log out, Log out everywhere) that opens upward.
+{-| The account in a workspace: the username (cut short), and on it the
+workspace's Settings, Log out and Log out everywhere.
 -}
-accountFoot : Config msg -> WorkspaceFrame msg -> Html msg
-accountFoot config frame =
+accountButton : Config msg -> WorkspaceFrame msg -> String -> Html msg
+accountButton config frame menuClass =
     let
         name =
             Session.username config.session |> Maybe.withDefault ""
     in
-    Html.div [ class "av-side-user" ]
+    Html.div [ class "av-user" ]
         [ Html.button
             [ type_ "button"
             , id "account-button"
-            , class "av-side-user-btn"
+            , class "av-user-btn"
             , attribute "aria-label" ("Account: " ++ name)
             , attribute "aria-haspopup" "menu"
             , attribute "aria-expanded" (boolWord (config.open == Just Account))
-            , attribute "data-tip" name
             , onClick (config.onToggle Account)
             ]
-            [ Html.span [ class "av-side-user-icon" ] [ person ]
-            , Html.span [ id "account-username", class "av-side-label" ] [ Html.text name ]
+            [ Html.span [ class "av-user-icon" ] [ person ]
+            , Html.span [ id "account-username", class "av-user-name" ] [ Html.text name ]
             ]
         , if config.open == Just Account then
-            Html.div [ id (menuId Account), class "av-menu av-side-menu is-up", attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Account" ]
-                [ menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
+            Html.div [ id (menuId Account), class ("av-menu " ++ menuClass), attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Account" ]
+                [ Html.a
+                    [ href (WRoute.toPath frame.pageBase WRoute.Settings)
+                    , id "account-settings"
+                    , attribute "role" "menuitem"
+                    , class "av-menu-row"
+                    , onClick frame.onSettings
+                    ]
+                    [ Html.span [ class "av-menu-icon" ] [ Icon.icon "cog-6-tooth" Icon.S20 ]
+                    , Html.span [ class "av-menu-grow" ] [ Html.text "Settings" ]
+                    ]
+                , Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
+                , menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
                 , menuButton { rowId = "account-logout-everywhere", label = "Log out everywhere", icon = doorOut, onPress = config.onLogOutEverywhere }
                 ]
 
@@ -457,29 +490,3 @@ burger =
 grid : Html msg
 grid =
     icon [ Svg.path [ SvgAttr.d "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" ] [] ]
-
-
-edgeChevron : Bool -> Html msg
-edgeChevron collapsed =
-    Svg.svg
-        [ SvgAttr.viewBox "0 0 24 24"
-        , SvgAttr.width "13"
-        , SvgAttr.height "13"
-        , SvgAttr.fill "none"
-        , SvgAttr.stroke "currentColor"
-        , SvgAttr.strokeWidth "2"
-        , SvgAttr.strokeLinecap "round"
-        , SvgAttr.strokeLinejoin "round"
-        , attribute "aria-hidden" "true"
-        ]
-        [ Svg.polyline
-            [ SvgAttr.points
-                (if collapsed then
-                    "9 18 15 12 9 6"
-
-                 else
-                    "15 18 9 12 15 6"
-                )
-            ]
-            []
-        ]

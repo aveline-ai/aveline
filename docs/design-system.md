@@ -26,9 +26,7 @@ written as a value. One set: no light half, no `light-dark()`, no
    `--success-fg`, `--success-soft`, `--info-soft` (your own words: v1's
    accent dim), `--person-0`..`5` with `--fg-on-person`, `--fg-secondary`,
    `--fg-on-accent`, `--fg-on-notice`, `--fg-on-danger`, `--border-bold`,
-   `--surface-scrim-soft`, `--skeleton`, `--code-bg`, `--code-fg`. The
-   sidebar's: `--surface-side` (v1's sidebar ground), `--surface-side-hover`
-   and `--surface-side-active` (v1's row under the pointer and lit row).
+   `--surface-scrim-soft`, `--skeleton`, `--code-bg`, `--code-fg`. 
 3. **Scales**: type (`--fs-xs`..`--fs-3xl`), space (`--space-*`), radii
    (`--round-*`), elevation (`--elev-1`, `--elev-card`, `--elev-pop`,
    `--elev-raised`, `--elev-float`, `--elev-sheet`), layers (`--z-*`),
@@ -56,9 +54,8 @@ none of the Workshop's old names (`workshop-`, `ws-`, `workshop:`).
 ## The parts
 
 `00-preamble`, `01-tokens`, `02-base` (the document, fonts, the frame's
-sizes: `--bar-h`, `--side-w` 232px and `--side-w-collapsed` 56px as v1's,
-`--slim-h`), `03-shell` (the plain bar, its menus, tips, and a
-workspace's frame: the sidebar, the phone's slim bar and drawer), `04-signin` (the dialog, the form, the win:
+sizes: `--bar-h`, `--slim-h`), `03-shell` (the plain bar, its menus, tips,
+and a workspace's frame: its top bar, the phone's slim bar and drawer), `04-signin` (the dialog, the form, the win:
 ermwut's), `05-workspace` (a workspace's page and the bell: the
 Workshop's sheet at 0.15.0, renamed `ws-`/`workshop-` -> `av-` by one
 scripted pass, the page's root `.av-chat`), `06-pages` (home, new

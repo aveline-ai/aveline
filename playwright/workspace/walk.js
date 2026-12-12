@@ -12,7 +12,7 @@
 const { chromium } = require("playwright");
 const fs = require("fs");
 
-const shots = process.env.SHOTS || "/tmp/aveline-v2-sidebar";
+const shots = process.env.SHOTS || "/tmp/aveline-v2-topbar";
 fs.mkdirSync(shots, { recursive: true });
 const stubPort = Number(process.env.STUB_PORT || 4785);
 const base = process.env.BASE || `http://localhost:${stubPort}`;
@@ -73,11 +73,23 @@ async function walk(browser, { width, height, scheme }) {
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-inbox .av-item");
   check((await page.title()).includes("Acme"), "the title names the workspace");
-  check((await page.locator("#workspace-current").textContent()) === "Acme", "the sidebar's switcher names it");
+  check((await page.locator("#workspace-current, #slim-name").first().textContent()) === "Acme", "the bar names the workspace");
   await page.waitForSelector("#av-bell-count");
   check(await page.locator("#av-bell-count").isVisible(), "the bell counts the agent's unread news");
-  check((await page.locator("#side-inbox .av-side-label").textContent()) === "Chat", "the chat's row says Chat");
-  check(await page.locator("#side-docs").count() === 0 && await page.locator("#side-agent").count() === 0, "Docs and My agent are not drawn (Workspace.Sections)");
+  const narrow = await page.locator("#nav-open").isVisible();
+  if (narrow) await page.click("#nav-open");
+  await page.waitForSelector("#nav-inbox");
+  check((await page.locator("#nav-inbox .av-top-label, #nav-inbox .av-drawer-label").textContent()) === "Chat", "the chat's entry says Chat");
+  check((await page.locator("#nav-releases").count()) === 1, "Releases is its own entry");
+  check(await page.locator("#nav-docs").count() === 0 && await page.locator("#nav-agent").count() === 0, "Docs and My agent are not drawn (Workspace.Sections)");
+  if (narrow) {
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".av-shell.is-drawer"));
+  } else {
+    check((await page.locator("#nav-inbox").getAttribute("aria-current")) === "page", "the Chat entry is lit on the Chat");
+    const fits = await page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; });
+    check(fits, "the top bar's row fits without wrapping or scrolling");
+  }
   await page.waitForTimeout(200);
   check(sock.joins.includes("w:11111111-2222-4333-8444-555555555555:lobby"), "the lobby joined is the workspace's: w:<id>:lobby");
   const bar0 = await box(page, "#page");
@@ -85,7 +97,7 @@ async function walk(browser, { width, height, scheme }) {
   await shoot(page, tag, "01-inbox");
 
   // The frame: on a phone the drawer (focus in, Escape out, focus back,
-  // the page unmoved); wide, the collapse (remembered across a reload).
+  // the page unmoved); wide, the switcher and the bell's panel.
   const page0 = await box(page, "#page");
   if (await page.locator("#nav-open").isVisible()) {
     await page.click("#nav-open");
@@ -107,19 +119,15 @@ async function walk(browser, { width, height, scheme }) {
     await page.waitForSelector("#workspace-menu");
     await shoot(page, tag, "01c-switcher-open");
     await page.keyboard.press("Escape");
-    await page.click("#side-collapse");
-    await page.waitForSelector(".av-shell.is-collapsed");
-    await shoot(page, tag, "01d-collapsed");
-    await page.reload();
-    await page.waitForSelector(".av-shell.is-collapsed #av-inbox");
-    check(true, "the collapse is remembered across a reload");
-    check((await page.locator("#side-inbox").getAttribute("data-tip")) === "Chat", "collapsed, a row names itself in a tip");
-    await page.click("#side-collapse");
-    await page.waitForSelector(".av-shell:not(.is-collapsed)");
+    await page.click("#av-bell");
+    await page.waitForSelector("#av-bell-panel");
+    await shoot(page, tag, "01d-bell-open");
+    await page.keyboard.press("Escape");
   }
-  await page.goto(`${base}/w/acme/connect`);
+  await page.goto(`${base}/w/acme/settings`);
   await page.waitForSelector("#av-connect-mint");
-  await shoot(page, tag, "01e-connect-agent");
+  await shoot(page, tag, "01e-settings");
+  if (!narrow) check((await page.locator(".av-top-tab.is-on").count()) === 0, "no section is lit on the settings");
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-inbox .av-item");
 
@@ -270,11 +278,62 @@ async function walk(browser, { width, height, scheme }) {
   await page.goto(`${base}/`);
   await page.waitForSelector(".av-bar");
   await shoot(page, tag, "21-home-plain");
-  check(await page.locator("#av-bell").count() === 0 && await page.locator(".av-side").count() === 0, "home has the plain bar: no sidebar, no bell");
+  check(await page.locator("#av-bell").count() === 0 && await page.locator(".av-shell").count() === 0, "home has the plain bar: no workspace frame, no bell");
   await shoot(page, tag, "20-home");
 
   check(errors.length === 0, `no page errors (${errors.join(" | ")})`);
   await ctx.close();
+}
+
+// The fit at 768 with five sections, which no build ships yet: the real
+// shell (Ui.Shell.view) drawn by a small Elm program of this walk's own,
+// compiled into a scratch folder with every section shown and Team's
+// stand-in, on the real sheet. Never in the bundle.
+async function fiveSections(browser) {
+  const { execFileSync } = require("child_process");
+  const os = require("os");
+  const path = require("path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "av-five-"));
+  const assets = path.resolve(__dirname, "../../assets");
+  fs.writeFileSync(path.join(dir, "elm.json"), fs.readFileSync(path.join(assets, "elm.json"), "utf8").replace('"src"', JSON.stringify(path.join(assets, "src")) + ", " + JSON.stringify(dir)));
+  fs.writeFileSync(path.join(dir, "Five.elm"), `module Five exposing (main)
+
+import Html
+import Session
+import Ui.Shell as Shell
+import Workspace.Route as Route
+import Workspace.Sections as Sections
+
+main : Html.Html ()
+main =
+    let
+        place = { id = "1", slug = "acme", name = "Acme", role = Session.Owner }
+        team = { section = Sections.Docs, key = "team", label = "Team", route = Route.Inbox, icon = "x" }
+    in
+    Shell.view
+        { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ] } }
+        , frame = Shell.InWorkspace { place = place, places = [ place ], pageBase = "/w/acme", entries = Sections.visible Sections.all ++ [ team ], active = Just Sections.Chat, settingsActive = False
+            , count = \\s -> if s == Sections.Chat then Just "3" else if s == Sections.Releases then Just "v12" else Nothing
+            , nested = always [], onPick = always (), onSettings = (), width = 768, drawer = False, onDrawer = always (), onTrap = always () }
+        , bell = Shell.HeldBell, open = Just Shell.More, onToggle = always (), onClose = (), onLogIn = (), onLogOut = (), onLogOutEverywhere = () }
+        [ Html.text "" ]
+`);
+  const out = path.join(dir, "five.js");
+  execFileSync(path.join(assets, "../node_modules/.bin/elm"), ["make", "Five.elm", "--output", out], { cwd: dir, stdio: "pipe" });
+  const ctx = await browser.newContext({ viewport: { width: 768, height: 400 }, colorScheme: "dark" });
+  const page = await ctx.newPage();
+  await page.goto(`${base}/`);
+  await page.setContent(`<!DOCTYPE html><html><head><link rel="stylesheet" href="${base}/assets/css/app.css"></head><body><div id="app"></div><script>${fs.readFileSync(out, "utf8")}</script><script>Elm.Five.init({ node: document.getElementById("app") });</script></body></html>`);
+  await page.waitForSelector("#nav-more");
+  const fits = await page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; });
+  check(fits, "768 with five sections: the row fits, the rest in More");
+  check((await page.locator(".av-tabsbar > .av-top-tab").count()) === 3, "768 with five sections: Chat, Releases and Docs in the row, Queries and Team in More");
+  // How the fit rule's widths compare with what the browser draws.
+  const drawn = await page.evaluate(() => [...document.querySelectorAll(".av-tabsbar > a.av-top-tab")].map((a) => [a.id, Math.round(a.getBoundingClientRect().width)]));
+  console.log(`  drawn widths at 768: ${JSON.stringify(drawn)} (the rule reserves 83, 111, 53)`);
+  await page.screenshot({ path: `${shots}/768-five-sections-more.png` });
+  await ctx.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 (async () => {
@@ -287,10 +346,11 @@ async function walk(browser, { width, height, scheme }) {
   const browser = await chromium.launch();
   try {
     for (const scheme of ["dark"]) {
-      for (const [width, height] of [[390, 844], [320, 640], [1280, 800], [844, 390]]) {
+      for (const [width, height] of [[390, 844], [320, 640], [1280, 800], [768, 900], [844, 390]]) {
         await walk(browser, { width, height, scheme });
       }
     }
+    await fiveSections(browser);
     console.log(`all walked; screenshots in ${shots}`);
   } finally {
     await browser.close();

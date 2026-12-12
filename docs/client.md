@@ -17,7 +17,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Sections.elm` | the one list of the page's sections (below) |
 | `assets/src/Workspace/Route.elm` | the page's addresses under `pageBase` |
 | `assets/src/Workspace/Actor.elm` | who did it: a person or an agent, said plainly (below) |
-| `assets/src/Workspace/ConnectPanel.elm` | Connect agent: an owner mints or rotates the deployer's key, shown once (below) |
+| `assets/src/Workspace/Settings.elm`, `DeployerKey.elm` | the workspace's settings, a list of panels; the deployer's key, shown once (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; words as text; time words; icons; the role type |
@@ -44,32 +44,66 @@ read from it at build or run time.
   there, given the newest token, and gone (its lobby left) anywhere else.
   Its panel and the account menu are never open together.
 
-## The frame (`Ui.Shell`, `Ui.Sidebar`, `Ui.Chrome`; decision 14)
+## The frame (`Ui.Shell`, `Ui.Topbar`, `Ui.Drawer`, `Ui.Chrome`; decision 14)
 
-Inside a workspace, Aveline v1's sidebar replaces any bar: the mark and
-the workspace's name with a chevron at its top (the switcher: the
-reader's workspaces, New workspace, All workspaces), the sections down
-its side from `Workspace.Sections` (Chat with its unread count, Releases
-with the live version, then Docs with its saved views nested beneath,
-Queries, Team, as each ships), its foot group (Connect agent, an
-owner's; My agent when shipped) and the account at its foot (the
-username; on it Log out and Log out everywhere). The page draws no
-sections of its own. It collapses to icons with the handle on its edge,
-each icon naming itself in a tip; the browser remembers it
-(`localStorage` `aveline:sidebar`, the `storeSidebar` port and the
-`sidebarCollapsed` flag).
+Inside a workspace, from 768px, ONE top bar and no sidebar (the owner:
+"keep screen space for each section"): the mark and the workspace's name
+with a chevron (the switcher: the reader's workspaces, New workspace, All
+workspaces), then the sections side by side from `Workspace.Sections`
+(`Ui.Topbar`: Chat with its unread count, Releases with the live version,
+then Docs, Queries, Team as each ships), the lit one the address's; at the
+right end the bell and the account (the username; on it Settings, Log
+out, Log out everywhere). Each section owns everything under the bar; no
+bar of sections sits under it.
 
-The bell is one element in one fixed slot the sheet places: beside the
-workspace's name, under the mark when collapsed, at the slim bar's end on
-a phone. Its count never pushes anything.
+**The fit rule** (`Ui.Topbar.fit`, tested): every entry's width is known
+before it is drawn (`tabWidth`: 7px a character at the bar's face, 25 of
+padding, 30 for a count's room; measured against the browser by the stub
+walk); the row's room is the bar's width less what its other parts
+reserve (`budget`). Entries are taken in order while they fit; when some
+do not, those that fit beside a "More" button stay and the rest go in
+More's menu, More lit when the page is in it. This build's two sections
+always fit; five (Chat, Releases, Docs, Queries, Team) fit from 820px, and
+at 768 Queries and Team go in More.
 
-Under 768px there is no sidebar on screen: a slim bar (the menu button
-`#nav-open`, the workspace's name, the bell), and the menu button opens
-the same sidebar as a drawer over the page (`#sidebar`, `role="dialog"`):
-focus moves to the switcher, is kept inside (an edge on either side sends
-it round), and goes back to the menu button when Escape or a tap beside
-it closes it; choosing a section, or any move, closes it (`Ui.Chrome`,
-pure: a message in, the state and one effect out).
+Under 768px a slim bar (the menu button `#nav-open`, the workspace's name,
+the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
+`role="dialog"`): the switcher, the sections, Settings, the account. Focus
+moves to the switcher, is kept inside (an edge on either side sends it
+round), and goes back to the menu button when Escape or a tap beside it
+closes it; choosing a section, or any move, closes it (`Ui.Chrome`, pure:
+a message in, the state and one effect out). Which of the two frames is
+drawn is Elm's reading of the window's width (the `width` flag and
+`onResize`), so every control is drawn once, under one id.
+
+## Every section's frame (`Ui.TwoPane`)
+
+Every section uses the same two-pane frame (the owner: "the same
+structure so the page is familiar"), built once: a **rail** of the
+section's items and the **content** beside it.
+
+- The rail is one width in every section (340px from 1024px), on the
+  left; `side = RailRight` puts it on the right (one property).
+- Its head (`TwoPane.head`) holds the section's primary action and its
+  filter, one height everywhere (Chat: Show archived and New thread).
+- Its rows are plain links marked `data-rail-row`; ArrowDown and ArrowUp
+  move between them (`workspace.js`); the picked one is lit. Picking one
+  changes the content alone, so the rail keeps its scroll and nothing in
+  it moves.
+- Nothing picked: `TwoPane.empty` says what goes there and offers the
+  section's action. Releases shows the newest when none is picked.
+- Under 1024px one pane at a time: the rail, then the content with its
+  back arrow to the rail (`open`).
+- `width = Whole` takes the whole width with no rail (the settings, "My
+  agent", the doc editor).
+
+Chat (threads | the thread) and Releases (versions, newest first, the
+live one marked | the release's words, its threads, who recorded it) are
+on it. **Docs, Queries and Skills use it in their own PRs**: the rail
+their items (doc names with their views and tags filter; saved queries)
+and its head their action (New doc and the search), the content the item.
+Draw them through `TwoPane.view` from `Workspace.Page` (`railView`,
+`contentView`), never a frame of their own.
 
 Outside a workspace (home, a new workspace, the sign-in pages, the
 unknown page) the frame is a plain bar: the mark and the account menu.
@@ -98,41 +132,47 @@ server's answers (`role` on the list and a thread) say it again and win.
 
 ## The sections (`Workspace.Sections`)
 
-One data-driven list, each entry its section, key (the row's id
-`side-<key>`), label, route, icon, group (the sidebar's top or foot) and
-who sees it (everyone, or owners): the sidebar is a view over it
-(`Sections.forReader shipped owner`, `Sections.activeFor route`).
+One data-driven list, each entry its section, key (its entry's id
+`nav-<key>`), label, route and icon: the top bar and the drawer are views
+over it (`Sections.visible shipped`, `Sections.activeFor route`).
 **Chat** (the Workshop's inbox: never called Inbox where a person reads;
-`/w/<slug>` opens it), **Releases** and **Connect agent** (an owner's) are
-shown. Hidden until their PRs flip them into `Sections.shipped`:
-**Docs** (PR 4; its saved views nest under it through the sidebar's
-`nested`), **Queries** (PR 6; today a column of Docs), **My agent** (PR
-5). Team arrives with members (PR 7) and its route. A hidden section has
-no row, no address, and
-the page asks nothing of its server (the `#` picker's docs, views and
-queries included).
+`/w/<slug>` opens it) and **Releases** are shown. Hidden until their PRs
+flip them into `Sections.shipped`: **Docs** (PR 4; its saved views nest
+in the drawer through `nested`), **Queries** (PR 6; today a column of
+Docs). Team arrives with members (PR 7) and its route. **My agent** (PR 5)
+has no entry: it is to be a panel of the settings. A hidden section has
+no entry, no address, and the page asks nothing of its server (the `#`
+picker's docs, views and queries included).
 
 Removed outright, not hidden: Telegram (not wanted) and the library's
 skills (later), with their modules, routes, tests and sheet; the
 knowledge base's old addresses and its truth/dispute lines (v2 never had
 them).
 
-## Connect agent
+## The settings (`Workspace.Settings`)
 
-`<pageBase>/connect`, the sidebar's foot row, an owner's alone
-(a member has no row; at the address they read one sentence, and the
-server answers them the unknown answer anyway). "Make or rotate the
-deployer's key", a confirm (a new key stops the old one at once), then
-`POST <apiBase>/agents/deployer`: the key, shown once with Copy, and the
-three lines that configure an agent until the `aveline` CLI learns these
-verbs:
+`<pageBase>/settings`, reached from the account menu (Settings above Log
+out) and the drawer's Settings row: no section. One column of titled
+panels in the order of `Settings.panels`, a list a later part adds to
+(Members and invites, Connections, a danger zone) without touching the
+layout:
 
-    WORKSHOP_URL=<this instance's address>
-    WORKSHOP_API_PATH=/api/workspaces/<slug>
-    WORKSHOP_TOKEN=wsa_...
+- **Agents**: the deployer's key (`Workspace.DeployerKey`), an owner's:
+  "Make or rotate the deployer's key", a confirm (a new key stops the old
+  one at once), then `POST <apiBase>/agents/deployer`: the key, shown once
+  with Copy, and the three lines that configure an agent until the
+  `aveline` CLI learns these verbs:
 
-The key lives only in the panel's model: leaving it, or "Done: forget
-it", loses it.
+      WORKSHOP_URL=<this instance's address>
+      WORKSHOP_API_PATH=/api/workspaces/<slug>
+      WORKSHOP_TOKEN=wsa_...
+
+  The key lives only in the settings' model: leaving them, or "Done:
+  forget it", loses it. A member reads that an owner manages the
+  deployer (the server refuses a member the door anyway). Later this
+  panel gains "My agent" (a builder's key).
+- **Account**: the username, and Log out everywhere (the shell's to do:
+  the page's `Out.LogOutEverywhere`).
 
 ## The wire (PR 2's server; docs/api.md)
 
@@ -150,7 +190,7 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 | `POST messages/:id/answer` | `{answer: approve \| decline}`; answers `{card}` (the card's message) |
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |
 | `GET releases?before=` | `{live, releases, more}`; a release's `by: {kind, name}` says who recorded it (`kind` `deployer`, `builder`, or `user`; the deployer's name "Agent"; absent: the deployer) |
-| `POST agents/deployer` | an owner's: `{agent, key, revoked}` (Connect agent) |
+| `POST agents/deployer` | an owner's: `{agent, key, revoked}` (the settings' Agents panel) |
 | `GET bell?before=`, `POST bell/read` | the bell's entries and count; `{items}` read, answers `{unread}` |
 | `GET doc-links` | the `#` picker's docs, views, queries (asked only while Docs is shown) |
 

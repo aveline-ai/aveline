@@ -9,7 +9,6 @@ import { Elm } from "../src/Main.elm";
 import { installWorkspace } from "./workspace/workspace.js";
 import "./tips.js";
 
-const SIDEBAR_KEY = "aveline:sidebar";
 const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttribute("content") || null;
 
 const app = Elm.Main.init({
@@ -27,23 +26,12 @@ const app = Elm.Main.init({
     })(),
     // Only on the page a mailed link opens: what the server read off it.
     login: meta("login"),
-    // The sidebar collapsed or not, as this browser remembers it.
-    sidebarCollapsed: (() => {
-      try {
-        return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
-      } catch (_) {
-        return false;
-      }
-    })(),
+    // The window's width: a workspace draws its top bar from 768px, the
+    // phone's slim bar and drawer under it (Elm follows resizes itself).
+    width: window.innerWidth,
   },
 });
 
-// The sidebar's collapse (`Ui.Chrome`): kept in this browser only.
-app.ports.storeSidebar?.subscribe((collapsed) => {
-  try {
-    localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
-  } catch (_) {}
-});
 
 // A workspace's page and its bell (`Workspace.Page`, `Workspace.Bell`'s
 // ports; docs/client.md): one socket at /socket, opened only while a

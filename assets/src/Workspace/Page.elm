@@ -64,12 +64,12 @@ import Json.Encode as Enc
 import Set exposing (Set)
 import Task
 import Time
+import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.AgentPanel as AgentPanel
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
-import Workspace.ConnectPanel as ConnectPanel
 import Workspace.DocsPane as Docs
 import Workspace.Form as Form
 import Workspace.Http as Api
@@ -78,6 +78,7 @@ import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Route as Route
 import Workspace.Sections as Sections
+import Workspace.Settings as Settings
 import Workspace.Text as Text
 import Workspace.Time exposing (clock, month, weekday)
 import Workspace.Viewer as Viewer
@@ -196,8 +197,9 @@ type alias Model =
     , releasesOpen : Bool
     , agentPanel : Maybe AgentPanel.Model
 
-    -- "Connect agent" (an owner's): the deployer's key, shown once
-    , connect : Maybe ConnectPanel.Model
+    -- The workspace's settings (`Workspace.Settings`), while their address
+    -- is open: the deployer's key lives here, shown once
+    , settings : Maybe Settings.Model
     , moving : Bool
     , releases : Maybe R.Page
     , releasesOlder : List R.Release
@@ -299,6 +301,7 @@ type Out
     = NoOut
     | Go String
     | NotFound
+    | LogOutEverywhere
 
 
 {-| A Workspace address under the host's base (`Config.pageBase`).
@@ -399,14 +402,14 @@ view starts fresh each time (a token shown there goes with it).
 panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
 panelFor at model =
     let
-        connect =
-            if at == Route.Connect then
-                Just (Maybe.withDefault (ConnectPanel.init model.config) model.connect)
+        settings =
+            if at == Route.Settings then
+                Just (Maybe.withDefault (Settings.init model.config) model.settings)
 
             else
                 Nothing
     in
-    panelForAgent at { model | connect = connect }
+    panelForAgent at { model | settings = settings }
 
 
 panelForAgent : Route.Route -> Model -> ( Model, Cmd Msg )
@@ -440,7 +443,7 @@ initPlain config at =
             , releasesOpen = isReleases at
             , releasePick = pickOf at
             , agentPanel = Nothing
-            , connect = Nothing
+            , settings = Nothing
             , moving = False
             , releases = Nothing
             , releasesOlder = []
@@ -660,7 +663,7 @@ leave =
     Cmd.batch [ workspaceClose (), workspaceViewer "forget", workspaceGuard False ]
 
 
-{-| The live version, as the releases say it (the sidebar's Releases row
+{-| The live version, as the releases say it (the top bar's Releases entry
 shows it).
 -}
 liveVersion : Model -> Maybe String
@@ -705,7 +708,7 @@ token once.
 -}
 onAgent : Model -> Bool
 onAgent model =
-    (model.agentPanel /= Nothing || model.connect /= Nothing) && model.selected == Nothing && not model.composing
+    (model.agentPanel /= Nothing || model.settings /= Nothing) && model.selected == Nothing && not model.composing
 
 
 {-| The Docs pane fills the pane while its address is open.
@@ -786,7 +789,7 @@ type Msg
     | PickRelease String
     | ReleaseBack
     | AgentPanelMsg AgentPanel.Msg
-    | ConnectMsg ConnectPanel.Msg
+    | SettingsMsg Settings.Msg
     | Move String
     | Moved (Result Api.Error { message : Message, thread : Thread })
     | OlderReleases
@@ -1573,14 +1576,22 @@ updatePage msg model =
             -- Workspace at all is the route's gate and the list's read.
             ( { model | releasesFailed = True }, Cmd.none, NoOut )
 
-        ConnectMsg m ->
-            case model.connect of
+        SettingsMsg m ->
+            case model.settings of
                 Just panel ->
                     let
-                        ( next, cmd ) =
-                            ConnectPanel.update m panel
+                        ( next, cmd, out ) =
+                            Settings.update m panel
                     in
-                    ( { model | connect = Just next }, Cmd.map ConnectMsg cmd, NoOut )
+                    ( { model | settings = Just next }
+                    , Cmd.map SettingsMsg cmd
+                    , case out of
+                        Settings.NoOut ->
+                            NoOut
+
+                        Settings.LogOutEverywhere ->
+                            LogOutEverywhere
+                    )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -3166,24 +3177,26 @@ view model =
         editing =
             onDocs model && (model.docs |> Maybe.map Docs.editing) == Just True
     in
-    Html.div
-        [ class "av-chat"
-        , classList
-            [ ( "is-open", detailOpen model )
-            , ( "is-agent", onAgent model )
-            , ( "is-wide", editing )
-            ]
-        , id "workspace"
-        ]
-        [ if onAgent model || editing then
-            Html.text ""
+    TwoPane.view
+        { side = TwoPane.RailLeft
+        , width =
+            if onAgent model || editing then
+                TwoPane.Whole
 
-          else
-            listView model
-        , paneView model
-        , whoView model
-        , viewerView model
-        ]
+            else
+                TwoPane.WithRail
+        , open = detailOpen model
+        , railLabel = railLabel model
+        , rail = railView model
+        , contentAttrs =
+            [ classList [ ( "is-dragging", model.dragging ) ]
+            , E.preventDefaultOn "dragover" (D.succeed ( DragOver True, True ))
+            , E.on "dragleave" (D.succeed (DragOver False))
+            , E.preventDefaultOn "drop" (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder)))
+            ]
+        , content = contentView model
+        , over = [ whoView model, viewerView model ]
+        }
 
 
 {-| Who reacted, after a long press on a reaction chip (a touch screen
@@ -3298,37 +3311,41 @@ archivedSwitch model =
         ]
 
 
-{-| The list column: the list of the section you are in, under its own
-head (the Inbox's switch and New thread; what is live; Docs | Tags and
-New doc).
+{-| The rail's name, for a screen reader: the section's items.
 -}
-listView : Model -> Html Msg
-listView model =
-    Html.aside [ class "av-list", A.attribute "aria-label" "List" ]
-        (if onReleases model then
-            R.columnView (releasesConfig model)
+railLabel : Model -> String
+railLabel model =
+    if onReleases model then
+        "Releases"
 
-         else
-            case ( onDocs model, model.docs ) of
-                ( True, Just d ) ->
-                    Docs.columnView (docsContext model) d |> List.map (Html.map DocsMsg)
+    else if onDocs model then
+        "Docs"
 
-                _ ->
-                    [ Html.div [ class "av-col-head av-list-bar" ]
-                        [ archivedSwitch model
-                        , Html.button
-                            [ A.type_ "button", class "av-btn-primary av-new", id "av-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
-                            [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New thread" ] ]
-                        ]
-                    , Html.div
-                        [ class "av-inbox"
-                        , id "av-inbox"
-                        , A.attribute "role" "tabpanel"
-                        , A.attribute "aria-labelledby" "av-tab-inbox"
-                        ]
-                        [ inboxBody model ]
+    else
+        "Threads"
+
+
+{-| The section's rail (`Ui.TwoPane`): its head, then its items.
+-}
+railView : Model -> List (Html Msg)
+railView model =
+    if onReleases model then
+        R.columnView (releasesConfig model)
+
+    else
+        case ( onDocs model, model.docs ) of
+            ( True, Just d ) ->
+                Docs.columnView (docsContext model) d |> List.map (Html.map DocsMsg)
+
+            _ ->
+                [ TwoPane.head
+                    [ archivedSwitch model
+                    , Html.button
+                        [ A.type_ "button", class "av-btn-primary av-new", id "av-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
+                        [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New thread" ] ]
                     ]
-        )
+                , Html.div [ class "av-inbox", id "av-inbox" ] [ inboxBody model ]
+                ]
 
 
 inboxBody : Model -> Html Msg
@@ -3388,6 +3405,7 @@ threadItem model thread =
         [ Html.a
             [ A.href (pathTo model (Route.Thread thread.id))
             , class "av-item"
+            , A.attribute "data-rail-row" ""
             , classList
                 [ ( "is-active", model.selected == Just thread.id )
                 , ( "is-unread", thread.unread > 0 )
@@ -3839,47 +3857,44 @@ stateWord state =
             other
 
 
-paneView : Model -> Html Msg
-paneView model =
-    Html.section
-        [ class "av-pane"
-        , classList [ ( "is-dragging", model.dragging ) ]
-        , E.preventDefaultOn "dragover" (D.succeed ( DragOver True, True ))
-        , E.on "dragleave" (D.succeed (DragOver False))
-        , E.preventDefaultOn "drop" (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder)))
-        ]
-        (case ( onReleases model, model.selected, model.composing ) of
-            ( False, Nothing, False ) ->
-                case ( ( model.connect, model.agentPanel ), ( onDocs model, model.docs ) ) of
-                    ( ( Just panel, _ ), _ ) ->
-                        ConnectPanel.view { owner = model.role == "owner", slug = model.config.slug } panel |> List.map (Html.map ConnectMsg)
+{-| The section's content (`Ui.TwoPane`): the item picked, or what goes
+there.
+-}
+contentView : Model -> List (Html Msg)
+contentView model =
+    case ( onReleases model, model.selected, model.composing ) of
+        ( False, Nothing, False ) ->
+            case ( ( model.settings, model.agentPanel ), ( onDocs model, model.docs ) ) of
+                ( ( Just panel, _ ), _ ) ->
+                    Settings.view { owner = model.role == "owner", slug = model.config.slug, username = model.config.reader.name } panel |> List.map (Html.map SettingsMsg)
 
-                    ( ( Nothing, Just panel ), _ ) ->
-                        AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
+                ( ( Nothing, Just panel ), _ ) ->
+                    AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
 
-                    ( ( Nothing, Nothing ), ( True, Just d ) ) ->
-                        Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
+                ( ( Nothing, Nothing ), ( True, Just d ) ) ->
+                    Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
 
-                    ( ( Nothing, Nothing ), _ ) ->
-                        [ Html.div [ class "av-pane-empty", id "av-pane-empty" ]
-                            [ Html.div [ class "av-empty-words" ]
-                                [ Html.p [ class "av-empty-title" ] [ Html.text "Pick a thread, or start one." ]
-                                , Html.p [] [ Html.text "Threads are where you talk with the agent: ask for a change, answer its questions, approve what ships." ]
-                                , Html.button [ A.type_ "button", class "av-btn-secondary", id "av-new-empty", E.onClick NewThread ]
+                ( ( Nothing, Nothing ), _ ) ->
+                    [ TwoPane.empty
+                        { id = "av-pane-empty"
+                        , title = "Pick a thread, or start one."
+                        , words = "Threads are where you talk with the agent: ask for a change, answer its questions, approve what ships."
+                        , action =
+                            Just
+                                (Html.button [ A.type_ "button", class "av-btn-secondary", id "av-new-empty", E.onClick NewThread ]
                                     [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
-                                ]
-                            ]
-                        ]
+                                )
+                        }
+                    ]
 
-            ( True, _, _ ) ->
-                R.detailView (releasesConfig model)
+        ( True, _, _ ) ->
+            R.detailView (releasesConfig model)
 
-            _ ->
-                [ headView model
-                , logView model
-                , footView model
-                ]
-        )
+        _ ->
+            [ headView model
+            , logView model
+            , footView model
+            ]
 
 
 releasesConfig : Model -> R.ViewConfig Msg
