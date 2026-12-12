@@ -117,31 +117,30 @@ defmodule Aveline.SignIn.RulesTest do
   end
 
   describe "what a start does" do
-    test "every caller allowance, account and mode" do
-      table = [
-        {:limited, :exists, :open, :silent},
-        {:limited, :exists, :invite, :silent},
-        {:limited, :exists, :closed, :silent},
-        {:limited, :none, :open, :silent},
-        {:limited, :none, :invite, :silent},
-        {:limited, :none, :closed, :silent},
-        {:allowed, :exists, :open, {:issue, :mail}},
-        {:allowed, :exists, :invite, {:issue, :mail}},
-        {:allowed, :exists, :closed, {:issue, :mail}},
-        {:allowed, :none, :open, {:issue, :mail_within_global}},
-        # invite is closed until invites exist (PR 7): a row, no mail
-        {:allowed, :none, :invite, {:issue, :no_mail}},
-        {:allowed, :none, :closed, {:issue, :no_mail}}
-      ]
+    test "every caller allowance, account, mode and held invite" do
+      expected = fn
+        :limited, _account, _mode, _invited -> :silent
+        :allowed, :exists, _mode, _invited -> {:issue, :mail}
+        :allowed, :none, :open, _invited -> {:issue, :mail_within_global}
+        # invite: only a browser holding a valid invite may make an account
+        :allowed, :none, :invite, true -> {:issue, :mail_within_global}
+        :allowed, :none, :invite, false -> {:issue, :no_mail}
+        # closed: never, invite or not
+        :allowed, :none, :closed, _invited -> {:issue, :no_mail}
+      end
 
-      for {allowance, account, mode, expected} <- table do
-        assert Rules.decide_start(allowance, account, mode) == expected, inspect({allowance, account, mode})
+      for allowance <- [:allowed, :limited],
+          account <- [:exists, :none],
+          mode <- [:open, :invite, :closed],
+          invited <- [true, false] do
+        assert Rules.decide_start(allowance, account, mode, invited) == expected.(allowance, account, mode, invited),
+               inspect({allowance, account, mode, invited})
       end
     end
 
     test "within the caller's limits every address gets a row: only the mail differs" do
-      for account <- [:exists, :none], mode <- [:open, :invite, :closed] do
-        assert {:issue, _mail} = Rules.decide_start(:allowed, account, mode)
+      for account <- [:exists, :none], mode <- [:open, :invite, :closed], invited <- [true, false] do
+        assert {:issue, _mail} = Rules.decide_start(:allowed, account, mode, invited)
       end
     end
 
@@ -170,29 +169,34 @@ defmodule Aveline.SignIn.RulesTest do
   end
 
   describe "a spent token's account" do
-    test "every account, mode and operator's create" do
-      pending = fn create? -> %Pending{email: "a@b.co", next: nil, may_create: create?} end
+    test "every account, mode, operator's create and held invite" do
+      pending = fn create? -> %Pending{email: "a@b.co", next: nil, may_create: create?, invite_id: nil} end
 
-      for create? <- [true, false], mode <- [:open, :invite, :closed] do
-        assert Rules.decide_redeem(pending.(create?), "id-1", mode) == {:existing, "id-1"}
+      for create? <- [true, false], mode <- [:open, :invite, :closed], invited <- [true, false] do
+        assert Rules.decide_redeem(pending.(create?), "id-1", mode, invited) == {:existing, "id-1"}
+        if create?, do: assert(Rules.decide_redeem(pending.(true), nil, mode, invited) == :create)
       end
 
-      for mode <- [:open, :invite, :closed] do
-        assert Rules.decide_redeem(pending.(true), nil, mode) == :create
-      end
+      table = [
+        {:open, false, :create},
+        {:open, true, :create},
+        {:invite, true, :create},
+        {:invite, false, {:error, :signup_closed}},
+        {:closed, true, {:error, :signup_closed}},
+        {:closed, false, {:error, :signup_closed}}
+      ]
 
-      assert Rules.decide_redeem(pending.(false), nil, :open) == :create
-      assert Rules.decide_redeem(pending.(false), nil, :invite) == {:error, :signup_closed}
-      assert Rules.decide_redeem(pending.(false), nil, :closed) == {:error, :signup_closed}
+      for {mode, invited, expected} <- table,
+          do: assert(Rules.decide_redeem(pending.(false), nil, mode, invited) == expected, inspect({mode, invited}))
     end
   end
 
   describe "the mailed link's page" do
     test "says confirm for a live token, expired for anything else" do
-      assert Rules.link_flags(%Pending{email: "a@b.co", next: "/w/x", may_create: false}) ==
+      assert Rules.link_flags(%Pending{email: "a@b.co", next: "/w/x", may_create: false, invite_id: nil}) ==
                %{state: "confirm", email: "a@b.co", next: "/w/x"}
 
-      assert Rules.link_flags(%Pending{email: "a@b.co", next: nil, may_create: false}).next == "/"
+      assert Rules.link_flags(%Pending{email: "a@b.co", next: nil, may_create: false, invite_id: nil}).next == "/"
       assert Rules.link_flags(nil) == %{state: "expired"}
     end
   end

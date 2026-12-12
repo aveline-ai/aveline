@@ -46,6 +46,13 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"GET", "/bell", :member, nil},
     {"POST", "/bell/read", :member, %{"items" => []}},
     {"GET", "/members", :member, nil},
+    {"GET", "/members/events", :owner, nil},
+    {"GET", "/invites", :owner, nil},
+    {"POST", "/invites", :owner, %{}},
+    {"DELETE", "/invites", :owner, nil},
+    {"POST", "/members/:member/role", :owner, %{"role" => "owner"}},
+    {"DELETE", "/members/:member", :owner, nil},
+    {"POST", "/leave", :member, %{}},
     {"POST", "/agents/deployer", :owner, %{}},
     {"GET", "/docs", :member, nil},
     {"POST", "/docs", :member, %{"title" => "New one", "body" => "b", "why" => "w"}},
@@ -262,7 +269,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         tag: tag,
         view: view,
         conn: conn,
-        query: query
+        query: query,
+        member: member.id
       }
     }
   end
@@ -305,6 +313,9 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   defp request(conn, "GET", path, _body), do: Phoenix.ConnTest.dispatch(conn, AvelineWeb.Endpoint, :get, path, nil)
   defp request(conn, "POST", path, body), do: post(conn, path, body || %{})
   defp request(conn, "PUT", path, body), do: put(conn, path, body || %{})
+
+  defp request(conn, "DELETE", path, _body),
+    do: Phoenix.ConnTest.dispatch(conn, AvelineWeb.Endpoint, :delete, path, nil)
 
   defp answer(conn),
     do: {conn.status, conn.resp_body, get_resp_header(conn, "content-type"), get_resp_header(conn, "cache-control")}
@@ -397,7 +408,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     tag: "status:nothing",
     view: "no-such-view",
     conn: "no-such-conn",
-    query: "no-such-query"
+    query: "no-such-query",
+    member: "00000000-0000-0000-0000-000000000000"
   }
 
   defp with_ids?(path, body),

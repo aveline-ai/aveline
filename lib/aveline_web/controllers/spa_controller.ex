@@ -6,6 +6,7 @@ defmodule AvelineWeb.SpaController do
       /             home: your workspaces, or signing in
       /new          a new workspace
       /w/<slug>     a workspace (behind the door: `Plugs.WorkspaceDoor`)
+      /invite/<t>   an invite link (behind the door: `Plugs.InviteDoor`)
       anything else the unknown page: the same shell, 404, noindex
   """
   use AvelineWeb, :controller
@@ -16,6 +17,18 @@ defmodule AvelineWeb.SpaController do
   def home(conn, _params), do: render_shell(conn, 200, %{title: "Aveline"})
   @spec new_workspace(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def new_workspace(conn, _params), do: render_shell(conn, 200, %{title: "New workspace · Aveline"})
+
+  @doc """
+  A valid invite link's page (`/invite/<token>`, behind the invite door):
+  the workspace's name (and the reader's role there) in `<meta
+  name="invite">`; the page joins with a POST, never this GET.
+  """
+  @spec invite(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def invite(conn, _params) do
+    reader = conn.assigns[:reader]
+    info = Aveline.Workspaces.MemberDoors.invite_info(conn.assigns.invite, reader && reader.user_id)
+    render_shell(conn, 200, %{title: "Join " <> info.workspace.name <> " · Aveline", no_index: true, invite: info})
+  end
 
   @spec workspace(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def workspace(conn, _params) do
@@ -44,6 +57,7 @@ defmodule AvelineWeb.SpaController do
         me: Who.shell(reader, Aveline.Workspaces.places(reader)),
         csrf: if(Map.get(opts, :csrf, true), do: get_csrf_token()),
         login: Map.get(opts, :login),
+        invite: Map.get(opts, :invite),
         no_index: Map.get(opts, :no_index, false),
         css: AvelineWeb.Endpoint.static_path("/assets/css/app.css"),
         js: AvelineWeb.Endpoint.static_path("/assets/js/app.js")

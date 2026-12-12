@@ -13,9 +13,13 @@ defmodule Aveline.SignIn.SignupModeTest do
     end
   end
 
-  test "only open makes accounts until invites exist" do
-    assert SignupMode.may_create?(:open)
-    refute SignupMode.may_create?(:invite)
-    refute SignupMode.may_create?(:closed)
+  test "open makes accounts; invite only with a valid invite; closed never" do
+    for invited <- [true, false] do
+      assert SignupMode.may_create?(:open, invited)
+      refute SignupMode.may_create?(:closed, invited)
+    end
+
+    assert SignupMode.may_create?(:invite, true)
+    refute SignupMode.may_create?(:invite, false)
   end
 end

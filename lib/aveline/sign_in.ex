@@ -15,6 +15,7 @@ defmodule Aveline.SignIn do
   """
   alias Aveline.Accounts.{Reader, Sessions, User, UsernameRules, Users}
   alias Aveline.{Limiter, Mail}
+  alias Aveline.Workspaces.{MemberRules, Members}
   alias Aveline.SignIn.{CodeStrikes, Context, LoginTokens, Pending, Rules, Secrets, SignedIn}
 
   @type failure :: :not_an_address | :dead | :wrong_code | :signup_closed
@@ -35,9 +36,11 @@ defmodule Aveline.SignIn do
       caller = address |> Rules.caller_buckets(ctx.tag, ctx.source, ctx.budget, standing) |> Limiter.reserve(now_s)
       account = if user, do: :exists, else: :none
 
-      case Rules.decide_start(caller, account, ctx.signup_mode) do
+      invite_id = held_invite(params["invite"], ctx.now)
+
+      case Rules.decide_start(caller, account, ctx.signup_mode, invite_id != nil) do
         :silent -> :ok
-        {:issue, mail} -> issue(address, Rules.local_path(params["next"]), mail, ctx)
+        {:issue, mail} -> issue(address, Rules.local_path(params["next"]), mail, invite_id, ctx)
       end
     end
   end
@@ -49,7 +52,22 @@ defmodule Aveline.SignIn do
     if Secrets.remember_tag(ctx.remember_secret, id) in ctx.remembered, do: :remembered, else: :stranger
   end
 
-  defp issue(address, next, mail, ctx) do
+  # The invite link this browser holds (the invite page's sign-in sends its
+  # token): its id while it is valid, else nil. It goes on this sign-in's
+  # row, bound to this start (and so to the browser that holds the link),
+  # never to an address someone types later.
+  defp held_invite(token, now) when is_binary(token) and token != "" do
+    with {_scope, _name, invite} <- Members.by_token(Secrets.hash(token)),
+         :valid <- MemberRules.invite_state(invite, now) do
+      invite.id
+    else
+      _ -> nil
+    end
+  end
+
+  defp held_invite(_token, _now), do: nil
+
+  defp issue(address, next, mail, invite_id, ctx) do
     {token, code} = {Secrets.token(), Secrets.code()}
 
     :ok =
@@ -60,6 +78,7 @@ defmodule Aveline.SignIn do
         browser_hash: ctx.browser && Secrets.hash(ctx.browser),
         next: next,
         may_create: false,
+        invite_id: invite_id,
         now: ctx.now
       })
 
@@ -140,7 +159,11 @@ defmodule Aveline.SignIn do
 
     with {:ok, user, new?} <-
            pending
-           |> Rules.decide_redeem(existing && existing.id, ctx.signup_mode)
+           |> Rules.decide_redeem(
+             existing && existing.id,
+             ctx.signup_mode,
+             Members.valid_invite?(pending.invite_id, ctx.now)
+           )
            |> account(pending, existing, ctx.now) do
       session_token = Secrets.token()
       :ok = Sessions.create(user.id, Secrets.hash(session_token), ctx.now)
@@ -216,7 +239,7 @@ defmodule Aveline.SignIn do
   defp may_reach(%User{}, _create?, _mode), do: :ok
 
   defp may_reach(nil, create?, mode) do
-    case Rules.decide_redeem(%Pending{email: "", next: nil, may_create: create?}, nil, mode) do
+    case Rules.decide_redeem(%Pending{email: "", next: nil, may_create: create?, invite_id: nil}, nil, mode, false) do
       :create -> :ok
       {:error, :signup_closed} -> {:error, :signup_closed}
     end

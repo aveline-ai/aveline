@@ -45,6 +45,21 @@ defmodule AvelineWeb.Router do
     plug AvelineWeb.Plugs.Reader
   end
 
+  # An invite link's JSON: its door (a valid link only) BEFORE forgery
+  # protection, so a wrong, revoked or expired token answers as an address
+  # that names nothing.
+  pipeline :papi_invite do
+    plug :accepts, ["json"]
+    plug :fetch_session
+    plug AvelineWeb.Plugs.Reader
+    plug AvelineWeb.Plugs.InviteDoor, :json
+    plug :protect_api_from_forgery
+  end
+
+  pipeline :invite_page do
+    plug AvelineWeb.Plugs.InviteDoor, :page
+  end
+
   # A workspace's pages: the door, then the shell.
   pipeline :workspace_page do
     plug AvelineWeb.Plugs.WorkspaceDoor, :page
@@ -103,7 +118,16 @@ defmodule AvelineWeb.Router do
     get "/releases", ChatController, :releases
     get "/bell", ChatController, :bell
     post "/bell/read", ChatController, :bell_read
-    get "/members", ChatController, :members
+    # Members and the invite link (docs/api.md, "Members"): owners' doors
+    # but the list and leave.
+    get "/members", MembersController, :index
+    get "/members/events", MembersController, :events
+    post "/members/:user_id/role", MembersController, :role
+    delete "/members/:user_id", MembersController, :remove
+    post "/leave", MembersController, :leave
+    get "/invites", MembersController, :invite
+    post "/invites", MembersController, :make_invite
+    delete "/invites", MembersController, :revoke_invite
     post "/agents/deployer", ChatController, :mint_deployer
 
     # Docs (docs/api.md, "Docs").
@@ -211,6 +235,13 @@ defmodule AvelineWeb.Router do
     post "/queries/:name/run", QueriesController, :run, private: %{agent_kinds: :both}
   end
 
+  scope "/papi/invites/:token", AvelineWeb.Api do
+    pipe_through :papi_invite
+
+    get "/", InviteController, :info
+    post "/accept", InviteController, :accept
+  end
+
   scope "/papi", AvelineWeb.Api do
     pipe_through :papi_unknown
 
@@ -240,6 +271,14 @@ defmodule AvelineWeb.Router do
 
     get "/", SpaController, :workspace
     get "/*rest", SpaController, :workspace
+  end
+
+  # An invite link's page: the workspace's name for whoever holds a valid
+  # link; the unknown page for any other token. It writes nothing.
+  scope "/invite/:token", AvelineWeb do
+    pipe_through [:browser, :invite_page]
+
+    get "/", SpaController, :invite
   end
 
   scope "/", AvelineWeb do

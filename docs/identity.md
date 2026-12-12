@@ -148,12 +148,49 @@ production instance defaults to `closed`**; development defaults to
 | mode | an unknown address | an existing account |
 |---|---|---|
 | `open` | becomes an account | signs in |
-| `invite` | **treated as closed until invites exist (PR 7)** | signs in |
-| `closed` | gets its row like any other, but no mail; no account is made | signs in |
+| `invite` | becomes an account **only for a sign-in started from a browser holding a valid workspace invite link** (and the link still valid when the sign-in is spent); otherwise as `closed` | signs in |
+| `closed` | gets its row like any other, but no mail; no account is made, invite or not | signs in |
 
-A token minted while open that is spent after the mode closed cannot make
-the account ("Sign-up is closed on this instance."; whoever sees that has
+A token minted while open (or holding an invite revoked since) that is
+spent after the mode closed cannot make the account ("Sign-up is closed on this instance."; whoever sees that has
 proved the address is theirs, so it reveals nothing).
+
+## Invites
+
+An owner makes a workspace's invite link (`POST
+/papi/workspaces/<slug>/invites`): `<instance>/invite/inv_<random>`.
+Like v1's, **one link a workspace, for many people**: it works for anyone
+who holds it until an owner revokes it, makes a new one (which revokes
+the old), or 14 days pass. One shareable link is the simpler shape and
+safe because a link only ever makes **members** (never owners), an owner
+can revoke it and remove anyone it let in, every join is recorded with
+who made the link, and in `SIGNUP=invite` it opens sign-up for no one
+who does not hold it. (Single-use per email was weighed and not taken:
+it needs mail or a typed address for each invitee, and gains nothing
+against a person who forwards their own link.)
+
+- **The token** is shown in the answer that made it, once; only its
+  sha256 is kept (`invites.token_hash`). The link's path is never logged
+  (`Endpoint.log_level/1`).
+- **The link's page** (`/invite/<token>`, `AvelineWeb.Plugs.InviteDoor`)
+  says only the workspace's name, and the reader's role there if any
+  (`<meta name="invite">`, `GET /papi/invites/<token>`). A wrong, revoked
+  or expired token gets the unknown answer, byte for byte, as an address
+  that names nothing. The page writes nothing.
+- **Joining** is `POST /papi/invites/<token>/accept` with the page's CSRF
+  token (a GET never joins anyone), signed in: a member, recorded with who
+  made the link; someone already in keeps their role.
+- **Signed out**, the page signs in first: it starts the sign-in with the
+  link's token (`POST /papi/auth/start {email, next: "/invite/<token>",
+  invite: <token>}`). In `SIGNUP=invite` that start's row carries the
+  invite (`login_tokens.invite_id`): it is bound to this start, from the
+  browser that holds the link (and its code to that browser), never to an
+  address someone types elsewhere later. The account is made only if the
+  invite is still valid when the sign-in is spent. Then `next` brings the
+  person back to the link, where Join is the POST. (That `next` is the
+  link, kept on the sign-in's row until the daily sweep: an invite token is
+  no key to any account, only to joining as a member, and the request
+  logs filter both `invite` and `next`.)
 
 ## No mail: the operator's link
 

@@ -10,7 +10,7 @@ defmodule Aveline.SignIn.Rules do
     * **No enumeration.** Starting a sign-in answers the same whether the
       address has an account, has none, is over its limit, or may not make
       one; and it writes the same row for every address within the
-      caller's limits (`decide_start/3`), so a code tried after it answers
+      caller's limits (`decide_start/4`), so a code tried after it answers
       the same too. Only whether a mail goes differs, off the request.
     * **Fifteen minutes, one use, five tries.** `ttl_s/0`, `code_attempts/0`,
       `code_verdict/3`; and ten wrong codes an hour per address
@@ -176,12 +176,12 @@ defmodule Aveline.SignIn.Rules do
   @doc """
   What a start does. The answer to the asker is the same either way.
   """
-  @spec decide_start(:allowed | :limited, :exists | :none, SignupMode.t()) :: start()
-  def decide_start(:limited, _account, _mode), do: :silent
-  def decide_start(:allowed, :exists, _mode), do: {:issue, :mail}
+  @spec decide_start(:allowed | :limited, :exists | :none, SignupMode.t(), boolean()) :: start()
+  def decide_start(:limited, _account, _mode, _invited), do: :silent
+  def decide_start(:allowed, :exists, _mode, _invited), do: {:issue, :mail}
 
-  def decide_start(:allowed, :none, mode),
-    do: if(SignupMode.may_create?(mode), do: {:issue, :mail_within_global}, else: {:issue, :no_mail})
+  def decide_start(:allowed, :none, mode, invited),
+    do: if(SignupMode.may_create?(mode, invited), do: {:issue, :mail_within_global}, else: {:issue, :no_mail})
 
   @doc "Whether a mail goes, once everybody's bucket has answered (when it was asked)."
   @spec decide_mail(:mail | :mail_within_global | :no_mail, :allowed | :limited | :not_asked) :: :send | :skip
@@ -210,12 +210,12 @@ defmodule Aveline.SignIn.Rules do
   A spent token's sign-in: the account it names, made if the instance (or
   the operator's printed link) allows it.
   """
-  @spec decide_redeem(Pending.t(), Ecto.UUID.t() | nil, SignupMode.t()) :: redeem()
-  def decide_redeem(%Pending{}, user_id, _mode) when is_binary(user_id), do: {:existing, user_id}
-  def decide_redeem(%Pending{may_create: true}, nil, _mode), do: :create
+  @spec decide_redeem(Pending.t(), Ecto.UUID.t() | nil, SignupMode.t(), boolean()) :: redeem()
+  def decide_redeem(%Pending{}, user_id, _mode, _invited) when is_binary(user_id), do: {:existing, user_id}
+  def decide_redeem(%Pending{may_create: true}, nil, _mode, _invited), do: :create
 
-  def decide_redeem(%Pending{may_create: false}, nil, mode),
-    do: if(SignupMode.may_create?(mode), do: :create, else: {:error, :signup_closed})
+  def decide_redeem(%Pending{may_create: false}, nil, mode, invited),
+    do: if(SignupMode.may_create?(mode, invited), do: :create, else: {:error, :signup_closed})
 
   @doc """
   One try of a code against its live row: `:match` spends it; a miss

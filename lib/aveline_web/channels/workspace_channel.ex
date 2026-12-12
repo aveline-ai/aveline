@@ -15,7 +15,9 @@ defmodule AvelineWeb.WorkspaceChannel do
   membership in that workspace, and for a thread, a thread of that
   workspace. Anybody else is answered what a topic with no channel is
   answered (`unmatched topic`). The same is asked again every minute and
-  before every push, and the channel leaves when it no longer holds.
+  before every push, and the channel leaves when it no longer holds; and at once when the
+  reader's role in the workspace changes (`Aveline.Workspaces.Live`): a
+  removed member's channels leave, a promoted or demoted one hears `role`.
   The one thing sent up is `typing` on a thread's topic.
   """
   use Phoenix.Channel
@@ -39,6 +41,10 @@ defmodule AvelineWeb.WorkspaceChannel do
          {:ok, scope} <- allowed(workspace_id, reader, topic) do
       if topic == :lobby,
         do: Phoenix.PubSub.subscribe(Aveline.PubSub, Store.reader_topic(scope, reader))
+
+      # A change of this person's role here reaches every channel of theirs
+      # at once (`Aveline.Workspaces.Live.tell_role_changed/3`).
+      Phoenix.PubSub.subscribe(Aveline.PubSub, Aveline.Workspaces.Live.topic(scope.workspace_id, reader))
 
       Process.send_after(self(), :recheck, @recheck_ms)
 
@@ -147,6 +153,18 @@ defmodule AvelineWeb.WorkspaceChannel do
 
   def handle_info({:aveline_reader, event, payload}, socket) do
     if still_in?(socket), do: pushed(socket, event, payload), else: {:stop, :normal, socket}
+  end
+
+  # Their role here changed: removed (or left), the channel leaves at once;
+  # still in, the page is told the role now (`role`), so the card buttons
+  # appear or go without a reload.
+  def handle_info(:aveline_role_changed, socket) do
+    if still_in?(socket) do
+      role = Store.role(socket.assigns.chat_scope, socket.assigns.chat_reader)
+      pushed(socket, "role", %{"role" => role})
+    else
+      {:stop, :normal, socket}
+    end
   end
 
   def handle_info(_other, socket), do: {:noreply, socket}

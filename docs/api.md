@@ -17,6 +17,7 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `/new` | a new workspace |
 | `/w/<slug>`, `/w/<slug>/...` | a workspace, behind the door |
 | `/login/<token>` | the page a mailed link opens (reads, never spends) |
+| `/invite/<token>` | a valid invite link's page (`<meta name="invite">`: the workspace's name and the reader's role); anything else the unknown page |
 | anything else | the unknown page: the shell, 404, `noindex`, no CSRF token |
 
 ## People's API (`/papi`, pipeline `:papi`)
@@ -65,7 +66,14 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `GET /releases?before=` | | `{live, releases, more}` |
 | `GET /bell?before=` | | `{unread, items, more}`; an item's `path` is `/w/<slug>/t/<id>` |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` | `{unread}` |
-| `GET /members` | | `{members: [{id, name, role}]}` by name (whom an aside may tag) |
+| `GET /members` | | `{members: [{id, name, role, joined_at_ms, invited_by: {id, name} \| null}]}` by name |
+| `GET /members/events` | | **owners**: `{events: [{kind: joined\|left\|removed\|promoted\|demoted, user: {id, name}, by: {id, name}, from_role, to_role, at_ms}]}`, newest first, 200 at most |
+| `POST /members/:user_id/role` | `{role: owner\|member}` | **owners**: `{member, changed}`; `409 last_owner` if it would leave no owner |
+| `DELETE /members/:user_id` | | **owners**: `{removed: user_id}`; `409 last_owner` |
+| `POST /leave` | | anyone: `{left: true}`; the last owner `409 last_owner` |
+| `GET /invites` | | **owners**: `{invite: {id, created_by: {id, name}, created_at_ms, expires_at_ms} \| null}` (never the token) |
+| `POST /invites` | | **owners**: `{invite, link, token}`: a new link, shown once; the old one stops |
+| `DELETE /invites` | | **owners**: `{invite: null, revoked}` |
 | `POST /agents/deployer` | | **an owner only**: `{agent: {id, kind, suffix, minted_by, minted_at_ms}, key, revoked}`; the key is in this answer once, the old key revoked |
 
 `GET /papi/workspaces/<slug>` is the chat's list (the Workshop's base
@@ -190,13 +198,38 @@ Every line says who wrote it, human or agent, in what role, and when:
   agent_kind, minted_by}` and the client's short `by: {kind, name}`
   (`kind` the agent's: `deployer` or `builder`).
 
+### Members
+
+A member at an owners' door, and a `:user_id` that names nobody in this
+workspace, get the unknown answer (the door matrix's convention). Every
+change is decided by `Aveline.Workspaces.MemberRules` inside one
+transaction holding the workspace's row lock (the actor's role read
+again there, the owners counted there), so two owners demoting each other
+at once leave one owner. A removed (or departed) person meets the unknown
+answer at their next request, their channels in the workspace leave at
+once, and their builder keys there are revoked. A role change reaches the
+person's open channels at once (`role`, below). Every change is a
+`membership_events` row: who, by whom, from what to what, when.
+
+### Invites (`/papi/invites/<token>`, pipeline `:papi_invite`)
+
+| door | body | answer |
+|---|---|---|
+| `GET /papi/invites/<token>` | | `{invite: {workspace: {name}, role: null\|owner\|member}}` |
+| `POST /papi/invites/<token>/accept` | | signed in: `{workspace: {id, slug, name, role}}`; signed out: `401 signed_out` |
+
+The invite door runs before forgery protection: a wrong, revoked or
+expired token is the unknown answer, byte for byte.
+
 ### Live (`/socket`)
 
 One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
-`activity`, and to the reader's own lobby `read`, `pinned`, `note`. The
+`activity`, and to the reader's own lobby `read`, `pinned`, `note`; every
+channel of a person whose role here changed hears `role` `{role}` (or,
+removed, leaves at once: `Aveline.Workspaces.Live`). The
 only event sent up is `typing`. Joining asks a live session, a membership
 in that workspace and (a thread) a thread of it; anyone else is told
 `unmatched topic`. The same is asked every minute and before every push;

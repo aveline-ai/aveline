@@ -46,7 +46,7 @@ defmodule AvelineWeb.Endpoint do
 
   plug Plug.RequestId
   # The page a mailed link opens has its token in the path: its request
-  # line is never logged (`log_level/1`).
+  # line is never logged (`log_level/1`), nor an invite link's.
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: {__MODULE__, :log_level, []}
 
   # A workspace's chat bodies are read after its door (AvelineWeb.Plugs.ChatBody).
@@ -63,5 +63,8 @@ defmodule AvelineWeb.Endpoint do
   @doc "Never log the request line of `/login/<token>`; `:info` otherwise."
   @spec log_level(Plug.Conn.t()) :: false | :info
   def log_level(%Plug.Conn{path_info: ["login" | _]}), do: false
+  # An invite link's path is its token, a key to join for fourteen days.
+  def log_level(%Plug.Conn{path_info: ["invite" | _]}), do: false
+  def log_level(%Plug.Conn{path_info: ["papi", "invites" | _]}), do: false
   def log_level(_conn), do: :info
 end
