@@ -657,8 +657,11 @@ defmodule Aveline.Docs do
                 Views.all(scope),
                 &object([{"slug", &1.slug}, {"name", &1.name}])
               )},
-             # Saved queries arrive in PR 6.
-             {"queries", []}
+             {"queries",
+              scope
+              |> Aveline.Queries.Store.list(Aveline.Queries.Rules.page())
+              |> Enum.reject(& &1.deleted)
+              |> Enum.map(&object([{"name", &1.name}, {"description", &1.description}]))}
            ]
        )}
     end

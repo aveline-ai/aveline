@@ -31,7 +31,12 @@ Connect agent. One colour scheme: dark, in Aveline v1's palette. PR 4 (docs, the
 half): versioned Markdown docs with a why on every version, tags, saved
 views and boards, questions, search with snippets, the orientation
 seeded per workspace, docs in the chat (links, mentions, quiet lines).
-See "Not built yet".
+PR 6 (queries, the server half): an owner connects a project's Postgres
+through a read-only login (the password encrypted, write-only); saved
+queries run on that connection under the Workshop's protocol and guard,
+never on the instance's own database, and only at public addresses
+unless the operator allows more (docs/queries.md); charts resolve
+`#query:`. See "Not built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -214,6 +219,8 @@ lib/aveline/chat/                the Chat (lifted from the Workshop): store (eve
                                  forms/ and grids/ (rules + store), bell/rules, limiter, upload_slots,
                                  presence, scope, member
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
+lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
+                                 address_rules (pure); connections, store (scoped), dial, guard, runner, runs
 lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, search_rules, sections
                                  (pure); store, search, views, links (scoped stores), search_slots
 lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules (pure), doors, agent
@@ -221,7 +228,7 @@ lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
-lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM), for PR 6
+lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connections' passwords
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
 lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
@@ -243,11 +250,11 @@ playwright/                      the smokes test-signin and test-chat (test-*/te
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
                                  smoke-dbs, merge, gate, deploy; lib/ (trunk, worktrees)
-docs/                            identity, api, agents, testing, design-system, client
+docs/                            identity, api, agents, queries, testing, design-system, client
 ```
 
 ## Not built yet
 
 The workspace's sidebar shell (decision 14); PR 4 docs (the client half); PR 5 builder agents; PR 6
-connections, saved queries, charts; PR 7 members and invites (until then
+queries and connections (the client half); PR 7 members and invites (until then
 `SIGNUP=invite` is closed); PR 9 the first instance.

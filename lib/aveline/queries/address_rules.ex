@@ -1,0 +1,215 @@
+defmodule Aveline.Queries.AddressRules do
+  @moduledoc """
+  Pure: data in, data out. Where a connection may point (docs/queries.md,
+  "Where a connection may point"). The instance dials an address a
+  workspace owner names, so it is a server-side request forgery risk: by
+  default it refuses every address that is not on the public internet
+  (loopback, private ranges, link-local and the cloud metadata address,
+  unique-local and other non-global IPv6, the unspecified address,
+  multicast), every port but the allowed ones (5432, 5433, 6432 by
+  default), and always the instance's own database. The instance's
+  operator may allow named hosts and CIDRs (`QUERY_CONNECTION_ALLOW`):
+  the normal case for a self-hoster whose projects' databases sit on a
+  private network.
+
+  The rule is asked of the address the name resolved to at dial time,
+  and the dial goes to that address (`Aveline.Queries.Dial`), so a DNS
+  answer cannot change between the check and the use.
+
+  TLS: required for every address not allowed by name or range (a
+  `sslmode=disable` is refused there); an allowed address may say
+  `sslmode=disable`, and is dialled without TLS unless its template asks.
+  """
+
+  import Bitwise
+
+  @type ip :: :inet.ip_address()
+  @type allow :: {:host, String.t()} | {:cidr, ip(), non_neg_integer()}
+  @type refusal ::
+          :loopback
+          | :private
+          | :link_local
+          | :metadata
+          | :unique_local
+          | :unspecified
+          | :multicast
+          | :reserved
+          | :port
+          | :instance
+          | :tls_required
+
+  @doc "The ports a connection may use when the operator names none."
+  @spec default_ports() :: [pos_integer()]
+  def default_ports, do: [5432, 5433, 6432]
+
+  @doc """
+  The operator's allow list (`QUERY_CONNECTION_ALLOW`, comma-separated):
+  host names (any case) and CIDRs (`10.0.0.0/8`, `fd00::/8`, or a bare
+  address for one). `{:ok, list}` or `{:error, entry}` naming the first
+  entry that is neither.
+  """
+  @spec parse_allow(String.t() | nil) :: {:ok, [allow()]} | {:error, String.t()}
+  def parse_allow(nil), do: {:ok, []}
+
+  def parse_allow(raw) when is_binary(raw) do
+    raw
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
+      case allow_entry(entry) do
+        {:ok, a} -> {:cont, {:ok, acc ++ [a]}}
+        :error -> {:halt, {:error, entry}}
+      end
+    end)
+  end
+
+  defp allow_entry(entry) do
+    case String.split(entry, "/", parts: 2) do
+      [addr, bits] ->
+        with {:ok, ip} <- parse_ip(addr),
+             {n, ""} <- Integer.parse(bits),
+             true <- n >= 0 and n <= max_bits(ip) do
+          {:ok, {:cidr, ip, n}}
+        else
+          _ -> :error
+        end
+
+      [addr] ->
+        case parse_ip(addr) do
+          {:ok, ip} ->
+            {:ok, {:cidr, ip, max_bits(ip)}}
+
+          :error ->
+            if Regex.match?(~r/^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$/, addr),
+              do: {:ok, {:host, String.downcase(addr)}},
+              else: :error
+        end
+    end
+  end
+
+  @doc "An address in text, as a tuple: `{:ok, ip}` or `:error`."
+  @spec parse_ip(String.t()) :: {:ok, ip()} | :error
+  def parse_ip(text) when is_binary(text) do
+    case :inet.parse_strict_address(String.to_charlist(String.trim(text, "[") |> String.trim("]"))) do
+      {:ok, ip} -> {:ok, ip}
+      {:error, _} -> :error
+    end
+  end
+
+  defp max_bits({_, _, _, _}), do: 32
+  defp max_bits({_, _, _, _, _, _, _, _}), do: 128
+
+  @doc """
+  What kind of address `ip` is: `:public`, or the refusal it earns by
+  default. An IPv4 address written as IPv6 (`::ffff:a.b.c.d`) is judged as
+  the IPv4 address it is.
+  """
+  @spec classify(ip()) :: :public | refusal()
+  def classify({0, 0, 0, 0, 0, 0xFFFF, hi, lo}), do: classify({hi >>> 8, hi &&& 0xFF, lo >>> 8, lo &&& 0xFF})
+  def classify({127, _, _, _}), do: :loopback
+  def classify({10, _, _, _}), do: :private
+  def classify({172, b, _, _}) when b in 16..31, do: :private
+  def classify({192, 168, _, _}), do: :private
+  def classify({169, 254, 169, 254}), do: :metadata
+  def classify({169, 254, _, _}), do: :link_local
+  def classify({100, b, _, _}) when b in 64..127, do: :private
+  def classify({0, _, _, _}), do: :unspecified
+  def classify({a, _, _, _}) when a in 224..239, do: :multicast
+  def classify({a, _, _, _}) when a >= 240, do: :reserved
+  def classify({192, 0, 0, _}), do: :reserved
+  def classify({198, b, _, _}) when b in [18, 19], do: :reserved
+  def classify({_, _, _, _}), do: :public
+  def classify({0, 0, 0, 0, 0, 0, 0, 1}), do: :loopback
+  def classify({0, 0, 0, 0, 0, 0, 0, 0}), do: :unspecified
+  # The metadata service's IPv6 address (AWS: fd00:ec2::254) is in fc00::/7.
+  def classify({a, _, _, _, _, _, _, _}) when (a &&& 0xFE00) == 0xFC00, do: :unique_local
+  def classify({a, _, _, _, _, _, _, _}) when (a &&& 0xFFC0) == 0xFE80, do: :link_local
+  def classify({a, _, _, _, _, _, _, _}) when (a &&& 0xFF00) == 0xFF00, do: :multicast
+  # 64:ff9b::/96 (NAT64) and 2001:db8::/32 (documentation) reach nothing public of their own.
+  def classify({0x64, 0xFF9B, _, _, _, _, _, _}), do: :reserved
+  def classify({0x2001, 0xDB8, _, _, _, _, _, _}), do: :reserved
+  def classify({a, _, _, _, _, _, _, _}) when (a &&& 0xE000) == 0x2000, do: :public
+  def classify({_, _, _, _, _, _, _, _}), do: :reserved
+
+  @doc "Whether `ip` lies in the CIDR `{net, bits}`."
+  @spec in_cidr?(ip(), ip(), non_neg_integer()) :: boolean()
+  def in_cidr?(ip, net, bits) when tuple_size(ip) == tuple_size(net) do
+    size = max_bits(ip)
+    shift = size - bits
+    to_int(ip) >>> shift == to_int(net) >>> shift
+  end
+
+  def in_cidr?(_ip, _net, _bits), do: false
+
+  defp to_int({a, b, c, d}), do: (a <<< 24) + (b <<< 16) + (c <<< 8) + d
+
+  defp to_int({a, b, c, d, e, f, g, h}),
+    do: Enum.reduce([a, b, c, d, e, f, g, h], 0, fn part, acc -> (acc <<< 16) + part end)
+
+  @doc "Whether the operator allowed this host name or this address."
+  @spec allowed?(String.t(), ip(), [allow()]) :: boolean()
+  def allowed?(host, ip, allow) do
+    name = String.downcase(host)
+
+    Enum.any?(allow, fn
+      {:host, h} -> h == name
+      {:cidr, net, bits} -> in_cidr?(ip, net, bits)
+    end)
+  end
+
+  @typedoc "Where the instance's own database is: its resolved addresses, port and database name."
+  @type instance :: %{ips: [ip()], port: pos_integer(), database: String.t()}
+
+  @doc """
+  The rule, at dial time, for a connection to `host` (as written) that
+  resolved to `ip`, on `port`, naming `database`, wanting `tls` (`:off`,
+  `:on` or `:verify`): `:ok` with how to dial (`{:ok, :tls | :plain}`), or
+  `{:error, refusal}`.
+
+    * The instance's own database (same address, port and name) is
+      refused always, allow list or not.
+    * A port outside `ports` is refused.
+    * An address that is not public is refused unless allowed by name or
+      range.
+    * TLS is required for every address the operator did not allow.
+  """
+  @spec check(String.t(), ip(), pos_integer(), String.t(), :off | :on | :verify, [allow()], [pos_integer()], instance()) ::
+          {:ok, :tls | :plain} | {:error, refusal()}
+  def check(host, ip, port, database, tls, allow, ports, instance) do
+    allowed = allowed?(host, ip, allow)
+
+    cond do
+      ip in instance.ips and port == instance.port and database == instance.database -> {:error, :instance}
+      port not in ports -> {:error, :port}
+      not allowed and classify(ip) != :public -> {:error, classify(ip)}
+      not allowed and tls == :off -> {:error, :tls_required}
+      tls == :off -> {:ok, :plain}
+      true -> {:ok, :tls}
+    end
+  end
+
+  @doc "What a person is told for a refusal (an owner reads it on the connection's test)."
+  @spec sentence(refusal() | :resolve) :: String.t()
+  def sentence(:instance), do: "That is this Aveline instance's own database: it is never queryable."
+  def sentence(:port), do: "That port is not one queries may use (ask the instance's operator: QUERY_CONNECTION_PORTS)."
+
+  def sentence(:tls_required),
+    do: "This address needs TLS: remove sslmode=disable, or ask the operator to allow the host."
+
+  def sentence(:resolve), do: "That host name does not resolve."
+
+  def sentence(kind),
+    do:
+      "That address is #{label(kind)}: queries reach only public addresses unless the instance's operator " <>
+        "allows the host (QUERY_CONNECTION_ALLOW). See docs/queries.md."
+
+  defp label(:loopback), do: "this machine (loopback)"
+  defp label(:private), do: "on a private network"
+  defp label(:link_local), do: "link-local"
+  defp label(:metadata), do: "the cloud metadata service"
+  defp label(:unique_local), do: "a private IPv6 address"
+  defp label(:unspecified), do: "unspecified"
+  defp label(:multicast), do: "multicast"
+  defp label(:reserved), do: "reserved"
+end

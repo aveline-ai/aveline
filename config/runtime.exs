@@ -30,6 +30,27 @@ case System.get_env("CLIENT_IP_HEADER") do
   _ -> :ok
 end
 
+# QUERY_CONNECTION_ALLOW: hosts and CIDRs a workspace's connection may
+# reach although they are not public (comma-separated: db.internal,
+# 10.0.0.0/8, fd00::/8). None by default: the instance dials only public
+# addresses (docs/queries.md, "Where a connection may point").
+# QUERY_CONNECTION_PORTS: the ports a connection may use (default 5432,
+# 5433, 6432).
+case Aveline.Queries.AddressRules.parse_allow(System.get_env("QUERY_CONNECTION_ALLOW")) do
+  {:ok, allow} -> config :aveline, :query_connection_allow, allow
+  {:error, entry} -> raise "QUERY_CONNECTION_ALLOW: #{entry} is neither a host name nor an address or CIDR"
+end
+
+case System.get_env("QUERY_CONNECTION_PORTS") do
+  ports when is_binary(ports) and ports != "" ->
+    config :aveline,
+           :query_connection_ports,
+           ports |> String.split(",", trim: true) |> Enum.map(&String.to_integer(String.trim(&1)))
+
+  _ ->
+    :ok
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||
