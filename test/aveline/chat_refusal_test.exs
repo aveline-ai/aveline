@@ -294,7 +294,8 @@ defmodule Aveline.ChatRefusalTest do
     lib/aveline/cards/commands.ex lib/aveline/releases.ex lib/aveline/releases/rules.ex
     lib/aveline/releases/commands.ex lib/aveline_web/controllers/api/chat_controller.ex
     lib/aveline_web/controllers/api/agent_controller.ex lib/aveline_web/plugs/agent_door.ex
-    lib/aveline_web/plugs/chat_uploads.ex
+    lib/aveline_web/plugs/chat_uploads.ex lib/aveline/chat/forms/form.ex lib/aveline/chat/grids/grid.ex
+    lib/aveline/chat/live_rules.ex lib/aveline_web/channels/workspace_channel.ex
   ) ++ Path.wildcard("lib/aveline/chat/store/*.ex")
 
   test "the area's lib holds no refusal sentence but its renderer's" do

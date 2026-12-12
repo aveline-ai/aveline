@@ -332,4 +332,35 @@ defmodule Aveline.ChatCommandsTest do
       assert ReleaseCommands.parse_post(nil, @now) == {:error, {:invalid, :release, :shape}}
     end
   end
+
+  describe "the live channel's decisions" do
+    alias Aveline.Chat.LiveRules
+
+    @w "6f1c9a4e-2b1d-4c3e-9f00-1234567890ab"
+
+    test "a topic names a workspace's lobby or one of its threads" do
+      assert LiveRules.parse_topic(@w <> ":lobby") == {:ok, @w, :lobby}
+      assert LiveRules.parse_topic(@w <> ":t:12") == {:ok, @w, {:thread, 12}}
+
+      for bad <- [@w <> ":t:0", @w <> ":t:x", "nope:lobby", @w, @w <> ":x:1"],
+          do: assert(LiveRules.parse_topic(bad) == :error)
+    end
+
+    test "typing is relayed on a thread, at most every 400 ms" do
+      assert LiveRules.typing(:lobby, nil, 0) == :quiet
+      assert LiveRules.typing(nil, nil, 0) == :quiet
+      assert LiveRules.typing({:thread, 1}, nil, 0) == :relay
+      assert LiveRules.typing({:thread, 1}, 1000, 1399) == :quiet
+      assert LiveRules.typing({:thread, 1}, 1000, 1400) == :relay
+    end
+
+    test "one's own typing is never pushed back; a leaver typing in the last six seconds is heard to stop" do
+      assert LiveRules.own_typing?(%{"user_id" => "u1"}, "u1")
+      refute LiveRules.own_typing?(%{"user_id" => "u2"}, "u1")
+      refute LiveRules.still_typing?(nil, 10)
+      assert LiveRules.still_typing?(1000, 6999)
+      refute LiveRules.still_typing?(1000, 7000)
+      assert LiveRules.typing_payload("u1", nil, true) == %{"user_id" => "u1", "name" => "Someone", "typing" => true}
+    end
+  end
 end

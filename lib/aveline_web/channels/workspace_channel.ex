@@ -19,14 +19,15 @@ defmodule AvelineWeb.WorkspaceChannel do
   reader's role in the workspace changes (`Aveline.Workspaces.Live`): a
   removed member's channels leave, a promoted or demoted one hears `role`.
   The one thing sent up is `typing` on a thread's topic.
+
+  What a topic names and when typing is relayed or pushed are decided by
+  `Aveline.Chat.LiveRules` (pure); this module is the process plumbing.
   """
   use Phoenix.Channel
 
-  alias Aveline.Chat.{Limiter, Scope, Store}
+  alias Aveline.Chat.{Limiter, LiveRules, Scope, Store}
 
   @recheck_ms 60_000
-  @typing_gap_ms 400
-  @typing_quiet_ms 6_000
 
   @doc "Typing relays one account may send a minute, over all its sockets."
   @spec typing_per_minute() :: pos_integer()
@@ -58,25 +59,9 @@ defmodule AvelineWeb.WorkspaceChannel do
     end
   end
 
-  @doc "A topic's parts: `<workspace uuid>:lobby` or `<workspace uuid>:t:<thread id>`."
-  @spec parse_topic(String.t()) :: {:ok, Ecto.UUID.t(), :lobby | {:thread, pos_integer()}} | :error
-  def parse_topic(rest) do
-    case String.split(rest, ":") do
-      [id, "lobby"] ->
-        with {:ok, id} <- Ecto.UUID.cast(id), do: {:ok, id, :lobby}
-
-      [id, "t", raw] ->
-        with {:ok, id} <- Ecto.UUID.cast(id),
-             {:ok, n} when n > 0 <- Aveline.Chat.Rules.parse_bounded(raw) do
-          {:ok, id, {:thread, n}}
-        else
-          _ -> :error
-        end
-
-      _ ->
-        :error
-    end
-  end
+  @doc "A topic's parts (`Aveline.Chat.LiveRules.parse_topic/1`)."
+  @spec parse_topic(String.t()) :: {:ok, Ecto.UUID.t(), LiveRules.topic()} | :error
+  def parse_topic(rest), do: LiveRules.parse_topic(rest)
 
   # A member of the workspace, and for a thread, one of its threads.
   defp allowed(workspace_id, reader, topic) do
@@ -96,15 +81,10 @@ defmodule AvelineWeb.WorkspaceChannel do
 
   @impl true
   def handle_in("typing", _payload, socket) do
-    topic = socket.assigns[:chat_topic]
     now = System.monotonic_time(:millisecond)
-    last = socket.assigns[:chat_typing_at]
 
     cond do
-      topic in [nil, :lobby] ->
-        {:noreply, socket}
-
-      last != nil and now - last < @typing_gap_ms ->
+      LiveRules.typing(socket.assigns[:chat_topic], socket.assigns[:chat_typing_at], now) == :quiet ->
         {:noreply, socket}
 
       not still_in?(socket) ->
@@ -132,7 +112,7 @@ defmodule AvelineWeb.WorkspaceChannel do
   def handle_out("typing", payload, socket) do
     cond do
       not still_in?(socket) -> {:stop, :normal, socket}
-      payload["user_id"] == socket.assigns[:chat_reader] -> {:noreply, socket}
+      LiveRules.own_typing?(payload, socket.assigns[:chat_reader]) -> {:noreply, socket}
       true -> pushed(socket, "typing", payload)
     end
   end
@@ -171,9 +151,7 @@ defmodule AvelineWeb.WorkspaceChannel do
 
   @impl true
   def terminate(_reason, socket) do
-    at = socket.assigns[:chat_typing_at]
-
-    if at != nil and System.monotonic_time(:millisecond) - at < @typing_quiet_ms do
+    if LiveRules.still_typing?(socket.assigns[:chat_typing_at], System.monotonic_time(:millisecond)) do
       Phoenix.Channel.Server.broadcast_from(Aveline.PubSub, self(), socket.topic, "typing", typing(socket, false))
     end
 
@@ -191,9 +169,7 @@ defmodule AvelineWeb.WorkspaceChannel do
       else: assign(socket, :chat_name, Store.name(socket.assigns.chat_reader) || "Someone")
   end
 
-  defp typing(socket, on?) do
-    %{"user_id" => socket.assigns.chat_reader, "name" => socket.assigns[:chat_name] || "Someone", "typing" => on?}
-  end
+  defp typing(socket, on?), do: LiveRules.typing_payload(socket.assigns.chat_reader, socket.assigns[:chat_name], on?)
 
   @doc "Whether the socket's reader is still a member of the channel's workspace (and its thread is still there)."
   @spec still_in?(Phoenix.Socket.t()) :: boolean()
