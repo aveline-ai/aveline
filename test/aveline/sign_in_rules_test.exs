@@ -84,7 +84,7 @@ defmodule Aveline.SignIn.RulesTest do
     ]
 
     test "the caller's buckets: browser, address and source, each with its own ceiling" do
-      assert Rules.caller_buckets("her@example.com", "b1", "s1", @budget) == [
+      assert Rules.caller_buckets("her@example.com", "b1", "s1", @budget, :stranger) == [
                %Bucket{key: "start:browser:b1", limit: 10, window_s: 3_600},
                %Bucket{key: "start:address:her@example.com", limit: 30, window_s: 3_600},
                %Bucket{key: "start:source:s1", limit: 20, window_s: 3_600}
@@ -92,8 +92,23 @@ defmodule Aveline.SignIn.RulesTest do
     end
 
     test "no trusted source header and no browser tag: those buckets are left out" do
-      keys = "her@example.com" |> Rules.caller_buckets(nil, nil, @budget) |> Enum.map(& &1.key)
+      keys = "her@example.com" |> Rules.caller_buckets(nil, nil, @budget, :stranger) |> Enum.map(& &1.key)
       assert keys == ["start:address:her@example.com"]
+    end
+
+    test "a browser that signed in to the account before skips the address's bucket, never its own" do
+      keys = "her@example.com" |> Rules.caller_buckets("b1", "s1", @budget, :remembered) |> Enum.map(& &1.key)
+      assert keys == ["start:browser:b1", "start:source:s1"]
+    end
+
+    test "remembered tags: parsed from the cookie, five at most, newest first" do
+      tag = fn n -> String.pad_leading(Integer.to_string(n), 43, "a") end
+      assert Rules.remembered_tags(nil) == []
+      assert Rules.remembered_tags("junk.#{tag.(1)}.also junk") == [tag.(1)]
+      six = Enum.map_join(1..6, ".", tag)
+      assert length(Rules.remembered_tags(six)) == 5
+      assert Rules.remember([tag.(1), tag.(2)], tag.(2)) == [tag.(2), tag.(1)]
+      assert Rules.remember(Enum.map(1..5, tag), tag.(9)) == [tag.(9) | Enum.map(1..4, tag)]
     end
 
     test "everybody's bucket is its own, asked only for a stranger's mail" do

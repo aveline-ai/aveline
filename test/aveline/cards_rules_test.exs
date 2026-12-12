@@ -29,7 +29,7 @@ defmodule Aveline.CardsRulesTest do
   defp expected(%{state: :withdrawn}, :withdraw, _deployer), do: {:ok, :already_withdrawn}
   defp expected(_card, :withdraw, _deployer), do: {:error, :not_pending}
   defp expected(%{state: :approved, answered_role: :owner, spent: false}, :spend, _), do: {:ok, :spend}
-  defp expected(%{state: :approved, answered_role: :owner, spent: true}, :spend, _), do: {:ok, :already_spent}
+  defp expected(%{state: :approved, answered_role: :owner, spent: true}, :spend, _), do: {:error, :spent}
   defp expected(_card, :spend, _deployer), do: {:error, :not_approved}
   defp expected(card, :check, _deployer), do: {:ok, {:verdict, expected_verdict(card)}}
 
@@ -65,7 +65,7 @@ defmodule Aveline.CardsRulesTest do
     approved = %Rules{state: :approved, spent: false, answered_role: :owner}
     assert Rules.decide(approved, :spend, {:agent, :deployer}) == {:ok, :spend}
     spent = %{approved | spent: true}
-    assert Rules.decide(spent, :spend, {:agent, :deployer}) == {:ok, :already_spent}
+    assert Rules.decide(spent, :spend, {:agent, :deployer}) == {:error, :spent}
     assert Rules.verdict(spent) == :spent
   end
 

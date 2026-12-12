@@ -7,7 +7,7 @@ defmodule AvelineWeb.Doors do
   """
   import Plug.Conn
 
-  alias Aveline.SignIn.Context
+  alias Aveline.SignIn.{Context, Rules}
   alias AvelineWeb.Envelope
 
   @browser_key "browser"
@@ -21,12 +21,44 @@ defmodule AvelineWeb.Doors do
   @spec limit_tag() :: String.t()
   def limit_tag, do: @limit_tag
 
+  @doc "The remembered-accounts cookie's name in this build (`AvelineWeb.SessionCookie`)."
+  @spec remembered_cookie() :: String.t()
+  def remembered_cookie, do: AvelineWeb.SessionCookie.remembered(secure?())
+
+  @doc "Whether this build's cookies are Secure."
+  @spec secure?() :: boolean()
+  def secure?, do: AvelineWeb.Endpoint.session_options()[:secure]
+
+  @doc """
+  After a sign-in, this browser remembers the account (`avl_known`: up to
+  five tags, host-only, HttpOnly, Lax, a year; not a credential), so a
+  stranger spending the address's sign-in bucket cannot lock this browser
+  out (docs/identity.md, "Rate limits").
+  """
+  @spec remember(Plug.Conn.t(), String.t()) :: Plug.Conn.t()
+  def remember(conn, user_id) do
+    conn = fetch_cookies(conn)
+    tag = Aveline.SignIn.Secrets.remember_tag(conn.secret_key_base, user_id)
+    tags = conn.cookies |> Map.get(remembered_cookie()) |> Rules.remembered_tags() |> Rules.remember(tag)
+
+    put_resp_cookie(conn, remembered_cookie(), Enum.join(tags, "."),
+      http_only: true,
+      secure: secure?(),
+      same_site: "Lax",
+      path: "/",
+      max_age: 365 * 86_400
+    )
+  end
+
   @spec sign_in_context(Plug.Conn.t()) :: Context.t()
   def sign_in_context(conn) do
     %Context{
       now: DateTime.utc_now(),
       browser: get_session(conn, @browser_key),
       tag: get_session(conn, @limit_tag),
+      remembered:
+        conn |> fetch_cookies() |> Map.get(:cookies) |> Map.get(remembered_cookie()) |> Rules.remembered_tags(),
+      remember_secret: conn.secret_key_base,
       source: AvelineWeb.ClientSource.key(conn),
       signup_mode: Aveline.Settings.signup_mode(),
       budget: Aveline.Settings.sign_in_mail_budget(),

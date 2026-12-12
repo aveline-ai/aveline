@@ -156,6 +156,9 @@ caller.
   `approved`.
 - **One card, one use.** The moment you act on an approval run
   `bin/workshop spend --card <id>`. From then on `approved` exits 13.
+  Spend once; a second spend is refused (`409 spent`, `bin/workshop`
+  exits 5), whether it comes later or at the same moment: of two spends at
+  once exactly one lands (`WHERE spent_at IS NULL`).
 - **A card superseded or no longer wanted is withdrawn** at once
   (`bin/workshop withdraw --card <id>`, only while pending). A withdrawn
   card is never a valid approval (`approved` exits 14).
@@ -238,3 +241,27 @@ Words never approve; only an owner's tap on a card does.
 4. **On a suspected compromise**: rotate the deployer key; read the
    recent cards' facts (`GET agent/approvals/:id`: who answered, when,
    spent) and the deploys since.
+
+## The door, and its budgets
+
+Every agent request names its key in `Authorization: Bearer wsa_...`
+(`AvelineWeb.Plugs.AgentDoor`):
+
+- **The key is looked up first**, by its sha256 within the workspace the
+  slug names. A valid key is never refused because of its address: a
+  flood of wrong keys from the same address (or, behind a proxy with no
+  `CLIENT_IP_HEADER`, from anywhere) does not shut out a workspace's
+  agents.
+- **A failed lookup** (no workspace at the slug, no key, a wrong, revoked
+  or other workspace's key) gets the unknown answer, byte for byte, after
+  the same database work in every case, so neither the answer nor its time
+  says which slugs exist. Failed lookups spend their address's minute (240);
+  past it the answer is still the unknown answer.
+- **A valid key over its own minute** (240 requests) is answered 429
+  `rate_limited` with `retry-after` and a sentence: it is the workspace's
+  own agent, told to slow down, never the unknown answer.
+
+**Production sets `CLIENT_IP_HEADER`** (on Fly: `fly-client-ip`), so an
+address's budget is the visitor's and not every request's through the
+proxy (docs/identity.md, "Rate limits"; docs/testing.md, "Merging, gating,
+deploying").

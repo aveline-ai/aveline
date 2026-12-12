@@ -24,6 +24,17 @@ defmodule Aveline.SignIn.Secrets do
     |> String.pad_leading(6, "0")
   end
 
+  @doc """
+  The tag a browser keeps for an account it has signed in to (the
+  `avl_known` cookie): an HMAC of the account's id under the instance's
+  secret, so nobody can make one for an account they have not signed in
+  to. Not a credential: it only lets that browser skip the address's
+  sign-in bucket.
+  """
+  @spec remember_tag(binary(), String.t()) :: String.t()
+  def remember_tag(secret, user_id) when is_binary(secret) and is_binary(user_id),
+    do: :crypto.mac(:hmac, :sha256, secret, "remember:" <> user_id) |> Base.url_encode64(padding: false)
+
   @doc "The sha256 of a secret: what is stored and compared."
   @spec hash(String.t()) :: binary()
   def hash(secret) when is_binary(secret), do: :crypto.hash(:sha256, secret)

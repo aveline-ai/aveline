@@ -635,16 +635,17 @@ defmodule Aveline.Chat.AgentDoors do
 
   @doc """
   `POST approvals/:message_id/spend`: the deployer has used this approval.
-  The card is spent from then on, once: a second call keeps the first
-  time. Only a card an owner approved can be spent (409 otherwise).
-  `{approval}`, the card's facts.
+  The card is spent from then on, once: a second spend, later or at the
+  same moment, is 409 `spent` (the write is `WHERE spent_at IS NULL`, so
+  of two at once exactly one lands). Only a card an owner approved can be
+  spent (409 otherwise). `{approval}`, the card's facts.
   """
   @spec spend_json(Scope.t(), Agent.t(), term()) :: answer()
   def spend_json(scope, agent, raw_id) do
     with :ok <- deployer_only(agent),
          {:ok, id, message, card} <- a_card(scope, raw_id),
-         {:ok, effect} <- card_decision(card, :spend, agent) do
-      if effect == :spend, do: Store.spend(scope, id)
+         {:ok, :spend} <- card_decision(card, :spend, agent),
+         true <- Store.spend(scope, id) || {:error, People.card_refusal(:spent)} do
       spent = Store.message(scope, id) || message
       {:ok, ok([{"approval", Wire.card_fact_json(spent)}])}
     end

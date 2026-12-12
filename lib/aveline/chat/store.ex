@@ -1117,18 +1117,20 @@ defmodule Aveline.Chat.Store do
     ).num_rows == 1
   end
 
-  @doc "Spend an approved card: `spent_at` set once (a second call keeps the first time)."
-  @spec spend(scope(), integer()) :: :ok
+  @doc """
+  Spend an approved card, once: the update only matches while `spent_at`
+  is null, so of two spends at once exactly one writes. True when this
+  call wrote it.
+  """
+  @spec spend(scope(), integer()) :: boolean()
   def spend(scope, id) do
     query!(
       scope,
-      "UPDATE messages SET spent_at = coalesce(spent_at, (clock_timestamp() AT TIME ZONE 'UTC')) " <>
+      "UPDATE messages SET spent_at = (clock_timestamp() AT TIME ZONE 'UTC') " <>
         "WHERE workspace_id = $W AND id = $1 AND kind = 'approval' AND approval_state = 'approved' " <>
-        "AND answered_role = 'owner'",
+        "AND answered_role = 'owner' AND spent_at IS NULL",
       [id]
-    )
-
-    :ok
+    ).num_rows == 1
   end
 
   @doc """

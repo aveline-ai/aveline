@@ -231,6 +231,12 @@ earlier one moved aside, screenshots beside a red one).
     bin/gate --check SHA     # exit 0 when SHA's tree passed
     bin/gate --tip           # origin/<trunk>, freshly fetched, verified, as a full sha
 
+**Before a first deploy**, the instance's secrets include
+`CLIENT_IP_HEADER=fly-client-ip` (Fly's proxy sets that header and drops a
+visitor's own): without it every request shares one address for the
+sign-in and agent-door budgets (docs/agents.md, "The door, and its
+budgets").
+
 **`bin/deploy [--expect SHA] [--dry-run]`**: the only way a commit reaches
 a Fly instance of v2. The app is `AVELINE_FLY_APP`, or `AVELINE_FLY_APP=<app>`
 in `.aveline-deploy` at the top of your checkout (ignored by git): there is

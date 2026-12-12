@@ -228,9 +228,11 @@ assets/js/                       app.js (the Elm boot, the workspace's install),
 priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
-playwright/                      the smokes (test-signin, test-chat; lanes.txt, lib/), and workspace/: the
-                                 workspace page's walk against its stub (test-only; docs/testing.md)
-bin/                             check, test-lint, check-prod-release, check-hex-advisories
+playwright/                      the smokes test-signin and test-chat (test-*/test.js, listed in lanes.txt;
+                                 lib/: browser, guard), and workspace/: the workspace page's walk against
+                                 its stub (test-only; docs/testing.md)
+bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
+                                 smoke-dbs, merge, gate, deploy; lib/ (trunk, worktrees)
 docs/                            identity, api, agents, testing, design-system, client
 ```
 
