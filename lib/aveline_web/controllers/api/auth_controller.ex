@@ -107,12 +107,13 @@ defmodule AvelineWeb.Api.AuthController do
   # session's token goes in, and a fresh CSRF token rides back in the body.
   # Public so the dev-only login-as finishes a sign-in exactly as this does.
   @spec apply_sign_in(Plug.Conn.t(), SignedIn.t()) :: {Plug.Conn.t(), String.t()}
-  def apply_sign_in(conn, %SignedIn{session_token: token, user: user}) do
+  def apply_sign_in(conn, %SignedIn{session_token: token, user: user, invite_id: invite_id}) do
     conn
     |> Doors.remember(user.id)
     |> clear_session()
     |> configure_session(renew: true)
     |> put_session(Reader.session_key(), token)
+    |> then(fn conn -> if invite_id, do: put_session(conn, Doors.invite_key(), invite_id), else: conn end)
     |> fresh_csrf()
   end
 

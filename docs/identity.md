@@ -182,16 +182,26 @@ against a person who forwards their own link.)
   token (a GET never joins anyone), signed in: a member, recorded with who
   made the link; someone already in keeps their role.
 - **Signed out**, the page signs in first: it starts the sign-in with the
-  link's token (`POST /papi/auth/start {email, next: "/invite/<token>",
-  invite: <token>}`). In `SIGNUP=invite` that start's row carries the
-  invite (`login_tokens.invite_id`): it is bound to this start, from the
-  browser that holds the link (and its code to that browser), never to an
-  address someone types elsewhere later. The account is made only if the
-  invite is still valid when the sign-in is spent. Then `next` brings the
-  person back to the link, where Join is the POST. (That `next` is the
-  link, kept on the sign-in's row until the daily sweep: an invite token is
-  no key to any account, only to joining as a member, and the request
-  logs filter both `invite` and `next`.)
+  link's token (`POST /papi/auth/start {email, invite: <token>}`). That
+  start's row keeps only the invite's id (`login_tokens.invite_id`),
+  **never its token**: a `next` under `/invite/` is never stored
+  (`Rules.stored_next/1`), so no row and no page (the mailed link's
+  included) holds the token. In `SIGNUP=invite` the invite is what lets the
+  sign-in make the account: bound to this start, from the browser that
+  holds the link (and its code to that browser), never to an address
+  someone types elsewhere later, and only while the invite is still valid
+  when the sign-in is spent.
+- **Back to the join page.** When that sign-in finishes in the browser
+  that started it (the code, or the mailed link opened there) and the
+  invite is still valid, the answer's `next` is `/invite/continue` and the
+  new session carries the invite's id (`Rules.carry_invite/2`). The
+  join page at `/invite/continue` (and `GET /papi/invites/continue`) is
+  that invite's, by no token; Join is `POST /papi/invites/continue/accept`
+  with forgery protection, and it drops the carried id. Another browser
+  that opens the mailed link is signed in but carries nothing (`next` is
+  `/`). An invite revoked or expired meanwhile, and a browser carrying
+  none, get the unknown answer. The request logs still filter `invite`
+  and `next` (a client may send either).
 
 ## No mail: the operator's link
 

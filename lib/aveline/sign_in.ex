@@ -40,7 +40,7 @@ defmodule Aveline.SignIn do
 
       case Rules.decide_start(caller, account, ctx.signup_mode, invite_id != nil) do
         :silent -> :ok
-        {:issue, mail} -> issue(address, Rules.local_path(params["next"]), mail, invite_id, ctx)
+        {:issue, mail} -> issue(address, Rules.stored_next(params["next"]), mail, invite_id, ctx)
       end
     end
   end
@@ -156,21 +156,32 @@ defmodule Aveline.SignIn do
   # session for this browser.
   defp redeem(%Pending{} = pending, ctx) do
     existing = Users.by_email(pending.email)
+    invited = Members.valid_invite?(pending.invite_id, ctx.now)
 
     with {:ok, user, new?} <-
            pending
-           |> Rules.decide_redeem(
-             existing && existing.id,
-             ctx.signup_mode,
-             Members.valid_invite?(pending.invite_id, ctx.now)
-           )
+           |> Rules.decide_redeem(existing && existing.id, ctx.signup_mode, invited)
            |> account(pending, existing, ctx.now) do
       session_token = Secrets.token()
       :ok = Sessions.create(user.id, Secrets.hash(session_token), ctx.now)
 
-      {:ok, %SignedIn{user: user, new?: new?, next: Rules.where_next(pending.next), session_token: session_token}}
+      # A sign-in from an invite's page goes back to the join page by no
+      # token: the session carries the invite's id, into the browser that
+      # started the sign-in only.
+      {next, invite_id} =
+        case Rules.carry_invite(invited, same_browser?(pending, ctx)) do
+          :carry -> {Rules.continue_path(), pending.invite_id}
+          :drop -> {Rules.where_next(pending.next), nil}
+        end
+
+      {:ok, %SignedIn{user: user, new?: new?, next: next, session_token: session_token, invite_id: invite_id}}
     end
   end
+
+  defp same_browser?(%Pending{browser_hash: hash}, %Context{browser: key}) when is_binary(hash) and is_binary(key),
+    do: :crypto.hash_equals(hash, Secrets.hash(key))
+
+  defp same_browser?(_pending, _ctx), do: false
 
   defp account({:existing, _id}, _pending, %User{} = user, now) do
     :ok = Users.touch_login(user.id, now)

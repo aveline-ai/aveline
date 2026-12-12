@@ -29,8 +29,13 @@ defmodule AvelineWeb.Api.InviteController do
   @spec accept(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def accept(conn, _params) do
     case conn.assigns.reader do
-      nil -> Doors.send_envelope(conn, {:error, :signed_out})
-      reader -> reply(conn, MemberDoors.accept_json(conn.assigns.invite, reader.user_id, DateTime.utc_now()))
+      nil ->
+        Doors.send_envelope(conn, {:error, :signed_out})
+
+      reader ->
+        conn
+        |> delete_session(Doors.invite_key())
+        |> reply(MemberDoors.accept_json(conn.assigns.invite, reader.user_id, DateTime.utc_now()))
     end
   end
 end

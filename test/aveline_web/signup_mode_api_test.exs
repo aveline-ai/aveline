@@ -71,7 +71,7 @@ defmodule AvelineWeb.SignupModeApiTest do
       {scope, owner, token}
     end
 
-    test "makes the new account; the next stop is the link, where Join is a POST" do
+    test "makes the new account; the next stop is the join page (by no token), where Join is a POST" do
       {_scope, _owner, token} = invite_token()
       with_signup(:invite)
 
@@ -82,7 +82,7 @@ defmodule AvelineWeb.SignupModeApiTest do
 
       body = asked |> carry_on() |> post("/papi/auth/link", %{"token" => link}) |> json_response(200)
       assert body["new"] == true
-      assert body["next"] == "/invite/#{token}"
+      assert body["next"] == "/invite/continue"
       assert Repo.get_by!(User, email: "new@example.com")
     end
 

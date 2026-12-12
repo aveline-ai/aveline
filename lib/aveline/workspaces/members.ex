@@ -237,6 +237,27 @@ defmodule Aveline.Workspaces.Members do
     end
   end
 
+  @doc """
+  The invite an id names, whatever its state, with its workspace: what a
+  sign-in carried on to the join page (`/invite/continue`) reads.
+  """
+  @spec by_id(Ecto.UUID.t()) :: {Scope.t(), String.t(), Invite.t()} | nil
+  def by_id(invite_id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(invite_id),
+         [[id, slug, name]] <-
+           Repo.query!(
+             "SELECT w.id::text, w.slug, w.name FROM invites i JOIN workspaces w ON w.id = i.workspace_id " <>
+               "WHERE i.id = $1::text::uuid AND w.deleted_at IS NULL",
+             [uuid]
+           ).rows,
+         scope = Scope.of(id, slug),
+         [row] <- run!(scope, invite_select() <> "AND i.id = $1::text::uuid", [uuid]).rows do
+      {scope, name, to_invite(row)}
+    else
+      _ -> nil
+    end
+  end
+
   @doc "Whether an invite (by id) is valid at `now`: a sign-in in SIGNUP=invite asks this at redemption."
   @spec valid_invite?(Ecto.UUID.t() | nil, DateTime.t()) :: boolean()
   def valid_invite?(nil, _now), do: false

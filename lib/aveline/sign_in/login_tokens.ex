@@ -139,5 +139,11 @@ defmodule Aveline.SignIn.LoginTokens do
   defp to_pending(nil), do: nil
 
   defp to_pending(%LoginToken{} = row),
-    do: %Pending{email: row.email, next: row.next, may_create: row.may_create, invite_id: row.invite_id}
+    do: %Pending{
+      email: row.email,
+      next: row.next,
+      may_create: row.may_create,
+      invite_id: row.invite_id,
+      browser_hash: row.browser_hash
+    }
 end
