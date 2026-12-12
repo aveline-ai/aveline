@@ -1,4 +1,4 @@
-module Main exposing (main)
+port module Main exposing (main)
 
 {-| The whole client: one `Browser.application` that owns every URL. The
 shell's flags say who is reading (`Session`), and `/papi/me` is asked on
@@ -36,9 +36,11 @@ import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
 import Route exposing (Route)
 import Session exposing (Session)
+import Ui.Chrome as Chrome exposing (Chrome)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
 import Ui.Shell as Shell
+import Ui.Sidebar as Sidebar
 import Ui.SignIn as SignIn
 import Url exposing (Url)
 import Workspace.Bell as Bell
@@ -46,20 +48,27 @@ import Workspace.Config
 import Workspace.Menu
 import Workspace.Page as Chat
 import Workspace.Route as WRoute
-import Workspace.Sections as Sections
+import Workspace.Sections as Sections exposing (Section)
+
+
+{-| Remember the sidebar collapsed (True) or not, in this browser.
+-}
+port storeSidebar : Bool -> Cmd msg
 
 
 type alias Flags =
     { session : Session
     , login : Maybe String
+    , sidebarCollapsed : Bool
     }
 
 
 flagsDecoder : D.Decoder Flags
 flagsDecoder =
-    D.map2 Flags
+    D.map3 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "sidebarCollapsed" D.bool, D.succeed False ])
 
 
 type Page
@@ -85,6 +94,9 @@ type alias Model =
 
     -- The bell of the workspace on screen, a member's alone.
     , bell : Maybe { slug : String, bell : Bell.Model }
+
+    -- The workspace frame's drawer and collapse (`Ui.Chrome`)
+    , chrome : Chrome
     }
 
 
@@ -103,6 +115,9 @@ type Msg
     | PressedEscape
     | HomeMsg Home.Msg
     | NewMsg NewWorkspace.Msg
+    | ChromeMsg Chrome.Msg
+    | PickedSection Section
+    | Trapped String
     | ChatMsg Chat.Msg
     | BellMsg Bell.Msg
     | LoginMsg Login.Msg
@@ -126,7 +141,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing }
+                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing, sidebarCollapsed = False }
 
         ( model, cmd ) =
             go flags.login
@@ -140,6 +155,7 @@ init raw url key =
                 , loginFlags = flags.login
                 , origin = originOf url
                 , bell = Nothing
+                , chrome = Chrome.init flags.sidebarCollapsed
                 }
     in
     ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] )
@@ -228,7 +244,37 @@ update msg model =
             ( model, Nav.load href )
 
         UrlChanged url ->
-            go Nothing (Route.fromUrl url) { model | menu = Nothing, bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell }
+            go Nothing
+                (Route.fromUrl url)
+                { model
+                    | menu = Nothing
+                    , bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell
+                    , chrome = Chrome.update Chrome.Navigated model.chrome |> Tuple.first
+                }
+
+        ChromeMsg sub ->
+            chrome sub model
+
+        PickedSection section ->
+            -- The Chat row always lands on the fresh list (a new thread
+            -- left unsent is dropped, as the Workshop's Inbox tab did).
+            let
+                ( closedModel, cmd ) =
+                    chrome Chrome.Picked { model | menu = Nothing }
+            in
+            case ( section, closedModel.page ) of
+                ( Sections.Chat, WorkspacePage current ) ->
+                    let
+                        ( next, chatCmd, _ ) =
+                            Chat.update Chat.InboxTab current.chat
+                    in
+                    ( { closedModel | page = WorkspacePage { current | chat = next } }, Cmd.batch [ cmd, Cmd.map ChatMsg chatCmd ] )
+
+                _ ->
+                    ( closedModel, cmd )
+
+        Trapped target ->
+            ( model, Focus.after target Focused )
 
         GotMe (Ok me) ->
             settle { model | session = model.session |> Session.withUser me.user |> Session.withCsrf me.csrf }
@@ -294,7 +340,12 @@ update msg model =
             ( { model | dialog = Nothing }, Cmd.none )
 
         PressedEscape ->
-            ( { model | dialog = Nothing, menu = Nothing }, Cmd.none )
+            -- One layer at a time: a dialog or a menu first, then the drawer.
+            if model.dialog /= Nothing || model.menu /= Nothing then
+                ( { model | dialog = Nothing, menu = Nothing }, Cmd.none )
+
+            else
+                chrome Chrome.PressedEscape model
 
         HomeMsg sub ->
             case model.page of
@@ -444,6 +495,27 @@ originOf url =
     )
         ++ url.host
         ++ (url.port_ |> Maybe.map (\p -> ":" ++ String.fromInt p) |> Maybe.withDefault "")
+
+
+{-| The frame's state moved (`Ui.Chrome`): its effect run.
+-}
+chrome : Chrome.Msg -> Model -> ( Model, Cmd Msg )
+chrome msg model =
+    let
+        ( next, effect ) =
+            Chrome.update msg model.chrome
+    in
+    ( { model | chrome = next }
+    , case effect of
+        Chrome.NoEffect ->
+            Cmd.none
+
+        Chrome.FocusOn target ->
+            Focus.after target Focused
+
+        Chrome.Remember collapsed ->
+            storeSidebar collapsed
+    )
 
 
 andThen : (Model -> ( Model, Cmd Msg )) -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
@@ -620,7 +692,7 @@ subscriptions model =
 
 shellKeys : Model -> Sub Msg
 shellKeys model =
-    if model.dialog /= Nothing || model.menu /= Nothing then
+    if model.dialog /= Nothing || model.menu /= Nothing || model.chrome.drawer then
         Browser.Events.onKeyDown
             (D.field "key" D.string
                 |> D.andThen
@@ -651,13 +723,7 @@ view model =
     , body =
         [ Shell.view
             { session = model.session
-            , current =
-                case model.route of
-                    Route.Workspace slug _ ->
-                        Just slug
-
-                    _ ->
-                        Nothing
+            , frame = frame model
             , bell =
                 case ( model.bell, model.session.me ) of
                     ( Just b, _ ) ->
@@ -672,16 +738,6 @@ view model =
 
                         else
                             Shell.NoBell
-            , chat =
-                case model.page of
-                    WorkspacePage _ ->
-                        True
-
-                    WorkspaceHeld ->
-                        True
-
-                    _ ->
-                        False
             , open = model.menu
             , onToggle = ToggledMenu
             , onClose = ClosedMenus
@@ -700,6 +756,58 @@ view model =
                 Html.text ""
         ]
     }
+
+
+{-| The chrome a page sits in: a workspace's (the sidebar), for a member at
+its address while its page is up or held; the plain bar anywhere else.
+-}
+frame : Model -> Shell.Frame Msg
+frame model =
+    case ( model.route, model.page ) of
+        ( Route.Workspace slug at, WorkspacePage current ) ->
+            workspaceFrame model slug at (Chat.liveVersion current.chat)
+
+        ( Route.Workspace slug at, WorkspaceHeld ) ->
+            workspaceFrame model slug at Nothing
+
+        _ ->
+            Shell.Plain
+
+
+workspaceFrame : Model -> String -> WRoute.Route -> Maybe String -> Shell.Frame Msg
+workspaceFrame model slug at live =
+    case placeOf model.session slug of
+        Just place ->
+            let
+                unread =
+                    model.bell |> Maybe.map (.bell >> Bell.unread) |> Maybe.withDefault 0
+            in
+            Shell.InWorkspace
+                { place = place
+                , places = Session.workspaces model.session
+                , pageBase = Route.workspaceBase slug
+                , entries = Sections.forReader Sections.shipped (place.role == Session.Owner)
+                , active = Sections.activeFor at
+                , count = Sidebar.counts { unread = unread, live = live }
+                , nested = always []
+                , onPick = PickedSection
+                , collapsed = model.chrome.collapsed
+                , drawer = model.chrome.drawer
+                , onCollapse = ChromeMsg Chrome.ToggledCollapse
+                , onDrawer =
+                    \open ->
+                        ChromeMsg
+                            (if open then
+                                Chrome.OpenDrawer
+
+                             else
+                                Chrome.CloseDrawer
+                            )
+                , onTrap = Trapped
+                }
+
+        Nothing ->
+            Shell.Plain
 
 
 viewPage : Model -> Html Msg

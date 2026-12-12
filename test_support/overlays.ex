@@ -15,8 +15,10 @@ defmodule AvelineWeb.Overlays do
   @spec sites() :: [{String.t(), :tapped | :address, String.t()}]
   def sites do
     [
-      {"assets/src/Ui/Shell.elm:view", :tapped,
-       "the bar's menus' clear layer (the workspace menu, the account menu): a tap on their button"},
+      {"assets/src/Ui/Shell.elm:scrim", :tapped,
+       "the menus' clear layer (the workspace switcher, the account menu): a tap on their button"},
+      {"assets/src/Ui/Shell.elm:inWorkspace", :tapped,
+       "the phone's sidebar drawer and its scrim: a tap on the slim bar's menu button (Escape, a tap beside it or a section closes it)"},
       {"assets/src/Main.elm:view", :tapped, "the sign-in dialog: Log in in the account menu"},
       {"assets/src/Workspace/Viewer.elm:view", :tapped,
        "the image viewer, full screen: a tap on an image or a grid's cell in a thread"},

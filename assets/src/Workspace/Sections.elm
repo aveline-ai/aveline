@@ -1,4 +1,4 @@
-module Workspace.Sections exposing (Entry, Section(..), all, allows, entries, isShown, shipped, visible)
+module Workspace.Sections exposing (Entry, Group(..), Section(..), Who(..), activeFor, all, allows, entries, forReader, isShown, shipped, visible)
 
 {-| A workspace's sections: the one data-driven list of what is drawn
 (each its label, its address, its icon), which later parts of Aveline v2
@@ -32,9 +32,10 @@ type Section
     | Connect
 
 
-{-| A section as a bar or a sidebar draws it: `key` names its ids
-(`av-tab-<key>`; the chat keeps the Workshop's `inbox`), `icon` one of
-the sheet's (`av-ico-<icon>`).
+{-| A section as the sidebar draws it (`Ui.Sidebar`): `key` names its
+row's id (`side-<key>`; the chat keeps the Workshop's `inbox`), `icon`
+one of the sheet's (`av-ico-<icon>`), `group` the sidebar's top or its
+foot, `who` whether every member sees it or an owner alone.
 -}
 type alias Entry =
     { section : Section
@@ -42,19 +43,35 @@ type alias Entry =
     , label : String
     , route : Route
     , icon : String
+    , group : Group
+    , who : Who
     }
+
+
+{-| Where in the sidebar: the sections at its top, or its foot.
+-}
+type Group
+    = Top
+    | Foot
+
+
+{-| Who sees a section's row: every member, or an owner alone.
+-}
+type Who
+    = Everyone
+    | Owners
 
 
 {-| Every section, in the order they are drawn.
 -}
 entries : List Entry
 entries =
-    [ { section = Chat, key = "inbox", label = "Chat", route = Route.Inbox, icon = "chat-bubble-left-right" }
-    , { section = Releases, key = "releases", label = "Releases", route = Route.Releases, icon = "rocket-launch" }
-    , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text" }
-    , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar" }
-    , { section = MyAgent, key = "agent", label = "My agent", route = Route.MyAgent, icon = "cog-6-tooth" }
-    , { section = Connect, key = "connect", label = "Connect agent", route = Route.Connect, icon = "cog-6-tooth" }
+    [ { section = Chat, key = "inbox", label = "Chat", route = Route.Inbox, icon = "chat-bubble-left-right", group = Top, who = Everyone }
+    , { section = Releases, key = "releases", label = "Releases", route = Route.Releases, icon = "rocket-launch", group = Top, who = Everyone }
+    , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text", group = Top, who = Everyone }
+    , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar", group = Top, who = Everyone }
+    , { section = MyAgent, key = "agent", label = "My agent", route = Route.MyAgent, icon = "sparkles", group = Foot, who = Everyone }
+    , { section = Connect, key = "connect", label = "Connect agent", route = Route.Connect, icon = "cog-6-tooth", group = Foot, who = Owners }
     ]
 
 
@@ -82,6 +99,45 @@ isShown shown section =
 visible : List Section -> List Entry
 visible shown =
     List.filter (\e -> isShown shown e.section) entries
+
+
+{-| The entries a reader sees with these sections shown: an owner every
+one, a member those for everyone.
+-}
+forReader : List Section -> Bool -> List Entry
+forReader shown owner =
+    visible shown |> List.filter (\e -> owner || e.who == Everyone)
+
+
+{-| The section an address is in: the sidebar's row it lights.
+-}
+activeFor : Route -> Section
+activeFor route =
+    case route of
+        Route.Inbox ->
+            Chat
+
+        Route.Thread _ ->
+            Chat
+
+        Route.Releases ->
+            Releases
+
+        Route.Release _ ->
+            Releases
+
+        Route.MyAgent ->
+            MyAgent
+
+        Route.Connect ->
+            Connect
+
+        Route.Docs at ->
+            if isQuery at then
+                Queries
+
+            else
+                Docs
 
 
 {-| Whether an address is one the page answers with these sections shown.

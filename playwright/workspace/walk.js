@@ -12,7 +12,7 @@
 const { chromium } = require("playwright");
 const fs = require("fs");
 
-const shots = process.env.SHOTS || "/tmp/aveline-v2-pr3";
+const shots = process.env.SHOTS || "/tmp/aveline-v2-sidebar";
 fs.mkdirSync(shots, { recursive: true });
 const stubPort = Number(process.env.STUB_PORT || 4785);
 const base = process.env.BASE || `http://localhost:${stubPort}`;
@@ -73,16 +73,55 @@ async function walk(browser, { width, height, scheme }) {
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-inbox .av-item");
   check((await page.title()).includes("Acme"), "the title names the workspace");
-  check(await page.locator("#workspace-current").innerText() === "Acme", "the bar's workspace menu names it");
+  check((await page.locator("#workspace-current").textContent()) === "Acme", "the sidebar's switcher names it");
   await page.waitForSelector("#av-bell-count");
   check(await page.locator("#av-bell-count").isVisible(), "the bell counts the agent's unread news");
-  check(await page.locator("#av-tab-inbox").innerText() === "Chat", "the chat's tab says Chat");
-  check(await page.locator("#av-tab-docs").count() === 0 && await page.locator("#av-agent-open").count() === 0, "Docs and My agent are not drawn (Workspace.Sections)");
+  check((await page.locator("#side-inbox .av-side-label").textContent()) === "Chat", "the chat's row says Chat");
+  check(await page.locator("#side-docs").count() === 0 && await page.locator("#side-agent").count() === 0, "Docs and My agent are not drawn (Workspace.Sections)");
   await page.waitForTimeout(200);
   check(sock.joins.includes("w:11111111-2222-4333-8444-555555555555:lobby"), "the lobby joined is the workspace's: w:<id>:lobby");
-  const bar0 = await box(page, ".av-bar");
+  const bar0 = await box(page, "#page");
   const bell0 = await box(page, "#av-bell");
   await shoot(page, tag, "01-inbox");
+
+  // The frame: on a phone the drawer (focus in, Escape out, focus back,
+  // the page unmoved); wide, the collapse (remembered across a reload).
+  const page0 = await box(page, "#page");
+  if (await page.locator("#nav-open").isVisible()) {
+    await page.click("#nav-open");
+    await page.waitForSelector(".av-shell.is-drawer");
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === "workspace-button");
+    check(true, "the drawer opens with focus on the switcher");
+    check((await box(page, "#page")) === page0, "the page does not move as the drawer opens");
+    await shoot(page, tag, "01b-drawer-open");
+    await page.click("#workspace-button");
+    await page.waitForSelector("#workspace-menu");
+    await shoot(page, tag, "01c-switcher-open");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".av-shell.is-drawer"));
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === "nav-open");
+    check(true, "Escape closes the menu, then the drawer, and focus goes back to the menu button");
+  } else {
+    await page.click("#workspace-button");
+    await page.waitForSelector("#workspace-menu");
+    await shoot(page, tag, "01c-switcher-open");
+    await page.keyboard.press("Escape");
+    await page.click("#side-collapse");
+    await page.waitForSelector(".av-shell.is-collapsed");
+    await shoot(page, tag, "01d-collapsed");
+    await page.reload();
+    await page.waitForSelector(".av-shell.is-collapsed #av-inbox");
+    check(true, "the collapse is remembered across a reload");
+    check((await page.locator("#side-inbox").getAttribute("data-tip")) === "Chat", "collapsed, a row names itself in a tip");
+    await page.click("#side-collapse");
+    await page.waitForSelector(".av-shell:not(.is-collapsed)");
+  }
+  await page.goto(`${base}/w/acme/connect`);
+  await page.waitForSelector("#av-connect-mint");
+  await shoot(page, tag, "01e-connect-agent");
+  await page.goto(`${base}/w/acme`);
+  await page.waitForSelector("#av-inbox .av-item");
 
   // Pin: the row moves to the pins, nothing in its line moves
   const pin = page.locator("#av-pin-12");
@@ -103,7 +142,7 @@ async function walk(browser, { width, height, scheme }) {
   check(heads.some((h) => /bo/.test(h) && /MEMBER/.test(h) && !/AGENT/.test(h)), "a person's head: name and role, no AGENT");
   check(heads.some((h) => /The deployer/.test(h) && /AGENT/.test(h)), "the deployer's head: 'The deployer' and AGENT");
   check(heads.some((h) => /bo's agent/.test(h) && /AGENT/.test(h)), "a builder's head: \"bo's agent\" and AGENT");
-  const bar1 = await box(page, ".av-bar");
+  const bar1 = await box(page, "#page");
   const foot0 = await box(page, "#av-foot");
   await shoot(page, tag, "03-thread");
   await page.locator("#av-input").fill("Ok");
@@ -134,7 +173,7 @@ async function walk(browser, { width, height, scheme }) {
   const stamp = await page.locator("[data-msg-id='104'] .av-stamp").innerText();
   check(/approved by ann/i.test(stamp) && /PERSON/.test(stamp), "the stamp names the approver, marked a person");
   await shoot(page, tag, "06-card-approved");
-  check(await box(page, ".av-bar") === bar1, "the bar does not move as the card is answered");
+  check(await box(page, "#page") === bar1, "the page does not move as the card is answered");
 
   // The form: open, a pick, the review, sent and answered
   const form = page.locator("#av-form-7");
@@ -155,7 +194,7 @@ async function walk(browser, { width, height, scheme }) {
   // A live line: the agent writes elsewhere; the bell asks again
   sock.push("w:11111111-2222-4333-8444-555555555555:lobby", "activity", { thread_id: 14, kind: "message", message_id: 999, author_id: null, at_ms: Date.now(), preview: "x" });
   await page.waitForTimeout(300);
-  check(await box(page, ".av-bar") === bar1 && await box(page, "#av-bell") === bell0, "the bar and the bell do not move as news lands");
+  check(await box(page, "#page") === bar1 && await box(page, "#av-bell") === bell0, "the page and the bell do not move as news lands");
 
   // The bell's panel
   await page.locator("#av-bell").click();
@@ -206,6 +245,7 @@ async function walk(browser, { width, height, scheme }) {
   // Another workspace: the old one's channels left, the new one's joined; its empty states
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-inbox .av-item");
+  if (await page.locator("#nav-open").isVisible()) await page.click("#nav-open");
   await page.locator("#workspace-button").click();
   await page.locator("a[data-slug='beta']").click();
   await page.waitForSelector(".av-list-empty");
@@ -227,10 +267,10 @@ async function walk(browser, { width, height, scheme }) {
   // Away from any workspace: the bell's slot held, the socket closed
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-bell");
-  await page.locator(".av-mark").click();
-  await page.waitForTimeout(250);
-  check(await page.locator(".av-bell.is-held").count() === 1, "home holds the bell's slot, unseen");
-  check(await box(page, "#account-button") === (await box(page, "#account-button")), "the bar holds");
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".av-bar");
+  await shoot(page, tag, "21-home-plain");
+  check(await page.locator("#av-bell").count() === 0 && await page.locator(".av-side").count() === 0, "home has the plain bar: no sidebar, no bell");
   await shoot(page, tag, "20-home");
 
   check(errors.length === 0, `no page errors (${errors.join(" | ")})`);

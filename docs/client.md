@@ -41,9 +41,38 @@ read from it at build or run time.
   workspace starts afresh (`Page.init`); leaving for a page of no
   workspace runs `Page.leave` (the socket's channels close).
 - The bell (`Workspace.Bell`) belongs to the workspace on screen: started
-  there, given the newest token, and gone (its lobby left) anywhere else,
-  where its slot in the bar is held, unseen, so the bar never moves. Its
-  panel and the account menu are never open together.
+  there, given the newest token, and gone (its lobby left) anywhere else.
+  Its panel and the account menu are never open together.
+
+## The frame (`Ui.Shell`, `Ui.Sidebar`, `Ui.Chrome`; decision 14)
+
+Inside a workspace, Aveline v1's sidebar replaces any bar: the mark and
+the workspace's name with a chevron at its top (the switcher: the
+reader's workspaces, New workspace, All workspaces), the sections down
+its side from `Workspace.Sections` (Chat with its unread count, Releases
+with the live version, then Docs with its saved views nested beneath,
+Queries, Team, as each ships), its foot group (Connect agent, an
+owner's; My agent when shipped) and the account at its foot (the
+username; on it Log out and Log out everywhere). The page draws no
+sections of its own. It collapses to icons with the handle on its edge,
+each icon naming itself in a tip; the browser remembers it
+(`localStorage` `aveline:sidebar`, the `storeSidebar` port and the
+`sidebarCollapsed` flag).
+
+The bell is one element in one fixed slot the sheet places: beside the
+workspace's name, under the mark when collapsed, at the slim bar's end on
+a phone. Its count never pushes anything.
+
+Under 768px there is no sidebar on screen: a slim bar (the menu button
+`#nav-open`, the workspace's name, the bell), and the menu button opens
+the same sidebar as a drawer over the page (`#sidebar`, `role="dialog"`):
+focus moves to the switcher, is kept inside (an edge on either side sends
+it round), and goes back to the menu button when Escape or a tap beside
+it closes it; choosing a section, or any move, closes it (`Ui.Chrome`,
+pure: a message in, the state and one effect out).
+
+Outside a workspace (home, a new workspace, the sign-in pages, the
+unknown page) the frame is a plain bar: the mark and the account menu.
 - `/papi/me`, a sign-in or a log-out settles the page: the newest CSRF
   token, or the unknown page if the reader is no longer a member.
 
@@ -69,14 +98,17 @@ server's answers (`role` on the list and a thread) say it again and win.
 
 ## The sections (`Workspace.Sections`)
 
-One data-driven list, each entry its section, key (ids `av-tab-<key>`),
-label, route and icon; the section bar draws it today and the sidebar
-(decision 14, its own PR) will. **Chat** (the Workshop's inbox: never
-called Inbox where a person reads; `/w/<slug>` opens it) and **Releases**
-and **Connect agent** (an owner's gear; below) are shown. Hidden until
-their PRs flip them into `Sections.shipped`:
-**Docs** (PR 4), **Queries** (PR 6; today a column of Docs), **My agent**
-(PR 5; the gear). A hidden section has no tab, no gear, no address, and
+One data-driven list, each entry its section, key (the row's id
+`side-<key>`), label, route, icon, group (the sidebar's top or foot) and
+who sees it (everyone, or owners): the sidebar is a view over it
+(`Sections.forReader shipped owner`, `Sections.activeFor route`).
+**Chat** (the Workshop's inbox: never called Inbox where a person reads;
+`/w/<slug>` opens it), **Releases** and **Connect agent** (an owner's) are
+shown. Hidden until their PRs flip them into `Sections.shipped`:
+**Docs** (PR 4; its saved views nest under it through the sidebar's
+`nested`), **Queries** (PR 6; today a column of Docs), **My agent** (PR
+5). Team arrives with members (PR 7) and its route. A hidden section has
+no row, no address, and
 the page asks nothing of its server (the `#` picker's docs, views and
 queries included).
 
@@ -87,8 +119,8 @@ them).
 
 ## Connect agent
 
-`<pageBase>/connect`, the gear at the section bar's end, an owner's alone
-(a member has no gear; at the address they read one sentence, and the
+`<pageBase>/connect`, the sidebar's foot row, an owner's alone
+(a member has no row; at the address they read one sentence, and the
 server answers them the unknown answer anyway). "Make or rotate the
 deployer's key", a confirm (a new key stops the old one at once), then
 `POST <apiBase>/agents/deployer`: the key, shown once with Copy, and the

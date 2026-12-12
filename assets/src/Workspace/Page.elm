@@ -8,6 +8,7 @@ port module Workspace.Page exposing
     , draftKeys
     , init
     , leave
+    , liveVersion
     , mentionChoices
     , open
     , outgoing
@@ -659,6 +660,14 @@ leave =
     Cmd.batch [ workspaceClose (), workspaceViewer "forget", workspaceGuard False ]
 
 
+{-| The live version, as the releases say it (the sidebar's Releases row
+shows it).
+-}
+liveVersion : Model -> Maybe String
+liveVersion model =
+    model.releases |> Maybe.andThen (.live >> .version)
+
+
 withConfig : Config -> Model -> Model
 withConfig config model =
     { model | config = config }
@@ -720,15 +729,6 @@ detailOpen model =
         || (onDocs model && (model.docs |> Maybe.map Docs.detailOpen) == Just True)
 
 
-{-| The section bar's tabs: the sections `Workspace.Sections` shows, but
-Queries (today a column of Docs) and My agent (the gear).
--}
-tabEntries : Model -> List Sections.Entry
-tabEntries model =
-    Sections.visible model.config.sections
-        |> List.filter (\e -> List.member e.section [ Sections.Chat, Sections.Releases, Sections.Docs ])
-
-
 
 -- UPDATE
 
@@ -780,7 +780,6 @@ type Msg
     | GotAll (Result Api.Error W.Listing)
     | ToggleArchived
     | InboxTab
-    | TabKey String
     | Unarchive
     | Unarchived (Result Api.Error Thread)
     | GotReleases (Result Api.Error R.Page)
@@ -871,65 +870,6 @@ updatePage msg model =
         -- thrown away, as Back does.
         InboxTab ->
             ( leaveComposer model, Cmd.none, NoOut )
-
-        -- The tablist's keys: either arrow (two tabs), Home and End move to
-        -- the tab and select it.
-        TabKey key ->
-            let
-                keys =
-                    List.map Tuple.first (tabList model)
-
-                n =
-                    List.length keys
-
-                at =
-                    keys
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, k ) -> k == currentTab model)
-                        |> List.head
-                        |> Maybe.map Tuple.first
-                        |> Maybe.withDefault 0
-
-                to =
-                    case key of
-                        "Home" ->
-                            Just 0
-
-                        "End" ->
-                            Just (n - 1)
-
-                        "ArrowLeft" ->
-                            Just (modBy n (at - 1))
-
-                        "ArrowRight" ->
-                            Just (modBy n (at + 1))
-
-                        _ ->
-                            Nothing
-            in
-            case to |> Maybe.andThen (\i -> List.drop i (tabList model) |> List.head) of
-                Just ( "inbox", _ ) ->
-                    ( leaveComposer model
-                    , workspaceFocus "av-tab-inbox"
-                    , if not model.releasesOpen && model.selected == Nothing && not (onDocs model) then
-                        NoOut
-
-                      else
-                        Go (pathTo model Route.Inbox)
-                    )
-
-                Just ( tabKey, route ) ->
-                    ( model
-                    , workspaceFocus ("av-tab-" ++ tabKey)
-                    , if tabKey == currentTab model then
-                        NoOut
-
-                      else
-                        Go (pathTo model route)
-                    )
-
-                Nothing ->
-                    ( model, Cmd.none, NoOut )
 
         ToggleArchived ->
             let
@@ -3235,8 +3175,7 @@ view model =
             ]
         , id "workspace"
         ]
-        [ sectionBar model
-        , if onAgent model || editing then
+        [ if onAgent model || editing then
             Html.text ""
 
           else
@@ -3332,135 +3271,6 @@ nameOf model p =
         p.name
 
 
-{-| The tabs, Chat and Releases (and Docs when shown), head the list's
-column (on a phone, the list's screen and the releases'): links, so a
-reload and Back know where you were; the arrows, Home and End move
-between them. The Chat tab always lands on the fresh page (`InboxTab`).
-The newest release's version rides in the Releases tab. Drawn from
-`Workspace.Sections`' list.
--}
-tabsView : Model -> Html Msg
-tabsView model =
-    let
-        releases =
-            onReleases model
-
-        reads =
-            onDocs model
-
-        version =
-            model.releases |> Maybe.andThen (.live >> .version)
-
-        keys =
-            E.preventDefaultOn "keydown"
-                (D.field "key" D.string
-                    |> D.andThen
-                        (\k ->
-                            if List.member k [ "ArrowLeft", "ArrowRight", "Home", "End" ] then
-                                D.succeed ( TabKey k, True )
-
-                            else
-                                D.fail "other"
-                        )
-                )
-
-        tab key href selected label extra =
-            Html.a
-                ([ A.href href
-                 , class "av-tab"
-                 , classList [ ( "is-on", selected ) ]
-                 , id ("av-tab-" ++ key)
-                 , A.attribute "role" "tab"
-                 , A.attribute "aria-selected"
-                    (if selected then
-                        "true"
-
-                     else
-                        "false"
-                    )
-                 , A.tabindex
-                    (if selected || (key == "inbox" && onAgent model) then
-                        0
-
-                     else
-                        -1
-                    )
-                 , keys
-                 ]
-                    ++ (if selected then
-                            [ A.attribute "aria-controls"
-                                (case key of
-                                    "inbox" ->
-                                        "av-inbox"
-
-                                    "docs" ->
-                                        "av-docs"
-
-                                    _ ->
-                                        "av-releases"
-                                )
-                            ]
-
-                        else
-                            []
-                       )
-                    ++ (if key == "inbox" then
-                            [ E.onClick InboxTab ]
-
-                        else
-                            []
-                       )
-                )
-                (Html.span [ class "av-tab-label" ] [ Html.text label ] :: extra)
-    in
-    Html.div [ class "av-tabs", A.attribute "role" "tablist", A.attribute "aria-label" "Workspace" ]
-        (List.map
-            (\e ->
-                case e.section of
-                    Sections.Releases ->
-                        tab e.key
-                            (pathTo model e.route)
-                            releases
-                            e.label
-                            -- The live version rides in the tab: the section bar, which
-                            -- holds only the sections and the gear, has room for it at 320.
-                            (case version of
-                                Just v ->
-                                    [ Html.span [ class "av-ver", id "av-ver", A.attribute "aria-label" ("live version " ++ v) ] [ Html.text v ] ]
-
-                                Nothing ->
-                                    []
-                            )
-
-                    Sections.Docs ->
-                        tab e.key (pathTo model e.route) reads e.label []
-
-                    _ ->
-                        tab e.key (pathTo model e.route) (not releases && not reads && not (onAgent model)) e.label []
-            )
-            (tabEntries model)
-        )
-
-
-{-| The tabs there are, in order: their keys and addresses.
--}
-tabList : Model -> List ( String, Route.Route )
-tabList model =
-    List.map (\e -> ( e.key, e.route )) (tabEntries model)
-
-
-currentTab : Model -> String
-currentTab model =
-    if onReleases model then
-        "releases"
-
-    else if onDocs model then
-        "docs"
-
-    else
-        "inbox"
-
-
 {-| "Show archived": the Inbox's one switch. Off (every visit starts
 there) the open threads; on, the archived ones too, in the same list by
 activity, dimmed and tagged.
@@ -3486,61 +3296,6 @@ archivedSwitch model =
             , Html.span [ class "av-switch-track", A.attribute "aria-hidden" "true" ] [ Html.span [ class "av-switch-knob" ] [] ]
             ]
         ]
-
-
-{-| The section bar: where you are (Inbox, Releases, the third tab) over
-both columns, the gear at its end.
--}
-sectionBar : Model -> Html Msg
-sectionBar model =
-    Html.nav
-        [ class "av-sections"
-
-        -- All four sections: under 360px the version leaves the bar (a class,
-        -- so it holds where `:has()` does not).
-        , classList [ ( "has-four", List.length (tabEntries model) >= 4 ) ]
-        , A.attribute "aria-label" "Workspace"
-        ]
-        [ Html.h1 [ class "av-sr-only" ] [ Html.text "Workspace" ]
-        , tabsView model
-        , Html.span [ class "av-gears" ] (List.map (gear model) (gearEntries model))
-        ]
-
-
-{-| The section bar's gears at its end: My agent (when shown) and, for an
-owner, Connect agent.
--}
-gearEntries : Model -> List Sections.Entry
-gearEntries model =
-    Sections.visible model.config.sections
-        |> List.filter
-            (\e ->
-                e.section
-                    == Sections.MyAgent
-                    || (e.section == Sections.Connect && model.role == "owner")
-            )
-
-
-gear : Model -> Sections.Entry -> Html Msg
-gear model e =
-    let
-        on =
-            case e.section of
-                Sections.Connect ->
-                    model.connect /= Nothing && onAgent model
-
-                _ ->
-                    model.agentPanel /= Nothing && onAgent model
-    in
-    Html.a
-        [ A.href (pathTo model e.route)
-        , class "av-icon-btn av-agent-open"
-        , classList [ ( "is-on", on ) ]
-        , id ("av-" ++ e.key ++ "-open")
-        , A.attribute "data-tip" e.label
-        , A.attribute "aria-label" e.label
-        ]
-        [ Icon.icon e.icon Icon.S20 ]
 
 
 {-| The list column: the list of the section you are in, under its own

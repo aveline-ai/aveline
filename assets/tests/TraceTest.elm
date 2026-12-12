@@ -148,45 +148,15 @@ suite =
                 releases Config.defaults (releaseJson ",\"by\":{\"kind\":\"user\",\"name\":\"Ann\"}")
                     |> Query.find [ id "av-rel-by" ]
                     |> Query.has [ text "Recorded by Ann", class "av-chip-person" ]
-        , describe "the sections bar"
-            [ test "the chat is called Chat; no word Inbox is drawn" <|
-                \_ ->
-                    opened Config.defaults []
-                        |> Expect.all
-                            [ Query.find [ id "av-tab-inbox" ] >> Query.has [ text "Chat" ]
-                            , Query.hasNot [ text "Inbox" ]
-                            ]
-            , test "with this build's sections: Chat and Releases, no Docs, no gear" <|
-                \_ ->
-                    opened { defaultsNamed | sections = Sections.shipped } []
-                        |> Expect.all
-                            [ Query.has [ id "av-tab-inbox" ]
-                            , Query.has [ id "av-tab-releases" ]
-                            , Query.findAll [ id "av-tab-docs" ] >> Query.count (Expect.equal 0)
-                            , Query.findAll [ id "av-agent-open" ] >> Query.count (Expect.equal 0)
-                            ]
-            , test "Connect agent is an owner's gear; a member has none" <|
-                \_ ->
-                    Expect.all
-                        [ \_ -> openedAs "owner" { defaultsNamed | sections = Sections.shipped } [] |> Query.has [ id "av-connect-open" ]
-                        , \_ -> openedAs "member" { defaultsNamed | sections = Sections.shipped } [] |> Query.findAll [ id "av-connect-open" ] |> Query.count (Expect.equal 0)
+        , test "the page draws no sections of its own (the sidebar does) and never the word Inbox" <|
+            \_ ->
+                opened Config.defaults []
+                    |> Expect.all
+                        [ Query.findAll [ class "av-sections" ] >> Query.count (Expect.equal 0)
+                        , Query.findAll [ id "av-tab-inbox" ] >> Query.count (Expect.equal 0)
+                        , Query.hasNot [ text "Inbox" ]
+                        , Query.hasNot [ containing [ text "Telegram" ] ]
                         ]
-                        ()
-            , test "with every section: Docs and the gear" <|
-                \_ ->
-                    opened { defaultsNamed | sections = Sections.all } []
-                        |> Expect.all
-                            [ Query.has [ id "av-tab-docs" ]
-                            , Query.has [ id "av-agent-open" ]
-                            ]
-            , test "nothing of Telegram or the skills is drawn" <|
-                \_ ->
-                    opened Config.defaults []
-                        |> Expect.all
-                            [ Query.findAll [ id "av-tab-skills" ] >> Query.count (Expect.equal 0)
-                            , Query.hasNot [ containing [ text "Telegram" ] ]
-                            ]
-            ]
         ]
 
 

@@ -219,7 +219,9 @@ lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, 
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
-                                 Page/{Home,NewWorkspace,Login}, Ui/{Shell,SignIn,Username,Dialog,Focus}
+                                 Page/{Home,NewWorkspace,Login}, Ui/{Shell,Sidebar,Chrome,SignIn,Username,
+                                 Dialog,Focus} (Shell: the plain bar or a workspace's frame; Sidebar: v1's,
+                                 a view over Workspace.Sections; Chrome: the drawer and the collapse, pure)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages

@@ -72,18 +72,14 @@ suite =
                 \_ ->
                     let
                         ( model, _ ) =
-                            Page.init (at "/admin/chat") Route.Inbox
-
-                        html =
-                            Page.view model |> Query.fromHtml
+                            Page.init (at "/admin/chat") Route.Releases
 
                         ( _, _, out ) =
-                            Page.update (TabKey "End") model
+                            Page.update NewThread model
                     in
                     Expect.all
-                        [ \_ -> html |> Query.find [ id "av-tab-inbox" ] |> Query.has [ attribute (Html.Attributes.href "/admin/chat") ]
-                        , \_ -> html |> Query.find [ id "av-tab-releases" ] |> Query.has [ attribute (Html.Attributes.href "/admin/chat/releases") ]
-                        , \_ -> Expect.equal (Page.Go "/admin/chat/docs") out
+                        [ \_ -> Expect.equal (Page.Go "/admin/chat") out
+                        , \_ -> Route.toPath "/admin/chat" Route.Releases |> Expect.equal "/admin/chat/releases"
                         ]
                         ()
             , test "with no owner's name (several owners, or none given), a member waits for an owner" <|

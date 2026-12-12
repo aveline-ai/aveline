@@ -81,7 +81,7 @@ async function browserFor(browser, width, email) {
     }),
   );
   await page.goto(`${base}/dev/login-as/${encodeURIComponent(email)}?to=/`);
-  await page.waitForSelector(".av-bar");
+  await page.waitForSelector(".av-bar, .av-shell");
   const me = await (await page.request.get(`${base}/papi/me`)).json();
   return { ctx, page, errors, joins, leaves, csrf: me.csrf, user: me.user };
 }
@@ -121,8 +121,11 @@ async function run(browser, ownerWidth, memberWidth) {
 
   // Connect agent: the owner mints the deployer's key; the member has no way.
   await owner.page.goto(`${base}/w/${wa.slug}`);
-  await owner.page.waitForSelector("#av-connect-open");
-  await owner.page.click("#av-connect-open");
+  await owner.page.waitForSelector("#av-inbox");
+  if (await owner.page.locator("#nav-open").isVisible()) await owner.page.click("#nav-open");
+  await owner.page.click("#side-connect");
+  await owner.page.waitForSelector("#av-connect-mint");
+  check(!(await owner.page.locator(".av-shell").getAttribute("class")).includes("is-drawer"), "choosing a section closes the drawer");
   await owner.page.click("#av-connect-mint");
   await owner.page.click("#av-connect-confirm");
   await owner.page.waitForSelector("#av-agent-token");
@@ -133,7 +136,8 @@ async function run(browser, ownerWidth, memberWidth) {
   await shoot(owner.page, `${tag}-01-connect-key`);
   await member.page.goto(`${base}/w/${wa.slug}`);
   await member.page.waitForSelector("#av-inbox");
-  check((await member.page.locator("#av-connect-open").count()) === 0, "a member has no Connect agent");
+  check((await member.page.locator("#side-connect").count()) === 0, "a member has no Connect agent");
+  check((await member.page.locator("#side-inbox .av-side-label").textContent()) === "Chat", "the sidebar's first row is Chat");
   const memberMint = await papiPost(member, `/papi/workspaces/${wa.slug}/agents/deployer`, {});
   check(memberMint.status === 404, "the server refuses a member the mint (the unknown answer)");
 
@@ -276,6 +280,7 @@ async function run(browser, ownerWidth, memberWidth) {
   await shoot(owner.page, `${tag}-12-pin-archive`);
 
   // Another workspace: none of the first's threads, its own topics.
+  if (await owner.page.locator("#nav-open").isVisible()) await owner.page.click("#nav-open");
   await owner.page.click("#workspace-button");
   await owner.page.click(`a[data-slug='${wb.slug}']`);
   await owner.page.waitForSelector(".av-list-empty");
