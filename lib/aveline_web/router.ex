@@ -79,6 +79,11 @@ defmodule AvelineWeb.Router do
   pipeline :api_unknown do
   end
 
+  # The heartbeat: JSON, no session, no key.
+  pipeline :api_open do
+    plug :accepts, ["json"]
+  end
+
   scope "/papi", AvelineWeb.Api do
     pipe_through :papi
 
@@ -261,6 +266,13 @@ defmodule AvelineWeb.Router do
     pipe_through :papi_unknown
 
     match :*, "/*path", WorkspaceController, :unknown
+  end
+
+  # Whether this address is an Aveline, and the CLI handshake (no key).
+  scope "/api", AvelineWeb.Api do
+    pipe_through :api_open
+
+    get "/heartbeat", HeartbeatController, :show
   end
 
   scope "/api", AvelineWeb.Api do

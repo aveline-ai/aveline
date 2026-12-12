@@ -304,3 +304,11 @@ other rows were written in between, so that other workspaces exist and are
 active on this instance; nothing more: not how many workspaces, which, who
 is in them, or what they hold. Every id is checked against the caller's
 workspace (another workspace's id is the unknown answer).
+
+## The CLI handshake (`GET /api/heartbeat`)
+
+No key, no session: `{ok, service: "aveline", version, min_cli}`. Every
+agent's `whoami` carries the same as `server: {version, min_cli}`. The
+`aveline` CLI refuses to run when it is older than `min_cli` (semver; a
+pre-release such as `1.0.0-dev` is older than `1.0.0`), and warns once when
+the server is older than it expects. `Aveline.ServerVersion` holds both.
