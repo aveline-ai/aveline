@@ -64,6 +64,10 @@ defmodule Aveline.Queries.Runner do
   end
 
   defp run_query(target, guard_key, sql, tag) do
+    # The remote is not trusted to keep to the cap: past the heap limit this
+    # task (and its connection, which has the same limit) is killed, never
+    # the node. Runs tells the waiters it was too large.
+    Process.flag(:max_heap_size, Queries.max_heap())
     timeout = Queries.timeout_ms()
     started = System.monotonic_time(:millisecond)
     # A dial that fails makes the connection exit: heard as a message.
@@ -109,8 +113,21 @@ defmodule Aveline.Queries.Runner do
   # The run's settings, first in each transaction and only for it (`SET
   # TRANSACTION`, `SET LOCAL`): nothing is set on the session, so nothing
   # depends on a later transaction reaching the same server connection.
+  #
+  # `search_path` gets pg_catalog first (then the role's own path, so the
+  # saved SQL's names still resolve): a function or operator the remote
+  # defines in another schema cannot stand in for a catalogue one by name.
+  # The wrapper names its schema everywhere besides (`Queries.wrapped/2`).
   defp settings!(conn, timeout) do
     Postgrex.query!(conn, "SET TRANSACTION READ ONLY", [])
+
+    Postgrex.query!(
+      conn,
+      "SELECT pg_catalog.set_config('search_path', " <>
+        "pg_catalog.concat('pg_catalog, ', pg_catalog.current_setting('search_path')), true)",
+      []
+    )
+
     Postgrex.query!(conn, "SET LOCAL statement_timeout = #{timeout}", [])
     Postgrex.query!(conn, "SET LOCAL lock_timeout = '1s'", [])
     Postgrex.query!(conn, "SET LOCAL idle_in_transaction_session_timeout = #{timeout + 5_000}", [])
@@ -179,7 +196,7 @@ defmodule Aveline.Queries.Runner do
               {:error, error} -> {:error, error, String.length(Queries.wrapper_prefix(tag))}
             end
 
-          Postgrex.query!(conn, "SELECT pg_advisory_unlock_all()", [])
+          Postgrex.query!(conn, "SELECT pg_catalog.pg_advisory_unlock_all()", [])
           Postgrex.rollback(conn, outcome)
         end,
         timeout: timeout + 2_000

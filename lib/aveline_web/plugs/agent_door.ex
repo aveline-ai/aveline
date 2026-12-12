@@ -7,10 +7,11 @@ defmodule AvelineWeb.Plugs.AgentDoor do
   sha256 within that workspace, compared again in constant time). No
   key, a key of another shape, a wrong key, a revoked key, another
   workspace's key and a slug that names nothing all get the unknown
-  answer, byte for byte (`AvelineWeb.Unknown`), after the same database
-  work. The key is looked up first: a valid key is never refused on its
-  address's budget (which only failed lookups spend, and which past its
-  limit still answers unknown). A valid key over its own minute (240) is
+  answer, byte for byte (`AvelineWeb.Unknown`). No key or a key of
+  another shape costs no read; a well-shaped key costs one indexed read
+  (the slug and the key's hash together), whatever is wrong. A valid key
+  is never refused on its address's budget (which only failed lookups
+  spend, and which past its limit still answers unknown). A valid key over its own minute (240) is
   429 with `retry-after`.
 
   Then the kind gate (`Aveline.Agents.Rules.gate/2`): a route says which
@@ -32,10 +33,6 @@ defmodule AvelineWeb.Plugs.AgentDoor do
 
   @per_minute_source 240
   @per_minute_agent 240
-  # What a failed lookup reads with: a workspace id no workspace has, and a
-  # key no agent has (its hash never matches a stored one).
-  @no_workspace "00000000-0000-0000-0000-000000000000"
-  @no_key "wsa_none"
 
   @impl true
   def init(opts), do: opts
@@ -44,24 +41,19 @@ defmodule AvelineWeb.Plugs.AgentDoor do
   def call(%Plug.Conn{path_params: %{"slug" => slug}} = conn, _opts) do
     key = conn |> get_req_header("authorization") |> List.first() |> Rules.bearer()
 
-    case lookup(slug, key) do
+    case key && Agents.by_slug_and_key(slug, key) do
       {scope, %Agent{} = agent} -> admitted(conn, scope, agent)
-      {_scope, nil} -> failed(conn)
+      _ -> failed(conn)
     end
   end
 
-  # The key is looked up first (by its sha256, indexed), so a valid key is
-  # never refused on its address's budget. The same database work is done
-  # whatever is wrong (no workspace at the slug, no key, a wrong key): one
-  # read of the slug, one of the key, against a scope that matches nothing
-  # when the slug names nothing, so the time taken does not say which
-  # slugs exist.
-  defp lookup(slug, key) do
-    scope = Agents.scope_of(slug) || nowhere(slug)
-    {scope, Agents.by_key(scope, key || @no_key)}
-  end
-
-  defp nowhere(slug), do: Aveline.Chat.Scope.of(@no_workspace, slug)
+  # What a stranger costs: no key, or a key of another shape, is never
+  # looked up (no read at all, whatever the slug); a well-shaped key is ONE
+  # indexed read (`Agents.by_slug_and_key/2`: the slug and the key's hash
+  # together), the same read whether the slug names a workspace or not.
+  # So a flood of wrong keys costs one read each, and nothing is skipped
+  # for a hot address: a valid key is never refused because strangers
+  # share its address (a proxy, a NAT).
 
   # A failed lookup spends the address's minute; past it the answer is the
   # same unknown answer (a 429 would say the address is there). It only

@@ -111,6 +111,7 @@ defmodule Aveline.Queries do
       case Connections.create(scope, f, user_id) do
         {:ok, c} -> {:ok, ok([{"connection", connection_json(c, who)}])}
         {:error, :taken} -> {:error, {:conflict, "taken", "A connection has that name already."}}
+        {:error, :no_key} -> key_refusal(:no_key)
       end
     end
   end
@@ -147,6 +148,7 @@ defmodule Aveline.Queries do
       case Connections.rotate(scope, name, password, user_id, why) do
         {:ok, c} -> {:ok, ok([{"connection", connection_json(c, who)}])}
         {:error, :not_found} -> {:error, Rules.not_found()}
+        {:error, :no_key} -> key_refusal(:no_key)
       end
     end
   end
@@ -182,22 +184,20 @@ defmodule Aveline.Queries do
   def test_connection_json(scope, who, name) do
     with {:ok, user_id} <- owner(who),
          :ok <- allow([{"query_test:" <> user_id <> ":minute", 10, 60}]),
-         %{} = c <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, Rules.not_found()} do
-      target = %{
-        host: c.host,
-        port: c.port,
-        database: c.database,
-        url: c.url,
-        password: Connections.password(scope, c.id)
-      }
+         %{} = c <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, Rules.not_found()},
+         {:ok, password} <- secret(scope, c.id) do
+      target = %{host: c.host, port: c.port, database: c.database, url: c.url, password: password}
+
+      task = Task.Supervisor.async_nolink(Aveline.TaskSupervisor, fn -> test_dial(target) end)
 
       report =
-        Aveline.TaskSupervisor
-        |> Task.Supervisor.async_nolink(fn -> test_dial(target) end)
-        |> Task.yield(15_000)
+        (Task.yield(task, 15_000) || Task.shutdown(task, :brutal_kill))
         |> case do
           {:ok, report} ->
             report
+
+          {:exit, :killed} ->
+            %{reachable: false, tls: false, off: nil, warnings: [], server: nil, error: Queries.too_large()}
 
           _ ->
             %{
@@ -226,6 +226,8 @@ defmodule Aveline.Queries do
   end
 
   defp test_dial(target) do
+    # Bounded like a run (Queries.max_heap/0): a server's flood kills this task.
+    Process.flag(:max_heap_size, Queries.max_heap())
     Process.flag(:trap_exit, true)
 
     case Dial.open(target, Queries.timeout_ms()) do
@@ -237,7 +239,7 @@ defmodule Aveline.Queries do
 
         server =
           case Postgrex.query(pid, "SHOW server_version", []) do
-            {:ok, %{rows: [[v]]}} -> v
+            {:ok, %{rows: [[v]]}} when is_binary(v) -> String.slice(v, 0, 80)
             _ -> nil
           end
 
@@ -485,14 +487,9 @@ defmodule Aveline.Queries do
     with :ok <- may_run(who, fresh?),
          {:ok, q} <- find(scope, name, nil),
          :ok <- if(q.deleted, do: {:error, {:conflict, "deleted", "That query is deleted."}}, else: :ok),
-         %{deleted: false} = c <- Connections.by_id(scope, q.connection_id) || {:error, Rules.not_found()} do
-      target = %{
-        host: c.host,
-        port: c.port,
-        database: c.database,
-        url: c.url,
-        password: Connections.password(scope, c.id)
-      }
+         %{deleted: false} = c <- Connections.by_id(scope, q.connection_id) || {:error, Rules.not_found()},
+         {:ok, password} <- secret(scope, c.id) do
+      target = %{host: c.host, port: c.port, database: c.database, url: c.url, password: password}
 
       tag = Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       run_key = {scope.workspace_id, c.id, c.version, q.base_id, q.version}
@@ -536,6 +533,17 @@ defmodule Aveline.Queries do
         other
     end
   end
+
+  # A connection's password for a dial, or the sentence an owner acts on.
+  defp secret(scope, id) do
+    case Connections.password(scope, id) do
+      {:ok, password} -> {:ok, password}
+      {:error, :gone} -> {:error, Rules.not_found()}
+      {:error, why} -> key_refusal(why)
+    end
+  end
+
+  defp key_refusal(why), do: {:error, {:conflict, "connections_key", Connections.key_sentence(why)}}
 
   defp may_run(who, fresh?) do
     # Runs and running time are counted where a run really runs

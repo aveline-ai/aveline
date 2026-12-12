@@ -27,3 +27,9 @@ config :aveline, dev_routes: true, session_secure: false
 config :logger, :default_formatter, format: "[$level] $message\n"
 config :phoenix, :stacktrace_depth, 20
 config :phoenix, :plug_init_mode, :runtime
+
+# Like the suite (config/test.exs): a developer's scratch query database
+# lives on the same local Postgres as the dev database, so only the
+# instance's exact database is refused here. Compiled in; a release
+# (MIX_ENV=prod) refuses the instance's whole server.
+config :aveline, :queries_exact_instance_rule, true

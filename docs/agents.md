@@ -327,10 +327,15 @@ Every agent request names its key in `Authorization: Bearer wsa_...`
   `CLIENT_IP_HEADER`, from anywhere) does not shut out a workspace's
   agents.
 - **A failed lookup** (no workspace at the slug, no key, a wrong, revoked
-  or other workspace's key) gets the unknown answer, byte for byte, after
-  the same database work in every case, so neither the answer nor its time
-  says which slugs exist. Failed lookups spend their address's minute (240);
-  past it the answer is still the unknown answer.
+  or other workspace's key) gets the unknown answer, byte for byte. No key,
+  or a key that is not a minted key's shape, is never looked up (no read
+  at all, whatever the slug); a well-shaped key is ONE indexed read, the
+  slug and the key's hash together, the same whether the slug names a
+  workspace or not. So neither the answer nor its cost says which slugs
+  exist, a flood of wrong keys costs one read each, and nothing is skipped
+  for a busy address (a valid key behind a shared proxy is never refused
+  because of strangers). Failed lookups spend their address's minute (240)
+  for the log; past it the answer is still the unknown answer.
 - **A valid key over its own minute** (240 requests) is answered 429
   `rate_limited` with `retry-after` and a sentence: it is the workspace's
   own agent, told to slow down, never the unknown answer.

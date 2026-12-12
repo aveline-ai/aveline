@@ -78,7 +78,7 @@ defmodule Aveline.AddressRulesTest do
     refute A.allowed?("other", ip!("192.168.0.9"), allow)
   end
 
-  @instance %{ips: [{127, 0, 0, 1}], port: 5432, database: "aveline"}
+  @instance %{ips: [{127, 0, 0, 1}], port: 5432, database: "aveline", exact: true}
   @ports A.default_ports()
 
   defp check(host, ip, opts \\ []) do
@@ -115,13 +115,42 @@ defmodule Aveline.AddressRulesTest do
     assert check("x", "10.1.2.3", allow: "10.0.0.0/8", port: 22) == {:error, :port}
   end
 
-  test "check: the instance's own database is refused always, allowed or not" do
+  test "check: the instance's own database SERVER is refused always: any port, any database, allowed or not" do
+    instance = %{ips: [{10, 0, 0, 5}], host: "db.internal", port: 5432, database: "aveline"}
+    {:ok, allow} = A.parse_allow("10.0.0.0/8,db.internal")
+    refuse = fn host, ip, port, db -> A.check(host, ip!(ip), port, db, :off, allow, @ports, instance) end
+
+    assert refuse.("10.0.0.5", "10.0.0.5", 5432, "aveline") == {:error, :instance}
+    # Another database name or port on that server: the password-guessing route.
+    assert refuse.("10.0.0.5", "10.0.0.5", 5432, "postgres") == {:error, :instance}
+    assert refuse.("10.0.0.5", "10.0.0.5", 5433, "other") == {:error, :instance}
+    # Its host name as configured, whatever it resolved to this time.
+    assert refuse.("DB.internal", "10.0.0.9", 6432, "x") == {:error, :instance}
+    # A neighbour in the allowed range is the owner's to query.
+    assert refuse.("10.0.0.6", "10.0.0.6", 5432, "aveline") == {:ok, :plain}
+
+    # An instance on loopback: every loopback address, v4 and v6.
+    local = %{ips: [{127, 0, 0, 1}], host: "localhost", port: 5432, database: "aveline"}
+    {:ok, all} = A.parse_allow("127.0.0.0/8,::1/128,localhost")
+
+    for ip <- ["127.0.0.1", "127.0.0.2", "::1"] do
+      assert A.check("x", ip!(ip), 5433, "other", :off, all, @ports, local) == {:error, :instance}, ip
+    end
+  end
+
+  test "check: the suite's and dev's exact rule (never a release) refuses the exact database alone" do
     assert check("localhost", "127.0.0.1", db: "aveline", allow: "localhost,127.0.0.0/8") == {:error, :instance}
     assert check("localhost", "127.0.0.1", db: "aveline", allow: "localhost", tls: :off) == {:error, :instance}
-    # Another database on that server, allowed: let through.
     assert check("localhost", "127.0.0.1", db: "other", allow: "localhost", tls: :off) == {:ok, :plain}
-    # The same database on another port is another server.
     assert check("localhost", "127.0.0.1", db: "aveline", allow: "localhost", port: 5433) == {:ok, :tls}
+  end
+
+  test "the exact rule is compiled in for the suite and dev alone: a release never has it" do
+    for file <- ~w(config/config.exs config/prod.exs config/runtime.exs), File.exists?(file) do
+      refute File.read!(file) =~ "queries_exact_instance_rule", file
+    end
+
+    assert Aveline.Queries.Dial.instance().exact == true
   end
 
   test "a name that resolves to a private address is judged by the address" do
@@ -201,7 +230,8 @@ defmodule Aveline.AddressRulesTest do
       wrapped = Q.wrapped("SELECT 1;", "abc123")
       assert String.starts_with?(wrapped, Q.wrapper_prefix("abc123"))
       assert wrapped =~ "q_abc123 LIMIT #{Q.max_rows() + 1}"
-      assert wrapped =~ "<= #{Q.max_result_bytes()}"
+      assert wrapped =~ "OPERATOR(pg_catalog.<=) #{Q.max_result_bytes()}"
+      refute wrapped =~ ~r/(?<!pg_catalog\.)\b(octet_length|sum|row_to_json)\(/
       refute wrapped =~ "SELECT 1;"
     end
   end

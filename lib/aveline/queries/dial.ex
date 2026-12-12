@@ -20,6 +20,12 @@ defmodule Aveline.Queries.Dial do
 
   @connect_timeout_ms 5_000
 
+  # The suite's and dev's alone (config/test.exs, config/dev.exs): their
+  # queries' databases share the instance's local server, so only the exact
+  # database is refused there. Compiled in; no environment variable reaches
+  # it, and a release (MIX_ENV=prod) never has it.
+  @exact_instance_rule Application.compile_env(:aveline, :queries_exact_instance_rule, false)
+
   @typedoc "A connection as the store reads it, with its password."
   @type target :: %{host: String.t(), port: pos_integer(), database: String.t(), url: String.t(), password: String.t()}
 
@@ -93,7 +99,10 @@ defmodule Aveline.Queries.Dial do
       backoff_type: :stop,
       prepare: :unnamed,
       show_sensitive_data_on_connection_error: false,
-      socket_options: if(tuple_size(ip) == 8, do: [:inet6], else: [])
+      socket_options: if(tuple_size(ip) == 8, do: [:inet6], else: []),
+      # The connection's own processes (the sign-in happens there) are
+      # bounded like the run's task: a server's flood kills them, not the node.
+      spawn_opt: [max_heap_size: Aveline.Queries.Rules.max_heap()]
     ]
 
     case Postgrex.start_link(opts) do
@@ -122,16 +131,44 @@ defmodule Aveline.Queries.Dial do
     ]
   end
 
-  # What an owner is told when a dial fails: the driver's own words about
-  # the connection (refused, a password that failed, TLS), never the
-  # password, cut short.
-  defp connect_sentence(%DBConnection.ConnectionError{message: message}),
-    do: "Could not connect: " <> String.slice(message, 0, 300)
+  # What anyone is told when a dial fails: one of a few fixed sentences,
+  # never the driver's or the server's own words. The test door answers 10
+  # a minute; with the server's words it would be a scanner and a password
+  # oracle ("password authentication failed" against "database does not
+  # exist"). Every refusal the server sends at sign-in reads the same.
+  @doc false
+  @spec connect_sentence(term()) :: String.t()
+  def connect_sentence(%Postgrex.Error{}), do: dial_sentence(:sign_in)
 
-  defp connect_sentence(%Postgrex.Error{postgres: %{message: message}}),
-    do: "Could not connect: " <> String.slice(message, 0, 300)
+  def connect_sentence(%DBConnection.ConnectionError{message: message}) do
+    cond do
+      message =~ ~r/\bssl\b|tls/i ->
+        dial_sentence(:tls)
 
-  defp connect_sentence(_), do: "Could not connect to that database."
+      message =~ ~r/timeout|timed out/i ->
+        dial_sentence(:timeout)
+
+      message =~ ~r/tcp (connect|recv|send)|econnrefused|ehostunreach|enetunreach|nxdomain|closed/i ->
+        dial_sentence(:unreachable)
+
+      true ->
+        dial_sentence(:not_postgres)
+    end
+  end
+
+  def connect_sentence(_), do: dial_sentence(:unreachable)
+
+  @doc "The fixed sentences a failed dial is told as."
+  @spec dial_sentence(:unreachable | :timeout | :sign_in | :tls | :not_postgres) :: String.t()
+  # The driver reports a refused sign-in as a failed connection, so it
+  # reads as this too: a closed port and a wrong password look alike.
+  def dial_sentence(:unreachable),
+    do: "Could not connect to that database: it did not answer, or it refused the sign-in."
+
+  def dial_sentence(:timeout), do: "That database did not answer in time."
+  def dial_sentence(:sign_in), do: "That database refused the sign-in."
+  def dial_sentence(:tls), do: "TLS with that database failed."
+  def dial_sentence(:not_postgres), do: "That did not answer as Postgres."
 
   @doc "Close a connection and answer `value`."
   @spec stop(pid(), term()) :: term()
@@ -215,6 +252,12 @@ defmodule Aveline.Queries.Dial do
               do: ip
       end
 
-    %{ips: ips, port: Keyword.get(config, :port, 5432), database: Keyword.get(config, :database, "")}
+    %{
+      host: host,
+      ips: ips,
+      port: Keyword.get(config, :port, 5432),
+      database: Keyword.get(config, :database, ""),
+      exact: @exact_instance_rule
+    }
   end
 end

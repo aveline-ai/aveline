@@ -147,6 +147,53 @@ defmodule AvelineWeb.Chat.QueriesSequenceTest do
     assert t["error"] =~ "own database"
   end
 
+  test "the test door is no sign-in oracle: a refused role and a missing database read the same", %{
+    ws: ws,
+    owner: owner
+  } do
+    wrong_db =
+      "postgres://#{QueryDB.role()}:<password>@#{QueryDB.host()}:#{QueryDB.port()}/no_such_db_q?sslmode=disable"
+
+    # The local server trusts its own host's passwords, so a sign-in it
+    # refuses is a role that does not exist ("role ... does not exist").
+    connect_db(ws, owner, "wrongpass", QueryDB.url("no_such_role_q")) |> ok!()
+
+    connect_db(ws, owner, "wrongdb", wrong_db) |> ok!()
+
+    errors =
+      for name <- ~w(wrongpass wrongdb) do
+        %{"test" => t} = person_post(ws, owner, "/connections/#{name}/test") |> ok!()
+        refute t["reachable"]
+        t["error"]
+      end
+
+    assert [same, same] = errors
+    assert same in for(k <- [:unreachable, :sign_in], do: Aveline.Queries.Dial.dial_sentence(k))
+  end
+
+  test "a failed dial is one of a few fixed sentences, never the driver's words" do
+    alias Aveline.Queries.Dial
+    fixed = for k <- [:unreachable, :timeout, :sign_in, :tls, :not_postgres], do: Dial.dial_sentence(k)
+
+    for error <- [
+          %Postgrex.Error{
+            postgres: %{code: :invalid_password, message: "password authentication failed for user \"a\""}
+          },
+          %Postgrex.Error{postgres: %{code: :invalid_catalog_name, message: "database \"b\" does not exist"}},
+          DBConnection.ConnectionError.exception("tcp connect (10.0.0.1:5432): connection refused - :econnrefused"),
+          DBConnection.ConnectionError.exception("tcp connect (10.0.0.1:5432): timeout"),
+          DBConnection.ConnectionError.exception("ssl connect: handshake failure"),
+          DBConnection.ConnectionError.exception("unexpected message " <> String.duplicate("x", 10_000)),
+          :anything
+        ] do
+      sentence = Dial.connect_sentence(error)
+      assert sentence in fixed, inspect(error)
+    end
+
+    assert Dial.connect_sentence(%Postgrex.Error{postgres: %{code: :invalid_password, message: "m"}}) ==
+             Dial.connect_sentence(%Postgrex.Error{postgres: %{code: :invalid_catalog_name, message: "m"}})
+  end
+
   test "the identity check catches the instance's database reached any other way" do
     # A session on the instance's own database says who it is: the dial's
     # second check refuses it whatever address the rule let through.

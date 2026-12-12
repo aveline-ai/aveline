@@ -11,8 +11,9 @@ defmodule Aveline.Queries.Runs do
     * **Single flight**: a run asked for while the same version is already
       running waits for that run's answer; it never starts a second one.
     * **At most `Aveline.Queries.Rules.concurrency/0` runs at once** on
-      this node (2), each its own connection: past it
-      the answer is `:busy` at once, never a wait.
+      this node (2), each its own connection, and at most
+      `workspace_concurrency/0` (1) for one workspace, so no workspace holds
+      every slot: past either the answer is `:busy` at once, never a wait.
     * **A budget a caller**, counted only for runs that really run (an
       answer from the cache or from another caller's run costs nothing):
       `Aveline.Queries.Rules.runs_per_minute/0` runs and
@@ -77,6 +78,9 @@ defmodule Aveline.Queries.Runs do
       map_size(state.flights) >= Queries.concurrency() ->
         {:reply, :busy, state}
 
+      in_flight(state, key) >= Queries.workspace_concurrency() ->
+        {:reply, :busy, state}
+
       runs >= Queries.runs_per_minute() or ms >= Queries.run_ms_per_minute() ->
         {:reply, :limited, state}
 
@@ -102,11 +106,13 @@ defmodule Aveline.Queries.Runs do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _, _reason}, state) do
+  def handle_info({:DOWN, ref, :process, _, reason}, state) do
     case flight_of(state, ref) do
       {key, flight} ->
         Process.cancel_timer(flight.timer)
-        {:noreply, land(state, key, flight, {:error, "The query could not be run."})}
+        # Killed by its heap limit (Queries.max_heap/0): what came was too large.
+        sentence = if reason == :killed, do: Queries.too_large(), else: "The query could not be run."
+        {:noreply, land(state, key, flight, {:error, sentence})}
 
       nil ->
         {:noreply, state}
@@ -191,6 +197,14 @@ defmodule Aveline.Queries.Runs do
       nil -> false
     end
   end
+
+  # Runs in flight for the workspace a key names (its first element).
+  defp in_flight(state, key) do
+    Enum.count(state.flights, fn {k, _} -> workspace_of(k) == workspace_of(key) end)
+  end
+
+  defp workspace_of(key) when is_tuple(key) and tuple_size(key) > 0, do: elem(key, 0)
+  defp workspace_of(key), do: key
 
   defp flight_of(state, ref) do
     Enum.find(state.flights, fn {_, f} -> f.task.ref == ref end)

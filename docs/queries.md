@@ -112,9 +112,16 @@ a DNS answer cannot change in between):
   unspecified, multicast and reserved addresses;
 - any port but 5432, 5433 and 6432 (`QUERY_CONNECTION_PORTS`, comma
   separated, to change the list);
-- **always** the instance's own database (the same address, port and
-  database, or a session whose database and cluster identifier are the
-  instance's), whatever the allow list says. This check fails closed: a
+- **always** the instance's own database server, whatever the allow
+  list says: its host name as configured, every address that name resolves
+  to at dial time, at **any** port and **any** database name (and, when it
+  is on a loopback address, every loopback address), so no owner can point
+  a connection at the server with another database name or port and guess
+  passwords through the test door; and a session whose database and
+  cluster identifier are the instance's, however it was reached. (The
+  suite and dev compile in a narrower rule, the exact database only,
+  because their scratch query databases share the local server; a release
+  never has it.) This check fails closed: a
   session that will not say which database and cluster it is
   (`current_database()`, `pg_control_system()`), or a moment when the
   instance cannot read its own, refuses the run ("Could not tell whether
@@ -133,6 +140,61 @@ QUERY_CONNECTION_ALLOW=db.internal,10.0.0.0/8,fd00::/8
 
 An allowed address may also use `sslmode=disable`. Allow only what your
 workspaces' owners should reach: an allowed range is every database in it.
+
+**What a failed dial says** is one of a few fixed sentences, never the
+driver's or the server's own words: "Could not connect to that database:
+it did not answer, or it refused the sign-in." (a closed port, a wrong
+password, a database that does not exist and a role that does not exist
+all read the same), "That database did not answer in time.", "TLS with
+that database failed.", "That did not answer as Postgres.", or one of the
+rules' refusals above. So the test door (10 a minute) says reachable or
+not, and nothing a scanner or a password guesser could use.
+
+## A hostile server
+
+A connection's server is the workspace's, not the instance's: it is
+treated as hostile, and the instance bounds what it accepts.
+
+- **The byte cap is not the server's to undo.** The wrapper names the
+  schema of everything it uses (`pg_catalog.octet_length`,
+  `pg_catalog.sum`, `pg_catalog.row_to_json`, `OPERATOR(pg_catalog.<=)`,
+  `CAST(... AS pg_catalog.text)`; its numbers are literals), and both
+  transactions first put `pg_catalog` at the head of `search_path` (then
+  the role's own path, so the saved SQL's names still resolve). A role
+  that creates `public.octet_length` returning 0 and sets its
+  `search_path` to `public, pg_catalog` no longer lifts the cap (it
+  brought ~105 MB into the node from one run before; ~2 MB now).
+- **The instance's own bound.** A server that does not speak honestly
+  needs no SQL at all, so each run's task, the connection's processes and
+  the test door's task have a heap limit (`Rules.run_heap_bytes/0`,
+  64 MB, binaries they reference counted): past it that process is
+  killed, never the node, and the caller is told "That result was too
+  large: the run was stopped." (or, when it was the connection's process,
+  the plain dial sentence). A legitimate run at the 1 MB cap needs about
+  8 MB. A message the server declares larger is read 64 MB at a time at
+  most, so a lie about a message's length costs at most that.
+- **What is kept from it is short**: a query's error is cut at 500
+  characters, role names the guard reports at 200, the server's version
+  at 80; a dial's error is a fixed sentence. Logs are cut by the logger.
+- **Time** is bounded as before (the statement timeout, the dial's, the
+  hard stop), and **one workspace holds one run at a time**
+  (`Rules.workspace_concurrency/0`; the node holds two), so no workspace
+  can hold every slot.
+
+## The key (CLOAK_KEY)
+
+Connection passwords are encrypted with the instance's `CLOAK_KEY`
+(`Aveline.Vault`, base64 of 32 bytes; dev and test use a fixed public
+key). **Missing or malformed in production, the instance still starts**
+(never a crash loop) and logs one error: every connection door that needs
+a password (adding one, setting a password, testing, running) answers 409
+`connections_key`, "Connections are unavailable: this instance's
+CLOAK_KEY is not set. Its operator sets it (docs/queries.md)."; nothing is
+encrypted with a throwaway key. **A key that changed** (rotated without
+re-encrypting) leaves the stored passwords unreadable: that connection
+answers 409 `connections_key`, "This connection's password cannot be read
+with this instance's key (CLOAK_KEY changed). An owner sets its password
+again.", and setting it again mends it.
 
 ## Connection poolers
 

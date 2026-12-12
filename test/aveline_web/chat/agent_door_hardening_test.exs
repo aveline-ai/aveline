@@ -23,7 +23,8 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
 
   defp fresh_ref, do: "deploy-" <> Base.encode16(:crypto.strong_rand_bytes(20), case: :lower)
 
-  defp wrong_key, do: "wsa_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
+  # A key of the minted shape that no agent has (so it is looked up).
+  defp wrong_key, do: "wsa_" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
   describe "N1: the agent door's budgets" do
     @tag :slow
@@ -94,9 +95,12 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
           Phoenix.ConnTest.dispatch(guest(), AvelineWeb.Endpoint, :get, api(ws) <> "/inbox?after=0", nil)
         end)
 
-      assert missing > 0
-      assert missing == wrong
-      assert wrong == none
+      # A well-shaped key: one indexed read, slug or no slug. No key: none.
+      assert missing == 1
+      assert wrong == 1
+      assert none == 0
+      malformed = queries(fn -> agent_get(ws, "wsa_short", "/inbox?after=0") end)
+      assert malformed == 0
     end
 
     test "the docs doors are the same agent door: every docs path does the same work for a stranger", %{ws: ws} do
@@ -104,7 +108,7 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
         missing = queries(fn -> agent_get(%{ws | slug: "no-such-workspace"}, wrong_key(), path) end)
         wrong = queries(fn -> agent_get(ws, wrong_key(), path) end)
         none = queries(fn -> Phoenix.ConnTest.dispatch(guest(), AvelineWeb.Endpoint, :get, api(ws) <> path, nil) end)
-        assert missing == wrong and wrong == none, path
+        assert missing == 1 and wrong == 1 and none == 0, path
       end
     end
 
