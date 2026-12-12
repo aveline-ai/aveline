@@ -338,12 +338,12 @@ defmodule AvelineWeb.WorkshopCase do
   @doc "The Workshop's `Workshop.Bell.notes/3`, for a member of the test's workspace."
   def bell_notes(user_id, before_ms \\ 0, limit \\ 50) do
     scope()
-    |> Aveline.Chat.Store.bell_notes(user_id, Aveline.Chat.Bell.Rules.clamp_ms(before_ms), limit)
+    |> Aveline.Chat.Store.Bell.bell_notes(user_id, Aveline.Chat.Bell.Rules.clamp_ms(before_ms), limit)
     |> Enum.map(&Aveline.Chat.Bell.Rules.note(&1, page_base()))
   end
 
   @doc "The Workshop's `Workshop.Bell.unread/1`."
-  def bell_unread(user_id), do: Aveline.Chat.Store.bell_unread(scope(), user_id)
+  def bell_unread(user_id), do: Aveline.Chat.Store.Bell.bell_unread(scope(), user_id)
 
   @doc "The Workshop's `Workshop.role/1`: the account's role in the test's workspace, or nil."
   def member_role(user_id), do: Aveline.Chat.Store.role(scope(), user_id)
@@ -359,7 +359,7 @@ defmodule AvelineWeb.WorkshopCase do
   @doc "The Workshop's `Workshop.Bell.mark/3`."
   def bell_mark(user_id, subject, at_ms) do
     case member_role(user_id) && Aveline.Chat.Rules.parse_bounded(subject) do
-      {:ok, id} -> Aveline.Chat.Store.bell_mark(scope(), user_id, id, Aveline.Chat.Bell.Rules.clamp_ms(at_ms))
+      {:ok, id} -> Aveline.Chat.Store.Bell.bell_mark(scope(), user_id, id, Aveline.Chat.Bell.Rules.clamp_ms(at_ms))
       _ -> :ok
     end
   end
@@ -376,34 +376,40 @@ defmodule AvelineWeb.WorkshopCase.Store do
   defp agent_draft(%{user_id: nil} = draft), do: Map.put_new(draft, :agent_id, deployer_id())
   defp agent_draft(draft), do: draft
 
-  def post(draft), do: Store.post(scope(), agent_draft(draft))
-  def post_budgeted(draft, check), do: Store.post_budgeted(scope(), agent_draft(draft), check)
+  def post(draft), do: Store.Messages.post(scope(), agent_draft(draft))
+  def post_budgeted(draft, check), do: Store.Messages.post_budgeted(scope(), agent_draft(draft), check)
 
   def create_thread(title, created_by, named? \\ false, agent_id \\ nil),
-    do: Store.create_thread(scope(), title, created_by, named?, agent_id)
+    do: Store.Threads.create_thread(scope(), title, created_by, named?, agent_id)
 
-  def latest_id, do: Store.latest_id(scope())
-  def archive_thread(id), do: Store.archive_thread(scope(), id)
-  def usage(user_id), do: Store.usage(scope(), user_id)
-  def thread(id), do: Store.thread(scope(), id)
-  def agent_thread(id), do: Store.agent_thread(scope(), id)
-  def message(id), do: Store.message(scope(), id)
-  def messages(thread_id, before, limit, opts \\ []), do: Store.messages(scope(), thread_id, before, limit, opts)
-  def pending_threads(reader), do: Store.pending_threads(scope(), reader)
-  def threads(reader, before, limit, opts \\ []), do: Store.threads(scope(), reader, before, limit, opts)
-  def inbox(cursor, limit, agent_id \\ nil), do: Store.inbox(scope(), cursor, limit, agent_id)
-  def bell_notes(user_id, before, limit), do: Store.bell_notes(scope(), user_id, before, limit)
-  def announce(what), do: Store.announce(scope(), what)
-  def mark_read(user_id, thread_id, message_id), do: Store.mark_read(scope(), user_id, thread_id, message_id)
+  def latest_id, do: Store.Messages.latest_id(scope())
+  def archive_thread(id), do: Store.Threads.archive_thread(scope(), id)
+  def usage(user_id), do: Store.Messages.usage(scope(), user_id)
+  def thread(id), do: Store.Threads.thread(scope(), id)
+  def agent_thread(id), do: Store.Threads.agent_thread(scope(), id)
+  def message(id), do: Store.Messages.message(scope(), id)
+
+  def messages(thread_id, before, limit, opts \\ []),
+    do: Store.Messages.messages(scope(), thread_id, before, limit, opts)
+
+  def pending_threads(reader), do: Store.Threads.pending_threads(scope(), reader)
+  def threads(reader, before, limit, opts \\ []), do: Store.Threads.threads(scope(), reader, before, limit, opts)
+  def inbox(cursor, limit, agent_id \\ nil), do: Store.Messages.inbox(scope(), cursor, limit, agent_id)
+  def bell_notes(user_id, before, limit), do: Store.Bell.bell_notes(scope(), user_id, before, limit)
+  def announce(what), do: Store.Broadcasts.announce(scope(), what)
+  def mark_read(user_id, thread_id, message_id), do: Store.Reads.mark_read(scope(), user_id, thread_id, message_id)
   def role_holders, do: Store.role_holders(scope())
-  def releases(before, limit), do: Store.releases(scope(), before, limit)
-  def put_release(draft), do: Store.put_release(scope(), Map.put_new(draft, :agent_id, deployer_id()))
-  def answer(id, state, user_id), do: Store.answer(scope(), id, state, user_id)
-  def withdraw(id), do: Store.withdraw(scope(), id)
-  def spend(id), do: Store.spend(scope(), id)
-  def set_status(id, status, agent_id \\ nil), do: Store.set_status(scope(), id, status, agent_id)
-  def toggle_reaction(message_id, user_id, reaction), do: Store.toggle_reaction(scope(), message_id, user_id, reaction)
-  def image(id, opts \\ []), do: Store.image(scope(), id, opts)
+  def releases(before, limit), do: Store.Releases.releases(scope(), before, limit)
+  def put_release(draft), do: Store.Releases.put_release(scope(), Map.put_new(draft, :agent_id, deployer_id()))
+  def answer(id, state, user_id), do: Store.Cards.answer(scope(), id, state, user_id)
+  def withdraw(id), do: Store.Cards.withdraw(scope(), id)
+  def spend(id), do: Store.Cards.spend(scope(), id)
+  def set_status(id, status, agent_id \\ nil), do: Store.Threads.set_status(scope(), id, status, agent_id)
+
+  def toggle_reaction(message_id, user_id, reaction),
+    do: Store.Reactions.toggle_reaction(scope(), message_id, user_id, reaction)
+
+  def image(id, opts \\ []), do: Store.Files.image(scope(), id, opts)
   def role(user_id), do: Store.role(scope(), user_id)
 
   @doc "Set (or, nil, take) the account's role in the test's workspace (the Workshop's `Store.set_role/2`)."
@@ -437,10 +443,10 @@ defmodule AvelineWeb.WorkshopCase.Store do
     n
   end
 
-  def subscribe_inbox, do: Store.subscribe_inbox(scope())
-  def unsubscribe_inbox, do: Store.unsubscribe_inbox(scope())
-  def inbox_topic, do: Store.inbox_topic(scope())
-  def reader_topic(user_id), do: Store.reader_topic(scope(), user_id)
+  def subscribe_inbox, do: Store.Broadcasts.subscribe_inbox(scope())
+  def unsubscribe_inbox, do: Store.Broadcasts.unsubscribe_inbox(scope())
+  def inbox_topic, do: Store.Broadcasts.inbox_topic(scope())
+  def reader_topic(user_id), do: Store.Broadcasts.reader_topic(scope(), user_id)
 end
 
 defmodule AvelineWeb.WorkshopCase.DocsStore do

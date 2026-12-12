@@ -189,7 +189,7 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
     test "two withdrawals at once: the card is withdrawn by exactly one write", %{ws: ws, key: key} do
       for _ <- 1..5 do
         card_id = card(ws, key, thread(ws, key), fresh_ref())
-        wrote = at_once(2, fn -> Aveline.Chat.Store.withdraw(ws.scope, card_id) end)
+        wrote = at_once(2, fn -> Aveline.Chat.Store.Cards.withdraw(ws.scope, card_id) end)
         assert Enum.sort(wrote) == [false, true]
       end
     end
@@ -200,8 +200,8 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
 
         wrote =
           Aveline.Concurrently.run([
-            fn -> Aveline.Chat.Store.answer(ws.scope, card_id, "approved", owner.id) end,
-            fn -> Aveline.Chat.Store.withdraw(ws.scope, card_id) end
+            fn -> Aveline.Chat.Store.Cards.answer(ws.scope, card_id, "approved", owner.id) end,
+            fn -> Aveline.Chat.Store.Cards.withdraw(ws.scope, card_id) end
           ])
 
         assert Enum.sort(wrote) == [false, true]

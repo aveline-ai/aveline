@@ -46,7 +46,7 @@ defmodule Aveline.Agents.MyAgentDoors do
   @spec panel_json(Scope.t(), Member.t(), integer()) :: Json.answer()
   def panel_json(%Scope{} = scope, %Member{user_id: me, role: role}, now_ms) do
     owner? = role == :owner
-    seen = Store.seen_ms(scope, "deployer")
+    seen = Store.Presence.seen_ms(scope, "deployer")
 
     {:ok,
      ok([
@@ -217,7 +217,7 @@ defmodule Aveline.Agents.MyAgentDoors do
   @spec move_json(Scope.t(), Member.t(), term(), term(), integer()) :: Json.answer()
   def move_json(%Scope{} = scope, %Member{user_id: me, role: role}, raw_id, body, now_ms) do
     with {:ok, id} <- parse_id(raw_id),
-         %{} = thread <- Store.thread(scope, id) || {:error, Rules.not_found()},
+         %{} = thread <- Store.Threads.thread(scope, id) || {:error, Rules.not_found()},
          {:ok, to} <- People.field(body, "to", &(&1 in ["mine", "main"])),
          facts = %{
            created_by: thread.created_by,
@@ -232,10 +232,10 @@ defmodule Aveline.Agents.MyAgentDoors do
            moved(
              Builders.move_thread(scope, id, target, me, "Moved to #{target_name} by #{Store.name(me) || "Someone"}")
            ) do
-      thread = Store.thread(scope, id) || thread
+      thread = Store.Threads.thread(scope, id) || thread
       People.announce_message(scope, thread, message, nil)
-      Store.announce(scope, {:thread, id, "thread", Wire.thread_json(thread, 0, now_ms)})
-      Store.announce(scope, :inbox)
+      Store.Broadcasts.announce(scope, {:thread, id, "thread", Wire.thread_json(thread, 0, now_ms)})
+      Store.Broadcasts.announce(scope, :inbox)
 
       {:ok,
        ok([
@@ -247,7 +247,7 @@ defmodule Aveline.Agents.MyAgentDoors do
 
   # A thread of asides only is no agent's: a move must not make it one.
   defp for_an_agent(scope, id) do
-    if Store.agent_thread(scope, id), do: :ok, else: {:error, invalid("Nothing here is for an agent yet.")}
+    if Store.Threads.agent_thread(scope, id), do: :ok, else: {:error, invalid("Nothing here is for an agent yet.")}
   end
 
   defp moved({:ok, message}), do: {:ok, message}
@@ -307,7 +307,7 @@ defmodule Aveline.Agents.MyAgentDoors do
 
   # Every lobby of the workspace hears that agents changed (each bell asks
   # again); nothing of a key rides on it.
-  defp rang(scope), do: Store.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "agents"}])})
+  defp rang(scope), do: Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "agents"}])})
 
   defp still_owner(scope, user_id), do: Store.role(scope, user_id) == "owner"
 

@@ -67,13 +67,13 @@ defmodule AvelineWeb.Chat.SocketTest do
   end
 
   test "one workspace's messages never wake another's agent", ctx do
-    :ok = Store.subscribe_inbox(ctx.a.scope)
+    :ok = Store.Broadcasts.subscribe_inbox(ctx.a.scope)
     person_thread(ctx.b, ctx.b_owner, "for B's agent")
     refute_received :aveline_inbox
 
     person_thread(ctx.a, ctx.a_owner, "for A's agent")
     assert_received :aveline_inbox
-    Store.unsubscribe_inbox(ctx.a.scope)
+    Store.Broadcasts.unsubscribe_inbox(ctx.a.scope)
   end
 
   test "an agent's waiting inbox wakes for its own workspace only", ctx do

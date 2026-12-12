@@ -7,7 +7,7 @@ defmodule Aveline.Chat.Limiter do
   first use: best effort, per node and per boot. The budgets that must
   hold across the cluster (a day's messages and bytes, the store's 2 GB)
   are not here: they are counted in Postgres with the write
-  (`Aveline.Chat.Store.post_budgeted/3`).
+  (`Aveline.Chat.Store.Messages.post_budgeted/3`).
 
   A bucket is `{key, limit, window_s}`. `allow/1` reserves one use from
   every bucket at once, or none: a refused caller spends nothing.

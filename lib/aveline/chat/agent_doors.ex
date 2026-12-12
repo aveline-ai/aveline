@@ -140,21 +140,21 @@ defmodule Aveline.Chat.AgentDoors do
   own lines in this workspace with an id after `after`, oldest first. None
   yet and `wait` > 0 (up to 25 s): it listens for this workspace's next
   wake-up (never another's) and asks once more when it comes or the wait
-  ends. The caller unsubscribes after (`Aveline.Chat.Store.unsubscribe_inbox/1`).
+  ends. The caller unsubscribes after (`Aveline.Chat.Store.Broadcasts.unsubscribe_inbox/1`).
   """
   @spec inbox_json(Scope.t(), Agent.t(), String.t() | nil, String.t() | nil, integer()) :: answer()
   def inbox_json(scope, agent, raw_after, wait, now_s) do
-    Aveline.Chat.Presence.seen(agent, &Store.put_seen(scope, &1), now_s)
+    Aveline.Chat.Presence.seen(agent, &Store.Presence.put_seen(scope, &1), now_s)
 
     cursor0 = max(parse_int(raw_after, 0), 0)
     wait_s = parse_int(wait, 0) |> max(0) |> min(max_wait_s())
-    if wait_s > 0, do: Store.subscribe_inbox(scope)
+    if wait_s > 0, do: Store.Broadcasts.subscribe_inbox(scope)
 
     found =
-      case {Store.inbox(scope, cursor0, inbox_limit(), builder_id(agent)), wait_s} do
+      case {Store.Messages.inbox(scope, cursor0, inbox_limit(), builder_id(agent)), wait_s} do
         {[], w} when w > 0 ->
-          Store.await_inbox(w * 1000)
-          Store.inbox(scope, cursor0, inbox_limit(), builder_id(agent))
+          Store.Broadcasts.await_inbox(w * 1000)
+          Store.Messages.inbox(scope, cursor0, inbox_limit(), builder_id(agent))
 
         {found, _} ->
           found
@@ -167,14 +167,14 @@ defmodule Aveline.Chat.AgentDoors do
      ok([
        {"messages", Enum.map(found, &Wire.agent_message_json(&1, Map.get(titles, &1.thread_id, "")))},
        {"cursor", cursor},
-       {"latest_id", max(Store.latest_id(scope), cursor)}
+       {"latest_id", max(Store.Messages.latest_id(scope), cursor)}
      ])}
   end
 
   # The agent's view of a thread: 404 while it holds only asides, and for
   # any id that is not this workspace's.
   defp find_thread(scope, id) when is_integer(id) and id > 0 do
-    case Store.agent_thread(scope, id) do
+    case Store.Threads.agent_thread(scope, id) do
       nil -> {:error, Rules.not_found()}
       thread -> {:ok, thread}
     end
@@ -193,7 +193,7 @@ defmodule Aveline.Chat.AgentDoors do
   # A new thread titled `title` (else from the words), made by nobody (an
   # agent) and owned by the agent that starts it.
   defp target(scope, agent, nil, title, text) do
-    Store.create_thread(
+    Store.Threads.create_thread(
       scope,
       (title && Rules.check_title(title)) || Rules.title_from(text),
       nil,
@@ -292,9 +292,9 @@ defmodule Aveline.Chat.AgentDoors do
                agent_draft(agent, %{thread_id: thread.id, kind: kind, body: text, replies: replies, uploads: uploads})
              )
            end) do
-      message = if grid, do: Store.message(scope, message.id) || message, else: message
+      message = if grid, do: Store.Messages.message(scope, message.id) || message, else: message
       People.announce_message(scope, thread, message, nil)
-      thread = Store.agent_thread(scope, thread.id) || thread
+      thread = Store.Threads.agent_thread(scope, thread.id) || thread
 
       {:ok,
        ok([
@@ -326,7 +326,7 @@ defmodule Aveline.Chat.AgentDoors do
                )
              end)
            ) do
-      message = Store.message(scope, message.id) || message
+      message = Store.Messages.message(scope, message.id) || message
       People.announce_message(scope, thread, message, nil)
       {:ok, ok([{"form_id", made.id}, {"message", Wire.agent_message_json(message, thread.title)}])}
     end
@@ -365,8 +365,11 @@ defmodule Aveline.Chat.AgentDoors do
          :ok <- owns(agent, thread) do
       case Forms.withdraw(scope, id) do
         :ok ->
-          message = Store.message(scope, form.message_id)
-          if message, do: Store.announce(scope, {:thread, thread.id, "card", Wire.message_json(message, nil)})
+          message = Store.Messages.message(scope, form.message_id)
+
+          if message,
+            do: Store.Broadcasts.announce(scope, {:thread, thread.id, "card", Wire.message_json(message, nil)})
+
           {:ok, ok([{"form_id", id}, {"state", "withdrawn"}])}
 
         {:error, :closed} ->
@@ -408,7 +411,7 @@ defmodule Aveline.Chat.AgentDoors do
          {:ok, body} <- validated(Rules.check_text(body || "", true)),
          {:ok, ref} <- validated(Rules.check_ref(ref || "")),
          {:ok, uploads} <- checked_images(files),
-         :ok <- card_post(caller(agent), Store.card_ref_taken?(scope, ref)),
+         :ok <- card_post(caller(agent), Store.Cards.card_ref_taken?(scope, ref)),
          :ok <- store_room(scope, uploads),
          {:ok, message} <-
            post_in_store(
@@ -475,14 +478,14 @@ defmodule Aveline.Chat.AgentDoors do
   def stray_file, do: invalid("Images go in images[] (or image), ten at most.")
 
   defp store_room(scope, uploads) do
-    case store_check(Store.usage(scope, nil), uploads) do
+    case store_check(Store.Messages.usage(scope, nil), uploads) do
       :ok -> :ok
       {:error, sentence} -> {:error, People.over_budget(sentence)}
     end
   end
 
   defp post_in_store(scope, draft) do
-    case Store.post_budgeted(scope, draft, &store_check(&1, draft.uploads)) do
+    case Store.Messages.post_budgeted(scope, draft, &store_check(&1, draft.uploads)) do
       {:ok, message} -> {:ok, message}
       {:error, :gone} -> {:error, Rules.not_found()}
       {:error, sentence} -> {:error, People.over_budget(sentence)}
@@ -491,7 +494,7 @@ defmodule Aveline.Chat.AgentDoors do
 
   defp a_card(scope, raw_id) do
     with {:ok, id} <- positive(raw_id),
-         %{kind: "approval", card: %{} = card} = message <- Store.message(scope, id) do
+         %{kind: "approval", card: %{} = card} = message <- Store.Messages.message(scope, id) do
       {:ok, id, message, card}
     else
       _ -> {:error, Rules.not_found()}
@@ -538,12 +541,12 @@ defmodule Aveline.Chat.AgentDoors do
          {:ok, thread} <- find_thread(scope, thread_id),
          :ok <- owns(agent, thread),
          {:ok, status} <- validated(Rules.check_status(state, text, now_ms)),
-         :ok <- gone_is_nobody(Store.set_status(scope, thread.id, status, builder_id(agent))) do
+         :ok <- gone_is_nobody(Store.Threads.set_status(scope, thread.id, status, builder_id(agent))) do
       status = status && Map.put(status, :agent, builder_ref(agent))
       said = Wire.status_json(status, now_ms)
       payload = object([{"thread_id", thread.id}, {"status", said}, {"kind", "status"}])
-      Store.announce(scope, {:thread, thread.id, "status", payload})
-      Store.announce(scope, {:lobby, payload})
+      Store.Broadcasts.announce(scope, {:thread, thread.id, "status", payload})
+      Store.Broadcasts.announce(scope, {:lobby, payload})
       {:ok, ok([{"status", said}])}
     end
   end
@@ -560,8 +563,13 @@ defmodule Aveline.Chat.AgentDoors do
          title when is_binary(title) <- Rules.check_title(title) || {:error, invalid(Rules.title_refusal(title))},
          :ok <- agent_rename(scope, thread.id, title, builder_id(agent)) do
       thread = %{thread | title: title}
-      Store.announce(scope, {:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
-      Store.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"title", title}, {"kind", "thread"}])})
+      Store.Broadcasts.announce(scope, {:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
+
+      Store.Broadcasts.announce(
+        scope,
+        {:lobby, object([{"thread_id", thread.id}, {"title", title}, {"kind", "thread"}])}
+      )
+
       {:ok, ok([{"thread", Wire.thread_json(thread, 0, now_ms)}])}
     end
   end
@@ -570,7 +578,7 @@ defmodule Aveline.Chat.AgentDoors do
   defp title_field(_), do: {:error, invalid("That is not a request.")}
 
   defp agent_rename(scope, id, title, builder_id) do
-    case Store.agent_rename_thread(scope, id, title, builder_id) do
+    case Store.Threads.agent_rename_thread(scope, id, title, builder_id) do
       :ok -> :ok
       :named -> {:error, {:conflict, "named", named_message()}}
       :gone -> {:error, Rules.not_found()}
@@ -622,7 +630,13 @@ defmodule Aveline.Chat.AgentDoors do
 
     with {:ok, thread} <- find_thread(scope, parse_int(raw_id, 0)) do
       before = max(parse_int(before, 0), 0)
-      page = Store.messages(scope, thread.id, before, People.page_size() + 1, agent: true, no_answers: not deployer?)
+
+      page =
+        Store.Messages.messages(scope, thread.id, before, People.page_size() + 1,
+          agent: true,
+          no_answers: not deployer?
+        )
+
       more? = length(page) > People.page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
 
@@ -647,8 +661,8 @@ defmodule Aveline.Chat.AgentDoors do
     with :ok <- deployer_only(agent),
          {:ok, id, message, card} <- a_card(scope, raw_id),
          {:ok, :spend} <- card_decision(card, :spend, agent),
-         true <- Store.spend(scope, id) || {:error, People.card_refusal(:spent)} do
-      spent = Store.message(scope, id) || message
+         true <- Store.Cards.spend(scope, id) || {:error, People.card_refusal(:spent)} do
+      spent = Store.Messages.message(scope, id) || message
       {:ok, ok([{"approval", Wire.card_fact_json(spent)}])}
     end
   end
@@ -666,11 +680,11 @@ defmodule Aveline.Chat.AgentDoors do
          {:ok, id, message, card} <- a_card(scope, raw_id),
          {:ok, effect} <- card_decision(card, :withdraw, agent),
          {:ok, wrote?} <- withdraw(scope, id, effect) do
-      withdrawn = Store.message(scope, id) || message
+      withdrawn = Store.Messages.message(scope, id) || message
 
       if wrote? do
-        Store.announce(scope, {:thread, withdrawn.thread_id, "card", Wire.message_json(withdrawn, nil)})
-        Store.announce(scope, {:lobby, object([{"thread_id", withdrawn.thread_id}, {"kind", "withdrawn"}])})
+        Store.Broadcasts.announce(scope, {:thread, withdrawn.thread_id, "card", Wire.message_json(withdrawn, nil)})
+        Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", withdrawn.thread_id}, {"kind", "withdrawn"}])})
       end
 
       {:ok, ok([{"approval", Wire.card_fact_json(withdrawn)}])}
@@ -680,11 +694,11 @@ defmodule Aveline.Chat.AgentDoors do
   defp withdraw(_scope, _id, :already_withdrawn), do: {:ok, false}
 
   defp withdraw(scope, id, :withdraw) do
-    if Store.withdraw(scope, id) do
+    if Store.Cards.withdraw(scope, id) do
       {:ok, true}
     else
       # An owner's tap landed first.
-      case Store.message(scope, id) do
+      case Store.Messages.message(scope, id) do
         %{card: %{state: "withdrawn"}} -> {:ok, false}
         _ -> {:error, People.card_refusal(:not_pending)}
       end
@@ -699,7 +713,7 @@ defmodule Aveline.Chat.AgentDoors do
   @spec file(Scope.t(), Agent.t(), term()) :: {:ok, map()} | {:error, Json.error()}
   def file(scope, agent, raw_id) do
     with {:ok, id} <- positive(raw_id),
-         %{} = stored <- Store.image(scope, id, agent: true) || {:error, Rules.not_found()},
+         %{} = stored <- Store.Files.image(scope, id, agent: true) || {:error, Rules.not_found()},
          :ok <- file_thread_ok(scope, agent, stored.thread_id) do
       {:ok, stored}
     end
@@ -730,8 +744,8 @@ defmodule Aveline.Chat.AgentDoors do
              agent_draft(agent, %{thread_id: thread.id, kind: "handover", body: text, handover_ref: ref})
            ) do
       People.announce_message(scope, thread, message, nil)
-      Store.announce(scope, :inbox)
-      thread = Store.agent_thread(scope, thread.id) || thread
+      Store.Broadcasts.announce(scope, :inbox)
+      thread = Store.Threads.agent_thread(scope, thread.id) || thread
 
       {:ok,
        ok([

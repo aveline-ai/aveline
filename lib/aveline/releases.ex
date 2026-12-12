@@ -38,7 +38,7 @@ defmodule Aveline.Releases do
   @spec page_json(Scope.t(), String.t() | nil, boolean()) :: String.t()
   def page_json(scope, before, people? \\ true) do
     before = parse_before(before)
-    page = Store.releases(scope, before, ReleaseRules.page_size() + 1)
+    page = Store.Releases.releases(scope, before, ReleaseRules.page_size() + 1)
     more? = length(page) > ReleaseRules.page_size()
     page = Enum.take(page, ReleaseRules.page_size())
     next = if more? and page != [], do: List.last(page).number
@@ -46,7 +46,7 @@ defmodule Aveline.Releases do
     newest =
       case before do
         nil -> List.first(page)
-        _ -> scope |> Store.releases(nil, 1) |> List.first()
+        _ -> scope |> Store.Releases.releases(nil, 1) |> List.first()
       end
 
     ok(ReleaseRules.page_fields(page, next, live(newest), before == nil, people?))
@@ -98,7 +98,7 @@ defmodule Aveline.Releases do
          {:ok, shipped_ms} <- validated(ReleaseRules.check_time(shipped_at, now_ms)),
          :ok <- threads_exist(scope, thread_ids) do
       written =
-        Store.put_release(scope, %{
+        Store.Releases.put_release(scope, %{
           version: version,
           number: number,
           sha: sha,
@@ -108,13 +108,13 @@ defmodule Aveline.Releases do
           agent_id: agent.id
         })
 
-      Store.announce(scope, {:lobby, object([{"kind", "release"}, {"version", written.version}])})
+      Store.Broadcasts.announce(scope, {:lobby, object([{"kind", "release"}, {"version", written.version}])})
 
-      for card <- Store.deploy_cards(scope, written.sha) do
-        Store.announce(scope, {:thread, card.thread_id, "card", Wire.message_json(card, nil)})
+      for card <- Store.Messages.deploy_cards(scope, written.sha) do
+        Store.Broadcasts.announce(scope, {:thread, card.thread_id, "card", Wire.message_json(card, nil)})
       end
 
-      newest = scope |> Store.releases(nil, 1) |> List.first()
+      newest = scope |> Store.Releases.releases(nil, 1) |> List.first()
       live = live(newest)
       live? = live.matches and newest != nil and newest.id == written.id
 
@@ -125,7 +125,7 @@ defmodule Aveline.Releases do
   # Threads the agent can see in this workspace: one holding only asides,
   # and another workspace's, is not there for it.
   defp threads_exist(scope, ids) do
-    if Enum.all?(ids, &Store.agent_thread(scope, &1)),
+    if Enum.all?(ids, &Store.Threads.agent_thread(scope, &1)),
       do: :ok,
       else: {:error, invalid("No thread has that id.")}
   end

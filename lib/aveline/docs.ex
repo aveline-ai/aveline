@@ -760,7 +760,7 @@ defmodule Aveline.Docs do
 
   defp line_thread(scope, {:agent, agent}, raw) do
     with {:ok, id} <- thread_id(raw),
-         %{} = thread <- ChatStore.agent_thread(scope, id) || {:error, Rules.not_found()},
+         %{} = thread <- ChatStore.Threads.agent_thread(scope, id) || {:error, Rules.not_found()},
          :ok <- AgentDoors.owns(agent, thread) do
       {:ok, thread}
     end
@@ -784,7 +784,7 @@ defmodule Aveline.Docs do
   # Telegram, nobody's `wait`): said on the thread's channel alone.
   defp lined(scope, {:ok, doc} = written, {:agent, agent}, %{} = thread, change) do
     event = Links.record_event(scope, thread.id, doc.slug, change, doc.why, agent)
-    ChatStore.announce(scope, {:thread, thread.id, "doc_event", Wire.doc_event_json(event)})
+    ChatStore.Broadcasts.announce(scope, {:thread, thread.id, "doc_event", Wire.doc_event_json(event)})
     written
   end
 
@@ -1053,7 +1053,7 @@ defmodule Aveline.Docs do
 
   # A write, said on the lobby: an open page says a newer version exists.
   defp said(scope, doc) do
-    ChatStore.announce(
+    ChatStore.Broadcasts.announce(
       scope,
       {:lobby,
        object([

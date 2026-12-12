@@ -6,7 +6,7 @@ defmodule Aveline.Chat.Bell.Rules do
   someone left the reader a note (an aside that tags them), or where
   someone reacted to the reader's text, since the reader last read it;
   its subject the thread id, opening the thread at `<page base>/t/<id>`.
-  The rows are `Aveline.Chat.Store.bell_notes/4`'s; which entries a
+  The rows are `Aveline.Chat.Store.Bell.bell_notes/4`'s; which entries a
   reader has is the store's SQL, scoped to one workspace.
   """
 
