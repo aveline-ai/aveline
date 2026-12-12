@@ -122,6 +122,22 @@ defmodule Aveline.Workspaces.MemberDoors do
   def held(_token, _now), do: :unknown
 
   @doc """
+  The invite a finished sign-in carried on (its id, from the session:
+  `/invite/continue`), if it is valid at `now`; else `:unknown`.
+  """
+  @spec held_by_id(term(), DateTime.t()) :: {:ok, held()} | :unknown
+  def held_by_id(invite_id, now) when is_binary(invite_id) do
+    with {_scope, _name, invite} = held <- Members.by_id(invite_id),
+         :valid <- MemberRules.invite_state(invite, now) do
+      {:ok, held}
+    else
+      _ -> :unknown
+    end
+  end
+
+  def held_by_id(_invite_id, _now), do: :unknown
+
+  @doc """
   What a valid link shows: the workspace's name, and the holder's role
   there if they have one (nothing else: not its slug, not its people).
   """

@@ -18,6 +18,7 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `/w/<slug>`, `/w/<slug>/...` | a workspace, behind the door |
 | `/login/<token>` | the page a mailed link opens (reads, never spends) |
 | `/invite/<token>` | a valid invite link's page (`<meta name="invite">`: the workspace's name and the reader's role); anything else the unknown page |
+| `/invite/continue` | the join page of the invite this browser's session carries from a sign-in started on an invite's page (no token); none or one no longer valid: the unknown page |
 | anything else | the unknown page: the shell, 404, `noindex`, no CSRF token |
 
 ## People's API (`/papi`, pipeline `:papi`)
@@ -241,6 +242,10 @@ person's open channels at once (`role`, below). Every change is a
 |---|---|---|
 | `GET /papi/invites/<token>` | | `{invite: {workspace: {name}, role: null\|owner\|member}}` |
 | `POST /papi/invites/<token>/accept` | | signed in: `{workspace: {id, slug, name, role}}`; signed out: `401 signed_out` |
+
+`continue` in place of `<token>` (`GET /papi/invites/continue`, `POST
+/papi/invites/continue/accept`) names the invite the session carries
+after a sign-in from an invite's page (docs/identity.md, "Invites").
 
 The invite door runs before forgery protection: a wrong, revoked or
 expired token is the unknown answer, byte for byte.

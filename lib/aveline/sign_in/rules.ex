@@ -97,6 +97,34 @@ defmodule Aveline.SignIn.Rules do
 
   def local_path(_other), do: nil
 
+  @doc """
+  The `next` a sign-in's row keeps: a local path, but never an invite
+  link's (`/invite/...`: its path is its token, a key to join). A sign-in
+  that holds an invite goes back to it by `continue_path/0` instead.
+  """
+  @spec stored_next(term()) :: String.t() | nil
+  def stored_next(raw) do
+    case local_path(raw) do
+      "/invite/" <> _ -> nil
+      "/invite" -> nil
+      other -> other
+    end
+  end
+
+  @doc "Where a sign-in that held a still-valid invite continues: the join page, by no token."
+  @spec continue_path() :: String.t()
+  def continue_path, do: "/invite/continue"
+
+  @doc """
+  Whether a finished sign-in carries its invite on to the join page: only
+  while the invite is still valid, and only into the browser that started
+  the sign-in (its key's hash is the row's).
+  """
+  @spec carry_invite(boolean(), boolean()) :: :carry | :drop
+  def carry_invite(true, true), do: :carry
+  def carry_invite(true, false), do: :drop
+  def carry_invite(false, _same_browser), do: :drop
+
   @doc "Where a signed-in browser goes: the local path it came from, or home."
   @spec where_next(String.t() | nil) :: String.t()
   def where_next(next), do: local_path(next) || "/"

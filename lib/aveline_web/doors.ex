@@ -17,6 +17,13 @@ defmodule AvelineWeb.Doors do
   @spec browser_key() :: String.t()
   def browser_key, do: @browser_key
 
+  @doc """
+  Where the session keeps the invite a sign-in carried on to the join page
+  (`/invite/continue`): the invite's id, never its token.
+  """
+  @spec invite_key() :: String.t()
+  def invite_key, do: "invite"
+
   @doc "Where the session keeps the browser's limiter tag (stable across starts; not a credential)."
   @spec limit_tag() :: String.t()
   def limit_tag, do: @limit_tag
