@@ -464,14 +464,14 @@ defmodule AvelineWeb.WorkshopCase.DocsStore do
   def next(slug, base, actor, cap, change), do: Store.next(scope(), slug, base, actor(actor), cap, change)
   def create(fields, actor, cap), do: Store.create(scope(), fields, actor(actor), cap)
   def current(slug), do: Store.current(scope(), slug)
-  def tags, do: Store.tags(scope())
-  def tag_slugs, do: Store.tag_slugs(scope())
+  def tags, do: Store.Tags.tags(scope())
+  def tag_slugs, do: Store.Tags.tag_slugs(scope())
   def orientation, do: Store.orientation(scope())
   def ensure_orientation, do: Store.ensure_orientation(scope())
   def history(slug, before, limit), do: Store.history(scope(), slug, before, limit)
-  def delete_tag(slug), do: Store.delete_tag(scope(), slug)
+  def delete_tag(slug), do: Store.Tags.delete_tag(scope(), slug)
 
   @doc "The Workshop's `create_tag(slug, description, color, user_id, position)`: the user an owner of the test's workspace."
   def create_tag(slug, description, color, user_id, position \\ nil),
-    do: Store.create_tag(scope(), slug, description, color, {:user, user_id, "owner"}, position)
+    do: Store.Tags.create_tag(scope(), slug, description, color, {:user, user_id, "owner"}, position)
 end

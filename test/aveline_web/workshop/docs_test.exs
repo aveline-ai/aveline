@@ -392,12 +392,12 @@ defmodule AvelineWeb.Workshop.DocsTest do
     _ = new_doc(owner, %{}) |> ok!()
 
     # As a save that validated before a delete landed reaches the store.
-    assert {:error, {:unknown_tags, ["gone"]}} =
+    assert {:error, {:invalid, :tags, {:gone, ["gone"]}}} =
              DStore.next("deploys", 1, :deployer, 300, fn _ ->
                {:ok, %{tags: ["ops", "gone"], why: "w"}}
              end)
 
-    assert {:error, {:unknown_tags, ["gone"]}} =
+    assert {:error, {:invalid, :tags, {:gone, ["gone"]}}} =
              DStore.create(
                %{title: "X", summary: nil, body: "", tags: ["gone"], why: "w"},
                :deployer,

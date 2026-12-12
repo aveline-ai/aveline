@@ -74,7 +74,21 @@ defmodule Aveline.GuardsTest do
 
   # The stores and processes: a pure module never calls one, by any name
   # (a full alias, a multi-alias `{Users}`, or an `alias ..., as:`).
-  @impure_last_segments [:Repo, :Users, :Sessions, :LoginTokens, :CodeStrikes, :Store, :Limiter, :Mailer, :Endpoint]
+  @impure_last_segments [
+    :Repo,
+    :Users,
+    :Sessions,
+    :LoginTokens,
+    :CodeStrikes,
+    :Store,
+    :Limiter,
+    :Mailer,
+    :Endpoint,
+    :Tags,
+    :Views,
+    :Search,
+    :Links
+  ]
 
   defp offences(ast) do
     {_ast, found} =

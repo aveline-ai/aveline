@@ -200,6 +200,25 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
      "{\"ok\":false,\"error\":{\"code\":\"rate_limited\",\"message\":\"That's a lot at once. Try again in a minute.\",\"retry_after_s\":7}}"}
   ]
 
+  test "every reason renders exactly as the doors said it" do
+    for {reason, status, body} <- @rendered do
+      assert Aveline.Chat.Json.error(Aveline.Docs.Refusal.render(reason)) == {status, body}, inspect(reason)
+    end
+  end
+
+  test "the area's lib holds no refusal sentence but its renderer's" do
+    files =
+      ["lib/aveline/docs.ex" | Path.wildcard("lib/aveline/docs/**/*.ex")] --
+        ["lib/aveline/docs/refusal.ex"]
+
+    for file <- files do
+      text = File.read!(file)
+      refute text =~ ~r/\{:(conflict|limited|invalid|not_found|forbidden), "/, file
+      refute text =~ ~r/\{:error, "[A-Z0-9]/, file
+      refute text =~ ~r/invalid\("/, file
+    end
+  end
+
   defp bytes(conn), do: {conn.status, conn.resp_body}
 
   defp a(path, body, key \\ nil), do: bytes(agent_post(path, body, key || token()))

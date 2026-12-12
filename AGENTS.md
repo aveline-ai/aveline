@@ -91,8 +91,11 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    saved queries (`Aveline.Queries.Refusal`, shared reasons in
    `Aveline.Refusal`, a one-line field's shape in `Aveline.Line`;
    `test/aveline/queries_refusal_test.exs` pins every reason's wire bytes).
-   Chat, cards, forms, grids, releases and docs still carry the Workshop's
-   sentence tuples (`Aveline.Chat.Json`): they convert the same way.
+   Docs too (`Aveline.Docs.Refusal`; parse and decide in
+   `Aveline.Docs.Commands`, render in `Aveline.Docs.Json`;
+   `docs_refusals_test.exs` drives the doors to every refusal a request
+   reaches). Chat, cards, forms, grids and releases still carry the
+   Workshop's sentence tuples (`Aveline.Chat.Json`): they convert the same way.
 
    **A worked example door**, `POST queries` (`Aveline.Queries.create_json/3`,
    the pure steps in `Aveline.Queries.Commands`):
@@ -269,8 +272,9 @@ lib/aveline/chat/                the Chat (lifted from the Workshop): store (eve
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
                                  address_rules (pure); connections, store (scoped), dial, guard, runner, runs
-lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, search_rules, sections
-                                 (pure); store, search, views, links (scoped stores), search_slots
+lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, commands, refusal, json,
+                                 search_rules, sections (pure); version, tag, view (the facts); store,
+                                 store/tags, search, views, links (scoped stores), search_slots
 lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules and builder_rules (pure), doors,
                                  builders (store), my_agent_doors ("My agent"), agent
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)

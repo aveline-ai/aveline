@@ -10,6 +10,7 @@ defmodule Aveline.Docs.Views do
 
   alias Aveline.Chat.{Scope, Store}
   alias Aveline.Docs.Rules, as: Docs
+  alias Aveline.Docs.View
   alias Aveline.Repo
 
   @now "(now() AT TIME ZONE 'UTC')"
@@ -24,7 +25,7 @@ defmodule Aveline.Docs.Views do
   defp row([slug, name, tags, days, group, sort, layout, kind, user, user_name, agent, person, person_name, at]) do
     who = Docs.by(kind, nil, {user, user_name}, agent, {person, person_name})
 
-    %{
+    %View{
       slug: slug,
       name: name,
       tags: tags || [],
@@ -38,35 +39,35 @@ defmodule Aveline.Docs.Views do
     }
   end
 
-  @spec all(Scope.t()) :: [map()]
+  @spec all(Scope.t()) :: [View.t()]
   def all(scope) do
     Store.run!(scope, "SELECT #{@cols} FROM doc_views v WHERE v.workspace_id = $W ORDER BY v.id", []).rows
     |> Enum.map(&row/1)
   end
 
-  @spec get(Scope.t(), String.t()) :: map() | nil
+  @spec get(Scope.t(), String.t()) :: View.t() | nil
   def get(scope, slug) do
     Store.run!(scope, "SELECT #{@cols} FROM doc_views v WHERE v.workspace_id = $W AND v.slug = $1", [slug]).rows
     |> Enum.map(&row/1)
     |> List.first()
   end
 
-  @doc "A new view: `{:ok, view}` or `{:error, :full}`."
-  @spec create(Scope.t(), map(), Aveline.Docs.Store.actor()) :: {:ok, map()} | {:error, :full}
+  @doc "A new view: `{:ok, view}`, or `{:conflict, :views_full}` (50 already, or no slug free)."
+  @spec create(Scope.t(), map(), Aveline.Docs.Store.actor()) :: {:ok, View.t()} | {:error, {:conflict, :views_full}}
   def create(scope, f, actor) do
-    [kind, user, agent] = Aveline.Docs.Store.updater(actor)
+    [kind, user, agent] = Aveline.Docs.Store.Tags.updater(actor)
 
     Repo.transaction(fn ->
       Repo.query!("SELECT pg_advisory_xact_lock($1)", [:erlang.phash2({:aveline_doc_views, scope.workspace_id})])
       [[n]] = Store.run!(scope, "SELECT count(*) FROM doc_views WHERE workspace_id = $W", []).rows
-      if n >= Docs.max_views(), do: Repo.rollback(:full)
+      if n >= Docs.max_views(), do: Repo.rollback({:conflict, :views_full})
 
       taken =
         Store.run!(scope, "SELECT slug FROM doc_views WHERE workspace_id = $W", []).rows
         |> List.flatten()
         |> MapSet.new()
 
-      slug = Docs.free_view_slug(Docs.view_slug_of(f.name), taken) || Repo.rollback(:full)
+      slug = Docs.free_view_slug(Docs.view_slug_of(f.name), taken) || Repo.rollback({:conflict, :views_full})
 
       Store.run!(
         scope,
@@ -81,9 +82,9 @@ defmodule Aveline.Docs.Views do
   end
 
   @doc "A view changed in place (its slug stays): `{:ok, view}` or `{:error, :not_found}`."
-  @spec update(Scope.t(), String.t(), map(), Aveline.Docs.Store.actor()) :: {:ok, map()} | {:error, :not_found}
+  @spec update(Scope.t(), String.t(), map(), Aveline.Docs.Store.actor()) :: {:ok, View.t()} | {:error, :not_found}
   def update(scope, slug, f, actor) do
-    [kind, user, agent] = Aveline.Docs.Store.updater(actor)
+    [kind, user, agent] = Aveline.Docs.Store.Tags.updater(actor)
 
     case Store.run!(
            scope,
