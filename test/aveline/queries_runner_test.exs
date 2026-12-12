@@ -381,11 +381,14 @@ defmodule Aveline.QueriesRunnerTest do
 
       job = fn -> Runner.run(target, {:hostile, make_ref()}, "SELECT 1", tag()) end
       :erlang.garbage_collect()
-      before = :erlang.memory(:total)
+      # What the processes hold and the binaries they reference: not the
+      # allocators' cached carriers, which a busy machine keeps a while.
+      held = fn -> :erlang.memory(:processes) + :erlang.memory(:binary) end
+      before = held.()
       {answer, peak} = peak_mb(fn -> Runs.run({:hostile, mode}, job, true, "test") end)
       Aveline.FakePg.stop(server)
       for pid <- Process.list(), do: :erlang.garbage_collect(pid)
-      {answer, peak, (:erlang.memory(:total) - before) / 1_048_576}
+      {answer, peak, (held.() - before) / 1_048_576}
     end
 
     test "endless 1 MB rows the driver keeps: a plain refusal; the peak stays near the limit, nothing stays" do

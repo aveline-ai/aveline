@@ -33,7 +33,7 @@ defmodule Aveline.Queries do
   alias Aveline.Agents.Agent
   alias Aveline.Chat.{Limiter, People, Rules, Scope}
   alias Aveline.Docs.Rules, as: Docs
-  alias Aveline.Queries.{Connections, Dial, Guard, Refusal, Runner, Runs, Store}
+  alias Aveline.Queries.{Commands, Connections, Dial, Guard, Refusal, Runner, Runs, Store}
   alias Aveline.Queries.Rules, as: Queries
 
   @type who :: Aveline.Docs.who()
@@ -344,22 +344,27 @@ defmodule Aveline.Queries do
     end
   end
 
+  @doc """
+  `POST queries {name, description, connection, sql, why}`: version 1 of
+  a new query, in the five steps (`Aveline.Queries.Commands`): parse,
+  load the connection, decide, write in one transaction, render.
+  """
   @spec create_json(Scope.t(), who(), term()) :: answer()
   def create_json(scope, who, body) do
     with %{} <- body || {:error, :not_a_request},
          :ok <- may_write(who),
-         {:ok, name} <- valid(Queries.check_name(body["name"])),
-         {:ok, description} <- valid(Queries.check_description(body["description"])),
-         {:ok, connection_id} <- connection_field(scope, body["connection"]),
-         {:ok, sql} <- valid(Queries.check_sql(body["sql"])),
-         {:ok, why} <- valid(Queries.check_why(body["why"])) do
-      scope
-      |> Store.create(
-        %{name: name, description: description, sql: sql, connection_id: connection_id, why: why},
-        actor(who),
-        cap(who)
-      )
-      |> written(who)
+         {:ok, command} <- Commands.parse_create(body),
+         connection_id = load_connection_id(scope, command.connection),
+         {:ok, new} <- Commands.decide_create(command, connection_id) do
+      scope |> Store.create(Map.from_struct(new), actor(who), cap(who)) |> written(who)
+    end
+  end
+
+  # The load step: a connection of this workspace by its name, or nil.
+  defp load_connection_id(scope, name) do
+    case Connections.get(scope, name) do
+      %{id: id} -> id
+      nil -> nil
     end
   end
 
