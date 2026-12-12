@@ -9,8 +9,9 @@ phone (`Ui.Drawer`).
   - `Chat`: the threads with the agents (the Workshop's inbox; never
     called Inbox where a person reads). `/w/<slug>` opens it.
   - `Releases`: what shipped, a place of its own.
-  - `Docs`: the docs, their tags and views (PR 4).
-  - `Queries`: saved queries and charts, today a column of Docs (PR 6).
+  - `Docs`: the docs, their tags and views.
+  - `Queries`: saved queries and their runs (charts draw in docs and in
+    the chat).
   - `MyAgent`: "My agent", a builder's own agent (PR 5). No entry: its
     place is to be a panel of the workspace's settings
     (`Workspace.Settings`); until then its address is shown or not here.
@@ -57,11 +58,11 @@ entries =
     ]
 
 
-{-| What this build shows: Chat and Releases.
+{-| What this build shows: Chat, Releases, Docs and Queries.
 -}
 shipped : List Section
 shipped =
-    [ Chat, Releases ]
+    [ Chat, Releases, Docs, Queries ]
 
 
 {-| Every section there is (the tests draw the page with all of them).

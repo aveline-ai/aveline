@@ -402,14 +402,18 @@ view starts fresh each time (a token shown there goes with it).
 panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
 panelFor at model =
     let
-        settings =
-            if at == Route.Settings then
-                Just (Maybe.withDefault (Settings.init model.config) model.settings)
+        ( settings, settingsCmd ) =
+            case ( at == Route.Settings, model.settings ) of
+                ( True, Just kept ) ->
+                    ( Just kept, Cmd.none )
 
-            else
-                Nothing
+                ( True, Nothing ) ->
+                    Settings.init model.config |> Tuple.mapBoth Just (Cmd.map SettingsMsg)
+
+                ( False, _ ) ->
+                    ( Nothing, Cmd.none )
     in
-    panelForAgent at { model | settings = settings }
+    panelForAgent at { model | settings = settings } |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, settingsCmd ])
 
 
 panelForAgent : Route.Route -> Model -> ( Model, Cmd Msg )
@@ -3173,9 +3177,10 @@ subscriptions model =
 view : Model -> Html Msg
 view model =
     let
-        -- The editor, like "My agent", takes the whole width.
+        -- A board, like the settings, takes the whole width: a board IS
+        -- the list. A doc's editor lives in the content, beside the rail.
         editing =
-            onDocs model && (model.docs |> Maybe.map Docs.editing) == Just True
+            onDocs model && (model.docs |> Maybe.map Docs.boardShown) == Just True
     in
     TwoPane.view
         { side = TwoPane.RailLeft
@@ -3317,6 +3322,9 @@ railLabel : Model -> String
 railLabel model =
     if onReleases model then
         "Releases"
+
+    else if onDocs model && (model.docs |> Maybe.map (.at >> Q.onQueries)) == Just True then
+        "Queries"
 
     else if onDocs model then
         "Docs"
@@ -4629,7 +4637,22 @@ docLineView model e =
         -- The count before the why, so a long why is what is cut (after
         -- two lines), never the count.
         ([ Icon.icon "pencil" Icon.S12
-         , Html.span [ class "av-doc-line-who" ] [ Html.text (" " ++ e.by ++ " " ++ verb ++ " ") ]
+         , Html.span [ class "av-doc-line-who" ]
+            [ Html.text
+                (" "
+                    -- the deployer's doc writes are signed "The agent" on
+                    -- the wire: the workspace's name for it here
+                    ++ (if e.by == "The agent" then
+                            Actor.deployerLabel model.config
+
+                        else
+                            e.by
+                       )
+                    ++ " "
+                    ++ verb
+                    ++ " "
+                )
+            ]
          , doc
          ]
             ++ (if e.changes > 1 then

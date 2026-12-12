@@ -171,7 +171,7 @@ offError =
 
 aQuery : Q.Query
 aQuery =
-    { name = "by-day", description = "Three days.", sql = "SELECT g FROM generate_series(1, 3) g", version = 2, latest = 2, deleted = False, why = "Newest first.", by = { kind = "user", name = "Ann" }, atMs = 1795000000000 - 120000 }
+    { name = "by-day", description = "Three days.", sql = "SELECT g FROM generate_series(1, 3) g", version = 2, latest = 2, deleted = False, why = "Newest first.", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 1795000000000 - 120000, connection = "app", connectionGone = False }
 
 
 pages : Test
@@ -188,17 +188,17 @@ pages =
                            ]
                     )
                     ()
-        , test "the list: Docs | Queries | Tags, New query, a row a query with how many docs use it" <|
+        , test "the list: Queries a section of its own (no Docs | Tags), New query, a row a query with its connection and how many docs use it" <|
             \_ ->
                 start QueryList
-                    |> step (q "" (Q.GotList (Ok { items = [ { name = "by-day", description = "Three days.", docs = 2, deleted = False } ], off = Nothing, warnings = [] })))
+                    |> step (q "" (Q.GotList (Ok { items = [ { name = "by-day", description = "Three days.", connection = "app", docs = 2, deleted = False } ], off = Nothing, warnings = [] })))
                     |> Page.view
                     |> Query.fromHtml
                     |> Expect.all
-                        [ Query.find [ id "av-docs-queries" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
+                        [ Query.findAll [ id "av-docs-docs" ] >> Query.count (Expect.equal 0)
                         , Query.find [ id "av-query-new" ] >> Query.has [ text "New query", attribute (Html.Attributes.href "/workspace/docs/queries/new") ]
-                        , Query.find [ id "av-query-row-by-day" ] >> Query.has [ text "by-day", text "Three days.", text "· in 2 docs" ]
-                        , Query.has [ text "1 queries · read-only, against this app's database" ]
+                        , Query.find [ id "av-query-row-by-day" ] >> Query.has [ text "by-day", text "Three days.", text "on app", text "· in 2 docs" ]
+                        , Query.has [ text "1 queries · read-only, each on a connection" ]
                         ]
         , test "queries off on this database role: the reason, for everyone; an owner's warning beside it" <|
             \_ ->
@@ -250,7 +250,7 @@ pages =
             \_ ->
                 let
                     doc =
-                        { slug = "feeding", title = "Feeding", body = "```chart\nquery: by-day\n```\n\n```chart\nquery: by-day\ndraw: bar\nx: g\ny: g\n```", tags = [], version = 1, latest = 1, orientation = False, deleted = False, why = "w", by = { kind = "user", name = "Ann" }, atMs = 0, questions = [], mentions = [], links = [] }
+                        { slug = "feeding", title = "Feeding", body = "```chart\nquery: by-day\n```\n\n```chart\nquery: by-day\ndraw: bar\nx: g\ny: g\n```", tags = [], version = 1, latest = 1, orientation = False, deleted = False, why = "w", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [] }
                 in
                 start (DocPage "feeding")
                     |> step (DocsMsg (Docs.GotDoc ( "feeding", Nothing ) (Ok doc)))

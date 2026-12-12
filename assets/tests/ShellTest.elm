@@ -101,8 +101,8 @@ suite : Test
 suite =
     describe "a workspace's frame"
         [ describe "the top bar"
-            [ test "this build: Chat and Releases, side by side, each its own entry" <|
-                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases" ]
+            [ test "this build: Chat, Releases, Docs and Queries, side by side, each its own entry" <|
+                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries" ]
             , test "every section shipped: Docs and Queries join the row; My agent has no entry (it is to be a settings panel)" <|
                 \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries" ]
             , test "a section not shipped is not drawn" <|
@@ -158,13 +158,13 @@ suite =
                     [ Topbar.counts { unread = 0, live = Nothing } Chat, Topbar.counts { unread = 12, live = Nothing } Chat ]
                         |> Expect.equal [ Nothing, Just "9+" ]
             , test "a counting entry reserves its count's width" <|
-                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 28 + 25 + 30, 56 + 25 + 30 ]
+                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 28 + 25 + 30, 56 + 25 + 30, 28 + 25, 49 + 25 ]
             , test "an empty count keeps its room in the bar" <|
                 \_ -> frame wide |> Query.has [ id "nav-inbox-count", id "nav-releases-count" ]
             ]
         , describe "the fit rule"
-            [ test "this build's two sections fit at 768" <|
-                \_ -> Topbar.fit (Topbar.budget 768) (tabsAt Sections.shipped Route.Inbox) |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases" ], [] )
+            [ test "this build's four sections fit at 768: no More" <|
+                \_ -> Topbar.fit (Topbar.budget 768) (tabsAt Sections.shipped Route.Inbox) |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs", "queries" ], [] )
             , test "five sections at 768: what fits beside More, the rest in it" <|
                 \_ -> Topbar.fit (Topbar.budget 768) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team" ] )
             , test "five sections at 820: all, no More" <|
@@ -216,7 +216,7 @@ suite =
                 \_ ->
                     Drawer.rows { pageBase = "/w/acme", entries = Sections.visible Sections.shipped, active = Just Chat, count = always Nothing, nested = always [], onPick = always (), settingsActive = False, onSettings = (), switcher = Html.text "", account = Html.text "" }
                         |> List.map (\r -> ( r.entry.key, r.active ))
-                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ) ]
+                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ) ]
             , test "on the settings, its Settings row is lit" <|
                 \_ -> frame { wide | width = 390, drawer = True, at = Route.Settings } |> Query.find [ id "nav-settings" ] |> Query.has [ class "is-on" ]
             , test "it opens with focus on the switcher; Escape closes it and gives focus back to the menu button" <|
@@ -251,10 +251,10 @@ suite =
             ]
         , describe "the settings"
             [ test "its panels, in order, from one list" <|
-                \_ -> List.map .title Settings.panels |> Expect.equal [ "Agents", "Account" ]
+                \_ -> List.map .title Settings.panels |> Expect.equal [ "Agents", "Connections", "Account" ]
             , test "an owner: the deployer's key to make or rotate" <|
                 \_ ->
-                    Settings.view { owner = True, slug = "acme", username = "ann" } (Settings.init Config.defaults)
+                    Settings.view { owner = True, slug = "acme", username = "ann" } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Expect.all
@@ -263,20 +263,20 @@ suite =
                             ]
             , test "a member: who manages the deployer, no key to make" <|
                 \_ ->
-                    Settings.view { owner = False, slug = "acme", username = "bo" } (Settings.init Config.defaults)
+                    Settings.view { owner = False, slug = "acme", username = "bo" } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-agents" ]
                         |> Expect.all [ Query.has [ id "av-connect-owner-only" ], Query.hasNot [ id "av-connect-mint" ] ]
             , test "Log out everywhere is the shell's to do" <|
                 \_ ->
-                    Settings.view { owner = True, slug = "acme", username = "ann" } (Settings.init Config.defaults)
+                    Settings.view { owner = True, slug = "acme", username = "ann" } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-logout-everywhere" ]
                         |> Event.simulate Event.click
                         |> Event.toResult
-                        |> Result.map (\m -> Settings.update m (Settings.init Config.defaults) |> (\( _, _, out ) -> out))
+                        |> Result.map (\m -> Settings.update m (Settings.init Config.defaults |> Tuple.first) |> (\( _, _, out ) -> out))
                         |> Expect.equal (Ok Settings.LogOutEverywhere)
             ]
         , describe "the two-pane frame every section shares"

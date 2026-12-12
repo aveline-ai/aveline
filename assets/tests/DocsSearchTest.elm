@@ -64,7 +64,7 @@ row =
     , tags = []
     , version = 2
     , orientation = False
-    , by = { kind = "user", name = "Ann" }
+    , by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }
     , atMs = now - 60000
     , matchedQuestions = [ [ "Who can ", "approve", " a ", "deploy", "?" ] ]
     , snippets =

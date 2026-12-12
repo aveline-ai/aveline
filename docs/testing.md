@@ -236,6 +236,23 @@ lines, 320 and 844x390.
 
     mix assets.build && node playwright/workspace/walk.js    # stub on 4785; screenshots in /tmp/aveline-v2-topbar
 
+`test-docs` (the third) is a workspace's Docs and Queries against the
+real server, at 1280 and 390: a doc made in the page and edited with a
+why and a question, then edited by the deployer through its key with a
+thread (the quiet line in the chat); History's three versions with their
+writers (PERSON and the role then, AGENT and for whom); a search by
+another form of a word finding the question first, marked; a `#doc:`
+chip in a message; tags with positions and a view drawn as a board; a
+second workspace seeing none of it. Then the queries: a connection added
+and tested in Settings, to a scratch database `<lane database>_q` it
+makes with psql (named from the lane's, so the guard's refusals hold),
+read through a read-only login of its own, `<lane database>_qr`, made and
+dropped by the smoke (a Postgres user that may not create roles skips
+the queries half, and says so); a query saved on it and run; a chart of it in a doc and in a message.
+`bin/check` starts the smokes' server with `QUERY_CONNECTION_ALLOW` naming
+this machine, so a connection may reach it. `bin/smokes-for` picks it when
+`lib/aveline/{docs,queries}`, `lib/aveline_web/` or `assets/` change.
+
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should
 run when some file changes, teach `bin/smokes-for` (its rules are at its

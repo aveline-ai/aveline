@@ -94,16 +94,44 @@ section's items and the **content** beside it.
   section's action. Releases shows the newest when none is picked.
 - Under 1024px one pane at a time: the rail, then the content with its
   back arrow to the rail (`open`).
-- `width = Whole` takes the whole width with no rail (the settings, "My
-  agent", the doc editor).
+- `width = Whole` takes the whole width with no rail: the settings, "My
+  agent", and a docs board (a board IS the list).
 
-Chat (threads | the thread) and Releases (versions, newest first, the
-live one marked | the release's words, its threads, who recorded it) are
-on it. **Docs, Queries and Skills use it in their own PRs**: the rail
-their items (doc names with their views and tags filter; saved queries)
-and its head their action (New doc and the search), the content the item.
-Draw them through `TwoPane.view` from `Workspace.Page` (`railView`,
-`contentView`), never a frame of their own.
+On it:
+
+- **Chat**: the threads | the thread.
+- **Releases**: versions, newest first, the live one marked | the
+  release's words, its threads, who recorded it.
+- **Docs** (`Workspace.DocsPane`, `Views`, `Found`, `Chart`, the lifted
+  modules reshaped onto the frame, their logic unchanged): the rail's head
+  holds Docs | Tags and New doc, then the search, the saved views as a
+  compact switch (All docs, each view, + view) and the tags as filter
+  chips; the rows are the docs, the orientation first ("Agents read this
+  first"); a search's rows put the matched question first, then the title
+  and the snippets, the matched words in `<mark>`. The content: the doc
+  (its title, tags, version line: who wrote this version, PERSON with
+  their role then or AGENT and for whom, when, History, the why; the body
+  with its charts; Answers; Mentioned in), an old version with Restore,
+  the history (every version's why, its writer and when), the editor (the
+  source beside its preview from 1024px, Write | Preview tabs under it, the
+  questions one a line, the why before Save). A view drawn as a board
+  takes the whole width, its List | Board switch the way back.
+- **Queries** (`Workspace.QueriesPane`): the rail's head New query; the
+  rows the saved queries (name, what it answers, its connection, when it
+  last ran, how many docs chart it). The content: the query (what it
+  answers, who saved this version and why, the connection it runs on or
+  that its connection is gone, the SQL, History, Edit, Delete, Run and the
+  result: a table, the rows cut at the cap said so, a failure's words, a
+  connection's queries off said so), its editor (name, what it answers,
+  the connection to run on, the SQL, the why) and its history.
+
+A **chart** (a fenced `chart` block naming a saved query) draws in a doc
+and in a chat message (`Workspace.Chart`): the `<av-chart>` element loads
+ECharts (`/vendor/echarts.esm.min.js`) only when one comes on screen.
+
+Skills, when they come, use it the same way: draw a section through
+`TwoPane.view` from `Workspace.Page` (`railView`, `contentView`), never a
+frame of its own.
 
 Outside a workspace (home, a new workspace, the sign-in pages, the
 unknown page) the frame is a plain bar: the mark and the account menu.
@@ -136,13 +164,12 @@ One data-driven list, each entry its section, key (its entry's id
 `nav-<key>`), label, route and icon: the top bar and the drawer are views
 over it (`Sections.visible shipped`, `Sections.activeFor route`).
 **Chat** (the Workshop's inbox: never called Inbox where a person reads;
-`/w/<slug>` opens it) and **Releases** are shown. Hidden until their PRs
-flip them into `Sections.shipped`: **Docs** (PR 4; its saved views nest
-in the drawer through `nested`), **Queries** (PR 6; today a column of
-Docs). Team arrives with members (PR 7) and its route. **My agent** (PR 5)
-has no entry: it is to be a panel of the settings. A hidden section has
-no entry, no address, and the page asks nothing of its server (the `#`
-picker's docs, views and queries included).
+`/w/<slug>` opens it), **Releases**, **Docs** and **Queries** are shown
+(four fit the bar from 768px: no More). Team arrives with members (PR 7)
+and its route. **My agent** (PR 5) has no entry: it is to be a panel of
+the settings. A section not shown has no entry, no address, and the page
+asks nothing of its server (the `#` picker's docs, views and queries
+included).
 
 Removed outright, not hidden: Telegram (not wanted) and the library's
 skills (later), with their modules, routes, tests and sheet; the
@@ -171,6 +198,14 @@ layout:
   forget it", loses it. A member reads that an owner manages the
   deployer (the server refuses a member the door anyway). Later this
   panel gains "My agent" (a builder's key).
+- **Connections** (`Workspace.Connections`): the Postgres databases the
+  saved queries read, each through a read-only login. An owner sees each
+  (its name, what it is, host, port, database, the URL template with
+  `<password>`, how many queries use it), adds one (name, what it is, the
+  URL template, a write-only password, why), rotates its password (write
+  only), tests it (the guard's findings as sentences: reached or why not,
+  TLS, whether queries may run and why not, each warning) and deletes it
+  (refused while a query names it). A member reads the names and hosts.
 - **Account**: the username, and Log out everywhere (the shell's to do:
   the page's `Out.LogOutEverywhere`).
 

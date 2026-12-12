@@ -79,12 +79,12 @@ html model =
 
 by : Docs.By
 by =
-    { kind = "user", name = "Ann" }
+    { kind = "user", name = "Ann", role = Nothing, for = Nothing }
 
 
 orientation : Docs.Item
 orientation =
-    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", name = "The library" }, atMs = now - 3600000, matchedQuestions = [], snippets = [] }
+    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", name = "The library", role = Nothing, for = Nothing }, atMs = now - 3600000, matchedQuestions = [], snippets = [] }
 
 
 item : String -> String -> Docs.Item
@@ -304,7 +304,7 @@ page =
                                             , title = "Deploys"
                                             , latest = 2
                                             , versions =
-                                                [ { version = 2, deleted = False, why = "The flag.", by = { kind = "builder", name = "Bo's agent" }, atMs = now - 60000 }
+                                                [ { version = 2, deleted = False, why = "The flag.", by = { kind = "builder", name = "Bo's agent", role = Nothing, for = Nothing }, atMs = now - 60000 }
                                                 , { version = 1, deleted = False, why = "A start.", by = by, atMs = now - 120000 }
                                                 ]
                                             , more = Nothing
@@ -316,7 +316,7 @@ page =
                 in
                 Expect.all
                     [ \_ -> h |> Query.findAll [ class "av-doc-ver-why" ] |> Query.count (Expect.equal 2)
-                    , \_ -> h |> Query.find [ id "av-doc-ver-2" ] |> Query.has [ text "The flag.", text "now", text "Bo's agent, 1 min ago" ]
+                    , \_ -> h |> Query.find [ id "av-doc-ver-2" ] |> Query.has [ text "The flag.", text "now", text "Bo's agent", text "AGENT", text ", 1 min ago" ]
                     , \_ -> h |> Query.find [ id "av-doc-ver-2" ] |> Query.findAll [ class "av-doc-ver-open" ] |> Query.count (Expect.equal 0)
                     , \_ -> h |> Query.find [ id "av-doc-ver-1" ] |> Query.find [ class "av-doc-ver-open" ] |> Query.has [ attribute (Html.Attributes.href "/workspace/docs/deploys/v/1") ]
                     ]
