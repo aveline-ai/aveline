@@ -97,6 +97,31 @@ A rule comes from what the product should do, not from the code.
   `with_signup/1`; `AvelineWeb.ChatCase`: accounts, workspaces, members,
   sessions, deployer keys and the chat's doors by workspace).
 
+## The one migration
+
+v2 has one migration file, edited in place by every pull request until
+the first release. Ecto runs a migration once per database (by its
+version), so a database built before an edit never gets it: its tables
+are the old ones, and `mix test` fails with "relation does not exist".
+So:
+
+- **The test database** is checked before every `mix test` in `bin/check`
+  (`bin/fresh-test-db`): each one it builds carries, as its comment
+  (`COMMENT ON DATABASE`), a hash of `priv/repo/migrations/*` (names and
+  content). A different hash, or none, means it was built from another
+  version: it is dropped and built again, with one line saying so. A
+  current one is reused.
+- **bin/merge's and bin/gate's test databases** (`aveline_merge_test`,
+  `aveline_gate_test`) are rebuilt every run (`AVELINE_FRESH_TEST_DB=1`:
+  they are theirs alone).
+- **The smokes' databases** are always fresh (`bin/smoke-dbs`: the
+  template migrated from empty every run).
+- **Your dev database** is never dropped by any script (`aveline_v2_dev`
+  and `aveline_dev` are refused by name). `bin/check` only reads it: when
+  its tables differ from the fresh test database's it prints one line
+  telling you to run `AVELINE_DEV_DATABASE=<yours> mix ecto.reset` (which
+  erases its rows).
+
 ## Ports and databases
 
 The machine is shared. Dev and test read their database from
@@ -104,6 +129,12 @@ The machine is shared. Dev and test read their database from
 `AVELINE_TEST_DATABASE` (default `aveline_v2_test`, suffixed by
 `MIX_TEST_PARTITION`); the dev server's port is `PORT` (default 4780).
 Use the port and databases your brief gives you.
+
+Postgres on a shared machine has a connection limit (300 here) that
+several projects' checks share, so the test pool is small: 10
+connections (`AVELINE_TEST_POOL_SIZE`), and `mix test` runs as many cases
+at a time as the pool holds (test/test_helper.exs). A smoke's dev server
+uses dev's pool of 10.
 
 | Who | Port | Databases |
 | --- | --- | --- |

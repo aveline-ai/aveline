@@ -44,7 +44,7 @@ defmodule Aveline.Tooling.MergeTest do
     head = pull_request(ctx, [{"lib/thing.ex", "x"}])
     {out, 0} = merge(ctx, ["7", "--expect", head])
     assert out =~ "the diff touches no smoke"
-    assert checks(ctx.s) == ["check  PORT= DB= TEST_DB=aveline_merge_test"]
+    assert checks(ctx.s) == ["check  PORT= DB= TEST_DB=aveline_merge_test FRESH=1"]
     assert gh_merges(ctx.s) == ["gh pr merge 7 --merge --match-head-commit #{head}"]
     assert out =~ "#7 merged into v2"
 
@@ -65,14 +65,14 @@ defmodule Aveline.Tooling.MergeTest do
     assert out =~ "the diff touches test-signin"
 
     assert checks(ctx.s) == [
-             "check  PORT= DB= TEST_DB=aveline_merge_test",
-             "check --smokes PORT=4789 DB=aveline_merge TEST_DB="
+             "check  PORT= DB= TEST_DB=aveline_merge_test FRESH=1",
+             "check --smokes PORT=4789 DB=aveline_merge TEST_DB= FRESH="
            ]
   end
 
   test "--smokes and --no-smokes override what the diff says", ctx do
     pull_request(ctx, [{"lib/thing.ex", "x"}])
     {_, 0} = merge(ctx, ["7", "--smokes"], [{"MERGE_PORT", "4787"}, {"MERGE_DB", "aveline_v2t_merge"}])
-    assert List.last(checks(ctx.s)) == "check --smokes PORT=4787 DB=aveline_v2t_merge TEST_DB="
+    assert List.last(checks(ctx.s)) == "check --smokes PORT=4787 DB=aveline_v2t_merge TEST_DB= FRESH="
   end
 end

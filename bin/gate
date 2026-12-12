@@ -68,7 +68,7 @@ full_gate() {
 
   start=$SECONDS
   set +e
-  in_worktree "$dir" env PORT="$port" AVELINE_DEV_DATABASE="$db" AVELINE_TEST_DATABASE="${db}_test" \
+  in_worktree "$dir" env PORT="$port" AVELINE_DEV_DATABASE="$db" AVELINE_TEST_DATABASE="${db}_test" AVELINE_FRESH_TEST_DB=1 \
     bin/check --browser 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   set -e

@@ -49,7 +49,7 @@ defmodule Aveline.Tooling.GateTest do
 
     {out, 0} = gate(s, ["--commit", head])
     assert out =~ "passed the full gate"
-    assert checks(s) == ["check --browser PORT=4788 DB=aveline_gate TEST_DB=aveline_gate_test"]
+    assert checks(s) == ["check --browser PORT=4788 DB=aveline_gate TEST_DB=aveline_gate_test FRESH=1"]
     {_, 0} = gate(s, ["--check", head])
     tree = S.git!(s.checkout, ["rev-parse", "HEAD^{tree}"]) |> String.trim()
     assert File.exists?(Path.join([s.state, "pass", tree]))
@@ -73,7 +73,7 @@ defmodule Aveline.Tooling.GateTest do
 
   test "GATE_PORT and GATE_DB name the gate's server and databases", %{s: s} do
     {_, 0} = gate(s, ["--commit", S.head(s)], [{"GATE_PORT", "4786"}, {"GATE_DB", "aveline_v2t_gate"}])
-    assert checks(s) == ["check --browser PORT=4786 DB=aveline_v2t_gate TEST_DB=aveline_v2t_gate_test"]
+    assert checks(s) == ["check --browser PORT=4786 DB=aveline_v2t_gate TEST_DB=aveline_v2t_gate_test FRESH=1"]
   end
 
   test "a red gate records no pass, and a forced red rerun takes an earlier pass away", %{s: s} do

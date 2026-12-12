@@ -29,7 +29,7 @@ defmodule Aveline.ToolingScratch do
   # exits FAKE_CHECK_EXIT (0).
   @fake_check """
   #!/usr/bin/env bash
-  echo "check $* PORT=${PORT:-} DB=${AVELINE_DEV_DATABASE:-} TEST_DB=${AVELINE_TEST_DATABASE:-}" >>"$SCRATCH_CALLS"
+  echo "check $* PORT=${PORT:-} DB=${AVELINE_DEV_DATABASE:-} TEST_DB=${AVELINE_TEST_DATABASE:-} FRESH=${AVELINE_FRESH_TEST_DB:-}" >>"$SCRATCH_CALLS"
   exit "${FAKE_CHECK_EXIT:-0}"
   """
 
@@ -177,7 +177,8 @@ defmodule Aveline.ToolingScratch do
           {"GATE_DB", nil},
           {"GATE_FORCE", nil},
           {"MERGE_PORT", nil},
-          {"MERGE_DB", nil}
+          {"MERGE_DB", nil},
+          {"AVELINE_FRESH_TEST_DB", nil}
         ]
 
     env = Enum.reduce(env, base, fn {k, _} = kv, acc -> List.keystore(acc, k, 0, kv) end)
