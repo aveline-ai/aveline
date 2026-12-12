@@ -287,8 +287,8 @@ defmodule Aveline.Chat.People do
   @doc """
   `GET /threads/:id?before=`: `{role, me, thread, shortcuts, messages,
   doc_events, more, people, reactions, pinned}`, the newest page (or the
-  page before message `before`), oldest first. `doc_events` is always
-  `[]` until docs arrive (PR 4).
+  page before message `before`), oldest first, with the quiet doc lines
+  its span covers.
   """
   @spec thread_json(Scope.t(), Member.t(), term(), String.t() | nil, integer()) :: answer()
   def thread_json(scope, me, raw_id, before, now_ms) do
@@ -304,6 +304,17 @@ defmodule Aveline.Chat.People do
       more? = length(page) > page_size()
       page = if more?, do: Enum.drop(page, 1), else: page
 
+      # The quiet doc lines the page's span covers: those after its first
+      # message (from the thread's start when it has no older page) and
+      # before the next page's first (to the end on the newest page).
+      events =
+        Aveline.Docs.Links.events(
+          scope,
+          thread.id,
+          if(more? and page != [], do: hd(page).id, else: 0),
+          if(before > 0, do: before, else: nil)
+        )
+
       {:ok,
        ok([
          {"role", role_name(role)},
@@ -311,7 +322,7 @@ defmodule Aveline.Chat.People do
          {"thread", Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
-         {"doc_events", []},
+         {"doc_events", Enum.map(events, &Wire.doc_event_json/1)},
          {"more", more?},
          {"people", people_json(scope)},
          {"reactions", Wire.reaction_kinds_json()},

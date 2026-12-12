@@ -47,6 +47,14 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
       assert String.to_integer(retry) >= 1
       assert Jason.decode!(over.resp_body)["error"]["message"] =~ "Slow down"
     end
+
+    @tag :slow
+    test "the docs doors share the key's minute: over it, 429 with retry-after", %{ws: ws, key: key} do
+      for _ <- 1..240, do: ok!(agent_get(ws, key, "/docs"))
+      over = agent_get(ws, key, "/doc-tags")
+      assert {429, "rate_limited"} = refused(over)
+      assert [_] = Plug.Conn.get_resp_header(over, "retry-after")
+    end
   end
 
   describe "N4: the same database work whether a slug names something or not" do
@@ -89,6 +97,28 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
       assert missing > 0
       assert missing == wrong
       assert wrong == none
+    end
+
+    test "the docs doors are the same agent door: every docs path does the same work for a stranger", %{ws: ws} do
+      for path <- ["/docs", "/docs/orientation", "/doc-tags", "/doc-views", "/doc-questions?q=x", "/orientation"] do
+        missing = queries(fn -> agent_get(%{ws | slug: "no-such-workspace"}, wrong_key(), path) end)
+        wrong = queries(fn -> agent_get(ws, wrong_key(), path) end)
+        none = queries(fn -> Phoenix.ConnTest.dispatch(guest(), AvelineWeb.Endpoint, :get, api(ws) <> path, nil) end)
+        assert missing == wrong and wrong == none, path
+      end
+    end
+
+    test "the docs doors for people: a missing slug and a non-member do the same work", %{ws: ws} do
+      outsider = account("out")
+
+      for path <- ["/docs", "/docs/orientation", "/doc-tags", "/docs-board?view=x"] do
+        hidden = queries(fn -> Phoenix.ConnTest.get(signed_in(outsider), papi(ws) <> path) end)
+
+        missing =
+          queries(fn -> Phoenix.ConnTest.get(signed_in(outsider), "/papi/workspaces/no-such-workspace" <> path) end)
+
+        assert hidden == missing, path
+      end
     end
 
     test "the workspace door: a missing slug and a non-member, for JSON and pages", %{ws: ws} do

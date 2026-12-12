@@ -825,6 +825,10 @@ defmodule Aveline.Chat.Store do
     grids = Aveline.Chat.Grids.Store.of_messages(scope, ids)
     asked = Map.new(forms, &{&1.message_id, &1})
     answered = for f <- forms, f.answer_message_id, into: %{}, do: {f.answer_message_id, f}
+    linked = Map.new(raw, fn m -> {m.id, links_in(m)} end)
+
+    linked_titles =
+      linked |> Map.values() |> List.flatten() |> Enum.uniq() |> then(&Aveline.Docs.Links.resolve(scope, &1))
 
     Enum.map(raw, fn m ->
       m
@@ -834,13 +838,16 @@ defmodule Aveline.Chat.Store do
       |> Map.put(:tags, Map.get(tags, m.id, []))
       |> Map.put(:reactions, Map.get(reactions, m.id, []))
       |> Map.put(:refs, refs_of(Map.fetch!(referenced, m.id), titles))
-      # Docs, views and queries a text references arrive with docs (PR 4).
-      |> Map.put(:links, [])
+      |> Map.put(:links, Aveline.Docs.Links.of(Map.fetch!(linked, m.id), linked_titles))
       |> Map.put(:form, Map.get(asked, m.id))
       |> Map.put(:grid, Map.get(grids, m.id))
       |> Map.put(:answers_form, Map.get(answered, m.id))
     end)
   end
+
+  # The docs and views a text references (`Aveline.Chat.Rules.links/1`).
+  defp links_in(%{kind: "text", body: body}) when is_binary(body), do: Rules.links(body)
+  defp links_in(_), do: []
 
   defp refs_in(%{kind: "text", body: body}) when is_binary(body), do: Rules.refs(body)
   defp refs_in(_), do: []
@@ -1040,6 +1047,10 @@ defmodule Aveline.Chat.Store do
             "WHERE workspace_id = $W AND id = $1",
           [draft.thread_id]
         )
+
+        # The docs its words mention, for each doc's "Mentioned in".
+        if draft.kind == "text" and is_binary(draft.body),
+          do: Aveline.Docs.Links.mentioned_in_message(scope, id, draft.thread_id, draft.body)
 
         {id, file_ids}
       end)
@@ -1519,7 +1530,14 @@ defmodule Aveline.Chat.Store do
     ids = rows |> Enum.flat_map(fn [_, _, _, _, _, ids | _] -> ids end) |> Enum.uniq()
     titles = thread_titles(scope, ids)
     named = rows |> Enum.map(&List.last/1) |> Enum.reject(&is_nil/1) |> names()
-    Enum.map(rows, &release_map(&1, titles, named))
+
+    linked =
+      rows
+      |> Enum.flat_map(fn [_, _, _, _, body | _] -> Rules.links(body) end)
+      |> Enum.uniq()
+      |> then(&Aveline.Docs.Links.resolve(scope, &1))
+
+    Enum.map(rows, &release_map(&1, titles, named, linked))
   end
 
   defp thread_titles(_scope, []), do: %{}
@@ -1532,11 +1550,11 @@ defmodule Aveline.Chat.Store do
   defp release_map(
          [id, version, number, sha, body, thread_ids, shipped_ms, inserted_ms, agent_id, kind, name, minted_by],
          titles,
-         named
+         named,
+         linked
        ) do
     %{
-      # Docs, views and queries a release references arrive with docs (PR 4).
-      links: [],
+      links: Aveline.Docs.Links.of(Rules.links(body), linked),
       id: id,
       version: version,
       number: number,
@@ -1579,7 +1597,9 @@ defmodule Aveline.Chat.Store do
     [row] = rows
     [_, _, _, _, _, ids | _] = row
     named = rows |> Enum.map(&List.last/1) |> Enum.reject(&is_nil/1) |> names()
-    release_map(row, thread_titles(scope, ids), named)
+    Aveline.Docs.Links.mentioned_in_release(scope, id, draft.body)
+    linked = Aveline.Docs.Links.resolve(scope, Rules.links(draft.body))
+    release_map(row, thread_titles(scope, ids), named, linked)
   end
 
   # ---------- Forms and grids (their own modules use these) ----------

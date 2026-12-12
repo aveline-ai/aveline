@@ -28,6 +28,7 @@ defmodule AvelineWeb.WorkshopCase do
       import AvelineWeb.WorkshopCase
       alias Aveline.Repo
       alias AvelineWeb.WorkshopCase.Store, as: WStore
+      alias AvelineWeb.WorkshopCase.DocsStore, as: DStore
     end
   end
 
@@ -187,6 +188,12 @@ defmodule AvelineWeb.WorkshopCase do
 
     {:ok, %{token: key, id: id}}
   end
+
+  @doc "The Workshop's `Workshop.Agents.mint(name, true)`: `{:ok, %{token, id}}`."
+  def mint_builder_compat(name, true), do: mint_builder(name)
+
+  @doc "The test workspace's deployer, as the agent door names it."
+  def deployer_agent, do: Aveline.Agents.by_key(scope(), token())
 
   @doc "A browser signed into the account. `viewing: true` (the Workshop's read-only view) is nobody here."
   def signed_in(user, opts \\ []) do
@@ -434,4 +441,31 @@ defmodule AvelineWeb.WorkshopCase.Store do
   def unsubscribe_inbox, do: Store.unsubscribe_inbox(scope())
   def inbox_topic, do: Store.inbox_topic(scope())
   def reader_topic(user_id), do: Store.reader_topic(scope(), user_id)
+end
+
+defmodule AvelineWeb.WorkshopCase.DocsStore do
+  @moduledoc """
+  The Workshop's `Workshop.Docs.Store` as its tests call it:
+  `Aveline.Docs.Store` in the test's workspace; the actor `:deployer` is
+  the workspace's deployer.
+  """
+  alias Aveline.Docs.Store
+  import AvelineWeb.WorkshopCase, only: [scope: 0, deployer_agent: 0]
+
+  defp actor(:deployer), do: {:agent, deployer_agent()}
+  defp actor(other), do: other
+
+  def next(slug, base, actor, cap, change), do: Store.next(scope(), slug, base, actor(actor), cap, change)
+  def create(fields, actor, cap), do: Store.create(scope(), fields, actor(actor), cap)
+  def current(slug), do: Store.current(scope(), slug)
+  def tags, do: Store.tags(scope())
+  def tag_slugs, do: Store.tag_slugs(scope())
+  def orientation, do: Store.orientation(scope())
+  def ensure_orientation, do: Store.ensure_orientation(scope())
+  def history(slug, before, limit), do: Store.history(scope(), slug, before, limit)
+  def delete_tag(slug), do: Store.delete_tag(scope(), slug)
+
+  @doc "The Workshop's `create_tag(slug, description, color, user_id, position)`: the user an owner of the test's workspace."
+  def create_tag(slug, description, color, user_id, position \\ nil),
+    do: Store.create_tag(scope(), slug, description, color, {:user, user_id, "owner"}, position)
 end

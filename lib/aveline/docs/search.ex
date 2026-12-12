@@ -1,0 +1,399 @@
+defmodule Aveline.Docs.Search do
+  @moduledoc """
+  Searching a workspace's docs as a person would (lifted from the
+  Workshop's `Workshop.Docs.Search`; docs/api.md, "Searching the docs"):
+  Postgres full-text search over the current version of each undeleted
+  doc of THIS workspace (every statement carries `workspace_id`), in
+  English (the stored `search` column). The words and the marks are
+  `Aveline.Docs.SearchRules`'.
+
+  - **Words forgive their forms**: "approves" finds "approve"; stop words
+    are ignored; quotes and minus as `websearch_to_tsquery` reads them.
+  - **Every word first, then any word**: when no doc holds every word,
+    the same search again with any of them (`matched: "any"`), so a
+    search rarely comes back empty.
+  - **Ranked as a person would expect**: every word in one question beats
+    every word in the title, then the summary (or tags), then the body,
+    then the words spread across a doc; then Postgres's cover density
+    with a question weighing most and the body least; then the newest.
+  - **What matched**: where any word sits (`matched_in`), the questions
+    that hold one (in full, the words marked), and up to two snippets of
+    the body of about twenty words, each under the heading it sits in.
+
+  Marks travel as a private delimiter (U+E000 opens, U+E001 closes, U+E002
+  parts fragments) that `ts_headline` writes and `parts/1` turns into a
+  list whose odd places are the marked words: every such character is
+  taken out of the doc's text before the database marks it, so a doc
+  cannot forge or break a mark, and nothing from a doc is ever HTML.
+
+  At most two statements a search (every word, then any word), in a
+  transaction with a statement timeout of #{2000} ms. A query is at most
+  200 characters (the door's rule) and #{16} words.
+  """
+
+  alias Aveline.Chat.{Scope, Store}
+  alias Aveline.Docs.SearchRules
+  alias Aveline.Repo
+
+  @lang "english"
+
+  @results 20
+  @questions 20
+  @list_page 50
+  @timeout_ms 2000
+  @per_minute 60
+
+  @frag <<0xE002::utf8>>
+  # The three taken out of a doc's text before the database marks it.
+  @private "chr(57344) || chr(57345) || chr(57346)"
+  @marks "'StartSel=' || chr(57344) || ', StopSel=' || chr(57345)"
+
+  @doc "Each caller's searches a minute (people and agents alike)."
+  @spec per_minute() :: pos_integer()
+  def per_minute, do: @per_minute
+
+  @doc """
+  A search's statement timeout, and a view's or board's whole budget, in
+  ms: #{@timeout_ms}, or lower by `config :workshop, search_timeout_ms:`.
+  """
+  @spec timeout_ms() :: pos_integer()
+  def timeout_ms, do: @timeout_ms
+
+  @spec results() :: pos_integer()
+  def results, do: @results
+
+  # ---------- The search ----------
+
+  # Both queries from the words: $1 the configuration, $2 all, $3 last,
+  # $4 head, $5 any, $6 whether the mode is every word.
+  @qs """
+  qs AS (
+    SELECT c.cfg, CASE WHEN $6::boolean THEN a.allq ELSE a.anyq END AS mq, a.anyq AS aq
+    FROM (SELECT $1::text::regconfig AS cfg) c,
+    LATERAL (SELECT
+      CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $2::text)
+           ELSE websearch_to_tsquery(c.cfg, $4::text) &&
+                (websearch_to_tsquery(c.cfg, $3::text) || to_tsquery('simple', $3::text || ':*')) END AS allq,
+      CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $5::text)
+           ELSE websearch_to_tsquery(c.cfg, $5::text) || to_tsquery('simple', $3::text || ':*') END AS anyq) a
+    WHERE numnode(CASE WHEN $6::boolean THEN a.allq ELSE a.anyq END) > 0
+  )
+  """
+
+  @search """
+  WITH #{@qs},
+  hits AS (
+    SELECT d.id, d.slug, d.title, d.summary, d.tags, d.version, d.orientation, d.why,
+      d.actor_kind, d.actor_role, d.actor_user, d.actor_agent, d.actor_person,
+      d.inserted_at, d.body, d.questions, v.vq, v.vx, v.vd
+    FROM docs d CROSS JOIN qs
+    CROSS JOIN LATERAL (SELECT
+      to_tsvector(qs.cfg, array_to_string(d.questions, ' ')) AS vq,
+      to_tsvector(qs.cfg, translate(array_to_string(d.tags, ' '), ':-', '  ')) AS vx,
+      __DOC_VECTOR__ AS vd
+      OFFSET 0) v
+    WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND d.tags @> $7::text[]
+      AND (v.vd || v.vq || v.vx) @@ qs.mq
+  ),
+  top AS (
+    SELECT h.*,
+      CASE WHEN h.vq @@ qs.mq THEN 4 WHEN f.vt @@ qs.mq THEN 3 WHEN f.vs @@ qs.mq THEN 2
+           WHEN f.vb @@ qs.mq THEN 1 ELSE 0 END AS tier,
+      ts_rank_cd('{0.1, 0.2, 0.4, 1.0}',
+        setweight(h.vq, 'A') || setweight(f.vt, 'B') || setweight(f.vs, 'C') || setweight(f.vb, 'D'), qs.mq) AS rank,
+      h.vq @@ qs.aq AS in_q, f.vt @@ qs.aq AS in_t, f.vs @@ qs.aq AS in_s, f.vb @@ qs.aq AS in_b
+    FROM hits h CROSS JOIN qs
+    CROSS JOIN LATERAL (SELECT ts_filter(h.vd, '{a}') AS vt, ts_filter(h.vd, '{b}') || h.vx AS vs,
+      ts_filter(h.vd, '{c}') AS vb OFFSET 0) f
+    ORDER BY tier DESC, rank DESC, h.inserted_at DESC, h.id DESC
+    LIMIT $8
+  )
+  SELECT t.slug, t.title, t.summary, t.tags, t.version, t.orientation, t.why,
+    t.actor_kind, t.actor_role, t.actor_user::text, (SELECT u.username FROM users u WHERE u.id = t.actor_user),
+    t.actor_agent, (SELECT u.username FROM users u WHERE u.id = t.actor_person), t.actor_person::text,
+    (extract(epoch from t.inserted_at) * 1000)::bigint,
+    t.in_q, t.in_t, t.in_s, t.in_b,
+    ARRAY(
+      SELECT ts_headline(qs.cfg, translate(x.qq, #{@private}, ''), qs.aq, 'HighlightAll=true, ' || #{@marks})
+      FROM unnest(t.questions) WITH ORDINALITY AS x(qq, n)
+      WHERE to_tsvector(qs.cfg, x.qq) @@ qs.aq
+      ORDER BY (to_tsvector(qs.cfg, x.qq) @@ qs.mq) DESC, x.n
+      LIMIT 3),
+    CASE WHEN t.in_b THEN coalesce((
+      SELECT jsonb_agg(jsonb_build_array(s.heading,
+        ts_headline(qs.cfg, left(s.text, 20000), qs.aq,
+          'MaxFragments=2, MaxWords=20, MinWords=10, ' || #{@marks} || ', FragmentDelimiter=' || chr(57346)))
+        ORDER BY s.rank DESC, s.n)
+      FROM (
+        SELECT p.n, p.heading, p.text, ts_rank_cd(to_tsvector(qs.cfg, p.text), qs.mq) AS rank
+        FROM (
+          -- The body's sections by the line rule `Aveline.Docs.Sections`
+          -- applies: a heading line outside a fence starts one.
+          SELECT h.sec AS n, max(h.heading) AS heading,
+            string_agg(h.line, E'\n' ORDER BY h.ln) FILTER (WHERE NOT h.is_head) AS text
+          FROM (
+            SELECT f.ln, f.line, f.is_head,
+              CASE WHEN f.is_head THEN substring(f.line from '^\#{1,6}[ \t]+(.*)$') END AS heading,
+              sum(f.is_head::int) OVER (ORDER BY f.ln) AS sec
+            FROM (
+              SELECT l.ln, l.line,
+                l.line ~ '^\#{1,6}[ \t]' AND coalesce(sum(l.fence::int) OVER
+                  (ORDER BY l.ln ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) % 2 = 0 AS is_head
+              FROM (
+                SELECT x.ln, x.line, x.line ~ '^ {0,3}(```|~~~)' AS fence
+                FROM regexp_split_to_table(translate(t.body, #{@private}, ''), E'\n')
+                     WITH ORDINALITY AS x(line, ln)
+              ) l
+            ) f
+          ) h
+          GROUP BY h.sec
+        ) p
+        WHERE to_tsvector(qs.cfg, p.text) @@ qs.aq
+        ORDER BY rank DESC, p.n
+        LIMIT 2
+      ) s), '[]'::jsonb) ELSE '[]'::jsonb END
+  FROM top t CROSS JOIN qs
+  ORDER BY t.tier DESC, t.rank DESC, t.inserted_at DESC, t.id DESC
+  """
+
+  # Title (weight A), summary (B) and body (C): under the default
+  # "english", the stored, generated `search` column of exactly that shape
+  # (migration v12), so a search parses no body but its results'; under
+  # any other configuration, parsed as the search runs.
+  @search_stored String.replace(@search, "__DOC_VECTOR__", "d.search")
+  @search_computed String.replace(
+                     @search,
+                     "__DOC_VECTOR__",
+                     "(setweight(to_tsvector(qs.cfg, d.title), 'A') || " <>
+                       "setweight(to_tsvector(qs.cfg, coalesce(d.summary, '')), 'B') || " <>
+                       "setweight(to_tsvector(qs.cfg, d.body), 'C'))"
+                   )
+
+  @doc """
+  The docs search's match as a condition on `d` (a current doc row), for
+  another statement (a view's list): every word of the text in `q_ref`,
+  in the configuration in `cfg_ref` (both parameter references such as
+  `"$1"`), over questions, title, summary, tags and body. `lang` only
+  picks between two fixed fragments; it is never written into the SQL.
+  """
+  @spec matches_sql(String.t(), String.t(), String.t()) :: String.t()
+  def matches_sql(lang, q_ref, cfg_ref) when is_binary(lang) do
+    cfg = "#{cfg_ref}::text::regconfig"
+
+    doc =
+      if lang == "english",
+        do: "d.search",
+        else:
+          "(setweight(to_tsvector(#{cfg}, d.title), 'A') || " <>
+            "setweight(to_tsvector(#{cfg}, coalesce(d.summary, '')), 'B') || " <>
+            "setweight(to_tsvector(#{cfg}, d.body), 'C'))"
+
+    "(#{doc} || to_tsvector(#{cfg}, array_to_string(d.questions, ' ')) || " <>
+      "to_tsvector(#{cfg}, translate(array_to_string(d.tags, ' '), ':-', '  '))) " <>
+      "@@ websearch_to_tsquery(#{cfg}, #{q_ref}::text)"
+  end
+
+  defp search_sql("english"), do: @search_stored
+  defp search_sql(_), do: @search_computed
+
+  @doc """
+  The docs matching `q`, best first, at most #{@results}: `{:ok,
+  %{matched: "all" | "any", results: [result]}}`, or `{:error, :slow}`
+  when the statement timeout ran out. `tags` narrows to docs carrying
+  every one. A result is the doc's list fields and `matched_in`,
+  `matched_questions` (parts) and `snippets` (`%{heading, parts}`).
+  """
+  @spec run(Scope.t(), String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, :busy | :slow}
+  def run(%Scope{} = scope, q, tags, opts \\ []) do
+    w = SearchRules.words(q, opts)
+    limit = Keyword.get(opts, :limit, @results)
+    lang = @lang
+    sql = search_sql(lang)
+    params = fn all? -> [lang, w.all, w.last, w.head, w.any, all?, tags, limit] end
+
+    timed(fn ->
+      case Store.run!(scope, sql, params.(true)).rows do
+        [] when w.any != "" or w.last != nil ->
+          %{matched: "any", results: Enum.map(Store.run!(scope, sql, params.(false)).rows, &result/1)}
+
+        rows ->
+          %{matched: "all", results: Enum.map(rows, &result/1)}
+      end
+    end)
+  end
+
+  defp result([
+         slug,
+         title,
+         summary,
+         tags,
+         version,
+         orientation,
+         why,
+         kind,
+         role,
+         user_id,
+         user_name,
+         agent_id,
+         person_name,
+         person_id,
+         at_ms,
+         in_q,
+         in_t,
+         in_s,
+         in_b,
+         questions,
+         snippets
+       ]) do
+    %{
+      slug: slug,
+      title: title,
+      summary: summary,
+      tags: tags || [],
+      version: version,
+      orientation: orientation,
+      why: why,
+      by: Aveline.Docs.Rules.by(kind, role, {user_id, user_name}, agent_id, {person_id, person_name}),
+      at_ms: at_ms,
+      matched_in: for({f, true} <- [{"question", in_q}, {"title", in_t}, {"summary", in_s}, {"body", in_b}], do: f),
+      matched_questions: Enum.map(questions, &SearchRules.parts(&1, 400)),
+      snippets: snippets_of(snippets)
+    }
+  end
+
+  defp snippets_of(pairs) do
+    pairs
+    |> Enum.flat_map(fn [heading, text] ->
+      h = if heading, do: Aveline.Docs.Sections.clean(heading)
+
+      text
+      |> String.split(@frag)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(&%{heading: if(h in [nil, ""], do: nil, else: h), parts: SearchRules.parts(&1)})
+    end)
+    |> Enum.take(2)
+  end
+
+  # ---------- The questions alone ----------
+
+  @questions_sql """
+  WITH #{@qs},
+  hit AS (
+    SELECT x.qq, d.slug, d.title, ts_rank_cd(v.v, qs.mq) AS rank, d.inserted_at, d.id, x.n
+    FROM docs d CROSS JOIN qs
+    CROSS JOIN LATERAL unnest(d.questions) WITH ORDINALITY AS x(qq, n)
+    CROSS JOIN LATERAL (SELECT to_tsvector(qs.cfg, x.qq) AS v OFFSET 0) v
+    WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND v.v @@ qs.mq
+    ORDER BY rank DESC, d.inserted_at DESC, d.id DESC, x.n
+    LIMIT $7
+  )
+  SELECT ts_headline(qs.cfg, translate(h.qq, #{@private}, ''), qs.aq, 'HighlightAll=true, ' || #{@marks}),
+    h.slug, h.title
+  FROM hit h CROSS JOIN qs
+  ORDER BY h.rank DESC, h.inserted_at DESC, h.id DESC, h.n
+  """
+
+  @doc """
+  The questions matching `q` (every word, else any word), best first, at
+  most #{@questions}: `{:ok, %{matched, questions: [%{parts, question,
+  slug, title}]}}`, or `{:error, :slow}`.
+  """
+  @spec questions(Scope.t(), String.t(), keyword()) :: {:ok, map()} | {:error, :busy | :slow}
+  def questions(%Scope{} = scope, q, opts \\ []) do
+    w = SearchRules.words(q, opts)
+
+    params = fn all? ->
+      [@lang, w.all, w.last, w.head, w.any, all?, @questions]
+    end
+
+    shape = fn rows ->
+      Enum.map(rows, fn [text, slug, title] ->
+        p = SearchRules.parts(text, 400)
+        %{question: SearchRules.plain(p), parts: p, slug: slug, title: title}
+      end)
+    end
+
+    timed(fn ->
+      case Store.run!(scope, @questions_sql, params.(true)).rows do
+        [] when w.any != "" or w.last != nil ->
+          %{matched: "any", questions: shape.(Store.run!(scope, @questions_sql, params.(false)).rows)}
+
+        rows ->
+          %{matched: "all", questions: shape.(rows)}
+      end
+    end)
+  end
+
+  @doc """
+  Every question, by doc (current, undeleted docs with one or more, by
+  title), #{@list_page} docs a page from `offset`: `{docs: [%{slug, title,
+  questions}], more}` (`more` the next offset, or nil).
+  """
+  @spec question_list(Scope.t(), non_neg_integer()) :: map()
+  def question_list(%Scope{} = scope, offset) do
+    rows =
+      Store.run!(
+        scope,
+        "SELECT slug, title, questions FROM docs " <>
+          "WHERE workspace_id = $W AND NOT superseded AND deleted_at IS NULL AND cardinality(questions) > 0 " <>
+          "ORDER BY lower(title), id LIMIT $1 OFFSET $2",
+        [@list_page + 1, offset]
+      ).rows
+
+    %{
+      docs:
+        rows
+        |> Enum.take(@list_page)
+        |> Enum.map(fn [slug, title, qs] -> %{slug: slug, title: title, questions: qs} end),
+      more: if(length(rows) > @list_page, do: offset + @list_page)
+    }
+  end
+
+  # The search proper, bounded.
+  defp timed(fun), do: bounded(fun)
+
+  @doc """
+  Runs `fun` as a search runs (docs/workshop.md, "Searching the docs"):
+  holding one of the node's search slots (`Aveline.Docs.SearchSlots`;
+  none free after a brief wait: `{:error, :busy}`), in one transaction
+  with the statement timeout (`timeout_ms/0`). A statement that runs out
+  of it, or a `deadline!/1` past its budget, is `{:error, :slow}`, never
+  a 500. Else `{:ok, fun's value}`.
+  """
+  @spec bounded((-> term())) :: {:ok, term()} | {:error, :busy | :slow}
+  def bounded(fun) do
+    case Aveline.Docs.SearchSlots.acquire() do
+      :busy ->
+        {:error, :busy}
+
+      {:ok, slot} ->
+        try do
+          Repo.transaction(fn ->
+            Repo.query!("SET LOCAL statement_timeout = #{timeout_ms()}", [])
+
+            try do
+              fun.()
+            rescue
+              e in Postgrex.Error ->
+                if match?(%{postgres: %{code: :query_canceled}}, e),
+                  do: Repo.rollback(:slow),
+                  else: reraise(e, __STACKTRACE__)
+            end
+          end)
+        after
+          Aveline.Docs.SearchSlots.release(slot)
+        end
+    end
+  end
+
+  @doc "The monotonic time a bounded run of several statements must end by."
+  @spec deadline() :: integer()
+  def deadline, do: System.monotonic_time(:millisecond) + timeout_ms()
+
+  @doc "Inside `bounded/1`: past `deadline`, the run ends as `{:error, :slow}`."
+  @spec deadline!(integer()) :: :ok
+  def deadline!(deadline) do
+    if System.monotonic_time(:millisecond) > deadline, do: Repo.rollback(:slow), else: :ok
+  end
+end

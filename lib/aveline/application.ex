@@ -19,6 +19,8 @@ defmodule Aveline.Application do
         Aveline.Chat.Limiter,
         Aveline.Chat.UploadSlots,
         Aveline.Chat.Presence,
+        # How many docs searches this node runs at once.
+        Aveline.Docs.SearchSlots,
         Application.get_env(:aveline, :sweeper, true) && Aveline.Sweeper,
         # The last mailed sign-in, for /dev/last-login: only where the dev
         # routes exist.
