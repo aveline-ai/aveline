@@ -143,8 +143,8 @@ defmodule AvelineWeb.Workshop.HardeningTest do
             end,
             fn -> agent() |> post("/papi/workshop/agent/approvals/#{c.id}/withdraw") end
           ]
-          |> Task.async_stream(& &1.(), timeout: :infinity, max_concurrency: 2)
-          |> Enum.map(fn {:ok, conn} -> conn.status end)
+          |> Aveline.Concurrently.run()
+          |> Enum.map(& &1.status)
 
         facts = agent() |> get("/papi/workshop/agent/approvals/#{c.id}") |> json_response(200)
         state = facts["approval"]["state"]
@@ -454,11 +454,10 @@ defmodule AvelineWeb.Workshop.HardeningTest do
       end
 
       results =
-        [
-          Task.async(fn -> WStore.post_budgeted(draft, check) end),
-          Task.async(fn -> WStore.post_budgeted(draft, check) end)
-        ]
-        |> Task.await_many(5000)
+        Aveline.Concurrently.run([
+          fn -> WStore.post_budgeted(draft, check) end,
+          fn -> WStore.post_budgeted(draft, check) end
+        ])
 
       assert Enum.count(results, &match?({:ok, _}, &1)) == 1
       assert Enum.count(results, &(&1 == {:error, "Full."})) == 1

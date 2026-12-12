@@ -7,7 +7,7 @@ defmodule AvelineWeb.Workshop.QueriesTest do
   running one; the note on every agent answer that carries SQL or rows.
 
   Changed for v2: every query names a connection (`analytics`, the
-  suite's queries database as `aveline_query_test`, connected by an owner
+  suite's queries database as `Aveline.QueryDB.role/0`, connected by an owner
   in setup). The guard's report is per connection now: the list's `off`
   and `warnings` are always null and []; the log warning and a refusing
   role are an owner's connection test and the run's 409 (the Workshop's

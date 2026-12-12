@@ -6,6 +6,8 @@ excluded =
   case Aveline.QueryDB.setup!() do
     :ok ->
       Aveline.QueryDB.allow_local!()
+      # Its database and roles are this run's alone: gone when it ends.
+      ExUnit.after_suite(fn _ -> Aveline.QueryDB.drop!() end)
       [:slow]
 
     {:skip, why} ->

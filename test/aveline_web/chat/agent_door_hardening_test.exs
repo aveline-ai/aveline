@@ -144,7 +144,7 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
       card_id
     end
 
-    defp at_once(n, fun), do: 1..n |> Enum.map(fn _ -> Task.async(fun) end) |> Enum.map(&Task.await/1)
+    defp at_once(n, fun), do: Aveline.Concurrently.run(List.duplicate(fun, n))
 
     test "two spends of one approved card at once: exactly one succeeds, the other is spent", %{
       ws: ws,
@@ -174,9 +174,9 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
         answers =
           [owner, other]
           |> Enum.map(fn who ->
-            Task.async(fn -> person_post(ws, who, "/messages/#{card_id}/answer", %{"answer" => "approve"}).status end)
+            fn -> person_post(ws, who, "/messages/#{card_id}/answer", %{"answer" => "approve"}).status end
           end)
-          |> Enum.map(&Task.await/1)
+          |> Aveline.Concurrently.run()
 
         assert Enum.sort(answers) == [200, 409]
       end
@@ -193,9 +193,14 @@ defmodule AvelineWeb.Chat.AgentDoorHardeningTest do
     test "a withdrawal and a tap at once: exactly one lands", %{ws: ws, owner: owner, key: key} do
       for _ <- 1..5 do
         card_id = card(ws, key, thread(ws, key), fresh_ref())
-        tap = Task.async(fn -> Aveline.Chat.Store.answer(ws.scope, card_id, "approved", owner.id) end)
-        pull = Task.async(fn -> Aveline.Chat.Store.withdraw(ws.scope, card_id) end)
-        assert Enum.sort([Task.await(tap), Task.await(pull)]) == [false, true]
+
+        wrote =
+          Aveline.Concurrently.run([
+            fn -> Aveline.Chat.Store.answer(ws.scope, card_id, "approved", owner.id) end,
+            fn -> Aveline.Chat.Store.withdraw(ws.scope, card_id) end
+          ])
+
+        assert Enum.sort(wrote) == [false, true]
       end
     end
   end

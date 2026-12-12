@@ -171,8 +171,8 @@ defmodule AvelineWeb.Workshop.GridsTest do
       end)
 
     jobs
-    |> Enum.map(fn job -> Task.async(fn -> post_one.(job) end) end)
-    |> Enum.each(&Task.await(&1, 15_000))
+    |> Enum.map(fn job -> fn -> post_one.(job) end end)
+    |> Aveline.Concurrently.run()
 
     messages = Enum.flat_map(jobs, fn {_, t, _} -> read(owner, t)["messages"] end)
 

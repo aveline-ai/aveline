@@ -61,6 +61,21 @@ drop() {
     echo "bin/fresh-test-db: could not drop $1" >&2
     exit 1
   fi
+  drop_query_suite "$1"
+}
+# The saved queries' suite's database and roles for test database $1
+# (test_support/query_db.ex): <db>_q, and aveline_qt_<10 hex of sha256(db)>
+# with its helpers (<role>_...). Roles are the cluster's, named from this
+# database alone, so no other run's are touched.
+drop_query_suite() {
+  local role
+  role="aveline_qt_$(printf '%s' "$1" | shasum -a 256 | cut -c1-10)"
+  psql -d postgres -qc "DROP DATABASE IF EXISTS \"$1_q\" WITH (FORCE)" >/dev/null
+  psql -d postgres -tAc "SELECT rolname FROM pg_roles WHERE rolname = '$role' OR rolname LIKE '${role}\\_%' ORDER BY rolname DESC" |
+    while IFS= read -r r; do
+      [[ -n "$r" ]] && psql -d postgres -qc "DROP ROLE IF EXISTS \"$r\"" >/dev/null
+    done
+  return 0
 }
 
 if exists "$db"; then

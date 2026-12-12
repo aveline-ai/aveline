@@ -36,7 +36,20 @@ defmodule Aveline.Queries.AddressRules do
           | :reserved
           | :port
           | :instance
+          | :identity
           | :tls_required
+
+  @doc """
+  Whether a session may be queried, by its identity and the instance's:
+  `:ok` only when both are known and differ. The same identity is
+  `{:error, :instance}`; either unknown is `{:error, :identity}` (the
+  check is never skipped).
+  """
+  @spec instance_check({:ok, {String.t(), String.t()}} | :error, {:ok, {String.t(), String.t()}} | :error) ::
+          :ok | {:error, :instance | :identity}
+  def instance_check({:ok, id}, {:ok, id}), do: {:error, :instance}
+  def instance_check({:ok, {_, _}}, {:ok, {_, _}}), do: :ok
+  def instance_check(_session, _instance), do: {:error, :identity}
 
   @doc "The ports a connection may use when the operator names none."
   @spec default_ports() :: [pos_integer()]
@@ -192,6 +205,12 @@ defmodule Aveline.Queries.AddressRules do
   @doc "What a person is told for a refusal (an owner reads it on the connection's test)."
   @spec sentence(refusal() | :resolve) :: String.t()
   def sentence(:instance), do: "That is this Aveline instance's own database: it is never queryable."
+
+  def sentence(:identity),
+    do:
+      "Could not tell whether that is this Aveline instance's own database (current_database() and " <>
+        "pg_control_system() must answer, here and there), so it is not queried. Try again."
+
   def sentence(:port), do: "That port is not one queries may use (ask the instance's operator: QUERY_CONNECTION_PORTS)."
 
   def sentence(:tls_required),
