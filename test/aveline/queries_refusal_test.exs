@@ -120,7 +120,11 @@ defmodule Aveline.QueriesRefusalTest do
     {:run_limited, 429,
      "{\"ok\":false,\"error\":{\"code\":\"queries_limited\",\"message\":\"You have run a lot of queries this minute. Try again in a minute.\",\"retry_after_s\":60}}"},
     {:fresh_limited, 429,
-     "{\"ok\":false,\"error\":{\"code\":\"queries_limited\",\"message\":\"Too many runs for now. Try again in a minute.\",\"retry_after_s\":60}}"}
+     "{\"ok\":false,\"error\":{\"code\":\"queries_limited\",\"message\":\"Too many runs for now. Try again in a minute.\",\"retry_after_s\":60}}"},
+    {:test_busy, 429,
+     "{\"ok\":false,\"error\":{\"code\":\"queries_busy\",\"message\":\"Other queries or tests are running. Try again in a moment.\",\"retry_after_s\":2}}"},
+    {:test_limited, 429,
+     "{\"ok\":false,\"error\":{\"code\":\"queries_limited\",\"message\":\"Too many tests for now. Try again in a minute.\",\"retry_after_s\":60}}"}
   ]
 
   test "every reason renders exactly as the doors said it" do

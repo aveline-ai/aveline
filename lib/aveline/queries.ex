@@ -201,8 +201,8 @@ defmodule Aveline.Queries do
       case Runs.run(key, fn -> {:ok, test_dial(target)} end, true, "test:" <> user_id) do
         {:ok, report, _at} -> {:ok, test_answer(report)}
         {:error, sentence, _at} -> {:ok, test_answer(failed_test(sentence))}
-        :busy -> {:error, {:limited, "queries_busy", "Other queries or tests are running. Try again in a moment.", 2}}
-        :limited -> {:error, {:limited, "queries_limited", "Too many tests for now. Try again in a minute.", 60}}
+        :busy -> {:error, :test_busy}
+        :limited -> {:error, :test_limited}
       end
     end
   end

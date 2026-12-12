@@ -42,6 +42,8 @@ defmodule Aveline.Queries.Refusal do
           | :busy
           | :run_limited
           | :fresh_limited
+          | :test_busy
+          | :test_limited
 
   @doc "The envelope's error for a reason."
   @spec render(t()) :: Json.error()
@@ -138,6 +140,11 @@ defmodule Aveline.Queries.Refusal do
     do: {:limited, "queries_limited", "You have run a lot of queries this minute. Try again in a minute.", 60}
 
   def render(:fresh_limited), do: {:limited, "queries_limited", "Too many runs for now. Try again in a minute.", 60}
+
+  def render(:test_busy),
+    do: {:limited, "queries_busy", "Other queries or tests are running. Try again in a moment.", 2}
+
+  def render(:test_limited), do: {:limited, "queries_limited", "Too many tests for now. Try again in a minute.", 60}
 
   @doc "What a saved SQL that does not start as a query is told (a refusal, and a run's answer)."
   @spec not_a_query() :: String.t()
