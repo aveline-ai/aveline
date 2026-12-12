@@ -111,16 +111,46 @@ defmodule Aveline.SignIn.Rules do
   alike: the browser's, the address's and the source's (only when a
   trusted header gave one). A refusal here writes nothing for any address,
   so it says nothing about who exists.
+
+  A browser that has signed in to this address's account before
+  (`:remembered`: it carries the account's remembered tag) skips the
+  address's bucket, so a stranger spending that bucket cannot lock the
+  account's own browsers out of new mail; their own browser bucket still
+  applies.
   """
-  @spec caller_buckets(address(), String.t() | nil, String.t() | nil, keyword()) :: [Bucket.t()]
-  def caller_buckets(address, browser, source, budget) do
+  @spec caller_buckets(address(), String.t() | nil, String.t() | nil, keyword(), :remembered | :stranger) ::
+          [Bucket.t()]
+  def caller_buckets(address, browser, source, budget, standing) do
     [
       browser && bucket("start:browser:" <> browser, budget[:browser]),
-      bucket("start:address:" <> address, budget[:address]),
+      address_bucket(address, budget, standing),
       source && bucket("start:source:" <> source, budget[:source])
     ]
     |> Enum.reject(&is_nil/1)
   end
+
+  defp address_bucket(_address, _budget, :remembered), do: nil
+  defp address_bucket(address, budget, :stranger), do: bucket("start:address:" <> address, budget[:address])
+
+  @remembered_max 5
+
+  @doc """
+  The remembered tags a browser carries (its `avl_known` cookie: up to
+  five, joined by `.`), parsed; anything malformed is dropped.
+  """
+  @spec remembered_tags(term()) :: [String.t()]
+  def remembered_tags(raw) when is_binary(raw) do
+    raw
+    |> String.split(".")
+    |> Enum.filter(&Regex.match?(~r/^[A-Za-z0-9_-]{43}$/, &1))
+    |> Enum.take(@remembered_max)
+  end
+
+  def remembered_tags(_raw), do: []
+
+  @doc "The tags to keep after a sign-in: this account's first, then the others, five at most."
+  @spec remember([String.t()], String.t()) :: [String.t()]
+  def remember(tags, tag), do: [tag | List.delete(tags, tag)] |> Enum.take(@remembered_max)
 
   @doc """
   Everybody's bucket: the mail spent on addresses with no account (a new

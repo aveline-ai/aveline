@@ -10,4 +10,9 @@ defmodule AvelineWeb.SessionCookie do
   @spec name(boolean()) :: String.t()
   def name(true), do: "__Host-avl_session"
   def name(false), do: "avl_session"
+
+  @doc "The remembered-accounts cookie's name, by the same rule."
+  @spec remembered(boolean()) :: String.t()
+  def remembered(true), do: "__Host-avl_known"
+  def remembered(false), do: "avl_known"
 end

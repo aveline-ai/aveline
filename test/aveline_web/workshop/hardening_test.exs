@@ -40,13 +40,13 @@ defmodule AvelineWeb.Workshop.HardeningTest do
       at = first["approval"]["spent_at_ms"]
       assert is_integer(at)
 
-      again =
-        agent() |> post("/papi/workshop/agent/approvals/#{c.id}/spend") |> json_response(200)
-
-      assert again["approval"]["spent_at_ms"] == at
+      # A second spend is refused: a card is used once.
+      again = agent() |> post("/papi/workshop/agent/approvals/#{c.id}/spend") |> json_response(409)
+      assert again["error"]["code"] == "spent"
 
       facts = agent() |> get("/papi/workshop/agent/approvals/#{c.id}") |> json_response(200)
       assert facts["approval"]["spent"] == true
+      assert facts["approval"]["spent_at_ms"] == at
     end
   end
 

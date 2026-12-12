@@ -801,6 +801,7 @@ defmodule Aveline.Chat.People do
   def card_refusal(:withdrawn), do: {:conflict, "withdrawn", Rules.withdrawn_message()}
   def card_refusal(:not_pending), do: {:conflict, "not_pending", "Only a card still waiting is withdrawn."}
   def card_refusal(:not_approved), do: {:conflict, "not_approved", "Only an approved card is spent."}
+  def card_refusal(:spent), do: {:conflict, "spent", "That card is already spent: a card is used once."}
   def card_refusal(:ref_taken), do: {:conflict, "ref_taken", "A card already has that ref."}
 
   def card_refusal(:deployer_only),

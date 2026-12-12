@@ -31,6 +31,8 @@ defmodule Aveline.Settings do
       now: now,
       browser: nil,
       tag: nil,
+      remembered: [],
+      remember_secret: AvelineWeb.Endpoint.config(:secret_key_base),
       source: nil,
       signup_mode: signup_mode(),
       budget: sign_in_mail_budget(),

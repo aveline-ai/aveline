@@ -10,8 +10,9 @@ defmodule Aveline.Cards.Rules do
       not there: no key reaches this);
     * or the **deployer withdraws** it while it is still pending.
 
-  An approved card is **spent** once by the deployer (a second spend keeps
-  the first). A card's `ref` names that one card in its workspace for good:
+  An approved card is **spent** once by the deployer; a second spend, at
+  once or later, is refused `:spent` (its write is `WHERE spent_at IS NULL`,
+  so of two at once exactly one lands). A card's `ref` names that one card in its workspace for good:
   once used, by a card in any state, no other card there may carry it (the
   same ref in another workspace is unrelated: `post/2` is asked with this
   workspace's answer alone).
@@ -39,14 +40,20 @@ defmodule Aveline.Cards.Rules do
   @type action :: {:answer, :approve | :decline} | :withdraw | :spend | :check
 
   @type refusal ::
-          :not_found | :deployer_only | :answered | :withdrawn | :not_pending | :not_approved | :ref_taken
+          :not_found
+          | :deployer_only
+          | :answered
+          | :withdrawn
+          | :not_pending
+          | :not_approved
+          | :spent
+          | :ref_taken
 
   @type effect ::
           {:answer, :approved | :declined, role()}
           | :withdraw
           | :already_withdrawn
           | :spend
-          | :already_spent
           | {:verdict, verdict()}
 
   @type verdict :: :approved | :pending | :declined | :invalid | :spent | :withdrawn
@@ -112,7 +119,7 @@ defmodule Aveline.Cards.Rules do
   defp withdraw(%__MODULE__{state: :declined}), do: {:error, :not_pending}
 
   defp spend(%__MODULE__{state: :approved, answered_role: :owner, spent: false}), do: {:ok, :spend}
-  defp spend(%__MODULE__{state: :approved, answered_role: :owner, spent: true}), do: {:ok, :already_spent}
+  defp spend(%__MODULE__{state: :approved, answered_role: :owner, spent: true}), do: {:error, :spent}
   defp spend(%__MODULE__{state: :approved, answered_role: :member}), do: {:error, :not_approved}
   defp spend(%__MODULE__{state: :approved, answered_role: nil}), do: {:error, :not_approved}
   defp spend(%__MODULE__{state: :pending}), do: {:error, :not_approved}

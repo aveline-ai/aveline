@@ -196,6 +196,19 @@ it (200 starts to made-up addresses) locks nobody out; over it, a
 stranger's row is still written and only its mail is skipped. An address
 someone exhausts keeps every code and link it was already mailed (a limit
 only stops new starts), and the operator's printed link has no limit.
+
+**A browser that has signed in to the account before is exempt from the
+address's bucket** (its own browser bucket still applies), so a stranger
+spending the address's 30 an hour cannot lock the account's own browsers
+out of new mail. At every sign-in the browser keeps a tag for the account
+in a cookie, `avl_known` (`__Host-avl_known` where cookies are Secure;
+host-only, HttpOnly, SameSite=Lax, a year, up to five accounts, kept
+across log-outs): an HMAC of the account's id under the instance's
+secret, so nobody can make one for an account they have not signed in to.
+It is not a credential: it signs nobody in and only skips that one
+bucket. A start from it for the same account is answered exactly as any
+other.
+
 Beside the mail:
 
 | limit | default | store |

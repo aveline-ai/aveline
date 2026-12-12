@@ -91,7 +91,8 @@ defmodule AvelineWeb.SignInHardeningTest do
       with_budget(global: [limit: 3, window_s: 86_400])
 
       for n <- 1..10, do: build_conn() |> with_csrf() |> start("junk#{n}@example.com") |> json_response(200)
-      flush_mail()
+      # the three the bucket allows, delivered off the requests
+      for _ <- 1..3, do: assert_receive({:email, _})
 
       assert %{mail: mail} = build_conn() |> with_csrf() |> start_sign_in("owner@example.com")
       assert mail.to == [{"", "owner@example.com"}]
@@ -121,6 +122,46 @@ defmodule AvelineWeb.SignInHardeningTest do
         end
 
       assert [same, same] = answers
+    end
+  end
+
+  describe "N2: an account's own browser is not locked out by a stranger" do
+    test "a browser that signed in before still gets new mail when a stranger exhausts the address" do
+      Repo.insert!(%User{email: "owner@example.com", username: "owner"})
+      with_budget(address: [limit: 2, window_s: 3_600])
+      owners = signed_in(build_conn(), "owner@example.com")
+      out = owners |> post("/papi/auth/logout") |> carry_on()
+      assert Plug.Conn.fetch_cookies(out).req_cookies[AvelineWeb.Doors.remembered_cookie()]
+      flush_mail()
+
+      # the sign-in spent one of the address's two; one more mail goes, then none
+      for _ <- 1..5, do: build_conn() |> with_csrf() |> start("owner@example.com") |> json_response(200)
+      assert_receive {:email, _}
+
+      # a fresh browser is held back by the address's bucket...
+      build_conn() |> with_csrf() |> start("owner@example.com") |> json_response(200)
+      refute_receive {:email, _}, 200
+
+      # ...the owner's own browser is not
+      assert %{mail: mail} = start_sign_in(out, "owner@example.com")
+      assert mail.to == [{"", "owner@example.com"}]
+    end
+
+    test "a tag made with another secret is not believed" do
+      Repo.insert!(%User{email: "owner@example.com", username: "owner"})
+      with_budget(address: [limit: 1, window_s: 3_600])
+      user = Repo.get_by!(User, email: "owner@example.com")
+      forged = Aveline.SignIn.Secrets.remember_tag(String.duplicate("x", 64), user.id)
+      build_conn() |> with_csrf() |> start("owner@example.com") |> json_response(200)
+      assert_receive {:email, _}
+
+      build_conn()
+      |> put_req_cookie(AvelineWeb.Doors.remembered_cookie(), forged)
+      |> with_csrf()
+      |> start("owner@example.com")
+      |> json_response(200)
+
+      refute_receive {:email, _}, 200
     end
   end
 

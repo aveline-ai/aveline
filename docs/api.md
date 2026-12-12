@@ -160,3 +160,13 @@ answers a card.**
 **Live.** A workspace has no running build the instance can see (it
 never deploys), so a release page's `live` is the newest entry: its
 `build_sha` is the newest entry's sha.
+
+## What a member can infer
+
+Message, thread, file, card and release ids are **instance-wide
+sequences** (bigserial), not per-workspace counters, and they are not
+changed. A member who sees ids 41 and 57 in their workspace learns that
+other rows were written in between, so that other workspaces exist and are
+active on this instance; nothing more: not how many workspaces, which, who
+is in them, or what they hold. Every id is checked against the caller's
+workspace (another workspace's id is the unknown answer).

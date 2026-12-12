@@ -30,14 +30,23 @@ defmodule Aveline.SignIn do
   def start(params, %Context{} = ctx) do
     with {:ok, address} <- Rules.parse_address(params["email"]) do
       now_s = DateTime.to_unix(ctx.now)
-      caller = address |> Rules.caller_buckets(ctx.tag, ctx.source, ctx.budget) |> Limiter.reserve(now_s)
-      account = if Users.by_email(address), do: :exists, else: :none
+      user = Users.by_email(address)
+      standing = standing(user, ctx)
+      caller = address |> Rules.caller_buckets(ctx.tag, ctx.source, ctx.budget, standing) |> Limiter.reserve(now_s)
+      account = if user, do: :exists, else: :none
 
       case Rules.decide_start(caller, account, ctx.signup_mode) do
         :silent -> :ok
         {:issue, mail} -> issue(address, Rules.local_path(params["next"]), mail, ctx)
       end
     end
+  end
+
+  # A browser that has signed in to this account before carries its tag.
+  defp standing(nil, _ctx), do: :stranger
+
+  defp standing(%User{id: id}, ctx) do
+    if Secrets.remember_tag(ctx.remember_secret, id) in ctx.remembered, do: :remembered, else: :stranger
   end
 
   defp issue(address, next, mail, ctx) do
