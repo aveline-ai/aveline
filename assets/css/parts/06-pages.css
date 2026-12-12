@@ -1,51 +1,42 @@
 /* ========== pages ==========
-   Home, a new workspace, a workspace (`Page.Home`, `Page.NewWorkspace`,
-   `Page.Workspace`). Calm and plain: one column, cards with a hairline,
+   Home and a new workspace (`Page.Home`, `Page.NewWorkspace`; a
+   workspace's own page is 05-workspace's). Calm and plain: one column, cards with a hairline,
    one primary button a page. */
 
 .av-section { box-sizing: border-box; width: 100%; max-width: 760px; margin: 0 auto; padding: var(--space-8) var(--space-4) var(--space-12); }
 .av-narrow { max-width: 440px; }
 .av-h1 { margin: 0 0 var(--space-5); font-size: var(--fs-3xl); font-weight: var(--weight-semibold); line-height: 1.25; color: var(--fg-strong); overflow-wrap: anywhere; }
-.av-h1-held { height: 30px; margin: 0 0 var(--space-5); }
 .av-lede { margin: 0 0 var(--space-5); font-size: var(--fs-xl); line-height: 1.4; color: var(--fg-muted); }
 
-.av-card-sheet {
+.av-sheet {
   box-sizing: border-box; padding: var(--space-6) var(--space-5);
   background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-1);
 }
 
-.av-cards { display: grid; gap: var(--space-3); margin: 0 0 var(--space-5); padding: 0; list-style: none; }
-@media (min-width: 640px) { .av-cards { grid-template-columns: 1fr 1fr; } }
-.av-card {
+.av-places { display: grid; gap: var(--space-3); margin: 0 0 var(--space-5); padding: 0; list-style: none; }
+@media (min-width: 640px) { .av-places { grid-template-columns: 1fr 1fr; } }
+.av-place {
   display: flex; flex-direction: column; gap: var(--space-1); box-sizing: border-box; min-height: 76px; padding: var(--space-4);
   background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--round-xl); text-decoration: none; color: var(--fg);
   transition: border-color var(--motion-fast) var(--motion-ease);
 }
-.av-card:hover { border-color: var(--border-strong); }
-.av-card:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
-.av-card-name { font-size: var(--fs-xl); font-weight: var(--weight-semibold); color: var(--fg-strong); overflow-wrap: anywhere; }
-.av-card-meta { font-size: var(--fs-body); color: var(--fg-muted); overflow-wrap: anywhere; }
+.av-place:hover { border-color: var(--border-strong); }
+.av-place:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-place-name { font-size: var(--fs-xl); font-weight: var(--weight-semibold); color: var(--fg-strong); overflow-wrap: anywhere; }
+.av-place-meta { font-size: var(--fs-body); color: var(--fg-muted); overflow-wrap: anywhere; }
 
-.av-empty {
+.av-blank {
   display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-6) var(--space-5);
   background: var(--surface-raised); border: 1px dashed var(--border-strong); border-radius: var(--round-xl);
 }
-.av-empty-title { margin: 0; font-size: var(--fs-xl); font-weight: var(--weight-semibold); color: var(--fg-strong); }
-.av-empty-note { margin: 0 0 var(--space-2); color: var(--fg-muted); }
+.av-blank-title { margin: 0; font-size: var(--fs-xl); font-weight: var(--weight-semibold); color: var(--fg-strong); }
+.av-blank-note { margin: 0 0 var(--space-2); color: var(--fg-muted); }
 
 .fm-btn-quiet { color: var(--fg); background: var(--surface-raised); border: 1px solid var(--border-strong); }
 
-.av-form { display: flex; flex-direction: column; }
+.av-new-form { display: flex; flex-direction: column; }
 .av-label { margin: var(--space-3) 0 var(--space-2); font-size: var(--fs-md); font-weight: var(--weight-semibold); color: var(--fg-strong); }
 .av-slug { display: flex; align-items: center; gap: var(--space-2); }
 .av-slug-prefix { flex: none; color: var(--fg-muted); font-size: var(--fs-lg); }
 .av-slug-field { flex: 1; min-width: 0; }
 .av-hint { margin: var(--space-2) 0 0; font-size: var(--fs-body); color: var(--fg-hint); }
-
-.av-ws-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin: 0 0 var(--space-5); }
-.av-ws-head .av-h1 { margin: 0; }
-.av-badge {
-  flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 var(--space-2);
-  font-size: var(--fs-sm); font-weight: var(--weight-semibold); color: var(--fg-muted);
-  background: var(--surface-sunken); border-radius: var(--round-pill);
-}

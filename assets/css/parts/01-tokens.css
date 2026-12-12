@@ -1,123 +1,116 @@
 /* ========== tokens (docs/design-system.md) ==========
    The one place a colour, size, radius, shadow, layer or duration is
-   written as a value. Three layers:
+   written as a value. One scheme: dark, in Aveline v1's palette (the
+   owner's decision 15: "dark mode only like aveline"). Three layers:
 
-   1. Primitives: the raw palette by hue and step. Tokens are made of
+   1. Primitives: the raw palette, v1's values by name. Tokens are made of
       them; no rule outside this file names one.
-   2. Semantic tokens: what a value is FOR. Each colour has a light and a
-      dark value: written plain (light) for every browser, then again as
-      `light-dark(<light>, <dark>)` under @supports, the same light value
-      in both (design_tokens_test.exs compares them).
+   2. Semantic tokens: what a value is FOR. One value each (one scheme,
+      no light half); design_tokens_test.exs checks the contrast
+      of the pairs that carry words.
    3. Scales: type, space, radii, elevation, layers, motion.
-
-   `light-dark()` resolves by `color-scheme`: `:root` is light unless the
-   server painted the reader's choice on <html data-theme> (`light`,
-   `dark`, or `device`, which follows prefers-color-scheme: section 4).
 
    Names keep clear of Tailwind v4's own custom properties (`--text-*`,
    `--radius-*`, `--shadow-*`, `--color-*`, ...): hence `--fg`,
-   `--round-*`, `--elev-*`, `--fs-*`, `--motion-*`. */
+   `--round-*`, `--elev-*`, `--fs-*`, `--motion-*`, and the primitives'
+   `--ink-*`, `--paper-*`, `--hue-*`. */
 
-/* 1. Primitives: a calm neutral, one blue */
+/* 1. Primitives: Aveline v1's (origin/v1 assets/css/app.css), and the few
+   the chat needs that v1 never had (a press, a hint, a strong ink, a
+   green, a soft red for words, the six people's discs) */
 :root {
   --white: #ffffff;
   --black: #000000;
-  --grey-25: #fafafa;
-  --grey-50: #f4f4f5;
-  --grey-100: #ebebed;
-  --grey-150: #e2e2e5;
-  --grey-300: #c4c5ca;
-  --grey-400: #a1a3ab;
-  --grey-500: #80838d;
-  --grey-600: #5a5f6b;
-  --grey-700: #444852;
-  --grey-900: #23262e;
-  --night-400: #8c909c;
-  --night-300: #b2b5bf;
-  --night-200: #d6d8de;
-  --night-100: #ececef;
-  --night-600: #3a3e48;
-  --night-700: #2c2f37;
-  --night-800: #22252c;
-  --night-850: #1c1e24;
-  --night-900: #16181d;
-  --blue-300: #93b4ff;
-  --blue-600: #2f5fd0;
-  --blue-700: #2a4fae;
-  --red-300: #ff8f84;
-  --red-600: #c0362c;
+  --ink-sidebar: #070707; /* v1 --bg-elevated */
+  --ink-input: #0a0a0a; /* v1 --bg-input */
+  --ink-bg: #0f1010; /* v1 --bg */
+  --ink-card: #171718; /* v1 --bg-card */
+  --ink-card-hover: #1b1c1c; /* v1 --bg-card-hover */
+  --ink-press: #232426;
+  --ink-idle: #2c2d30;
+  --paper-strong: #f4f4f5;
+  --paper: #e8e8ea; /* v1 --text */
+  --paper-secondary: #a8a9b0; /* v1 --text-secondary */
+  --paper-hint: #8b8c93;
+  --paper-muted: #696970; /* v1 --text-muted */
+  --hue-blue: #3b82f6; /* v1 --accent */
+  --hue-blue-hover: #4f8ef7; /* v1 --accent-hover */
+  --hue-amber: #e09150; /* v1 --attn */
+  --hue-red: #e5484d; /* v1 --danger */
+  --hue-red-soft: #ff8f84;
+  --hue-green: #5bb98c;
+  --person-pink: #f27ba1;
+  --person-green: #62c370;
+  --person-violet: #b79cff;
+  --person-orange: #f7a877;
+  --person-sky: #6ec1ff;
+  --person-teal: #7fd3db;
 }
 
-/* 2. Semantic tokens, light (every browser) */
+/* 2. Semantic tokens */
 :root {
-  color-scheme: light;
-  --surface-page: var(--grey-50);
-  --surface-page-top: var(--grey-25);
-  --surface-raised: var(--white);
-  --surface-sunken: var(--grey-100);
-  --surface-float: var(--white);
-  --surface-hover: rgba(35, 38, 46, 0.06);
-  --surface-press: var(--grey-150);
-  --surface-scrim: rgba(22, 24, 29, 0.45);
-  --surface-primary: var(--grey-900);
-  --surface-idle: var(--grey-300);
-  --surface-disabled: var(--grey-100);
-  --surface-inverse: var(--grey-900);
-  --fg-strong: var(--grey-900);
-  --fg: var(--grey-900);
-  --fg-muted: var(--grey-600);
-  --fg-hint: var(--grey-500);
-  --fg-disabled: var(--grey-400);
+  color-scheme: dark;
+  --surface-page: var(--ink-bg);
+  --surface-page-top: var(--ink-sidebar);
+  --surface-raised: var(--ink-card);
+  --surface-sunken: var(--ink-input);
+  --surface-float: var(--ink-card);
+  --surface-hover: rgba(255, 255, 255, 0.05);
+  --surface-press: var(--ink-press);
+  --surface-scrim: rgba(0, 0, 0, 0.6);
+  --surface-scrim-soft: rgba(0, 0, 0, 0.45);
+  --surface-primary: var(--hue-blue);
+  --surface-idle: var(--ink-idle);
+  --surface-disabled: var(--ink-card-hover);
+  --surface-inverse: var(--paper);
+  --fg-strong: var(--paper-strong);
+  --fg: var(--paper);
+  --fg-secondary: var(--paper-secondary);
+  --fg-muted: var(--paper-secondary);
+  --fg-hint: var(--paper-hint);
+  --fg-disabled: var(--paper-muted);
   --fg-on-primary: var(--white);
-  --fg-on-inverse: var(--white);
-  --fg-error: var(--red-600);
-  --border: rgba(35, 38, 46, 0.12);
-  --border-strong: rgba(35, 38, 46, 0.24);
-  --border-float: rgba(35, 38, 46, 0.12);
-  --focus-ring: var(--blue-600);
-  --link: var(--blue-700);
-  --selection: rgba(47, 95, 208, 0.2);
-  --elev-tint: var(--grey-900);
+  --fg-on-inverse: var(--ink-bg);
+  --fg-on-accent: var(--ink-bg);
+  --fg-on-notice: var(--ink-bg);
+  --fg-on-danger: var(--white);
+  --fg-on-person: var(--ink-bg);
+  --fg-error: var(--hue-red-soft);
+  --border: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.1);
+  --border-float: rgba(255, 255, 255, 0.1);
+  --border-bold: var(--paper-muted);
+  --focus-ring: var(--hue-blue);
+  --link: var(--hue-blue-hover);
+  --selection: rgba(59, 130, 246, 0.3);
+  --elev-tint: var(--black);
+  /* the chat: the agent's colour (its avatar and chip, Ship it, Needs
+     you) is v1's attention amber; your own words sit on v1's accent dim */
+  --accent: var(--hue-amber);
+  --notice: var(--hue-amber);
+  --danger: var(--hue-red);
+  --warning: var(--hue-amber);
+  --warning-fg: var(--hue-amber);
+  --success-fg: var(--hue-green);
+  --success-soft: rgba(91, 185, 140, 0.12);
+  --info-soft: rgba(59, 130, 246, 0.14);
+  --person-0: var(--person-pink);
+  --person-1: var(--person-green);
+  --person-2: var(--person-violet);
+  --person-3: var(--person-orange);
+  --person-4: var(--person-sky);
+  --person-5: var(--person-teal);
+  --skeleton: rgba(255, 255, 255, 0.05);
+  --code-bg: var(--ink-input);
+  --code-fg: var(--paper);
 }
 
-/* 2. Semantic tokens, light and dark */
-@supports (color: light-dark(#000, #fff)) {
-  :root {
-    --surface-page: light-dark(var(--grey-50), var(--night-900));
-    --surface-page-top: light-dark(var(--grey-25), var(--night-850));
-    --surface-raised: light-dark(var(--white), var(--night-800));
-    --surface-sunken: light-dark(var(--grey-100), var(--night-850));
-    --surface-float: light-dark(var(--white), var(--night-800));
-    --surface-hover: light-dark(rgba(35, 38, 46, 0.06), rgba(255, 255, 255, 0.07));
-    --surface-press: light-dark(var(--grey-150), var(--night-700));
-    --surface-scrim: light-dark(rgba(22, 24, 29, 0.45), rgba(0, 0, 0, 0.6));
-    --surface-primary: light-dark(var(--grey-900), var(--night-100));
-    --surface-idle: light-dark(var(--grey-300), var(--night-600));
-    --surface-disabled: light-dark(var(--grey-100), var(--night-700));
-    --surface-inverse: light-dark(var(--grey-900), var(--night-200));
-    --fg-strong: light-dark(var(--grey-900), var(--night-100));
-    --fg: light-dark(var(--grey-900), var(--night-200));
-    --fg-muted: light-dark(var(--grey-600), var(--night-300));
-    --fg-hint: light-dark(var(--grey-500), var(--night-400));
-    --fg-disabled: light-dark(var(--grey-400), var(--night-600));
-    --fg-on-primary: light-dark(var(--white), var(--night-900));
-    --fg-on-inverse: light-dark(var(--white), var(--night-900));
-    --fg-error: light-dark(var(--red-600), var(--red-300));
-    --border: light-dark(rgba(35, 38, 46, 0.12), rgba(255, 255, 255, 0.1));
-    --border-strong: light-dark(rgba(35, 38, 46, 0.24), rgba(255, 255, 255, 0.2));
-    --border-float: light-dark(rgba(35, 38, 46, 0.12), rgba(255, 255, 255, 0.12));
-    --focus-ring: light-dark(var(--blue-600), var(--blue-300));
-    --link: light-dark(var(--blue-700), var(--blue-300));
-    --selection: light-dark(rgba(47, 95, 208, 0.2), rgba(147, 180, 255, 0.3));
-    --elev-tint: light-dark(var(--grey-900), var(--black));
-  }
-  :root[data-theme="light"] { color-scheme: light; }
-  :root[data-theme="dark"] { color-scheme: dark; }
-}
-
-/* 3. Scales, one value in both themes */
+/* 3. Scales */
 :root {
   --family-text: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* the tiny capitals of the chat's AGENT, PERSON, SHIP and LIVE chips */
+  --family-pixel: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-xs: 11px;
   --fs-sm: 12px;
   --fs-body: 13px;
   --fs-md: 14px;
@@ -143,28 +136,17 @@
   --round-lg: 10px;
   --round-xl: 14px;
   --round-pill: 999px;
-  --elev-1: 0 1px 2px rgba(35, 38, 46, 0.06);
-  --elev-float: 0 18px 40px -16px rgba(35, 38, 46, 0.35);
-  --elev-sheet: 0 1px 2px rgba(35, 38, 46, 0.06), 0 24px 48px -20px rgba(35, 38, 46, 0.4);
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elev-float: 0 18px 40px -16px rgba(0, 0, 0, 0.7);
+  --elev-sheet: 0 1px 2px rgba(0, 0, 0, 0.3), 0 24px 48px -20px rgba(0, 0, 0, 0.7);
+  --elev-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 28px -18px rgba(0, 0, 0, 0.55);
+  --elev-pop: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 36px -14px rgba(0, 0, 0, 0.65);
+  --elev-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.55);
   --z-bar: 20;
   --z-menu: 40;
   --z-sheet: 50;
   --z-tip: 100;
   --motion-fast: 120ms;
   --motion-ease: ease;
-}
-@supports (color: light-dark(#000, #fff)) {
-  :root {
-    --elev-1: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3));
-    --elev-float: 0 18px 40px -16px light-dark(rgba(35, 38, 46, 0.35), rgba(0, 0, 0, 0.7));
-    --elev-sheet: 0 1px 2px light-dark(rgba(35, 38, 46, 0.06), rgba(0, 0, 0, 0.3)), 0 24px 48px -20px light-dark(rgba(35, 38, 46, 0.4), rgba(0, 0, 0, 0.7));
-  }
-}
-
-/* 4. Following the device (the `device` scheme): dark tokens by
-   `color-scheme` when the device asks for dark, with no script. */
-@media (prefers-color-scheme: dark) {
-  @supports (color: light-dark(#000, #fff)) {
-    :root[data-theme="device"] { color-scheme: dark; }
-  }
+  --motion-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }

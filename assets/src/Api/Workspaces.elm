@@ -1,15 +1,13 @@
-module Api.Workspaces exposing (create, fetch)
+module Api.Workspaces exposing (create)
 
 {-| Workspaces: making one (`POST /papi/workspaces`; its maker is its
-owner), and reading one behind its door (`GET /papi/workspaces/<slug>`,
-the unknown answer for anyone who is not a member).
+owner). A workspace's own doors are its page's (`Workspace.Page`).
 -}
 
 import Api exposing (Error)
 import Json.Decode as D
 import Json.Encode as E
 import Session exposing (Place, Session)
-import Url
 
 
 create : Session -> { name : String, slug : String } -> (Result Error Place -> msg) -> Cmd msg
@@ -19,8 +17,3 @@ create session { name, slug } toMsg =
         (E.object [ ( "name", E.string name ), ( "slug", E.string slug ) ])
         (D.field "workspace" Session.placeDecoder)
         toMsg
-
-
-fetch : Session -> String -> (Result Error Place -> msg) -> Cmd msg
-fetch session slug toMsg =
-    Api.get session ("/papi/workspaces/" ++ Url.percentEncode slug) (D.field "workspace" Session.placeDecoder) toMsg

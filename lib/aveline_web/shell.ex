@@ -8,8 +8,6 @@ defmodule AvelineWeb.Shell do
     * `me`: who is reading (`AvelineWeb.Who`): signed in, username,
       workspaces; **never the email**, since a page is HTML a cache or a
       saved copy can keep;
-    * `scheme`: light, dark or device on `<html data-theme>`, so the first
-      frame is right;
     * `login`: only on the page a mailed link opens, what its token names.
 
   It is the reader's own page: served `private, no-store` (the controller).
@@ -19,7 +17,6 @@ defmodule AvelineWeb.Shell do
           required(:title) => String.t(),
           required(:me) => map() | nil,
           required(:csrf) => String.t() | nil,
-          required(:scheme) => String.t(),
           required(:login) => map() | nil,
           required(:no_index) => boolean(),
           required(:css) => String.t(),
@@ -29,14 +26,12 @@ defmodule AvelineWeb.Shell do
   @spec render(assigns()) :: iodata()
   def render(a) do
     [
-      "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"",
-      escape(a.scheme),
-      "\">\n<head>\n",
+      # One colour scheme, dark (decision 15): nothing to paint.
+      "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n",
       "<meta charset=\"utf-8\">\n",
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
       "<meta name=\"referrer\" content=\"no-referrer\">\n",
       meta("csrf-token", a.csrf),
-      meta("scheme", a.scheme),
       meta("me", a.me && Jason.encode!(a.me)),
       meta("login", a.login && Jason.encode!(a.login)),
       meta("robots", if(a.no_index, do: "noindex")),
@@ -63,12 +58,6 @@ defmodule AvelineWeb.Shell do
       "</body>\n</html>\n"
     ]
   end
-
-  @doc "The reader's scheme from the `avl_scheme` cookie app.js keeps: light unless it says dark or device."
-  @spec scheme(term()) :: String.t()
-  def scheme("dark"), do: "dark"
-  def scheme("device"), do: "device"
-  def scheme(_other), do: "light"
 
   defp meta(_name, nil), do: []
   defp meta(name, content), do: ["<meta name=\"", name, "\" content=\"", escape(content), "\">\n"]

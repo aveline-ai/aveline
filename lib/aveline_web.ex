@@ -8,7 +8,7 @@ defmodule AvelineWeb do
 
   @spec static_paths() :: [String.t()]
   def static_paths,
-    do: ~w(assets fonts images favicon.ico favicon.svg favicon-96x96.png apple-touch-icon.png
+    do: ~w(assets fonts images vendor favicon.ico favicon.svg favicon-96x96.png apple-touch-icon.png
            site.webmanifest web-app-manifest-192x192.png web-app-manifest-512x512.png logo.svg robots.txt)
 
   @spec router() :: Macro.t()

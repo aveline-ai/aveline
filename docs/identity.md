@@ -136,8 +136,7 @@ the **browser key** in the encrypted session cookie, minted fresh at every
 start, whose hash the token row holds. It gives the same guarantee (only
 the browser that asked can redeem the code), and the rotation's job is done by
 clearing the session at sign-in and by the `sessions` row being the truth.
-The colour scheme is a plain cookie (`avl_scheme`, written by app.js), not
-an account preference.
+There is one colour scheme, dark (decision 15): no cookie, no preference.
 
 ## Sign-up mode (`SIGNUP`)
 

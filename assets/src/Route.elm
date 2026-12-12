@@ -1,19 +1,27 @@
-module Route exposing (Route(..), fromUrl, title)
+module Route exposing (Route(..), fromUrl, fromUrlWith, title, workspaceBase)
 
 {-| Every address the app answers, as the server's router does: `/` home,
-`/new` a new workspace, `/w/<slug>` a workspace (the server's door: a
-non-member gets the unknown page), `/login/<token>` the page a mailed link
-opens, anything else the unknown page.
+`/new` a new workspace, `/w/<slug>/...` a workspace's page (the server's
+door: a non-member gets the unknown page), `/login/<token>` the page a
+mailed link opens, anything else the unknown page.
+
+Under `/w/<slug>` the workspace's own addresses (`Workspace.Route`: the
+Inbox, a thread, the releases, ...) are the page's; one the page does not
+answer, or one of a section this build does not show
+(`Workspace.Sections.shipped`), is the unknown page.
+
 -}
 
 import Url exposing (Url)
 import Url.Parser as Parser exposing ((</>), Parser)
+import Workspace.Route as WRoute
+import Workspace.Sections as Sections exposing (Section)
 
 
 type Route
     = Home
     | NewWorkspace
-    | Workspace String
+    | Workspace String WRoute.Route
     | Login String
     | NotFound
 
@@ -27,14 +35,34 @@ parser =
         ]
 
 
-{-| `/w/<slug>` and every address under it are the workspace's page (the
-server serves them all behind the door; the chat's addresses arrive in PR 3).
+{-| A workspace's page address: `/w/<slug>`.
 -}
+workspaceBase : String -> String
+workspaceBase slug =
+    "/w/" ++ slug
+
+
 fromUrl : Url -> Route
-fromUrl url =
+fromUrl =
+    fromUrlWith Sections.shipped
+
+
+{-| The route with these sections shown (the tests try every one).
+-}
+fromUrlWith : List Section -> Url -> Route
+fromUrlWith sections url =
     case String.split "/" url.path |> List.filter ((/=) "") of
-        "w" :: slug :: _ ->
-            Workspace (Url.percentDecode slug |> Maybe.withDefault slug)
+        "w" :: rawSlug :: _ ->
+            case WRoute.fromUrl (workspaceBase rawSlug) url of
+                Just at ->
+                    if Sections.allows sections at then
+                        Workspace (Url.percentDecode rawSlug |> Maybe.withDefault rawSlug) at
+
+                    else
+                        NotFound
+
+                Nothing ->
+                    NotFound
 
         _ ->
             Parser.parse parser url |> Maybe.withDefault NotFound
@@ -52,7 +80,7 @@ title route =
         NewWorkspace ->
             "New workspace · Aveline"
 
-        Workspace _ ->
+        Workspace _ _ ->
             "Aveline"
 
         Login _ ->

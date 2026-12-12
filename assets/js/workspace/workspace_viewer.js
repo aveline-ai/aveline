@@ -1,0 +1,322 @@
+// <av-zoom data-w data-h>: one image in the Workspace's viewer
+// (`Workspace.Viewer`; docs/client.md). Elm owns which image
+// is open and keys this element by the image's id, so every image starts
+// fitted; this owns how it is looked at:
+//
+//   - fitted to the stage, never enlarged past its own pixels;
+//   - a double press (mouse or touch) toggles fit and 100% (the image's own
+//     pixels), or fit and 2x for an image already smaller than the stage,
+//     about the point pressed;
+//   - a pinch zooms about the fingers; ctrl or cmd and the wheel (a
+//     trackpad's pinch arrives so) zooms about the pointer; zoomed, a drag
+//     or the plain wheel pans, never past the image's edges;
+//   - fitted, a horizontal swipe (or a mouse drag) past 50px says
+//     `viewerswipe` with detail 1 (next) or -1 (previous): Elm moves on;
+//   - a press that moved, or that zoomed, never reaches the ground's click
+//     (which closes the viewer).
+//
+// While one is on the page the root carries `av-viewer-open` (the page
+// behind does not scroll). The image's stored size (`data-w`, `data-h`)
+// lays it out before a byte has loaded, so nothing jumps.
+const DOUBLE_MS = 320;
+const DOUBLE_PX = 28;
+const MOVE_PX = 6;
+const SWIPE_PX = 50;
+const MAX_SCALE = 8;
+
+let openCount = 0;
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Outside a browser (a test importing this file under Node) there is no
+// HTMLElement and nothing is defined.
+const Element_ = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
+
+class WorkspaceZoom extends Element_ {
+  connectedCallback() {
+    openCount += 1;
+    document.documentElement.classList.add("av-viewer-open");
+    this.w = Math.max(1, Number(this.dataset.w) || 1);
+    this.h = Math.max(1, Number(this.dataset.h) || 1);
+    this.s = 1;
+    this.x = 0;
+    this.y = 0;
+    this.fitS = 1;
+    this.dx = 0;
+    this.pointers = new Map();
+    this.gesture = null;
+    this.lastTap = null;
+    this.suppress = false;
+    this.onDown = (e) => this.down(e);
+    this.onMove = (e) => this.move(e);
+    this.onUp = (e) => this.up(e);
+    this.onWheel = (e) => this.wheel(e);
+    // A click is the ground's (it closes) only when it neither moved nor
+    // zoomed nor landed on the image. The press captures the pointer, so
+    // the click's target is this element whatever was under it: the image
+    // is asked by where the click is.
+    this.onClick = (e) => {
+      const keep = this.suppress || this.onImage(e.clientX, e.clientY);
+      this.suppress = false;
+      if (!keep) return;
+      e.stopPropagation();
+      e.preventDefault();
+    };
+    this.addEventListener("pointerdown", this.onDown);
+    this.addEventListener("pointermove", this.onMove);
+    this.addEventListener("pointerup", this.onUp);
+    this.addEventListener("pointercancel", this.onUp);
+    this.addEventListener("wheel", this.onWheel, { passive: false });
+    this.addEventListener("click", this.onClick, true);
+    this.observer = new ResizeObserver(() => this.layout());
+    this.observer.observe(this);
+    this.layout();
+  }
+
+  disconnectedCallback() {
+    openCount = Math.max(0, openCount - 1);
+    if (openCount === 0) document.documentElement.classList.remove("av-viewer-open");
+    this.observer?.disconnect();
+    this.removeEventListener("pointerdown", this.onDown);
+    this.removeEventListener("pointermove", this.onMove);
+    this.removeEventListener("pointerup", this.onUp);
+    this.removeEventListener("pointercancel", this.onUp);
+    this.removeEventListener("wheel", this.onWheel);
+    this.removeEventListener("click", this.onClick, true);
+  }
+
+  get img() {
+    return this.querySelector("img");
+  }
+
+  box() {
+    const r = this.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: Math.max(1, r.width), height: Math.max(1, r.height) };
+  }
+
+  zoomed() {
+    return this.s > this.fitS * 1.001;
+  }
+
+  // On every size: fitted stays fitted (centred); zoomed keeps its scale
+  // and is held inside the edges again.
+  layout() {
+    const b = this.box();
+    const was = this.zoomed();
+    this.fitS = Math.min(1, b.width / this.w, b.height / this.h);
+    if (!was) this.s = this.fitS;
+    this.clamp();
+    this.apply(false);
+  }
+
+  clamp() {
+    const b = this.box();
+    const sw = this.w * this.s;
+    const sh = this.h * this.s;
+    this.x = sw <= b.width ? (b.width - sw) / 2 : Math.min(0, Math.max(b.width - sw, this.x));
+    this.y = sh <= b.height ? (b.height - sh) / 2 : Math.min(0, Math.max(b.height - sh, this.y));
+  }
+
+  apply(animate) {
+    const img = this.img;
+    if (!img) return;
+    img.style.width = `${this.w}px`;
+    img.style.height = `${this.h}px`;
+    img.style.transition = animate && !calm() ? "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
+    img.style.transform = `translate(${this.x + this.dx}px, ${this.y}px) scale(${this.s})`;
+    if (this.zoomed()) this.dataset.zoomed = "1";
+    else delete this.dataset.zoomed;
+  }
+
+  // Scale to `next` about (px, py), a point in the stage.
+  zoomTo(next, px, py, animate) {
+    const s = Math.min(Math.max(next, this.fitS), Math.max(MAX_SCALE, this.fitS));
+    const k = s / this.s;
+    this.x = px - (px - this.x) * k;
+    this.y = py - (py - this.y) * k;
+    this.s = s;
+    this.clamp();
+    this.apply(animate);
+  }
+
+  // Fit, or the image's own pixels (2x when it is smaller than the stage).
+  toggle(px, py) {
+    if (this.zoomed()) this.zoomTo(this.fitS, px, py, true);
+    else this.zoomTo(this.fitS < 1 ? 1 : 2, px, py, true);
+  }
+
+  // Is a point on the screen on the image (as it is drawn now)?
+  onImage(x, y) {
+    const img = this.img;
+    if (!img) return false;
+    const r = img.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
+  local(e) {
+    const b = this.box();
+    return { x: e.clientX - b.left, y: e.clientY - b.top };
+  }
+
+  down(e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    // A press on a control floating over the stage is the control's.
+    if (e.target.closest && e.target.closest("button, a")) return;
+    this.suppress = false;
+    try { this.setPointerCapture(e.pointerId); } catch (_) {}
+    this.pointers.set(e.pointerId, this.local(e));
+    if (this.pointers.size === 1) {
+      const p = this.local(e);
+      this.start = { px: p.x, py: p.y, x: this.x, y: this.y, at: e.timeStamp };
+      this.gesture = "press";
+      this.moved = false;
+    } else if (this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: this.s, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, x: this.x, y: this.y };
+      this.gesture = "pinch";
+      this.moved = true;
+      this.dx = 0;
+    }
+  }
+
+  move(e) {
+    if (!this.pointers.has(e.pointerId)) return;
+    const p = this.local(e);
+    this.pointers.set(e.pointerId, p);
+    if (this.gesture === "pinch" && this.pointers.size >= 2) {
+      const [a, b] = [...this.pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const s = Math.min(Math.max(this.pinch.s * (d / this.pinch.d), this.fitS * 0.8), Math.max(MAX_SCALE, this.fitS));
+      // The point under the fingers' middle stays under it as they move.
+      const k = s / this.pinch.s;
+      this.s = s;
+      this.x = mx - (this.pinch.mx - this.pinch.x) * k;
+      this.y = my - (this.pinch.my - this.pinch.y) * k;
+      if (this.s >= this.fitS) this.clamp();
+      this.apply(false);
+      return;
+    }
+    if (this.gesture !== "press" && this.gesture !== "pan" && this.gesture !== "swipe") return;
+    const dx = p.x - this.start.px;
+    const dy = p.y - this.start.py;
+    if (!this.moved && Math.hypot(dx, dy) < MOVE_PX) return;
+    this.moved = true;
+    if (this.zoomed()) {
+      this.gesture = "pan";
+      this.x = this.start.x + dx;
+      this.y = this.start.y + dy;
+      this.clamp();
+      this.apply(false);
+    } else {
+      this.gesture = "swipe";
+      this.dx = Math.abs(dx) > Math.abs(dy) ? dx * 0.85 : 0;
+      this.apply(false);
+    }
+  }
+
+  up(e) {
+    if (!this.pointers.has(e.pointerId)) return;
+    const p = this.local(e);
+    this.pointers.delete(e.pointerId);
+    try { this.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (this.gesture === "pinch") {
+      if (this.pointers.size === 0) {
+        this.gesture = null;
+        this.suppress = true;
+        if (this.s < this.fitS) this.zoomTo(this.fitS, p.x, p.y, true);
+        else { this.clamp(); this.apply(true); }
+      }
+      return;
+    }
+    const gesture = this.gesture;
+    this.gesture = null;
+    if (gesture === "swipe") {
+      this.suppress = true;
+      const dx = p.x - this.start.px;
+      const dy = p.y - this.start.py;
+      const go = Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.2;
+      // Up or down: a grid's pages (`viewerswipev`; nothing listens off a grid).
+      const goV = !go && Math.abs(dy) > SWIPE_PX && Math.abs(dy) > Math.abs(dx) * 1.2;
+      this.dx = 0;
+      this.apply(!go);
+      if (go) this.dispatchEvent(new CustomEvent("viewerswipe", { detail: dx < 0 ? 1 : -1 }));
+      if (goV) this.dispatchEvent(new CustomEvent("viewerswipev", { detail: dy < 0 ? 1 : -1 }));
+      return;
+    }
+    if (gesture === "pan") {
+      this.suppress = true;
+      return;
+    }
+    if (gesture !== "press" || e.type === "pointercancel") return;
+    // A press that did not move: the second of two close ones toggles the
+    // zoom. Only on the image (or anywhere while zoomed): a press on the
+    // ground around a fitted image is the ground's (it closes).
+    const onImage = this.zoomed() || this.onImage(e.clientX, e.clientY);
+    const last = this.lastTap;
+    if (last && e.timeStamp - last.at < DOUBLE_MS && Math.hypot(p.x - last.x, p.y - last.y) < DOUBLE_PX && onImage) {
+      this.lastTap = null;
+      this.suppress = true;
+      this.toggle(p.x, p.y);
+    } else {
+      this.lastTap = { at: e.timeStamp, x: p.x, y: p.y };
+    }
+  }
+
+  wheel(e) {
+    e.preventDefault();
+    const p = this.local(e);
+    if (e.ctrlKey || e.metaKey) {
+      // A trackpad's pinch, or ctrl/cmd and a wheel.
+      const unit = e.deltaMode === 1 ? 16 : 1;
+      this.zoomTo(this.s * Math.exp(-e.deltaY * unit * 0.01), p.x, p.y, false);
+    } else if (this.zoomed()) {
+      const unit = e.deltaMode === 1 ? 16 : 1;
+      this.x -= e.deltaX * unit;
+      this.y -= e.deltaY * unit;
+      this.clamp();
+      this.apply(false);
+    }
+  }
+}
+
+if (typeof customElements !== "undefined" && !customElements.get("av-zoom")) customElements.define("av-zoom", WorkspaceZoom);
+
+// The viewer's history entry (`Workspace.Page`'s `workspaceViewer` port):
+// "open" pushes one at the same address (a deep link to a thread
+// is untouched), so the browser's Back closes the viewer instead of
+// leaving the thread ("viewer-back" to Elm); "close" (Escape, X, the
+// ground) goes back over it; "forget" leaves it (the page moved on).
+export const installWorkspaceViewer = (app, send) => {
+  if (!app.ports || !app.ports.workspaceViewer) return;
+  let pushed = false;
+  let leaving = false;
+  window.addEventListener("popstate", () => {
+    if (leaving) {
+      leaving = false;
+      return;
+    }
+    if (pushed) {
+      pushed = false;
+      send({ type: "viewer-back", payload: {} });
+    }
+  });
+  app.ports.workspaceViewer.subscribe((what) => {
+    if (what === "open") {
+      if (pushed) return;
+      try {
+        history.pushState({ ...(history.state || {}), wsViewer: 1 }, "", location.href);
+        pushed = true;
+      } catch (_) {}
+    } else if (what === "close") {
+      if (!pushed) return;
+      pushed = false;
+      if (history.state && history.state.wsViewer) {
+        leaving = true;
+        history.back();
+      }
+    } else {
+      pushed = false;
+    }
+  });
+};

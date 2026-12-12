@@ -154,9 +154,34 @@ code and by link through the dev mailbox, picks a username, checks the
 session cookie (`avl_session` over plain http, HttpOnly, SameSite=Lax; no
 cookie and no page carries the email), makes a workspace, reloads, logs
 out and out everywhere, and meets a stranger with the unknown page; at
-390 and 1280 wide, light and dark, with stills at 320 and 844x390; it
+390 and 1280 wide, dark (the one scheme), with stills at 320 and 844x390; it
 checks that nothing moves when a menu opens or a control changes and that
 no page scrolls sideways.
+
+`test-chat` (the second) is a workspace's page against the real server:
+an owner and a member of one workspace in two browsers (1280 and 390,
+then swapped) and an account of no workspace; the deployer's key minted
+in the page (Connect agent) and the agent driven over its own API with
+it (`fetch`): its message live in both browsers, a person's image and
+reaction, a card the member cannot ship (no button; the server's 404 to
+a tap) and the owner ships, `approved` and `spend`, a release with who
+recorded it, a form answered in the browser and read by the agent,
+unread and the bell, pin and archive, another workspace's list and
+socket topics, and the unknown page for the stranger and for a thread id
+that names nothing. Its member is made by one INSERT into `memberships`
+on the lane's database (psql), since no door adds a member until invites
+(PR 7); the guard has refused anything but a fresh lane database first.
+`bin/smokes-for` picks it when `lib/aveline/{chat,cards,releases,agents}`,
+`lib/aveline_web/` or `assets/` change.
+
+`playwright/workspace/walk.js` is not a smoke: it walks the same page
+against a stub (`playwright/workspace/stub.js`: the shell, the built
+assets, fixture JSON in the Workshop's shapes; test-only) and plays the
+socket itself (Playwright's `routeWebSocket`), for what the real server
+does not make easy to stage: a mock grid and its viewer, a builder's
+lines, 320 and 844x390.
+
+    mix assets.build && node playwright/workspace/walk.js    # stub on 4785; screenshots in /tmp/aveline-v2-pr3
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

@@ -1,48 +1,81 @@
 # The design system
 
-A calm, neutral skeleton (no redesign effort yet): one cool grey family,
-ink-on-paper in light and paper-on-ink in dark, one blue for links and
-focus, IBM Plex Sans (self-hosted, OFL). Built on ermwut's.
+Dark only, in Aveline v1's palette (the owner's decision 15: "just do dark
+mode only like aveline, keep it easier to code"): v1's near-black grounds
+(sidebar `#070707` < page `#0F1010` < card `#171718`), its text greys, its
+calm blue for primary actions, links and focus, its attention amber for
+the agent in the chat. IBM Plex Sans (self-hosted, OFL).
 
 ## Tokens (`assets/css/parts/01-tokens.css`)
 
 The one place a colour, size, radius, shadow, layer or duration is
-written as a value:
+written as a value. One set: no light half, no `light-dark()`, no
+`data-theme`, no scheme cookie, no toggle.
 
-1. **Primitives**: the palette by hue and step (`--grey-600`,
-   `--night-800`, `--blue-600`). Only the tokens file names them.
+1. **Primitives**: v1's values by name (`--ink-bg`, `--ink-card`,
+   `--paper`, `--paper-secondary`, `--hue-blue`, `--hue-amber`), and the
+   few the chat needs that v1 never had (a press, a hint, a strong ink, a
+   green, a soft red for words, the six people's discs). Only the tokens
+   file names them.
 2. **Semantic tokens**: what a value is for (`--surface-page`,
    `--surface-raised`, `--fg`, `--fg-muted`, `--border`, `--focus-ring`,
-   `--link`, `--fg-error`, ...). Each colour is written plain (light) and
-   again as `light-dark(<light>, <dark>)`; the light halves agree.
-3. **Scales**: type (`--fs-*`), space (`--space-*`), radii (`--round-*`),
-   elevation (`--elev-*`), layers (`--z-*`), motion (`--motion-*`).
-
-The theme is `<html data-theme>`: `light`, `dark`, or `device` (follows
-`prefers-color-scheme`, with no script). The server paints it from the
-`avl_scheme` cookie, so the first frame is right; the bar's sun and moon
-flip it in one frame (no transition runs), and nothing moves.
+   `--link`, `--fg-error`, ...), one value each. The chat's sheet
+   (05-workspace) reads the Workshop's token names, all defined here:
+   `--accent` (the agent: its avatar and chip, Ship it, Needs you; v1's
+   amber), `--notice`, `--danger`, `--warning`, `--warning-fg`,
+   `--success-fg`, `--success-soft`, `--info-soft` (your own words: v1's
+   accent dim), `--person-0`..`5` with `--fg-on-person`, `--fg-secondary`,
+   `--fg-on-accent`, `--fg-on-notice`, `--fg-on-danger`, `--border-bold`,
+   `--surface-scrim-soft`, `--skeleton`, `--code-bg`, `--code-fg`.
+3. **Scales**: type (`--fs-xs`..`--fs-3xl`), space (`--space-*`), radii
+   (`--round-*`), elevation (`--elev-1`, `--elev-card`, `--elev-pop`,
+   `--elev-raised`, `--elev-float`, `--elev-sheet`), layers (`--z-*`),
+   motion (`--motion-*`), faces (`--family-text`, `--family-pixel` for the
+   chat's tiny AGENT, PERSON, SHIP and LIVE chips).
 
 ## The checks (`test/aveline_web/design_tokens_test.exs`)
 
 - every part under `assets/css/parts/` is imported by `app.css` and opens
   with its anchor (`========== <area>`) once;
 - no part but the tokens writes a colour literal or names a primitive;
-- every semantic colour's light value is the same in its plain and its
-  `light-dark()` form, and every one has both;
+- one scheme: nothing in the sheet, the Elm, the JS or the shell chooses
+  one (`light-dark(`, `data-theme`, `data-scheme`, `prefers-color-scheme`);
+- contrast (WCAG 2.2) for the pairs that carry words: body text 7 to 1 on
+  its grounds; muted, hint, link, error, success and warning words 4.5;
+  the agent's chip, notices, people's discs 4.5; the primary button's
+  bold white label on v1's blue and the bell's count 3 (v1's choice of
+  blue gives 3.7 to 1: large or bold text only);
+- every custom property a part reads is defined by a part;
 - no Elm file writes a colour, and nothing draws a tooltip but `data-tip`.
+
+`test/aveline_web/bundle_names_test.exs` checks the built bundles carry
+none of the Workshop's old names (`workshop-`, `ws-`, `workshop:`).
 
 ## The parts
 
 `00-preamble`, `01-tokens`, `02-base` (the document, fonts), `03-shell`
 (the bar, its menus, tips), `04-signin` (the dialog, the form, the win:
-ermwut's), `05-pages` (home, new workspace, the workspace page). Class
-prefixes: `av-` (Aveline's own), `fm-` (form pieces), `si-`/`un-`/`lg-`/
-`dlg-` (sign-in, kept from ermwut).
+ermwut's), `05-workspace` (a workspace's page and the bell: the
+Workshop's sheet at 0.15.0, renamed `ws-`/`workshop-` -> `av-` by one
+scripted pass, the page's root `.av-chat`), `06-pages` (home, new
+workspace). Class prefixes: `av-` (Aveline's own and the chat's), `fm-`
+(form pieces), `si-`/`un-`/`lg-`/`dlg-` (sign-in, kept from ermwut). A new
+class is grepped against the others first: the lift renamed the
+skeleton's `av-card`, `av-empty`, `av-badge`, `av-form` and `av-icon-btn`
+(now `av-place`, `av-blank`, `av-role-tag`, `av-new-form`, `av-bar-btn`)
+because the chat's sheet has classes of those names.
+
+## Overlays
+
+Every overlay over the page (a `Ui.Dialog` call, a class that is
+`position: fixed; inset: 0`) is in one catalogue,
+`AvelineWeb.Overlays.sites/0` (`test_support/overlays.ex`), with what
+opens it; `test/aveline_web/overlays_test.exs` fails on one not listed.
+None opens by itself.
 
 ## Rules
 
-Phone first: 390 and 320 portrait and 844x390 landscape. Nothing moves
+Phone first: 390 and 320 portrait and 844x390 landscape, dark. Nothing moves
 when a control changes: fixed heights, reserved widths, an error line
 always laid out, menus and dialogs that float, held places while who is
 reading is not known.

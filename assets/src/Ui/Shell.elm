@@ -1,15 +1,14 @@
-module Ui.Shell exposing (Config, Menu(..), menuId, view)
+module Ui.Shell exposing (Bell(..), Config, Menu(..), menuId, view)
 
 {-| The chrome every page sits in: the bar on top (the mark home, the
-workspace menu, the slack, the sun and moon, the account menu), a menu
-floating under it, and the page.
+workspace menu, the slack, the bell, the account menu),
+a menu floating under it, and the page.
 
 Rule of the shell: nothing moves when a control changes. The bar is one
-fixed height (`--bar-h`); the sun and the moon share one slot and the
-sheet shows the one for the theme on screen (`03-shell.css`); the menus
-float over the page; while the server has not said who is reading
+fixed height (`--bar-h`); the menus float over the page; while the server has not said who is reading
 (`Session.me` is Nothing) the workspace menu's and the account's places
-are held, unseen.
+are held, unseen. The bell (`Workspace.Bell`, the workspace on screen's)
+has one slot, held unseen for an account on a page of no workspace.
 
 The workspace menu (an account's): the reader's workspaces, with a check
 by the one on screen, and "New workspace". The account menu: an
@@ -21,7 +20,6 @@ account), or a stranger's Log in.
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class, classList, href, id, type_)
 import Html.Events exposing (onClick)
-import Scheme exposing (Scheme)
 import Session exposing (Place, Session)
 import Svg
 import Svg.Attributes as SvgAttr
@@ -32,13 +30,24 @@ type Menu
     | Account
 
 
+{-| The bell's slot: none (a stranger), held unseen (an account away
+from a workspace, or who is reading not yet known), or the bell of the
+workspace on screen.
+-}
+type Bell msg
+    = NoBell
+    | HeldBell
+    | Bell (Html msg)
+
+
 type alias Config msg =
     { session : Session
     , current : Maybe String
+    , bell : Bell msg
+    , chat : Bool
     , open : Maybe Menu
     , onToggle : Menu -> msg
     , onClose : msg
-    , onPickScheme : Scheme -> msg
     , onLogIn : msg
     , onLogOut : msg
     , onLogOutEverywhere : msg
@@ -51,7 +60,7 @@ menuId : Menu -> String
 menuId menu =
     case menu of
         Workspaces ->
-            "ws-menu"
+            "workspace-menu"
 
         Account ->
             "account-menu"
@@ -66,7 +75,7 @@ view config content =
 
           else
             Html.text ""
-        , Html.main_ [ id "page", class "av-page" ] content
+        , Html.main_ [ id "page", class "av-page", classList [ ( "is-chat", config.chat ) ] ] content
         ]
 
 
@@ -79,7 +88,15 @@ bar config =
             ]
         , workspaceSlot config
         , Html.span [ class "av-spacer" ] []
-        , schemeButton config
+        , case config.bell of
+            NoBell ->
+                Html.text ""
+
+            HeldBell ->
+                Html.div [ class "av-bell is-held", attribute "aria-hidden" "true" ] []
+
+            Bell bell ->
+                bell
         , accountSlot config
         ]
 
@@ -98,13 +115,13 @@ workspaceSlot config =
                 Html.div [ class "av-ws" ]
                     [ Html.button
                         [ type_ "button"
-                        , id "ws-button"
+                        , id "workspace-button"
                         , class "av-ws-btn"
                         , attribute "aria-haspopup" "menu"
                         , attribute "aria-expanded" (boolWord (config.open == Just Workspaces))
                         , onClick (config.onToggle Workspaces)
                         ]
-                        [ Html.span [ id "ws-current", class "av-ws-name" ] [ Html.text (currentName config me.workspaces) ]
+                        [ Html.span [ id "workspace-current", class "av-ws-name" ] [ Html.text (currentName config me.workspaces) ]
                         , chevron
                         ]
                     , if config.open == Just Workspaces then
@@ -131,7 +148,7 @@ workspaceMenu config places =
     Html.div [ id (menuId Workspaces), class "av-menu av-menu-left", attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Workspaces" ]
         (List.map (placeRow config) places
             ++ [ Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
-               , Html.a [ href "/new", id "ws-new", attribute "role" "menuitem", class "av-menu-row" ]
+               , Html.a [ href "/new", id "workspace-new", attribute "role" "menuitem", class "av-menu-row" ]
                     [ Html.span [ class "av-menu-icon" ] [ plus ]
                     , Html.span [ class "av-menu-grow" ] [ Html.text "New workspace" ]
                     ]
@@ -160,33 +177,6 @@ placeRow config place =
         ]
 
 
-{-| The sun and the moon: a moon in light (go dark), a sun in dark (go
-light). One slot; the sheet shows the one for the theme on screen.
--}
-schemeButton : Config msg -> Html msg
-schemeButton config =
-    Html.div [ class "av-scheme" ]
-        [ Html.button
-            [ type_ "button"
-            , id "scheme-dark"
-            , class "av-icon-btn is-for-light"
-            , attribute "aria-label" "Dark mode"
-            , attribute "data-tip" "Dark mode"
-            , onClick (config.onPickScheme Scheme.Dark)
-            ]
-            [ moon ]
-        , Html.button
-            [ type_ "button"
-            , id "scheme-light"
-            , class "av-icon-btn is-for-dark"
-            , attribute "aria-label" "Light mode"
-            , attribute "data-tip" "Light mode"
-            , onClick (config.onPickScheme Scheme.Light)
-            ]
-            [ sun ]
-        ]
-
-
 accountSlot : Config msg -> Html msg
 accountSlot config =
     case config.session.me of
@@ -198,7 +188,7 @@ accountSlot config =
                 [ Html.button
                     [ type_ "button"
                     , id "account-button"
-                    , class "av-icon-btn av-account-btn"
+                    , class "av-bar-btn av-account-btn"
                     , attribute "aria-label" "Account"
                     , attribute "aria-haspopup" "menu"
                     , attribute "aria-expanded" (boolWord (config.open == Just Account))
@@ -274,19 +264,6 @@ chevron =
         , attribute "aria-hidden" "true"
         ]
         [ Svg.path [ SvgAttr.d "M6 9l6 6 6-6" ] [] ]
-
-
-moon : Html msg
-moon =
-    icon [ Svg.path [ SvgAttr.d "M20.5 14.1A8.5 8.5 0 0 1 9.9 3.5a8.5 8.5 0 1 0 10.6 10.6Z" ] [] ]
-
-
-sun : Html msg
-sun =
-    icon
-        [ Svg.circle [ SvgAttr.cx "12", SvgAttr.cy "12", SvgAttr.r "4" ] []
-        , Svg.path [ SvgAttr.d "M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" ] []
-        ]
 
 
 {-| A 20px line icon in the text's colour.

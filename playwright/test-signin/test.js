@@ -1,8 +1,8 @@
 // The sign-in smoke (playwright/lanes.txt, lane 1): sign in by code and
 // by link through the dev mailbox, the username at first sign-in, the
 // session cookie, a workspace made, a reload, log out, log out everywhere,
-// a stranger at the workspace's address; at 390 and 1280 wide, light and
-// dark; plus stills at 320 and 844x390. It throws on the first thing that
+// a stranger at the workspace's address; at 390 and 1280 wide, dark (the
+// one scheme); plus stills at 320 and 844x390. It throws on the first thing that
 // is wrong.
 //
 // It runs on a server of its own on a fresh database (playwright/lib/guard.js):
@@ -54,9 +54,6 @@ async function shoot(page, name) {
 
 async function context(browser, { width, height, scheme }) {
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
-  if (scheme === "dark") {
-    await ctx.addCookies([{ name: "avl_scheme", value: "dark", url: base }]);
-  }
   return ctx;
 }
 
@@ -72,7 +69,6 @@ async function walk(browser, { width, height, scheme }) {
   // Signed out: home offers the sign-in.
   await page.goto(`${base}/`);
   await page.waitForSelector("#signin-email");
-  check((await page.getAttribute("html", "data-theme")) === scheme, `${tag}: the first frame wears ${scheme}`);
   await shoot(page, `${tag}-01-signed-out-home`);
 
   // The bar does not move when a menu opens.
@@ -120,19 +116,19 @@ async function walk(browser, { width, height, scheme }) {
   await page.fill("#new-name", `Walk ${tag} ${run}`);
   await shoot(page, `${tag}-07-new-workspace`);
   await page.click("#new-create");
-  await page.waitForSelector("#workspace-empty");
+  await page.waitForSelector("#workspace.av-chat");
   check(page.url().endsWith(`/w/walk-${tag}-${run}`), `${tag}: the workspace lives at /w/walk-${tag}-${run}`);
-  check((await page.textContent("#workspace-role")) === "Owner", `${tag}: its maker is its owner`);
+  check((await page.textContent("#workspace-current")) === `Walk ${tag} ${run}`, `${tag}: the bar names the workspace`);
   await shoot(page, `${tag}-08-workspace`);
 
   // Reload: still signed in, still the workspace.
   await page.reload();
-  await page.waitForSelector("#workspace-empty");
-  check((await page.textContent("#workspace-name")) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
-  check((await page.title()) === `Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
+  await page.waitForSelector("#workspace.av-chat");
+  check((await page.textContent("#workspace-current")) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
+  check((await page.title()) === `Chat · Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
   const barBox = await box(page, ".av-bar");
-  await page.click("#ws-button");
-  await page.waitForSelector("#ws-new");
+  await page.click("#workspace-button");
+  await page.waitForSelector("#workspace-new");
   check((await box(page, ".av-bar")) === barBox, `${tag}: the workspace menu floats`);
   await shoot(page, `${tag}-09-workspace-menu`);
   await page.keyboard.press("Escape");
@@ -146,13 +142,6 @@ async function walk(browser, { width, height, scheme }) {
   const meAfter = await (await page.request.get(`${base}/papi/me`)).json();
   check(meAfter.user === null, `${tag}: Log out signs this browser out`);
   check(!(await page.content()).includes(email), `${tag}: no email on the page after logging out`);
-
-  // The scheme toggle flips in place and moves nothing.
-  const before = await box(page, "#page");
-  await page.click(scheme === "dark" ? "#scheme-light" : "#scheme-dark");
-  const flipped = scheme === "dark" ? "light" : "dark";
-  await page.waitForFunction((t) => document.documentElement.getAttribute("data-theme") === t, flipped);
-  check((await box(page, "#page")) === before, `${tag}: the scheme flips without moving anything`);
 
   // Sign in by the mailed link, in another browser.
   const ctx2 = await context(browser, { width, height, scheme });
@@ -195,9 +184,9 @@ async function walk(browser, { width, height, scheme }) {
 }
 
 async function stills(browser) {
-  // Phone portrait at 320 and landscape at 844x390, light and dark.
+  // Phone portrait at 320 and landscape at 844x390, dark.
   for (const [width, height] of [[320, 640], [844, 390]]) {
-    for (const scheme of ["light", "dark"]) {
+    for (const scheme of ["dark"]) {
       const tag = `${width}x${height}-${scheme}`;
       const ctx = await context(browser, { width, height, scheme });
       const page = await ctx.newPage();
@@ -211,12 +200,12 @@ async function stills(browser) {
       await shoot(page, `${tag}-new`);
       await page.fill("#new-name", `Stills ${tag} ${run} with a long workspace name to cut short`);
       await page.click("#new-create");
-      await page.waitForSelector("#workspace-empty");
+      await page.waitForSelector("#workspace.av-chat");
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       check(fits, `${tag}: no sideways scroll on a workspace with a long name`);
       await shoot(page, `${tag}-workspace`);
-      await page.click("#ws-button");
-      await page.waitForSelector("#ws-new");
+      await page.click("#workspace-button");
+      await page.waitForSelector("#workspace-new");
       await shoot(page, `${tag}-workspace-menu`);
       await ctx.close();
     }
@@ -228,7 +217,7 @@ async function stills(browser) {
   const browser = await launch();
   try {
     for (const width of [390, 1280]) {
-      for (const scheme of ["light", "dark"]) {
+      for (const scheme of ["dark"]) {
         await walk(browser, { width, height: width === 390 ? 844 : 800, scheme });
       }
     }

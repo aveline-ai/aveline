@@ -13,15 +13,14 @@ module Session exposing
     , userDecoder
     , username
     , withCsrf
-    , withScheme
     , withUser
     , workspaces
     )
 
 {-| What the app knows about the browser reading it, from the shell's
 flags: the CSRF token for writes, who is reading (`<meta name="me">`:
-`{signed_in, username, workspaces}`, never the email; `AvelineWeb.Who`),
-and the colour scheme the server painted.
+`{signed_in, username, workspaces}`, never the email; `AvelineWeb.Who`).
+There is one colour scheme, dark (decision 15): nothing to carry.
 
 `me` is Nothing when the shell carried none; the app then draws neither a
 guest's parts nor an account's until `/papi/me` answers (asked on every
@@ -30,13 +29,11 @@ boot). A sign-in or a log-out sets it at once (`withUser`).
 -}
 
 import Json.Decode as D exposing (Decoder)
-import Scheme exposing (Scheme)
 
 
 type alias Session =
     { csrf : String
     , me : Maybe Me
-    , scheme : Scheme
     }
 
 
@@ -76,10 +73,9 @@ type alias User =
 
 decoder : Decoder Session
 decoder =
-    D.map3 Session
+    D.map2 Session
         (D.field "csrf" D.string)
         (D.field "me" (D.nullable meDecoder))
-        (D.field "scheme" D.string |> D.map (Scheme.fromString >> Maybe.withDefault Scheme.Light))
 
 
 meDecoder : Decoder Me
@@ -172,11 +168,6 @@ withCsrf csrf session =
 
     else
         { session | csrf = csrf }
-
-
-withScheme : Scheme -> Session -> Session
-withScheme scheme session =
-    { session | scheme = scheme }
 
 
 isAccount : Session -> Bool

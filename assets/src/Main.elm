@@ -1,4 +1,4 @@
-port module Main exposing (main)
+module Main exposing (main)
 
 {-| The whole client: one `Browser.application` that owns every URL. The
 shell's flags say who is reading (`Session`), and `/papi/me` is asked on
@@ -6,10 +6,20 @@ every boot as well, which brings the account's email and the session's
 current CSRF token.
 
 Pages: home (`Page.Home`), a new workspace (`Page.NewWorkspace`), a
-workspace (`Page.Workspace`), the page a mailed link opens (`Page.Login`)
-and the unknown page. The bar (`Ui.Shell`) holds the workspace menu, the
-sun and moon and the account menu, whose Log in opens the one sign-in
-(`Ui.SignIn`) in a dialog (`Ui.Dialog`).
+workspace's page (`Workspace.Page`, the chat lifted from the Workshop:
+docs/client.md), the page a mailed link opens (`Page.Login`) and the
+unknown page. The bar (`Ui.Shell`) holds the workspace menu, the bell (the
+workspace on screen's, `Workspace.Bell`) and the account menu, whose Log in opens the one sign-in (`Ui.SignIn`) in a dialog
+(`Ui.Dialog`).
+
+A workspace's page is shown only to a member of it, as the shell's flags
+and `/papi/me` say (`Session.workspaces`); anyone else at its address gets
+the unknown page, as does any 404 its doors answer (`Workspace.Page`'s
+`NotFound`). While who is reading is not yet known the page is held. The
+page keeps its model while the reader moves inside the workspace (a
+thread, the releases) and starts afresh in another; leaving for a page of
+no workspace closes its socket (`Workspace.Page.leave`), and the bell
+follows the workspace on screen (`syncBell`).
 
 -}
 
@@ -24,18 +34,19 @@ import Json.Decode as D
 import Page.Home as Home
 import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
-import Page.Workspace as Workspace
 import Route exposing (Route)
-import Scheme exposing (Scheme)
 import Session exposing (Session)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
 import Ui.Shell as Shell
 import Ui.SignIn as SignIn
 import Url exposing (Url)
-
-
-port applyScheme : String -> Cmd msg
+import Workspace.Bell as Bell
+import Workspace.Config
+import Workspace.Menu
+import Workspace.Page as Chat
+import Workspace.Route as WRoute
+import Workspace.Sections as Sections
 
 
 type alias Flags =
@@ -54,7 +65,8 @@ flagsDecoder =
 type Page
     = HomePage Home.Model
     | NewPage NewWorkspace.Model
-    | WorkspacePage Workspace.Model
+    | WorkspacePage { slug : String, chat : Chat.Model }
+    | WorkspaceHeld
     | LoginPage Login.Model
     | NotFoundPage
 
@@ -67,6 +79,12 @@ type alias Model =
     , menu : Maybe Shell.Menu
     , dialog : Maybe SignIn.Model
     , loginFlags : Maybe String
+
+    -- The instance's own address (`https://host`), for "Connect agent"'s lines
+    , origin : String
+
+    -- The bell of the workspace on screen, a member's alone.
+    , bell : Maybe { slug : String, bell : Bell.Model }
     }
 
 
@@ -76,7 +94,6 @@ type Msg
     | GotMe (Result Api.Error Auth.Me)
     | ToggledMenu Shell.Menu
     | ClosedMenus
-    | PickedScheme Scheme
     | PressedLogIn
     | PressedLogOut
     | PressedLogOutEverywhere
@@ -86,7 +103,8 @@ type Msg
     | PressedEscape
     | HomeMsg Home.Msg
     | NewMsg NewWorkspace.Msg
-    | WorkspaceMsg Workspace.Msg
+    | ChatMsg Chat.Msg
+    | BellMsg Bell.Msg
     | LoginMsg Login.Msg
     | Focused
 
@@ -108,30 +126,60 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing, scheme = Scheme.Light }, login = Nothing }
+                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing }
 
-        route =
-            Route.fromUrl url
-
-        ( page, pageCmd ) =
-            enter flags.session flags.login route
+        ( model, cmd ) =
+            go flags.login
+                (Route.fromUrl url)
+                { key = key
+                , session = flags.session
+                , route = Route.NotFound
+                , page = NotFoundPage
+                , menu = Nothing
+                , dialog = Nothing
+                , loginFlags = flags.login
+                , origin = originOf url
+                , bell = Nothing
+                }
     in
-    ( { key = key
-      , session = flags.session
-      , route = route
-      , page = page
-      , menu = Nothing
-      , dialog = Nothing
-      , loginFlags = flags.login
-      }
-    , Cmd.batch [ pageCmd, Auth.fetchMe flags.session GotMe ]
-    )
+    ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] )
 
 
-{-| The page a route draws, and what it asks for as it opens.
+{-| To a route: its page, what it asks for as it opens, the old
+workspace's page left if this is no workspace's, and the bell after it.
 -}
-enter : Session -> Maybe String -> Route -> ( Page, Cmd Msg )
-enter session loginFlags route =
+go : Maybe String -> Route -> Model -> ( Model, Cmd Msg )
+go loginFlags route model =
+    let
+        ( page, cmd ) =
+            enter model loginFlags route
+
+        leaving =
+            case ( model.page, page ) of
+                ( WorkspacePage _, WorkspacePage _ ) ->
+                    Cmd.none
+
+                ( WorkspacePage _, _ ) ->
+                    Cmd.map ChatMsg Chat.leave
+
+                _ ->
+                    Cmd.none
+
+        ( belled, bellCmd ) =
+            syncBell { model | route = route, page = page }
+    in
+    ( belled, Cmd.batch [ leaving, cmd, bellCmd ] )
+
+
+{-| The page a route draws, and what it asks for as it opens. A
+workspace's page is kept while the reader moves inside the same workspace.
+-}
+enter : Model -> Maybe String -> Route -> ( Page, Cmd Msg )
+enter model loginFlags route =
+    let
+        session =
+            model.session
+    in
     case route of
         Route.Home ->
             Home.init session |> Tuple.mapBoth HomePage (Cmd.map HomeMsg)
@@ -139,8 +187,29 @@ enter session loginFlags route =
         Route.NewWorkspace ->
             NewWorkspace.init session |> Tuple.mapBoth NewPage (Cmd.map NewMsg)
 
-        Route.Workspace slug ->
-            Workspace.init session slug |> Tuple.mapBoth WorkspacePage (Cmd.map WorkspaceMsg)
+        Route.Workspace slug at ->
+            let
+                start place =
+                    Chat.init (workspaceConfig model place) at
+                        |> Tuple.mapBoth (\chat -> WorkspacePage { slug = slug, chat = chat }) (Cmd.map ChatMsg)
+            in
+            case ( session.me, placeOf session slug, model.page ) of
+                ( Nothing, _, _ ) ->
+                    ( WorkspaceHeld, Cmd.none )
+
+                ( Just _, Just place, WorkspacePage current ) ->
+                    if current.slug == slug then
+                        Chat.open at current.chat
+                            |> Tuple.mapBoth (\chat -> WorkspacePage { slug = slug, chat = chat }) (Cmd.map ChatMsg)
+
+                    else
+                        start place
+
+                ( Just _, Just place, _ ) ->
+                    start place
+
+                ( Just _, Nothing, _ ) ->
+                    ( NotFoundPage, Cmd.none )
 
         Route.Login token ->
             Login.init { token = token, flags = loginFlags } |> Tuple.mapBoth LoginPage (Cmd.map LoginMsg)
@@ -159,17 +228,10 @@ update msg model =
             ( model, Nav.load href )
 
         UrlChanged url ->
-            let
-                route =
-                    Route.fromUrl url
-
-                ( page, cmd ) =
-                    enter model.session Nothing route
-            in
-            ( { model | route = route, page = page, menu = Nothing }, cmd )
+            go Nothing (Route.fromUrl url) { model | menu = Nothing, bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell }
 
         GotMe (Ok me) ->
-            ( { model | session = model.session |> Session.withUser me.user |> Session.withCsrf me.csrf }, Cmd.none )
+            settle { model | session = model.session |> Session.withUser me.user |> Session.withCsrf me.csrf }
 
         GotMe (Err _) ->
             ( model, Cmd.none )
@@ -179,13 +241,13 @@ update msg model =
                 ( { model | menu = Nothing }, Cmd.none )
 
             else
-                ( { model | menu = Just menu }, Focus.after (Shell.menuId menu) Focused )
+                -- the bell's panel and a menu are never open together
+                ( { model | menu = Just menu, bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell }
+                , Focus.after (Shell.menuId menu) Focused
+                )
 
         ClosedMenus ->
             ( { model | menu = Nothing }, Cmd.none )
-
-        PickedScheme scheme ->
-            ( { model | session = Session.withScheme scheme model.session }, applyScheme (Scheme.toString scheme) )
 
         PressedLogIn ->
             let
@@ -201,9 +263,8 @@ update msg model =
             ( { model | menu = Nothing }, Auth.logoutEverywhere model.session GotLogout )
 
         GotLogout (Ok csrf) ->
-            ( { model | session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
-            , Nav.pushUrl model.key "/"
-            )
+            settle { model | session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
+                |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Nav.pushUrl model.key "/" ])
 
         GotLogout (Err _) ->
             ( model, Cmd.none )
@@ -223,7 +284,8 @@ update msg model =
                             ( { model | dialog = Nothing }, Nav.pushUrl model.key path )
 
                         _ ->
-                            ( signedIn (signInOut out) withDialog, Cmd.map DialogMsg cmd )
+                            settle (signedIn (signInOut out) withDialog)
+                                |> Tuple.mapSecond (\more -> Cmd.batch [ Cmd.map DialogMsg cmd, more ])
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -291,16 +353,54 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        WorkspaceMsg sub ->
+        ChatMsg sub ->
             case model.page of
-                WorkspacePage page ->
+                WorkspacePage current ->
                     let
-                        next =
-                            Workspace.update sub page
+                        ( next, cmd, out ) =
+                            Chat.update sub current.chat
+
+                        withPage =
+                            { model | page = WorkspacePage { current | chat = next } }
                     in
-                    ( { model | page = WorkspacePage next }, Cmd.none )
+                    case out of
+                        Chat.NoOut ->
+                            ( withPage, Cmd.map ChatMsg cmd )
+
+                        Chat.Go path ->
+                            ( withPage, Cmd.batch [ Cmd.map ChatMsg cmd, Nav.pushUrl model.key path ] )
+
+                        Chat.NotFound ->
+                            -- A door said 404: for this reader the workspace
+                            -- is no address, and its page is the unknown page.
+                            ( { model | page = NotFoundPage, route = Route.NotFound }
+                            , Cmd.map ChatMsg (Cmd.batch [ cmd, Chat.leave ])
+                            )
+                                |> andThen syncBell
 
                 _ ->
+                    ( model, Cmd.none )
+
+        BellMsg sub ->
+            case model.bell of
+                Just b ->
+                    let
+                        ( next, cmd ) =
+                            Bell.update sub b.bell
+                    in
+                    ( { model
+                        | bell = Just { b | bell = next }
+                        , menu =
+                            if Bell.isOpen next then
+                                Nothing
+
+                            else
+                                model.menu
+                      }
+                    , Cmd.map BellMsg cmd
+                    )
+
+                Nothing ->
                     ( model, Cmd.none )
 
         LoginMsg sub ->
@@ -333,6 +433,133 @@ update msg model =
             ( model, Cmd.none )
 
 
+originOf : Url -> String
+originOf url =
+    (case url.protocol of
+        Url.Https ->
+            "https://"
+
+        Url.Http ->
+            "http://"
+    )
+        ++ url.host
+        ++ (url.port_ |> Maybe.map (\p -> ":" ++ String.fromInt p) |> Maybe.withDefault "")
+
+
+andThen : (Model -> ( Model, Cmd Msg )) -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+andThen next ( model, cmd ) =
+    next model |> Tuple.mapSecond (\more -> Cmd.batch [ cmd, more ])
+
+
+{-| The session changed (`/papi/me`, a sign-in, a log-out): a held
+workspace address decides now; an open workspace's page takes the newest
+token, or is the unknown page if the reader is no longer its member; the
+bell follows.
+-}
+settle : Model -> ( Model, Cmd Msg )
+settle model =
+    case ( model.route, model.page ) of
+        ( Route.Workspace _ _, WorkspaceHeld ) ->
+            go Nothing model.route model
+
+        ( Route.Workspace slug _, WorkspacePage current ) ->
+            case placeOf model.session slug of
+                Just place ->
+                    syncBell { model | page = WorkspacePage { current | chat = Chat.withConfig (workspaceConfig model place) current.chat } }
+
+                Nothing ->
+                    ( { model | page = NotFoundPage }, Cmd.map ChatMsg Chat.leave ) |> andThen syncBell
+
+        _ ->
+            syncBell model
+
+
+{-| The bell follows the workspace on screen: started for a member there
+(counted afresh, its lobby joined), kept while they stay, given the
+newest token, and gone (its lobby left) anywhere else.
+-}
+syncBell : Model -> ( Model, Cmd Msg )
+syncBell model =
+    let
+        here =
+            case ( model.route, model.page ) of
+                ( Route.Workspace slug _, WorkspacePage _ ) ->
+                    placeOf model.session slug
+
+                _ ->
+                    Nothing
+    in
+    case ( here, model.bell ) of
+        ( Just place, Just b ) ->
+            if b.slug == place.slug then
+                ( { model | bell = Just { b | bell = Bell.withConfig (workspaceConfig model place) b.bell } }, Cmd.none )
+
+            else
+                startBell place model
+
+        ( Just place, Nothing ) ->
+            startBell place model
+
+        ( Nothing, Just _ ) ->
+            ( { model | bell = Nothing }, Cmd.map BellMsg Bell.leave )
+
+        ( Nothing, Nothing ) ->
+            ( model, Cmd.none )
+
+
+startBell : Session.Place -> Model -> ( Model, Cmd Msg )
+startBell place model =
+    Bell.init (workspaceConfig model place) 0
+        |> Tuple.mapBoth (\bell -> { model | bell = Just { slug = place.slug, bell = bell } }) (Cmd.map BellMsg)
+
+
+{-| The workspace a reader holds by its slug (a member's alone).
+-}
+placeOf : Session -> String -> Maybe Session.Place
+placeOf session slug =
+    if Session.isAccount session then
+        Session.workspaces session |> List.filter (\p -> p.slug == slug) |> List.head
+
+    else
+        Nothing
+
+
+{-| What a workspace's page is told (`Workspace.Config`): where its API,
+its page and its socket topics are, who is reading and their role there,
+the session's current token, and which sections this build shows.
+-}
+workspaceConfig : Model -> Session.Place -> Workspace.Config.Config
+workspaceConfig model place =
+    let
+        d =
+            Workspace.Config.defaults
+
+        session =
+            model.session
+    in
+    { d
+        | csrf = session.csrf
+        , csrfRefresh = Just "/papi/me"
+        , apiBase = "/papi/workspaces/" ++ place.slug
+        , pageBase = Route.workspaceBase place.slug
+        , topicPrefix = "w:" ++ place.id
+        , slug = place.slug
+        , origin = model.origin
+        , reader =
+            { name = Session.username session |> Maybe.withDefault ""
+            , role =
+                case place.role of
+                    Session.Owner ->
+                        Workspace.Menu.Owner
+
+                    Session.Member ->
+                        Workspace.Menu.Member
+            }
+        , deployerName = Workspace.Config.deployerDefault
+        , sections = Sections.shipped
+    }
+
+
 signInOut : SignIn.Out -> Maybe ( Session.User, Maybe String )
 signInOut out =
     case out of
@@ -362,8 +589,8 @@ signedIn account model =
 currentPath : Model -> String
 currentPath model =
     case model.route of
-        Route.Workspace slug ->
-            "/w/" ++ slug
+        Route.Workspace slug at ->
+            WRoute.toPath (Route.workspaceBase slug) at
 
         Route.NewWorkspace ->
             "/new"
@@ -374,6 +601,25 @@ currentPath model =
 
 subscriptions : Model -> Sub Msg
 subscriptions model =
+    Sub.batch
+        [ shellKeys model
+        , case model.page of
+            WorkspacePage current ->
+                Sub.map ChatMsg (Chat.subscriptions current.chat)
+
+            _ ->
+                Sub.none
+        , case model.bell of
+            Just b ->
+                Sub.map BellMsg (Bell.subscriptions b.bell)
+
+            Nothing ->
+                Sub.none
+        ]
+
+
+shellKeys : Model -> Sub Msg
+shellKeys model =
     if model.dialog /= Nothing || model.menu /= Nothing then
         Browser.Events.onKeyDown
             (D.field "key" D.string
@@ -395,8 +641,10 @@ view : Model -> Browser.Document Msg
 view model =
     { title =
         case model.page of
-            WorkspacePage workspace ->
-                Workspace.title workspace |> Maybe.withDefault (Route.title model.route)
+            WorkspacePage current ->
+                Chat.title current.chat
+                    ++ (placeOf model.session current.slug |> Maybe.map (\p -> " · " ++ p.name) |> Maybe.withDefault "")
+                    ++ " · Aveline"
 
             _ ->
                 Route.title model.route
@@ -405,15 +653,38 @@ view model =
             { session = model.session
             , current =
                 case model.route of
-                    Route.Workspace slug ->
+                    Route.Workspace slug _ ->
                         Just slug
 
                     _ ->
                         Nothing
+            , bell =
+                case ( model.bell, model.session.me ) of
+                    ( Just b, _ ) ->
+                        Shell.Bell (Html.map BellMsg (Bell.view b.bell))
+
+                    ( Nothing, Nothing ) ->
+                        Shell.HeldBell
+
+                    ( Nothing, Just me ) ->
+                        if me.signedIn then
+                            Shell.HeldBell
+
+                        else
+                            Shell.NoBell
+            , chat =
+                case model.page of
+                    WorkspacePage _ ->
+                        True
+
+                    WorkspaceHeld ->
+                        True
+
+                    _ ->
+                        False
             , open = model.menu
             , onToggle = ToggledMenu
             , onClose = ClosedMenus
-            , onPickScheme = PickedScheme
             , onLogIn = PressedLogIn
             , onLogOut = PressedLogOut
             , onLogOutEverywhere = PressedLogOutEverywhere
@@ -440,8 +711,11 @@ viewPage model =
         NewPage new ->
             Html.map NewMsg (NewWorkspace.view model.session new)
 
-        WorkspacePage workspace ->
-            Workspace.view workspace
+        WorkspacePage current ->
+            Html.map ChatMsg (Chat.view current.chat)
+
+        WorkspaceHeld ->
+            Html.div [ class "av-chat-held", Html.Attributes.attribute "aria-busy" "true" ] []
 
         LoginPage login ->
             Html.map LoginMsg (Login.view login)

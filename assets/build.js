@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+const path = require("path");
 const esbuild = require("esbuild");
 const ElmPlugin = require("esbuild-plugin-elm");
 
@@ -21,6 +22,9 @@ const config = {
   target: "es2022",
   outdir: "../priv/static/assets/js",
   external: ["/fonts/*"],
+  // Phoenix's socket client comes from the Hex package in deps/ (the
+  // server's own version), never npm.
+  nodePaths: [path.resolve(__dirname, "../deps")],
   alias: {
     "@": ".",
   },

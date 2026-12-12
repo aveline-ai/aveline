@@ -116,7 +116,7 @@ view session model =
             if me.signedIn && not (SignIn.won model.signIn) then
                 Html.section [ id "new-workspace", class "av-section av-narrow" ]
                     [ Html.h1 [ class "av-h1" ] [ Html.text "New workspace" ]
-                    , Html.form [ id "new-form", class "av-form", onSubmit Submitted ]
+                    , Html.form [ id "new-form", class "av-new-form", onSubmit Submitted ]
                         [ Html.label [ class "av-label", Attr.for "new-name" ] [ Html.text "Name" ]
                         , Html.input
                             [ id "new-name"
@@ -170,5 +170,5 @@ view session model =
             else
                 Html.section [ id "new-workspace", class "av-section av-narrow" ]
                     [ Html.p [ class "av-lede" ] [ Html.text "Sign in to create a workspace." ]
-                    , Html.div [ class "av-card-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
+                    , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
                     ]
