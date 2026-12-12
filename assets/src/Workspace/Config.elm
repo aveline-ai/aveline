@@ -1,4 +1,4 @@
-module Workspace.Config exposing (Config, Reader, defaults, deployerDefault, roleWord)
+module Workspace.Config exposing (Config, Reader, defaults, deployerDefault, ownerRole, roleOf, roleWord)
 
 {-| What the shell tells a workspace's page: everything the page would
 otherwise read from the shell's own session, routes and design.
@@ -28,9 +28,6 @@ otherwise read from the shell's own session, routes and design.
   - `ownerName`: the owner's name, for a member's "Waiting for ..." under a
     card. Give it only while the workspace has exactly one owner.
     `Nothing`: "Waiting for an owner", which fits whatever the names.
-  - `agentSetup`: what the "My agent" panel tells a reader to do with a
-    new token: the file it goes in (`envFile`), the line's name
-    (`tokenName`) and the command (`command`).
 
 -}
 
@@ -50,7 +47,6 @@ type alias Config =
     , deployerName : String
     , sections : List Section
     , ownerName : Maybe String
-    , agentSetup : { envFile : String, tokenName : String, command : String }
     }
 
 
@@ -67,6 +63,24 @@ type alias Reader =
 deployerDefault : String
 deployerDefault =
     "the deployer"
+
+
+{-| The owner's role (`Reader.role`).
+-}
+ownerRole : Role
+ownerRole =
+    Owner
+
+
+{-| A role from the server's word for it.
+-}
+roleOf : String -> Role
+roleOf word =
+    if word == "owner" then
+        Owner
+
+    else
+        Member
 
 
 {-| A role as the server's answers spell it.
@@ -98,5 +112,4 @@ defaults =
     , deployerName = deployerDefault
     , sections = Sections.all
     , ownerName = Nothing
-    , agentSetup = { envFile = "~/.config/aveline/agent.env", tokenName = "AVELINE_AGENT_TOKEN", command = "bin/workshop" }
     }

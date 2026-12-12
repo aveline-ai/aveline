@@ -38,8 +38,14 @@ never on the instance's own database, and only at public addresses
 unless the operator allows more (docs/queries.md); charts resolve
 `#query:`. Their client halves: Docs and Queries are sections of the top
 bar on the shared two-pane frame (`Ui.TwoPane`), charts draw in docs and
-messages, and the settings gain Connections (docs/client.md). See "Not
-built yet".
+messages, and the settings gain Connections (docs/client.md). PR 5 and
+PR 7 (builders, members and invites; the server, then the client): Team
+is a section (the members, promote, demote, remove, leave, the history);
+an owner's invite link lives in Settings and opens `/invite/<token>`
+(join, or sign up there); "My agent" lives in Settings' Agents panel
+(an owner adds theirs, a member asks and an owner approves; the key shown
+once with the `aveline login` line); a role change reaches a person's
+open page live, and a removal sends them home. See "Not built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -240,7 +246,7 @@ lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, 
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
-                                 Page/{Home,NewWorkspace,Login}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
+                                 Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
                                  Username,Dialog,Focus} (Shell: the plain bar or a workspace's frame; Topbar and
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)
@@ -252,7 +258,7 @@ assets/js/                       app.js (the Elm boot, the workspace's install),
 priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
-playwright/                      the smokes test-signin and test-chat (test-*/test.js, listed in lanes.txt;
+playwright/                      the smokes test-signin, test-chat, test-docs, test-team (test-*/test.js, listed in lanes.txt;
                                  lib/: browser, guard), and workspace/: the workspace page's walk against
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
@@ -262,6 +268,4 @@ docs/                            identity, api, agents, queries, testing, design
 
 ## Not built yet
 
-The "My agent" panel's client (PR 5's server is in: docs/agents.md, "Builder agents"); the
-members page and the invite page's client (the server half of PR 7 is in: docs/api.md, "Members"); PR 9
-the first instance.
+PR 9 the first instance.

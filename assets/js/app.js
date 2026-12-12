@@ -26,6 +26,16 @@ const app = Elm.Main.init({
     })(),
     // Only on the page a mailed link opens: what the server read off it.
     login: meta("login"),
+    // Only on a valid invite link's page: the workspace's name and the
+    // reader's role there ({workspace: {name}, role}).
+    invite: (() => {
+      try {
+        const parsed = JSON.parse(meta("invite") || "null");
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    })(),
     // The window's width: a workspace draws its top bar from 768px, the
     // phone's slim bar and drawer under it (Elm follows resizes itself).
     width: window.innerWidth,

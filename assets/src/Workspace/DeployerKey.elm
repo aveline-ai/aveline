@@ -1,13 +1,11 @@
-module Workspace.DeployerKey exposing (Model, Msg, Phase(..), init, update, view)
+module Workspace.DeployerKey exposing (Model, Msg(..), Phase(..), forget, init, update, view)
 
 {-| The deployer's key, the Agents panel of a workspace's settings
 (`Workspace.Settings`): an owner mints it, or rotates it (`POST
 <apiBase>/agents/deployer`; the old key stops at once), and sees it ONCE
-with a copy button and the three lines that configure an agent until the
-`aveline` CLI learns these verbs (docs/agents.md): `WORKSHOP_URL`,
-`WORKSHOP_API_PATH=/api/workspaces/<slug>` and the key. The key lives only
-in this model: leaving the settings loses it, and it is never fetched
-again. A member reads one sentence (the server refuses a member the door
+with a copy button and the CLI's line that configures an agent
+(`Workspace.AgentSetup`). The key lives only in this model, and only
+until the reader navigates (`forget`): it is never fetched again. A member reads one sentence (the server refuses a member the door
 anyway).
 -}
 
@@ -17,6 +15,7 @@ import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Encode
 import Workspace.AgentPanel as AgentPanel
+import Workspace.AgentSetup as AgentSetup
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 
@@ -36,6 +35,18 @@ type alias Model =
     { config : Config
     , phase : Phase
     }
+
+
+{-| The key shown, dropped: the reader navigated.
+-}
+forget : Model -> Model
+forget model =
+    case model.phase of
+        Minted _ ->
+            { model | phase = Idle }
+
+        _ ->
+            model
 
 
 type Msg
@@ -144,7 +155,7 @@ body who model =
 keyView : { owner : Bool, slug : String } -> Config -> { key : String, revoked : Bool, copied : Bool } -> Html Msg
 keyView who config m =
     Html.div [ class "av-agent-token", id "av-connect-key", A.attribute "role" "region", A.attribute "aria-label" "The deployer's key" ]
-        [ Html.p [ class "av-agent-warn" ]
+        ([ Html.p [ class "av-agent-warn" ]
             [ Html.text
                 ("The deployer's key, shown once. Copy it now: leaving this page loses it, and it is never shown again."
                     ++ (if m.revoked then
@@ -155,8 +166,8 @@ keyView who config m =
                        )
                 )
             ]
-        , Html.div [ class "av-agent-token-row" ]
-            [ Html.input [ A.readonly True, class "av-agent-token-input", id "av-agent-token", A.value m.key, A.attribute "aria-label" "Key" ] []
+         , Html.div [ class "av-agent-token-row" ]
+            [ Html.input [ A.readonly True, class "av-agent-token-input", id "av-connect-token", A.value m.key, A.attribute "aria-label" "Key" ] []
             , Html.button [ A.type_ "button", class "av-agent-btn is-primary", id "av-agent-copy", E.onClick Copy ]
                 [ Html.text
                     (if m.copied then
@@ -167,16 +178,7 @@ keyView who config m =
                     )
                 ]
             ]
-        , Html.p [ class "av-agent-quiet" ] [ Html.text "Configure the agent (the Workshop's bin/workshop, until the aveline CLI learns these verbs) with, in its env file (mode 600):" ]
-        , Html.pre [ class "av-connect-lines", id "av-connect-lines" ]
-            [ Html.text
-                ("WORKSHOP_URL="
-                    ++ config.origin
-                    ++ "\nWORKSHOP_API_PATH=/api/workspaces/"
-                    ++ who.slug
-                    ++ "\nWORKSHOP_TOKEN="
-                    ++ m.key
-                )
-            ]
-        , Html.button [ A.type_ "button", class "av-link-btn", id "av-connect-done", E.onClick Forget ] [ Html.text "Done: forget it" ]
-        ]
+         ]
+            ++ AgentSetup.view config "av-connect"
+            ++ [ Html.button [ A.type_ "button", class "av-link-btn", id "av-connect-done", E.onClick Forget ] [ Html.text "Done: forget it" ] ]
+        )

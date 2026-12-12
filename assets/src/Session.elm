@@ -6,6 +6,7 @@ module Session exposing
     , User
     , addPlace
     , decoder
+    , dropPlace
     , isAccount
     , isGuest
     , placeDecoder
@@ -13,6 +14,7 @@ module Session exposing
     , userDecoder
     , username
     , withCsrf
+    , withRole
     , withUser
     , workspaces
     )
@@ -155,6 +157,38 @@ addPlace place session =
         | me =
             Maybe.map
                 (\me -> { me | workspaces = List.sortBy (.name >> String.toLower) (place :: List.filter (\p -> p.slug /= place.slug) me.workspaces) })
+                session.me
+    }
+
+
+{-| A workspace this reader is no longer in (removed, or they left).
+-}
+dropPlace : String -> Session -> Session
+dropPlace slug session =
+    { session | me = Maybe.map (\me -> { me | workspaces = List.filter (\p -> p.slug /= slug) me.workspaces }) session.me }
+
+
+{-| The reader's role in a workspace changed (the `role` event).
+-}
+withRole : String -> Role -> Session -> Session
+withRole slug role session =
+    { session
+        | me =
+            Maybe.map
+                (\me ->
+                    { me
+                        | workspaces =
+                            List.map
+                                (\p ->
+                                    if p.slug == slug then
+                                        { p | role = role }
+
+                                    else
+                                        p
+                                )
+                                me.workspaces
+                    }
+                )
                 session.me
     }
 

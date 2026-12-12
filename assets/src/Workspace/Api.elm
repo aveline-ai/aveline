@@ -29,6 +29,7 @@ module Workspace.Api exposing
     , activityDecoder
     , answer
     , archive
+    , authorDecoder
     , deployer
     , docEventDecoder
     , fetchAll
@@ -510,9 +511,23 @@ authorDecoder =
         |> D.andThen
             (\kind ->
                 if kind == "agent" then
-                    D.map2 (\id name -> Agent { id = id, name = name })
+                    -- A builder's line names its person (`for`): "bo's agent".
+                    D.map3
+                        (\id name for ->
+                            Agent
+                                { id = id
+                                , name =
+                                    case for of
+                                        Just person ->
+                                            person ++ "'s agent"
+
+                                        Nothing ->
+                                            name
+                                }
+                        )
                         (D.oneOf [ D.field "agent_id" (D.nullable D.int), D.succeed Nothing ])
                         (D.oneOf [ D.field "name" D.string, D.succeed deployer.name ])
+                        (D.oneOf [ D.field "for" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])
 
                 else
                     D.map3 (\id name role -> Person { id = id, name = name, role = role })

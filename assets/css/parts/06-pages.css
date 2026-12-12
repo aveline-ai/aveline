@@ -40,3 +40,10 @@
 .av-slug-prefix { flex: none; color: var(--fg-muted); font-size: var(--fs-lg); }
 .av-slug-field { flex: 1; min-width: 0; }
 .av-hint { margin: var(--space-2) 0 0; font-size: var(--fs-body); color: var(--fg-hint); }
+
+/* The home's one line from where the reader came (a workspace they are no
+   longer in). */
+.av-home-notice {
+  margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--round-lg);
+  background: var(--surface-raised); color: var(--fg); font-size: var(--fs-sm);
+}

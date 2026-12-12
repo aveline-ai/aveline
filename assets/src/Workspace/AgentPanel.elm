@@ -4,6 +4,7 @@ port module Workspace.AgentPanel exposing
     , Msg(..)
     , Panel
     , copy
+    , forget
     , init
     , panelDecoder
     , refresh
@@ -11,20 +12,22 @@ port module Workspace.AgentPanel exposing
     , view
     )
 
-{-| "My agent": the reader's own builder agent (docs/workspace.md, "My
-agent"), a view in the Workspace's pane at `<pageBase>/agent` (no overlay).
+{-| "My agent": the reader's own builder agent (docs/client.md, "The
+settings"), part of the settings' Agents panel (`Workspace.Settings`;
+`<pageBase>/agent` shows the settings).
 
 It shows whether the reader has an agent, its name, whether it is online
-or when it was last seen, and how many threads it owns; the main agent's
+or when it was last seen, and how many threads it owns; the deployer's
 too. The reader chooses where the threads they start go: `auto` (their
-agent while it is online, else the main agent), `mine` or `main`.
+agent while it is online, else the deployer), `mine` or `main`.
 
 An owner adds their own agent here (a confirm step first); a member asks,
-and once an owner approves, reveals theirs. Either way the token is shown
-once, in this view alone, with a copy button and the three setup lines:
-it is never fetched again, and leaving the view loses it (it says so). An
-owner also answers members' requests and may remove anyone's agent. The
-server decides every one of these; the view only asks.
+and once an owner approves, reveals theirs. Either way the key is shown
+once, here alone, with a copy button and the CLI's line
+(`Workspace.AgentSetup`): it is never fetched again, and leaving the
+settings loses it (it says so). An owner also answers members' requests
+and may remove anyone's agent. The server decides every one of these;
+the view only asks.
 
 -}
 
@@ -33,6 +36,7 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D exposing (Decoder)
 import Json.Encode as Encode
+import Workspace.AgentSetup as AgentSetup
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 import Workspace.Time
@@ -124,7 +128,14 @@ init config =
     )
 
 
-{-| Read the panel again (the lobby said agents changed), keeping a token
+{-| The key shown, dropped: the reader navigated.
+-}
+forget : Model -> Model
+forget model =
+    { model | token = Nothing, copied = False }
+
+
+{-| Read the panel again (the lobby said agents changed), keeping a key
 on screen.
 -}
 refresh : Model -> ( Model, Cmd Msg )
@@ -200,7 +211,7 @@ tokenDecoder : Decoder { name : String, token : String }
 tokenDecoder =
     D.map2 (\n t -> { name = n, token = t })
         (D.at [ "agent", "name" ] D.string)
-        (D.field "token" D.string)
+        (D.oneOf [ D.field "key" D.string, D.field "token" D.string ])
 
 
 post : Config -> String -> Encode.Value -> (Result Api.Error () -> Msg) -> Cmd Msg
@@ -317,8 +328,8 @@ update msg model =
 
 view : { now : Int } -> Model -> List (Html Msg)
 view { now } model =
-    [ Html.section [ class "av-agent-panel", id "av-agent-panel", A.attribute "aria-labelledby" "av-agent-h" ]
-        (Html.h2 [ class "av-agent-h", id "av-agent-h" ] [ Html.text "My agent" ]
+    [ Html.div [ class "av-agent-mine", id "av-agent-panel" ]
+        (Html.h4 [ class "av-agent-sub", id "av-agent-h" ] [ Html.text "My agent" ]
             :: (case model.load of
                     Loading ->
                         [ Html.div [ class "av-skel" ] [], Html.div [ class "av-skel is-short" ] [] ]
@@ -400,14 +411,14 @@ ready now model p =
                         )
                     ]
                 , routeView p.me.route
-                , confirmOr model ConfirmRemoveMine "Remove your agent? Its token stops at once; its threads go to the main agent." (button "remove" "Remove my Claude" (Ask ConfirmRemoveMine) False)
+                , confirmOr model ConfirmRemoveMine "Remove your agent? Its key stops at once; its threads go to the deployer." (button "remove" "Remove my agent" (Ask ConfirmRemoveMine) False)
                 ]
 
             Nothing ->
                 [ Html.p [ class "av-agent-quiet" ]
-                    [ Html.text "Connect your own Claude: the threads you start are worked on your machine, and only the main agent ships." ]
+                    [ Html.text "Your own agent: the threads you start are worked on your machine, by your agent, and only the deployer ships." ]
                 , if owner then
-                    confirmOr model ConfirmAdd "Add an agent that works for you? Every owner is told. Its token is shown once, here." (button "add" "Add my Claude" (Ask ConfirmAdd) True)
+                    confirmOr model ConfirmAdd "Add an agent that works for you? Every owner is told. Its key is shown once, here." (button "add" "Add my agent" (Ask ConfirmAdd) True)
 
                   else
                     case p.me.request of
@@ -424,21 +435,21 @@ ready now model p =
                                                         Nothing ->
                                                             ""
                                                    )
-                                                ++ ". Your token is made when you show it, and shown once. The approval lasts a day."
+                                                ++ ". Your key is made when you show it, and shown once. The approval lasts a day."
                                             )
                                         ]
-                                    , button "reveal" "Show my token" Reveal True
+                                    , button "reveal" "Show my key" Reveal True
                                     ]
 
                             else
                                 Html.p [ class "av-agent-quiet", id "av-agent-asked" ] [ Html.text "Asked: waiting for an owner." ]
 
                         Nothing ->
-                            confirmOr model ConfirmAsk "Ask an owner for your own agent? Every owner is told." (button "ask" "Add my Claude" (Ask ConfirmAsk) True)
+                            confirmOr model ConfirmAsk "Ask an owner for your own agent? Every owner is told." (button "ask" "Add my agent" (Ask ConfirmAsk) True)
                 ]
         )
     , Html.p [ class "av-agent-quiet av-agent-main", id "av-agent-main" ]
-        [ Html.text ("Main agent: " ++ seen now p.deployer.online p.deployer.lastSeen) ]
+        [ Html.text ("The deployer: " ++ seen now p.deployer.online p.deployer.lastSeen) ]
     , if owner && p.requests /= [] then
         Html.div [ class "av-agent-list", id "av-agent-requests" ]
             (Html.h3 [ class "av-agent-sub" ] [ Html.text "Requests" ]
@@ -507,7 +518,7 @@ routeView current =
         , Html.div [ class "av-route-row" ]
             [ choice "auto" "Mine when online"
             , choice "mine" "Always mine"
-            , choice "main" "The main agent"
+            , choice "main" "The deployer"
             ]
         ]
 
@@ -558,15 +569,11 @@ agentRow now model a =
 
 tokenView : Model -> { name : String, token : String } -> Html Msg
 tokenView model t =
-    let
-        s =
-            model.config.agentSetup
-    in
-    Html.div [ class "av-agent-token", id "av-agent-reveal-box", A.attribute "role" "region", A.attribute "aria-label" "Your agent's token" ]
-        [ Html.p [ class "av-agent-warn" ]
-            [ Html.text ("The token for " ++ t.name ++ ", shown once. Copy it now: leaving this page loses it, and it is never shown again.") ]
-        , Html.div [ class "av-agent-token-row" ]
-            [ Html.input [ A.readonly True, class "av-agent-token-input", id "av-agent-token", A.value t.token, A.attribute "aria-label" "Token" ] []
+    Html.div [ class "av-agent-token", id "av-agent-reveal-box", A.attribute "role" "region", A.attribute "aria-label" "Your agent's key" ]
+        ([ Html.p [ class "av-agent-warn" ]
+            [ Html.text ("The key for " ++ t.name ++ ", shown once. Copy it now: leaving this page loses it, and it is never shown again.") ]
+         , Html.div [ class "av-agent-token-row" ]
+            [ Html.input [ A.readonly True, class "av-agent-token-input", id "av-agent-token", A.value t.token, A.attribute "aria-label" "Key" ] []
             , Html.button [ A.type_ "button", class "av-agent-btn is-primary", id "av-agent-copy", E.onClick Copy ]
                 [ Html.text
                     (if model.copied then
@@ -577,10 +584,7 @@ tokenView model t =
                     )
                 ]
             ]
-        , Html.ol [ class "av-agent-steps" ]
-            [ Html.li [] [ Html.text ("Put it in " ++ s.envFile ++ " (mode 600) as " ++ s.tokenName ++ "=…") ]
-            , Html.li [] [ Html.code [] [ Html.text (s.command ++ " whoami") ] ]
-            , Html.li [] [ Html.code [] [ Html.text (s.command ++ " wait") ] ]
-            ]
-        , Html.button [ A.type_ "button", class "av-link-btn", id "av-agent-done", E.onClick Dismiss ] [ Html.text "Done: forget it" ]
-        ]
+         ]
+            ++ AgentSetup.view model.config "av-agent"
+            ++ [ Html.button [ A.type_ "button", class "av-link-btn", id "av-agent-done", E.onClick Dismiss ] [ Html.text "Done: forget it" ] ]
+        )

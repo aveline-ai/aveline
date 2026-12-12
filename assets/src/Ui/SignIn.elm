@@ -6,6 +6,7 @@ module Ui.SignIn exposing
     , update
     , view
     , win
+    , withInvite
     , won
     )
 
@@ -16,7 +17,7 @@ entry is the same flow in the same words. New or returning is the same
 flow: whether an unknown address may become an account is the
 instance's SIGNUP, which the answer never reveals.
 
-    an email  ->  POST /papi/auth/start {email, next}
+    an email  ->  POST /papi/auth/start {email, next, invite?}
               ->  "Check your email", a six-digit field right there
     six digits (typed or pasted: it goes the moment the sixth lands)
               ->  POST /papi/auth/code
@@ -59,6 +60,7 @@ type State
 
 type alias Model =
     { next : String -- where the browser was when it asked: a local path
+    , invite : Maybe String -- the invite link this browser holds (the invite page's sign-in)
     , email : String
     , code : String
     , state : State
@@ -121,6 +123,7 @@ codeId =
 init : { next : String, email : String } -> ( Model, Cmd Msg )
 init config =
     ( { next = config.next
+      , invite = Nothing
       , email = config.email
       , code = ""
       , state = Asking
@@ -132,6 +135,15 @@ init config =
       }
     , Focus.after emailId Focused
     )
+
+
+{-| The invite page's sign-in: the link this browser holds goes with the
+start (`invite`), so an instance that lets only invited people in lets
+this one.
+-}
+withInvite : String -> Model -> Model
+withInvite token model =
+    { model | invite = Just token }
 
 
 
@@ -278,7 +290,7 @@ won model =
 
 send : Session -> Model -> Cmd Msg
 send session model =
-    Auth.start session { email = String.trim model.email, next = model.next } GotStart
+    Auth.start session { email = String.trim model.email, next = model.next, invite = model.invite } GotStart
 
 
 check : Session -> Model -> ( Model, Cmd Msg, Out )

@@ -12,16 +12,18 @@ read from it at build or run time.
 
 | path | what |
 |---|---|
-| `assets/src/Workspace/Page.elm` | the page: `init`, `open`, `update` (with its `Out`: `NoOut`, `Go path`, `NotFound`), `view`, `subscriptions`, `leave`, `title`, `withConfig`; a port module |
+| `assets/src/Workspace/Page.elm` | the page: `init`, `open`, `update` (with its `Out`: `NoOut`, `Go path`, `NotFound`, `LogOutEverywhere`, `Gone`, `RoleChanged role`), `view`, `subscriptions`, `leave`, `title`, `withConfig`; a port module |
 | `assets/src/Workspace/Config.elm` | what the shell tells the page (below) |
 | `assets/src/Workspace/Sections.elm` | the one list of the page's sections (below) |
 | `assets/src/Workspace/Route.elm` | the page's addresses under `pageBase` |
 | `assets/src/Workspace/Actor.elm` | who did it: a person or an agent, said plainly (below) |
-| `assets/src/Workspace/Settings.elm`, `DeployerKey.elm` | the workspace's settings, a list of panels; the deployer's key, shown once (below) |
+| `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
+| `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
+| `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; words as text; time words; icons; the role type |
-| `assets/src/Workspace/DocsPane.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `AgentPanel.elm`, `Camera.elm` | compiled, kept for later PRs: hidden by `Sections` (Docs, Queries, My agent) or not wired (the bar's camera) |
+| `assets/src/Workspace/DocsPane.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
 | `assets/js/workspace/workspace_viewer.js`, `workspace_chart.js`, `workspace_camera.js`, `workspace_camera_size.js` | `<av-zoom>` (the viewer's stage), `<av-chart>` (ECharts, on demand), the composer's paste |
@@ -40,6 +42,26 @@ read from it at build or run time.
 - Inside one workspace the page's model is kept (`Page.open`); another
   workspace starts afresh (`Page.init`); leaving for a page of no
   workspace runs `Page.leave` (the socket's channels close).
+- A role change (`Out.RoleChanged`) updates the reader's place in the
+  session; a removal (`Out.Gone`: the lobby closed under the page, then
+  the unknown answer) drops the place and goes home, where the page says
+  "You're no longer a member of that workspace." once.
+- `/invite/<token>` is `Page.Invite`: the server serves it only for a
+  valid link (anything else is the unknown page), with `<meta
+  name="invite">` (`{workspace: {name}, role}`; inside the app the page
+  asks `GET /papi/invites/<token>`). Signed in: Join (`POST
+  /papi/invites/<token>/accept`, `{workspace}`), then `/w/<slug>`.
+  Already in: said so, with Open (the same door, which keeps the role).
+  Signed out: the sign-in (`Ui.SignIn.withInvite`: `invite` rides on
+  `/papi/auth/start`, with no `next`); the answer's `next` is
+  `/invite/continue`, the same page for the invite the session carries
+  (`GET /papi/invites/continue`, Join `POST
+  /papi/invites/continue/accept`; a 404 is the unknown page). No token is
+  kept past the page.
+- A key shown once (the deployer's, a builder's) and a new invite link
+  live only in the settings' model, and are dropped the moment the reader
+  navigates, even to the settings again (`Settings.forgetShown`): never in
+  a draft, storage or the address.
 - The bell (`Workspace.Bell`) belongs to the workspace on screen: started
   there, given the newest token, and gone (its lobby left) anywhere else.
   Its panel and the account menu are never open together.
@@ -150,12 +172,15 @@ unknown page) the frame is a plain bar: the mark and the account menu.
 , deployerName = "the deployer"
 , sections = Sections.shipped
 , ownerName = Nothing
-, agentSetup = ...                                      -- My agent's words (hidden until PR 5)
+, slug, origin                                          -- the CLI's line: aveline login --api-url <origin> --workspace <slug>
 }
 ```
 
 `reader.role` is the page's first word on who may answer a card; the
-server's answers (`role` on the list and a thread) say it again and win.
+server's answers (`role` on the list and a thread) say it again and win,
+and so does a `role` event on the reader's channels (a promote or demote
+by an owner): card buttons, Team's controls and the owners' panels come
+and go with no reload.
 `Config.defaults` is the tests': every section shown.
 
 ## The sections (`Workspace.Sections`)
@@ -164,10 +189,11 @@ One data-driven list, each entry its section, key (its entry's id
 `nav-<key>`), label, route and icon: the top bar and the drawer are views
 over it (`Sections.visible shipped`, `Sections.activeFor route`).
 **Chat** (the Workshop's inbox: never called Inbox where a person reads;
-`/w/<slug>` opens it), **Releases**, **Docs** and **Queries** are shown
-(four fit the bar from 768px: no More). Team arrives with members (PR 7)
-and its route. **My agent** (PR 5) has no entry: it is to be a panel of
-the settings. A section not shown has no entry, no address, and the page
+`/w/<slug>` opens it), **Releases**, **Docs**, **Queries** and **Team**
+are shown (five: at 768px Queries and Team go into More; all five fit
+from about 820px). **My agent** has no entry: it is a panel of the
+settings, and its address (`<pageBase>/agent`, where the bell's `agent`
+items lead) shows the settings. A section not shown has no entry, no address, and the page
 asks nothing of its server (the `#` picker's docs, views and queries
 included).
 
@@ -181,23 +207,32 @@ them).
 `<pageBase>/settings`, reached from the account menu (Settings above Log
 out) and the drawer's Settings row: no section. One column of titled
 panels in the order of `Settings.panels`, a list a later part adds to
-(Members and invites, Connections, a danger zone) without touching the
-layout:
+(a danger zone) without touching the layout; each panel says whether a
+member sees it (`ownersOnly`, `Settings.visiblePanels`):
 
 - **Agents**: the deployer's key (`Workspace.DeployerKey`), an owner's:
   "Make or rotate the deployer's key", a confirm (a new key stops the old
   one at once), then `POST <apiBase>/agents/deployer`: the key, shown once
-  with Copy, and the three lines that configure an agent until the
-  `aveline` CLI learns these verbs:
+  with Copy, and the CLI's line that configures an agent with it
+  (`Workspace.AgentSetup`; it asks for the key):
 
-      WORKSHOP_URL=<this instance's address>
-      WORKSHOP_API_PATH=/api/workspaces/<slug>
-      WORKSHOP_TOKEN=wsa_...
+      aveline login --api-url <this instance's address> --workspace <slug>
 
   The key lives only in the settings' model: leaving them, or "Done:
   forget it", loses it. A member reads that an owner manages the
-  deployer (the server refuses a member the door anyway). Later this
-  panel gains "My agent" (a builder's key).
+  deployer (the server refuses a member the door anyway). Under it, **My
+  agent** (`Workspace.AgentPanel`, `GET agents`): an owner adds their own
+  (`POST agents/mine`), a member asks (`POST agents/requests`), reads
+  "Asked: waiting for an owner", and once approved shows their key
+  (`POST agents/reveal`); either way the key is shown once with the same
+  CLI line. Where their new threads go (`POST agents/route`: mine when
+  online, always mine, the deployer); remove it. An owner also reads the
+  open requests (Approve, Decline) and everyone's builders (Remove). A
+  lobby `agents` activity reads the panel again.
+- **Members and invites** (owners; `Workspace.Invites`): the open link
+  (who made it, when it stops; `GET invites` names no token), Create link
+  (`POST invites`: the link shown once with Copy; a new one stops the
+  old) and Revoke (`DELETE invites`). The members themselves are Team's.
 - **Connections** (`Workspace.Connections`): the Postgres databases the
   saved queries read, each through a read-only login. An owner sees each
   (its name, what it is, host, port, database, the URL template with
@@ -206,8 +241,28 @@ layout:
   only), tests it (the guard's findings as sentences: reached or why not,
   TLS, whether queries may run and why not, each warning) and deletes it
   (refused while a query names it). A member reads the names and hosts.
-- **Account**: the username, and Log out everywhere (the shell's to do:
-  the page's `Out.LogOutEverywhere`).
+- **Account**: the username, Log out everywhere (the shell's to do: the
+  page's `Out.LogOutEverywhere`) and Revoke my agent keys (`POST
+  /papi/me/agents/revoke`, every workspace), with the sentence that
+  logging out never revokes an agent's key.
+
+## Team (`Workspace.Team`)
+
+`<pageBase>/team` and `<pageBase>/team/<user id>`, a section on the shared
+frame. The rail: every member (`GET members`), their role, when they
+joined and who invited them, the reader marked "(you)". The content: the
+member picked; for an owner, Make an owner / Make a member (`POST
+members/:id/role`) and Remove (`DELETE members/:id`, after a confirm);
+for anyone on their own row, Leave this workspace (`POST leave`, then
+home). A `409 last_owner` reads "A workspace always has an owner: make
+someone else an owner first." With nobody picked an owner reads the
+history (`GET members/events`: joined, left, removed, promoted, demoted).
+A lobby `members` activity, and the reader's own `role` event, read it
+again.
+
+A thread's head offers its starter (and any owner) "Move to my agent" or
+"Move to the deployer" (`POST threads/:id/agent`) while the starter has
+an agent; a builder's line is "<person>'s agent" from its `author.for`.
 
 ## The wire (PR 2's server; docs/api.md)
 
@@ -226,6 +281,9 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |
 | `GET releases?before=` | `{live, releases, more}`; a release's `by: {kind, name}` says who recorded it (`kind` `deployer`, `builder`, or `user`; the deployer's name "Agent"; absent: the deployer) |
 | `POST agents/deployer` | an owner's: `{agent, key, revoked}` (the settings' Agents panel) |
+| `GET agents`, `POST agents/mine`, `agents/requests`, `agents/requests/:id/approve\|decline\|cancel`, `agents/reveal`, `agents/mine/revoke`, `agents/:id/revoke`, `agents/route` | My agent (the settings' Agents panel) |
+| `GET members`, `GET members/events`, `POST members/:id/role`, `DELETE members/:id`, `POST leave` | Team |
+| `GET invites`, `POST invites`, `DELETE invites` | the settings' Members and invites |
 | `GET bell?before=`, `POST bell/read` | the bell's entries and count; `{items}` read, answers `{unread}` |
 | `GET doc-links` | the `#` picker's docs, views, queries (asked only while Docs is shown) |
 
@@ -237,11 +295,14 @@ Images are fetched by the `url` each message carries.
 
 The socket: `/socket` with `_csrf_token` as its connect param; topics
 `w:<workspace uuid>:lobby` (`activity`, and the reader's own `read`,
-`note`, `pinned`) and `w:<workspace uuid>:t:<thread id>` (`message`,
+`note`, `pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
 `card`, `status`, `thread`, `reactions`, `typing`, `doc_event`); the page
 sends `typing` up the thread's channel. `workspace.js` joins only a topic
 matching `^w:[0-9A-Za-z-]{1,64}$`, and leaves the old workspace's lobby
-and thread before joining another's.
+and thread before joining another's. A lobby the server closes after
+letting the page in (the reader removed, or gone in another tab) is told
+to the page as `left`; the page reads the list again, and the unknown
+answer then means `Out.Gone`.
 
 ## Ports
 
@@ -252,7 +313,7 @@ and thread before joining another's.
 | `workspaceIn : (Value -> msg) -> Sub msg` | channel events, scroll, paste, viewer, connection, stash | `Workspace.Page` |
 | `workspaceBell : Maybe String -> Cmd msg` | the bell listens to a workspace's lobby (its topic prefix) or stops | `Workspace.Bell` |
 | `workspaceBellIn : (Value -> msg) -> Sub msg` | the lobby's lines for the bell | `Workspace.Bell` |
-| `workspaceCopy`, `workspaceCameraAnswer` | My agent's copy; the camera (both unwired today) | `AgentPanel`, `Camera` |
+| `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 
 `app.js` installs them: `installWorkspace(app, csrf, { Socket })`, with
 Phoenix's `Socket` from the Hex package in `deps/` (esbuild's `nodePaths`).

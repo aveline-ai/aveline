@@ -11,7 +11,12 @@ import Ui.SignIn as SignIn
 
 
 type alias Model =
-    { signIn : SignIn.Model }
+    { signIn : SignIn.Model
+
+    -- one plain line from where the reader came (a workspace they are no
+    -- longer in), shown above the page
+    , notice : Maybe String
+    }
 
 
 type Msg
@@ -25,13 +30,13 @@ type Out
     | Go String
 
 
-init : Session -> ( Model, Cmd Msg )
-init session =
+init : Session -> Maybe String -> ( Model, Cmd Msg )
+init session notice =
     let
         ( signIn, focus ) =
             SignIn.init { next = "/", email = "" }
     in
-    ( { signIn = signIn }
+    ( { signIn = signIn, notice = notice }
     , if Session.isGuest session then
         Cmd.map SignInMsg focus
 
@@ -72,7 +77,8 @@ view session model =
         Just me ->
             if me.signedIn && not (SignIn.won model.signIn) then
                 Html.section [ id "home", class "av-section" ]
-                    (Html.h1 [ class "av-h1" ] [ Html.text "Your workspaces" ]
+                    (noticeView model
+                        ++ Html.h1 [ class "av-h1" ] [ Html.text "Your workspaces" ]
                         :: (case me.workspaces of
                                 [] ->
                                     [ Html.div [ id "home-empty", class "av-blank" ]
@@ -94,6 +100,16 @@ view session model =
                     [ Html.p [ class "av-lede" ] [ Html.text "Aveline: where a project's people and its agents work together." ]
                     , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
                     ]
+
+
+noticeView : Model -> List (Html msg)
+noticeView model =
+    case model.notice of
+        Just line ->
+            [ Html.p [ class "av-home-notice", id "home-notice", Html.Attributes.attribute "role" "status" ] [ Html.text line ] ]
+
+        Nothing ->
+            []
 
 
 card : Place -> Html msg

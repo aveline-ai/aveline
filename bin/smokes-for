@@ -28,6 +28,9 @@
 #   6. the docs' or the queries' server, the web edge or the client
 #      changed (lib/aveline/{docs,queries}, lib/aveline_web/, assets/)
 #                                              -> test-docs
+#   7. members, invites or agents' server, the web edge or the client
+#      changed (lib/aveline/{workspaces,agents,sign_in}, lib/aveline_web/,
+#      assets/)                                -> test-team
 #
 # Only the smokes in playwright/lanes.txt count: it is the list the gate
 # runs.
@@ -111,6 +114,12 @@ fi
 docs='^(lib/aveline/(docs|queries)(\.ex$|/)|lib/aveline_web/|assets/)'
 if grep -qE "$docs" <<<"$changed" && grep -qx test-docs <<<"$smokes"; then
   pick test-docs "the docs' or queries' server, the web edge or the client changed ($(grep -E "$docs" <<<"$changed" | head -1))"
+fi
+
+# 7. The team: members, invites and builders' server, the web edge, the client.
+team='^(lib/aveline/(workspaces|agents|sign_in)(\.ex$|/)|lib/aveline_web/|assets/)'
+if grep -qE "$team" <<<"$changed" && grep -qx test-team <<<"$smokes"; then
+  pick test-team "members', invites' or agents' server, the web edge or the client changed ($(grep -E "$team" <<<"$changed" | head -1))"
 fi
 
 # In the order picked, each once.

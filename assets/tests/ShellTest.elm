@@ -17,6 +17,7 @@ import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, tag, text)
+import Time
 import Ui.Chrome as Chrome
 import Ui.Drawer as Drawer
 import Ui.Shell as Shell
@@ -45,7 +46,6 @@ until members: a stand-in of its length).
 five : List Topbar.Tab
 five =
     tabsAt Sections.all Route.Inbox
-        ++ [ { entry = { section = Docs, key = "team", label = "Team", route = Route.Inbox, icon = "x" }, active = False, count = Nothing } ]
 
 
 owner : Session.Place
@@ -101,10 +101,10 @@ suite : Test
 suite =
     describe "a workspace's frame"
         [ describe "the top bar"
-            [ test "this build: Chat, Releases, Docs and Queries, side by side, each its own entry" <|
-                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries" ]
-            , test "every section shipped: Docs and Queries join the row; My agent has no entry (it is to be a settings panel)" <|
-                \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries" ]
+            [ test "this build: Chat, Releases, Docs, Queries and Team, side by side, each its own entry" <|
+                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team" ]
+            , test "every section shipped: My agent has no entry (it is a settings panel)" <|
+                \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team" ]
             , test "a section not shipped is not drawn" <|
                 \_ -> keys (tabsAt [ Chat ] Route.Inbox) |> Expect.equal [ "inbox" ]
             , test "an owner's bar and a member's are the same: the sections, the bell, the account; no Connect agent" <|
@@ -158,14 +158,12 @@ suite =
                     [ Topbar.counts { unread = 0, live = Nothing } Chat, Topbar.counts { unread = 12, live = Nothing } Chat ]
                         |> Expect.equal [ Nothing, Just "9+" ]
             , test "a counting entry reserves its count's width" <|
-                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 28 + 25 + 30, 56 + 25 + 30, 28 + 25, 49 + 25 ]
+                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 28 + 25 + 30, 56 + 25 + 30, 28 + 25, 49 + 25, 28 + 25 ]
             , test "an empty count keeps its room in the bar" <|
                 \_ -> frame wide |> Query.has [ id "nav-inbox-count", id "nav-releases-count" ]
             ]
         , describe "the fit rule"
-            [ test "this build's four sections fit at 768: no More" <|
-                \_ -> Topbar.fit (Topbar.budget 768) (tabsAt Sections.shipped Route.Inbox) |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs", "queries" ], [] )
-            , test "five sections at 768: what fits beside More, the rest in it" <|
+            [ test "this build's five sections at 768: what fits beside More, the rest in it" <|
                 \_ -> Topbar.fit (Topbar.budget 768) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team" ] )
             , test "five sections at 820: all, no More" <|
                 \_ -> Topbar.fit (Topbar.budget 820) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs", "queries", "team" ], [] )
@@ -216,7 +214,7 @@ suite =
                 \_ ->
                     Drawer.rows { pageBase = "/w/acme", entries = Sections.visible Sections.shipped, active = Just Chat, count = always Nothing, nested = always [], onPick = always (), settingsActive = False, onSettings = (), switcher = Html.text "", account = Html.text "" }
                         |> List.map (\r -> ( r.entry.key, r.active ))
-                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ) ]
+                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ), ( "team", False ) ]
             , test "on the settings, its Settings row is lit" <|
                 \_ -> frame { wide | width = 390, drawer = True, at = Route.Settings } |> Query.find [ id "nav-settings" ] |> Query.has [ class "is-on" ]
             , test "it opens with focus on the switcher; Escape closes it and gives focus back to the menu button" <|
@@ -251,10 +249,33 @@ suite =
             ]
         , describe "the settings"
             [ test "its panels, in order, from one list" <|
-                \_ -> List.map .title Settings.panels |> Expect.equal [ "Agents", "Connections", "Account" ]
+                \_ -> List.map .title Settings.panels |> Expect.equal [ "Agents", "Members and invites", "Connections", "Account" ]
+            , test "Members and invites is an owner's alone" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Settings.visiblePanels True |> List.map .key |> Expect.equal [ "agents", "invites", "connections", "account" ]
+                        , \_ -> Settings.visiblePanels False |> List.map .key |> Expect.equal [ "agents", "connections", "account" ]
+                        , \_ ->
+                            Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                                |> Html.div []
+                                |> Query.fromHtml
+                                |> Query.findAll [ id "settings-invites" ]
+                                |> Query.count (Expect.equal 0)
+                        ]
+                        ()
+            , test "the account: Revoke my agent keys beside Log out everywhere, and a sentence that logging out never revokes them" <|
+                \_ ->
+                    Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                        |> Html.div []
+                        |> Query.fromHtml
+                        |> Query.find [ id "settings-account" ]
+                        |> Expect.all
+                            [ Query.has [ id "settings-revoke-keys" ]
+                            , Query.has [ text "Logging out never revokes an agent's key" ]
+                            ]
             , test "an owner: the deployer's key to make or rotate" <|
                 \_ ->
-                    Settings.view { owner = True, slug = "acme", username = "ann" } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = True, slug = "acme", username = "ann", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Expect.all
@@ -263,14 +284,14 @@ suite =
                             ]
             , test "a member: who manages the deployer, no key to make" <|
                 \_ ->
-                    Settings.view { owner = False, slug = "acme", username = "bo" } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-agents" ]
                         |> Expect.all [ Query.has [ id "av-connect-owner-only" ], Query.hasNot [ id "av-connect-mint" ] ]
             , test "Log out everywhere is the shell's to do" <|
                 \_ ->
-                    Settings.view { owner = True, slug = "acme", username = "ann" } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = True, slug = "acme", username = "ann", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-logout-everywhere" ]
