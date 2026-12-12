@@ -210,7 +210,9 @@ lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens 
                                  context, pending, signed_in, login_token (schema)
 lib/aveline/accounts/            username_rules and session_rules (pure), users and sessions (stores), reader, schemas
 lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
-lib/aveline/workspaces/          rules (pure), store, place, new_workspace, schemas
+lib/aveline/workspaces/          rules and member_rules (pure), store and members (stores), member_doors
+                                 (members, invites, roles), live (role changes to channels), place, invite,
+                                 new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
 lib/aveline/release.ex           migrate, sign_in_link, mint_deployer (operator); lib/mix/tasks/aveline.sign_in_link.ex
@@ -257,5 +259,5 @@ docs/                            identity, api, agents, queries, testing, design
 ## Not built yet
 
 PR 4 docs (the client half, on Ui.TwoPane); PR 5 builder agents; PR 6
-queries and connections (the client half, on Ui.TwoPane); PR 7 members and invites (until then
-`SIGNUP=invite` is closed); PR 9 the first instance.
+queries and connections (the client half, on Ui.TwoPane); the members page and the invite page's client
+(the server half of PR 7 is in: docs/api.md, "Members"); PR 9 the first instance.

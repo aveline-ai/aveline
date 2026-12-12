@@ -19,7 +19,7 @@ defmodule Aveline.Chat.People do
       GET    /files/:id              an image
       GET    /bell?before=           the bell's entries and its count
       POST   /bell/read              {items: [{subject, at_ms}]}
-      GET    /members                the workspace's people and their roles
+      GET    /members                (Aveline.Workspaces.MemberDoors: the people, roles, joined, invited by)
 
   The workspace door has already let only a member of this workspace in
   (`AvelineWeb.Plugs.WorkspaceDoor`): everyone else met the unknown
@@ -352,22 +352,6 @@ defmodule Aveline.Chat.People do
       {:send, words} -> object([{"label", words}, {"action", "send"}])
       {:attach, label} -> object([{"label", label}, {"action", "attach"}])
     end)
-  end
-
-  @doc """
-  `GET /members`: `{members: [{id, name, role}]}`, the workspace's people
-  by name (whom an aside may tag, and who holds which role).
-  """
-  @spec members_json(Scope.t(), Member.t()) :: answer()
-  def members_json(scope, me) do
-    with {:ok, _} <- enter(me) do
-      members =
-        Enum.map(Store.members(scope), fn {id, name, role} ->
-          object([{"id", id}, {"name", name}, {"role", role}])
-        end)
-
-      {:ok, ok([{"members", members}])}
-    end
   end
 
   # ---------- Images ----------

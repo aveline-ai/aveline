@@ -8,7 +8,9 @@ defmodule AvelineWeb.Shell do
     * `me`: who is reading (`AvelineWeb.Who`): signed in, username,
       workspaces; **never the email**, since a page is HTML a cache or a
       saved copy can keep;
-    * `login`: only on the page a mailed link opens, what its token names.
+    * `login`: only on the page a mailed link opens, what its token names;
+    * `invite`: only on a valid invite link's page, the workspace's name
+      and the reader's role there.
 
   It is the reader's own page: served `private, no-store` (the controller).
   """
@@ -18,6 +20,7 @@ defmodule AvelineWeb.Shell do
           required(:me) => map() | nil,
           required(:csrf) => String.t() | nil,
           required(:login) => map() | nil,
+          optional(:invite) => map() | nil,
           required(:no_index) => boolean(),
           required(:css) => String.t(),
           required(:js) => String.t()
@@ -34,6 +37,7 @@ defmodule AvelineWeb.Shell do
       meta("csrf-token", a.csrf),
       meta("me", a.me && Jason.encode!(a.me)),
       meta("login", a.login && Jason.encode!(a.login)),
+      meta("invite", a[:invite] && Jason.encode!(a.invite)),
       meta("robots", if(a.no_index, do: "noindex")),
       "<title>",
       escape(a.title),

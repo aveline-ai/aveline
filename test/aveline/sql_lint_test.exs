@@ -5,17 +5,25 @@ defmodule Aveline.SqlLintTest do
   `INTO` or `UPDATE` one) says `workspace_id`. A statement is a string
   literal, or a chain of them joined with `<>` (the stores build their SQL
   so), with interpolations left out. The allowlist names each exception
-  and why; it is empty.
+  and why.
   """
   use ExUnit.Case, async: true
 
-  @scoped ~w(agents threads messages files reads aside_tags reactions pins presence releases forms grids)
+  @scoped ~w(agents threads messages files reads aside_tags reactions pins presence releases forms grids
+             invites membership_events)
   @names Enum.join(@scoped, "|")
   @names_table ~r/\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:#{@names})\b/i
 
   # {file, a fragment of the statement}: why it may name a workspace table
   # without workspace_id.
-  @allowlist []
+  @allowlist [
+    # An invite link is found by its token alone: the token names its
+    # workspace, which every following statement then carries.
+    {"lib/aveline/workspaces/members.ex", "WHERE i.token_hash = $1 AND w.deleted_at IS NULL"},
+    # A sign-in's held invite, checked by its id alone at redemption: the
+    # id came from a row this instance wrote from a valid token.
+    {"lib/aveline/workspaces/members.ex", "WHERE i.id = $1::text::uuid AND w.deleted_at IS NULL"}
+  ]
 
   defp statements(ast) do
     {_, found} =

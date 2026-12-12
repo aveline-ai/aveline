@@ -15,13 +15,14 @@ defmodule Aveline.SignIn.LoginTokens do
   alias Aveline.SignIn.{LoginToken, Pending, Rules}
 
   @type issue :: %{
-          email: String.t(),
-          token_hash: binary(),
-          code_hash: binary() | nil,
-          browser_hash: binary() | nil,
-          next: String.t() | nil,
-          may_create: boolean(),
-          now: DateTime.t()
+          required(:email) => String.t(),
+          required(:token_hash) => binary(),
+          required(:code_hash) => binary() | nil,
+          required(:browser_hash) => binary() | nil,
+          required(:next) => String.t() | nil,
+          required(:may_create) => boolean(),
+          optional(:invite_id) => Ecto.UUID.t() | nil,
+          required(:now) => DateTime.t()
         }
 
   @doc "Write a sign-in in flight, good for `Rules.ttl_s/0` from `now`."
@@ -34,6 +35,7 @@ defmodule Aveline.SignIn.LoginTokens do
       browser_hash: row.browser_hash,
       next: row.next,
       may_create: row.may_create,
+      invite_id: Map.get(row, :invite_id),
       expires_at: DateTime.add(now, Rules.ttl_s(), :second),
       inserted_at: now
     })
@@ -137,5 +139,5 @@ defmodule Aveline.SignIn.LoginTokens do
   defp to_pending(nil), do: nil
 
   defp to_pending(%LoginToken{} = row),
-    do: %Pending{email: row.email, next: row.next, may_create: row.may_create}
+    do: %Pending{email: row.email, next: row.next, may_create: row.may_create, invite_id: row.invite_id}
 end

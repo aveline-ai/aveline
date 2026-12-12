@@ -57,9 +57,6 @@ defmodule AvelineWeb.Api.ChatController do
   def releases(conn, params),
     do: reply(conn, Aveline.Releases.list_json(Conn.scope(conn), Conn.member(conn), opt_string(params["before"])))
 
-  @spec members(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def members(conn, _params), do: reply(conn, People.members_json(Conn.scope(conn), Conn.member(conn)))
-
   @spec create(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def create(conn, params), do: post(conn, nil, params)
 

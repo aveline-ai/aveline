@@ -14,6 +14,7 @@ defmodule Aveline.SignIn.LoginToken do
     field :browser_hash, :binary
     field :next, :string
     field :may_create, :boolean, default: false
+    field :invite_id, :binary_id
     field :expires_at, :utc_datetime_usec
     field :consumed_at, :utc_datetime_usec
     field :attempts, :integer, default: 0

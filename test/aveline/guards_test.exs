@@ -141,7 +141,7 @@ defmodule Aveline.GuardsTest do
     defmodule Fine do
       @moduledoc "#{@marker}"
       alias Aveline.SignIn.{Pending, SignupMode}
-      def a(p), do: {Pending, SignupMode.may_create?(p)}
+      def a(p), do: {Pending, SignupMode.may_create?(p, true)}
     end
     """
 

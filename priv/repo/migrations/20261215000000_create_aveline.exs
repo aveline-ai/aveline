@@ -6,7 +6,8 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   the section that names it.
 
   Global tables (PR 1): users, login_tokens, code_strikes, sessions,
-  workspaces, memberships. Workspace-scoped (PR 2, the chat): agents,
+  workspaces, memberships; with the memberships (PR 7), the scoped
+  invites and membership_events. Workspace-scoped (PR 2, the chat): agents,
   threads, messages, files, reads, aside_tags, reactions, pins, presence,
   releases, forms, grids; (PR 4, docs): docs, doc_tags, doc_views,
   doc_mentions, doc_events; (PR 6) connections, queries. Every table a later PR adds inside a workspace carries
@@ -47,6 +48,9 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
       # The operator's `--create`: this sign-in may make the account
       # whatever SIGNUP says.
       add :may_create, :boolean, null: false, default: false
+      # The invite the asking browser held (SIGNUP=invite): a new account
+      # may be made only while that invite is still valid at redemption.
+      add :invite_id, :binary_id
       add :expires_at, :utc_datetime_usec, null: false
       add :consumed_at, :utc_datetime_usec
       add :attempts, :integer, null: false, default: 0
@@ -118,11 +122,50 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
 
       add :user_id, references(:users, type: :binary_id, on_delete: :delete_all), primary_key: true
       add :role, :text, null: false
+      # Who made the invite this person joined by (null for a workspace's
+      # maker, or an invite's maker since gone). Joined: inserted_at.
+      add :invited_by, references(:users, type: :binary_id, on_delete: :nilify_all)
       timestamps()
     end
 
     create constraint(:memberships, :memberships_role, check: "role IN ('owner', 'member')")
     create index(:memberships, [:user_id])
+
+    # An invite link (docs/identity.md, "Invites"): its token's sha256 only,
+    # one active per workspace (making a new one revokes the old), 14 days,
+    # usable by anyone holding it until then; joining makes a member.
+    create table(:invites, primary_key: false) do
+      add :id, :binary_id, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :token_hash, :binary, null: false
+      add :created_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :expires_at, :utc_datetime_usec, null: false
+      add :revoked_at, :utc_datetime_usec
+      add :revoked_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      timestamps(updated_at: false)
+    end
+
+    create unique_index(:invites, [:token_hash])
+    create unique_index(:invites, [:workspace_id, :id])
+    create unique_index(:invites, [:workspace_id], where: "revoked_at IS NULL", name: :invites_one_active)
+
+    # Every change of who holds a role here, and who made it
+    # (traceability): joined, left, removed, promoted, demoted.
+    create table(:membership_events) do
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :user_id, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :actor_id, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :kind, :text, null: false
+      add :from_role, :text
+      add :to_role, :text
+      timestamps(updated_at: false)
+    end
+
+    create unique_index(:membership_events, [:workspace_id, :id])
+
+    create constraint(:membership_events, :membership_events_kind,
+             check: "kind IN ('joined', 'left', 'removed', 'promoted', 'demoted')"
+           )
 
     # ---------- Workspace-scoped tables: PR 2 onward ----------
     #
@@ -752,6 +795,8 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
     for table <- ~w(queries connections doc_events doc_mentions doc_views doc_tags docs grids forms releases presence pins reactions aside_tags reads files messages threads agents),
         do: execute("DROP TABLE IF EXISTS #{table} CASCADE")
 
+    drop table(:membership_events)
+    drop table(:invites)
     drop table(:memberships)
     execute("DROP TRIGGER workspaces_slug_immutable ON workspaces")
     execute("DROP FUNCTION workspaces_slug_immutable()")
