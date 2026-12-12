@@ -499,8 +499,8 @@ defmodule Aveline.QueriesRunnerTest do
           "selectx 1",
           "/* unclosed SELECT 1"
         ] do
-      assert run(sql) == {:error, Queries.not_a_query()}, sql
-      assert Queries.check_sql(sql) == {:error, Queries.not_a_query()}, sql
+      assert run(sql) == {:error, Aveline.Queries.Refusal.not_a_query()}, sql
+      assert Queries.check_sql(sql) == {:error, {:invalid, :sql, :not_a_query}}, sql
     end
 
     for sql <- [
@@ -564,8 +564,8 @@ defmodule Aveline.QueriesRunnerTest do
   test "a carriage return ends a line comment, as Postgres has it" do
     sql = "-- x\rDELETE FROM users WHERE id IN\n(select 1)"
     refute Queries.query_start?(sql)
-    assert Queries.check_sql(sql) == {:error, Queries.not_a_query()}
-    assert run(sql) == {:error, Queries.not_a_query()}
+    assert Queries.check_sql(sql) == {:error, {:invalid, :sql, :not_a_query}}
+    assert run(sql) == {:error, Aveline.Queries.Refusal.not_a_query()}
     assert {:ok, %{rows: [[1]]}} = run("-- the count\rSELECT 1 AS n")
   end
 

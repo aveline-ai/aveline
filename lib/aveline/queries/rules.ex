@@ -9,6 +9,7 @@ defmodule Aveline.Queries.Rules do
   """
 
   alias Aveline.Docs.Rules, as: Docs
+  alias Aveline.Line
 
   @name ~r/^[a-z][a-z0-9-]{0,39}$/
 
@@ -58,45 +59,40 @@ defmodule Aveline.Queries.Rules do
   @spec name?(term()) :: boolean()
   def name?(name), do: is_binary(name) and Regex.match?(@name, name)
 
-  @spec check_name(term()) :: {:ok, String.t()} | {:error, String.t()}
+  @typedoc "A refusal of a field (rendered by `Aveline.Queries.Refusal`)."
+  @type refusal :: Aveline.Queries.Refusal.t()
+
+  @spec check_name(term()) :: {:ok, String.t()} | {:error, refusal()}
   def check_name(name) when is_binary(name) do
-    if name?(name),
-      do: {:ok, name},
-      else: {:error, "A name is lowercase letters, digits and hyphens, starting with a letter, 40 at most."}
+    if name?(name), do: {:ok, name}, else: {:error, {:invalid, :name, :format}}
   end
 
-  def check_name(_), do: {:error, "A query needs a name."}
+  def check_name(_), do: {:error, {:invalid, :name, :missing}}
 
-  @spec check_description(term()) :: {:ok, String.t()} | {:error, String.t()}
-  def check_description(raw) when is_binary(raw),
-    do: Docs.check_tag_description(raw) |> relabel()
+  @spec check_description(term()) :: {:ok, String.t()} | {:error, refusal()}
+  def check_description(raw) when is_binary(raw) do
+    case Line.check(raw, Docs.max_tag_description()) do
+      {:ok, words} -> {:ok, words}
+      {:error, line} -> {:error, {:invalid, :description, line}}
+    end
+  end
 
-  def check_description(_), do: {:error, "A query needs a description: what it answers."}
+  def check_description(_), do: {:error, {:invalid, :description, :missing}}
 
-  defp relabel({:error, sentence}),
-    do: {:error, String.replace(sentence, "A description", "A query's description")}
-
-  defp relabel(ok), do: ok
-
-  @spec check_sql(term()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_sql(term()) :: {:ok, String.t()} | {:error, refusal()}
   def check_sql(raw) when is_binary(raw) do
     sql = raw |> String.replace("\r\n", "\n") |> String.replace("\r", "\n") |> String.trim()
 
     cond do
-      sql == "" -> {:error, "A query needs its SQL."}
-      not String.valid?(sql) or String.contains?(sql, <<0>>) -> {:error, "Plain text only."}
-      String.length(sql) > max_sql() -> {:error, "A query is 10,000 characters at most."}
-      not query_start?(sql) -> {:error, not_a_query()}
+      sql == "" -> {:error, {:invalid, :sql, :missing}}
+      not String.valid?(sql) or String.contains?(sql, <<0>>) -> {:error, {:invalid, :sql, :not_text}}
+      String.length(sql) > max_sql() -> {:error, {:invalid, :sql, :too_long}}
+      not query_start?(sql) -> {:error, {:invalid, :sql, :not_a_query}}
       true -> {:ok, sql}
     end
   end
 
-  def check_sql(_), do: {:error, "A query needs its SQL."}
-
-  @doc "What a saved SQL that does not start as a query is told."
-  @spec not_a_query() :: String.t()
-  def not_a_query,
-    do: "A saved query reads: it starts with SELECT, WITH, VALUES, TABLE or a parenthesis."
+  def check_sql(_), do: {:error, {:invalid, :sql, :missing}}
 
   @doc """
   Whether SQL starts as a query: its first word, after whitespace and
@@ -135,8 +131,16 @@ defmodule Aveline.Queries.Rules do
   defp skip_block(<<_::utf8, rest::binary>>, depth), do: skip_block(rest, depth)
   defp skip_block(<<_, rest::binary>>, depth), do: skip_block(rest, depth)
 
-  @spec check_why(term()) :: {:ok, String.t()} | {:error, String.t()}
-  def check_why(raw), do: Docs.check_why(raw)
+  @spec check_why(term()) :: {:ok, String.t()} | {:error, refusal()}
+  def check_why(raw) when is_binary(raw) do
+    case Line.check(raw, Docs.max_why()) do
+      {:ok, why} -> {:ok, why}
+      {:error, :empty} -> {:error, {:invalid, :why, :missing}}
+      {:error, line} -> {:error, {:invalid, :why, line}}
+    end
+  end
+
+  def check_why(_), do: {:error, {:invalid, :why, :missing}}
 
   @doc "The saved SQL as it is sent: trimmed, a trailing semicolon dropped."
   @spec body(String.t()) :: String.t()
@@ -237,36 +241,34 @@ defmodule Aveline.Queries.Rules do
   most an `sslmode` in the query string (`disable`, `require`,
   `verify-full`; `prefer`, `allow` and `verify-ca` read as `require`).
   `{:ok, %{user, host, port, database, tls}}` (`tls`: `:off`, `:on`,
-  `:verify`; none given is `:on`) or `{:error, sentence}`.
+  `:verify`; none given is `:on`) or `{:error, {:invalid, :url, reason}}`.
   """
-  @spec check_template(term()) :: {:ok, map()} | {:error, String.t()}
+  @spec check_template(term()) :: {:ok, map()} | {:error, refusal()}
   def check_template(raw) when is_binary(raw) do
     url = String.trim(raw)
     uri = URI.parse(url)
 
-    with true <- String.length(url) <= 2000 || {:error, "A URL is 2,000 characters at most."},
-         true <-
-           uri.scheme in ["postgres", "postgresql"] ||
-             {:error, "A connection is postgres://user:<password>@host:5432/database."},
+    with true <- String.length(url) <= 2000 || url_error(:too_long),
+         true <- uri.scheme in ["postgres", "postgresql"] || url_error(:scheme),
          [user, "<password>"] <-
-           String.split(uri.userinfo || "", ":", parts: 2) |> pad_userinfo() ||
-             {:error, "Write the password as <password>: it is kept apart, encrypted."},
-         true <-
-           (user != "" and not String.contains?(url, ["\n", "\r", <<0>>])) || {:error, "A connection names its user."},
-         true <- (is_binary(uri.host) and uri.host != "") || {:error, "A connection names its host."},
+           String.split(uri.userinfo || "", ":", parts: 2) |> pad_userinfo() || url_error(:password_placeholder),
+         true <- (user != "" and not String.contains?(url, ["\n", "\r", <<0>>])) || url_error(:user),
+         true <- (is_binary(uri.host) and uri.host != "") || url_error(:host),
          database when database != "" <- String.trim_leading(uri.path || "", "/") || "",
-         true <- Regex.match?(~r/^[A-Za-z0-9_.-]{1,63}$/, database) || {:error, "A connection names its database."},
+         true <- Regex.match?(~r/^[A-Za-z0-9_.-]{1,63}$/, database) || url_error(:database),
          {:ok, tls} <- tls_of(uri.query) do
       {:ok,
        %{user: URI.decode(user), host: String.downcase(uri.host), port: uri.port || 5432, database: database, tls: tls}}
     else
-      {:error, sentence} -> {:error, sentence}
-      "" -> {:error, "A connection names its database."}
-      _ -> {:error, "Write the password as <password>: it is kept apart, encrypted."}
+      {:error, reason} -> {:error, reason}
+      "" -> url_error(:database)
+      _ -> url_error(:password_placeholder)
     end
   end
 
-  def check_template(_), do: {:error, "A connection needs its URL."}
+  def check_template(_), do: url_error(:missing)
+
+  defp url_error(reason), do: {:error, {:invalid, :url, reason}}
 
   defp pad_userinfo([user, pass]), do: [user, pass]
   defp pad_userinfo(_), do: nil
@@ -277,30 +279,30 @@ defmodule Aveline.Queries.Rules do
     case URI.decode_query(query) do
       params when map_size(params) == 0 -> {:ok, :on}
       %{"sslmode" => mode} = params when map_size(params) == 1 -> tls_mode(String.downcase(mode))
-      _ -> {:error, "A connection's URL takes sslmode alone after the ?."}
+      _ -> url_error(:query)
     end
   end
 
   defp tls_mode("disable"), do: {:ok, :off}
   defp tls_mode(m) when m in ["allow", "prefer", "require", "verify-ca"], do: {:ok, :on}
   defp tls_mode("verify-full"), do: {:ok, :verify}
-  defp tls_mode(_), do: {:error, "sslmode is disable, require or verify-full."}
+  defp tls_mode(_), do: url_error(:sslmode)
 
   @doc "A password: 1 to 1,000 characters, no line break or NUL."
-  @spec check_password(term()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_password(term()) :: {:ok, String.t()} | {:error, refusal()}
   def check_password(raw) when is_binary(raw) do
     cond do
-      raw == "" -> {:error, "A connection needs its password."}
-      String.length(raw) > 1000 -> {:error, "A password is 1,000 characters at most."}
-      String.contains?(raw, ["\n", "\r", <<0>>]) -> {:error, "A password is one line."}
+      raw == "" -> {:error, {:invalid, :password, :missing}}
+      String.length(raw) > 1000 -> {:error, {:invalid, :password, :too_long}}
+      String.contains?(raw, ["\n", "\r", <<0>>]) -> {:error, {:invalid, :password, :multiline}}
       true -> {:ok, raw}
     end
   end
 
-  def check_password(_), do: {:error, "A connection needs its password."}
+  def check_password(_), do: {:error, {:invalid, :password, :missing}}
 
   @doc "A connection's fields as a create gives them."
-  @spec check_connection(term()) :: {:ok, map()} | {:error, String.t()}
+  @spec check_connection(term()) :: {:ok, map()} | {:error, refusal()}
   def check_connection(body) when is_map(body) do
     with {:ok, name} <- check_name(body["name"]) |> relabel_name(),
          {:ok, description} <- check_description(body["description"]),
@@ -318,10 +320,9 @@ defmodule Aveline.Queries.Rules do
     end
   end
 
-  def check_connection(_), do: {:error, "A connection is {name, description, url, password}."}
+  def check_connection(_), do: {:error, {:invalid, :connection, :shape}}
 
-  defp relabel_name({:error, _}),
-    do: {:error, "A connection's name is lowercase letters, digits and hyphens, starting with a letter, 40 at most."}
+  defp relabel_name({:error, _}), do: {:error, {:invalid, :connection_name, :format}}
 
   defp relabel_name(ok), do: ok
 end
