@@ -62,15 +62,6 @@ defmodule Aveline.Chat.Rules do
   def max_message_image_bytes, do: 24_000_000
 
   @doc """
-  The one answer for anybody the workspace does not exist for, and for
-  anything in it that is not there, rendered (the same as an unknown
-  address): what the areas still speaking the envelope's errors return.
-  The chat's own doors return the reason, `:not_found`.
-  """
-  @spec not_found() :: Aveline.Chat.Json.error()
-  def not_found, do: Aveline.Chat.Refusal.render(:not_found)
-
-  @doc """
   The largest number a cursor or an id from a request may be (2^62): an id
   is a bigint and a cursor becomes a timestamp, and a number past either
   would be a 500, not a "nothing there".

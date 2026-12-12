@@ -145,6 +145,6 @@ defmodule AvelineWeb.Api.ChatController do
   """
   @spec mint_deployer(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def mint_deployer(conn, _params) do
-    reply(conn, Aveline.Agents.Doors.mint_deployer_json(Conn.scope(conn), Conn.member(conn), DateTime.utc_now()))
+    said(conn, Aveline.Agents.Doors.mint_deployer_json(Conn.scope(conn), Conn.member(conn), DateTime.utc_now()))
   end
 end

@@ -57,7 +57,6 @@ defmodule Aveline.Chat.AgentDoors do
     AgentCommands,
     Commands,
     Facts,
-    Json,
     Limiter,
     People,
     Refusal,
@@ -73,19 +72,6 @@ defmodule Aveline.Chat.AgentDoors do
 
   @spec inbox_limit() :: pos_integer()
   def inbox_limit, do: 100
-
-  @doc """
-  Whether the agent may write in the thread (a row of `Aveline.Chat.Store.Threads`):
-  `AgentCommands.owns/2`, its refusal rendered, for the docs' doors, which
-  still speak the envelope's errors.
-  """
-  @spec owns(Agent.t(), map()) :: :ok | {:error, Json.error()}
-  def owns(%Agent{} = agent, thread) do
-    case AgentCommands.owns(Facts.agent(agent), Facts.thread(thread)) do
-      :ok -> :ok
-      {:error, reason} -> {:error, Refusal.render(reason)}
-    end
-  end
 
   # A builder as a status names it: `%{id, name}`; nil for the deployer.
   defp builder_ref(%Agent{kind: "builder", id: id, name: name}), do: %{id: id, name: name}

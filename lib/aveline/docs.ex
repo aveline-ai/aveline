@@ -36,7 +36,7 @@ defmodule Aveline.Docs do
   import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Agents.Agent
-  alias Aveline.Chat.{AgentDoors, Limiter, People, Scope, Wire}
+  alias Aveline.Chat.{AgentCommands, Facts, Limiter, People, Scope, Wire}
   alias Aveline.Chat.Store, as: ChatStore
   alias Aveline.Docs.{Commands, Json, Links, Refusal, Search, Store, Version, Views}
   alias Aveline.Docs.Rules, as: Docs
@@ -65,13 +65,8 @@ defmodule Aveline.Docs do
   defp may_write({:person, user_id, _}), do: acting(user_id)
   defp may_write({:agent, _}), do: :ok
 
-  # An account's minute of acts (the chat's bucket), as this area's reason.
-  defp acting(user_id) do
-    with {:error, chat} <- People.acting(user_id) do
-      {:ok, reason} = Aveline.Refusal.from_chat(chat)
-      {:error, reason}
-    end
-  end
+  # An account's minute of acts (the chat's bucket): `{:rate_limited, s}`.
+  defp acting(user_id), do: People.acting(user_id)
 
   defp cap({:person, _, _}), do: Docs.person_day()
   defp cap({:agent, %{kind: "builder"}}), do: Docs.builder_day()
@@ -578,11 +573,9 @@ defmodule Aveline.Docs do
   # The chat's rule (a builder writes in its own threads), its refusal as
   # this area's reason.
   defp owns(agent, thread) do
-    not_yours = AgentDoors.not_yours_error()
-
-    case AgentDoors.owns(agent, thread) do
+    case AgentCommands.owns(Facts.agent(agent), Facts.thread(thread)) do
       :ok -> :ok
-      {:error, ^not_yours} -> {:error, {:forbidden, :not_your_thread}}
+      {:error, :not_your_thread} -> {:error, {:forbidden, :not_your_thread}}
     end
   end
 

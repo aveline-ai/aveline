@@ -45,7 +45,7 @@ defmodule Aveline.Chat.People do
   alias Aveline.Chat.Bell.Rules, as: BellRules
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Forms.Store, as: Forms
-  alias Aveline.Chat.{Commands, Facts, Json, Limiter, Member, Refusal, Rules, Scope, Store, Uploads, Wire}
+  alias Aveline.Chat.{Commands, Facts, Limiter, Member, Refusal, Rules, Scope, Store, Uploads, Wire}
 
   @typedoc "A door's answer: the JSON, or a refusal as data."
   @type answer :: {:ok, String.t()} | {:error, Refusal.t()}
@@ -317,23 +317,12 @@ defmodule Aveline.Chat.People do
   defp acts(user_id), do: allow([{"chat_act:" <> user_id <> ":minute", acts_per_minute(), 60}])
 
   @doc """
-  Spend one of the account's minute of acts: `:ok`, or the 429 rendered
-  (the docs', builders' and queries' doors still speak the envelope's
-  errors: `Aveline.Refusal.from_chat/1` reads it back).
+  Spend one of the account's minute of acts (rename, archive, mark read,
+  answer; the docs', queries' and builders' writes share it): `:ok`, or
+  the reason, `{:rate_limited, s}`.
   """
-  @spec acting(String.t()) :: :ok | {:error, Json.error()}
-  def acting(user_id), do: rendered(acts(user_id))
-
-  @doc "A refusal from the limiter as the envelope's error (for the areas still speaking it)."
-  @spec limited({:refused, String.t(), integer()}) :: Json.error()
-  def limited({:refused, _key, retry_after_s}), do: Refusal.render({:rate_limited, max(retry_after_s, 1)})
-
-  @doc "`Aveline.Chat.Commands.field/3`, its refusal rendered (for the areas still speaking the envelope's errors)."
-  @spec field(term(), String.t(), (term() -> boolean())) :: {:ok, term()} | {:error, Json.error()}
-  def field(body, key, ok?), do: rendered(Commands.field(body, key, ok?))
-
-  defp rendered({:error, reason}), do: {:error, Refusal.render(reason)}
-  defp rendered(ok), do: ok
+  @spec acting(String.t()) :: :ok | {:error, {:rate_limited, pos_integer()}}
+  def acting(user_id), do: acts(user_id)
 
   # Rename and archive: the thread's maker or an owner (one act).
   defp manage(scope, %Member{user_id: user_id, role: role}, raw_id) do
