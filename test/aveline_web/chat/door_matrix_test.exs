@@ -46,7 +46,29 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"GET", "/bell", :member, nil},
     {"POST", "/bell/read", :member, %{"items" => []}},
     {"GET", "/members", :member, nil},
-    {"POST", "/agents/deployer", :owner, %{}}
+    {"POST", "/agents/deployer", :owner, %{}},
+    {"GET", "/docs", :member, nil},
+    {"POST", "/docs", :member, %{"title" => "New one", "body" => "b", "why" => "w"}},
+    {"GET", "/docs/:doc", :member, nil},
+    {"GET", "/docs/:doc/history", :member, nil},
+    {"POST", "/docs/:doc", :member, %{"base" => 1, "body" => "b2", "why" => "w"}},
+    {"POST", "/docs/:doc/edit", :member,
+     %{"base" => 1, "why" => "w", "edits" => [%{"replace" => "body", "with" => "text"}]}},
+    {"POST", "/docs/:doc/restore", :member, %{"version" => 1, "why" => "w"}},
+    {"POST", "/docs/:doc/questions", :member, %{"add" => "Why?", "why" => "w"}},
+    {"POST", "/docs/:doc/delete", :member, %{"why" => "w"}},
+    {"POST", "/docs/:doc/undelete", :member, %{"why" => "w"}},
+    {"GET", "/doc-questions", :member, nil},
+    {"GET", "/doc-links", :member, nil},
+    {"GET", "/doc-tags", :member, nil},
+    {"POST", "/doc-tags", :member, %{"slug" => "kind:new", "description" => "d"}},
+    {"POST", "/doc-tags/:tag", :member, %{"description" => "changed"}},
+    {"POST", "/doc-tags/:tag/delete", :member, %{}},
+    {"GET", "/docs-board?view=:view", :member, nil},
+    {"GET", "/doc-views", :member, nil},
+    {"POST", "/doc-views", :member, %{"name" => "Another"}},
+    {"POST", "/doc-views/:view", :member, %{"name" => "Renamed"}},
+    {"POST", "/doc-views/:view/delete", :member, %{}}
   ]
 
   @agents [
@@ -71,7 +93,30 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/forms/:form/withdraw", :both, %{}},
     {"GET", "/releases", :both, nil},
     {"POST", "/releases", :deployer,
-     %{"version" => "v9", "sha" => String.duplicate("a", 40), "text" => "x", "thread_ids" => [:thread]}}
+     %{"version" => "v9", "sha" => String.duplicate("a", 40), "text" => "x", "thread_ids" => [:thread]}},
+    {"GET", "/orientation", :both, nil},
+    {"GET", "/docs", :both, nil},
+    {"POST", "/docs", :both, %{"title" => "Agent's", "body" => "b", "why" => "w", "thread" => :thread}},
+    {"GET", "/docs/:doc", :both, nil},
+    {"GET", "/docs/:doc/history", :both, nil},
+    {"POST", "/docs/:doc", :both, %{"base" => 1, "body" => "b2", "why" => "w"}},
+    {"POST", "/docs/:doc/edit", :both,
+     %{"base" => 1, "why" => "w", "edits" => [%{"replace" => "body", "with" => "text"}]}},
+    {"POST", "/docs/:doc/restore", :both, %{"version" => 1, "why" => "w"}},
+    {"POST", "/docs/:doc/questions", :both, %{"add" => "Why?", "why" => "w"}},
+    {"POST", "/docs/:doc/delete", :both, %{"why" => "w"}},
+    {"POST", "/docs/:doc/undelete", :both, %{"why" => "w"}},
+    {"GET", "/doc-questions", :both, nil},
+    {"GET", "/doc-links", :both, nil},
+    {"GET", "/doc-tags", :both, nil},
+    {"POST", "/doc-tags", :both, %{"slug" => "kind:agent", "description" => "d"}},
+    {"POST", "/doc-tags/:tag", :both, %{"description" => "changed"}},
+    {"POST", "/doc-tags/:tag/delete", :both, %{}},
+    {"GET", "/docs-board?view=:view", :both, nil},
+    {"GET", "/doc-views", :both, nil},
+    {"POST", "/doc-views", :both, %{"name" => "Agent view"}},
+    {"POST", "/doc-views/:view", :both, %{"name" => "Renamed"}},
+    {"POST", "/doc-views/:view/delete", :both, %{}}
   ]
 
   test "the matrix is the router: every workspace door has a row, every row a door" do
@@ -88,8 +133,11 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
           for({verb, path, _, _} <- @agents, do: {:agent, verb, normalize(path)})
       )
 
-    assert MapSet.difference(routes, rows) == MapSet.new(), "doors without a row"
-    assert MapSet.difference(rows, routes) == MapSet.new(), "rows without a door"
+    assert MapSet.difference(routes, rows) == MapSet.new(),
+           "doors without a row: #{inspect(MapSet.difference(routes, rows))}"
+
+    assert MapSet.difference(rows, routes) == MapSet.new(),
+           "rows without a door: #{inspect(MapSet.difference(rows, routes))}"
   end
 
   defp door_kind("/papi/workspaces/:slug" <> _), do: :people
@@ -100,6 +148,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     path
     |> String.replace(~r{^/papi/workspaces/:slug}, "")
     |> String.replace(~r{^/api/workspaces/:slug/agent}, "")
+    |> String.replace(~r{\?.*$}, "")
     |> String.replace(~r{:[a-z_]+}, ":x")
     |> then(&if(&1 == "", do: "/", else: &1))
   end
@@ -123,12 +172,31 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
       })
       |> ok!()
 
+    tag = "status:#{name}open"
+    person_post(ws, owner, "/doc-tags", %{"slug" => tag, "description" => "Open in #{name}"}) |> ok!()
+
+    %{"doc" => %{"slug" => doc}} =
+      person_post(ws, owner, "/docs", %{
+        "title" => "Secret plan #{name}",
+        "body" => "## Plan\n\nThe body of #{name}'s xyzzy#{name} plan.",
+        "tags" => [tag],
+        "questions" => ["What is the xyzzy#{name} plan?"],
+        "why" => "Kept for #{name}."
+      })
+      |> ok!()
+
+    %{"view" => %{"slug" => view}} =
+      person_post(ws, owner, "/doc-views", %{"name" => "Board #{name}", "group_by" => "status", "layout" => "board"})
+      |> ok!()
+
+    agent_post(ws, key, "/messages", %{"thread_id" => thread, "text" => "See #doc:#{doc}."}) |> ok!()
+
     %{
       ws: ws,
       owner: owner,
       member: member,
       key: key,
-      ids: %{thread: thread, message: message, card: card, file: file, form: form}
+      ids: %{thread: thread, message: message, card: card, file: file, form: form, doc: doc, tag: tag, view: view}
     }
   end
 
@@ -251,7 +319,16 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     end
   end
 
-  @nothing %{thread: 999_999_999, message: 999_999_999, card: 999_999_999, file: 999_999_999, form: 999_999_999}
+  @nothing %{
+    thread: 999_999_999,
+    message: 999_999_999,
+    card: 999_999_999,
+    file: 999_999_999,
+    form: 999_999_999,
+    doc: "no-such-doc",
+    tag: "status:nothing",
+    view: "no-such-view"
+  }
 
   defp with_ids?(path, body),
     do: path =~ ":" or (is_map(body) and Enum.any?(Map.values(body), &(&1 in [:thread, [:thread]])))
@@ -302,23 +379,104 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
 
   test "the control: A's own callers pass every door they may use (so the matrix tests the doors, not a typo)", ctx do
     unknown = expected_unknown()
+    deletes? = &String.ends_with?(&1, "/delete")
+
+    # First every caller's rows that delete nothing; then the deployer's
+    # deletes; last the owner's `POST /agents/deployer`, which rotates the
+    # deployer's key. The owner stands for people (renaming and archiving
+    # are the thread's maker's or an owner's).
+    for {verb, path, kinds, _} = row <- @agents, kinds == :both, not deletes?.(path) do
+      refute answer(agents(ctx, ctx.builder, row)) == unknown, "builder #{verb} #{path}"
+    end
+
+    for {verb, path, _guard, _} = row <- @people, not deletes?.(path), path != "/agents/deployer" do
+      Aveline.Chat.Limiter.reset()
+      refute answer(people(ctx, signed_in(ctx.a.owner), row)) == unknown, "#{verb} #{path}"
+    end
 
     for {verb, path, kinds, _} = row <- @agents, kinds != :builder do
       Aveline.Chat.Limiter.reset()
       refute answer(agents(ctx, ctx.a.key, row)) == unknown, "#{verb} #{path}"
     end
 
-    for {verb, path, kinds, _} = row <- @agents, kinds == :both do
-      refute answer(agents(ctx, ctx.builder, row)) == unknown, "builder #{verb} #{path}"
-    end
-
-    # Last: its `POST /agents/deployer` rotates A's deployer key.
-    # The owner (renaming and archiving are the thread's maker's or an
-    # owner's; the member's rows are the strangers' tests' business).
-    for {verb, path, _guard, _} = row <- @people do
+    for {verb, path, _guard, _} = row <- @people, deletes?.(path) or path == "/agents/deployer" do
       Aveline.Chat.Limiter.reset()
       conn = people(ctx, signed_in(ctx.a.owner), row)
-      refute answer(conn) == unknown, "#{verb} #{path}"
+      # The deployer deleted the tag and the view: the owner's deletes then
+      # find nothing, which is the answer of a slug that names nothing.
+      if path in ["/doc-tags/:tag/delete", "/doc-views/:view/delete"],
+        do: assert(answer(conn) == unknown, "#{verb} #{path}"),
+        else: refute(answer(conn) == unknown, "#{verb} #{path}")
+    end
+  end
+
+  describe "docs never cross workspaces" do
+    test "A's callers search, list and link: nothing of B's comes back", ctx do
+      for {who, get} <- [
+            {"A's owner", &person_get(ctx.a.ws, ctx.a.owner, &1)},
+            {"A's deployer", &agent_get(ctx.a.ws, ctx.a.key, &1)}
+          ] do
+        %{"docs" => found} = get.("/docs?q=xyzzyb") |> ok!()
+        assert found == [], who
+
+        %{"questions" => qs} = get.("/doc-questions?q=xyzzyb") |> ok!()
+        assert qs == [], who
+
+        %{"docs" => listed} = get.("/doc-questions") |> ok!()
+        refute Enum.any?(listed, &(&1["slug"] == ctx.b.ids.doc)), who
+
+        %{"docs" => all} = get.("/docs") |> ok!()
+        refute Enum.any?(all, &(&1["slug"] == ctx.b.ids.doc)), who
+
+        %{"docs" => links, "views" => views} = get.("/doc-links") |> ok!()
+        refute Enum.any?(links, &(&1["slug"] == ctx.b.ids.doc)), who
+        refute Enum.any?(views, &(&1["slug"] == ctx.b.ids.view)), who
+
+        %{"tags" => tags} = get.("/doc-tags") |> ok!()
+        refute Enum.any?(tags, &(&1["slug"] == ctx.b.ids.tag)), who
+
+        %{"views" => vs} = get.("/doc-views") |> ok!()
+        refute Enum.any?(vs, &(&1["slug"] == ctx.b.ids.view)), who
+
+        # A view or a board named by B's slug: as one that names nothing.
+        assert get.("/docs-board?view=#{ctx.b.ids.view}") |> unknown?(), who
+        assert get.("/docs?view=#{ctx.b.ids.view}") |> unknown?(), who
+      end
+    end
+
+    test "A's own search finds A's doc with its snippet", ctx do
+      %{"docs" => [found]} = person_get(ctx.a.ws, ctx.a.owner, "/docs?q=xyzzya") |> ok!()
+      assert found["slug"] == ctx.a.ids.doc
+      assert [%{"heading" => "Plan", "text" => text}] = found["snippets"]
+      assert text =~ "xyzzya"
+    end
+
+    test "a reference to B's doc in A's chat is words, never a link, and no mention", ctx do
+      %{"message" => said} =
+        agent_post(ctx.a.ws, ctx.a.key, "/messages", %{
+          "thread_id" => ctx.a.ids.thread,
+          "text" => "See #doc:#{ctx.b.ids.doc}."
+        })
+        |> ok!()
+
+      %{"messages" => messages} = person_get(ctx.a.ws, ctx.a.owner, "/threads/#{ctx.a.ids.thread}") |> ok!()
+      assert Enum.find(messages, &(&1["id"] == said["id"]))["links"] == []
+
+      %{"doc" => b_doc} = person_get(ctx.b.ws, ctx.b.owner, "/docs/#{ctx.b.ids.doc}") |> ok!()
+      # B's doc is mentioned in B's own thread alone, titled from B.
+      assert [%{"kind" => "thread", "id" => id, "title" => "with an image"}] = b_doc["mentions"]
+      assert id == ctx.b.ids.thread
+    end
+
+    test "a doc written in A records its quiet line only in A's thread", ctx do
+      agent_post(ctx.a.ws, ctx.a.key, "/docs", %{
+        "title" => "Noted",
+        "body" => "x",
+        "why" => "w",
+        "thread" => ctx.b.ids.thread
+      })
+      |> unknown?()
+      |> assert()
     end
   end
 end

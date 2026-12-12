@@ -27,8 +27,11 @@ drivable by the Workshop's `bin/workshop`), the socket, and the tenancy
 tests. PR 3 (the client lift): a workspace's page at `/w/<slug>` is the
 Workshop's chat lifted into Elm (`Workspace.*`, docs/client.md): Chat,
 threads, cards, forms, grids, the image viewer, Releases, the bell,
-Connect agent. One colour scheme: dark, in Aveline v1's palette. See
-"Not built yet".
+Connect agent. One colour scheme: dark, in Aveline v1's palette. PR 4 (docs, the server
+half): versioned Markdown docs with a why on every version, tags, saved
+views and boards, questions, search with snippets, the orientation
+seeded per workspace, docs in the chat (links, mentions, quiet lines).
+See "Not built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -208,6 +211,8 @@ lib/aveline/chat/                the Chat (lifted from the Workshop): store (eve
                                  forms/ and grids/ (rules + store), bell/rules, limiter, upload_slots,
                                  presence, scope, member
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
+lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, search_rules, sections
+                                 (pure); store, search, views, links (scoped stores), search_slots
 lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules (pure), doors, agent
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
@@ -238,6 +243,6 @@ docs/                            identity, api, agents, testing, design-system, 
 
 ## Not built yet
 
-The workspace's sidebar shell (decision 14); PR 4 docs; PR 5 builder agents; PR 6
+The workspace's sidebar shell (decision 14); PR 4 docs (the client half); PR 5 builder agents; PR 6
 connections, saved queries, charts; PR 7 members and invites (until then
 `SIGNUP=invite` is closed); PR 9 the first instance.

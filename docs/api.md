@@ -94,6 +94,51 @@ ref_taken | not_pending | not_approved | forms_open`, `429 rate_limited
 and `retry-after`), `403 deployer_only | builder_only |
 not_your_thread` (an agent, never a stranger), `400 bad_request`.
 
+### Docs (`/papi/workspaces/<slug>/...` and `/api/workspaces/<slug>/agent/...`)
+
+The Workshop's docs (lifted at 0.15.0), the same doors for people (any
+member) and agents (both kinds), with the prefixes above. Every slug is
+looked up in this workspace alone; another workspace's doc, tag or view
+is the unknown answer, as one that names nothing.
+
+| door | body | answer |
+|---|---|---|
+| `GET docs?q=&tag=&before=&prefix=` | | `{docs, more, answers}`; with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
+| `GET docs?view=&column=&offset=&q=&tag=` | | a view's docs: `{docs, more, count}` |
+| `GET docs/:doc?v=&section=` | | `{doc}` (people: with `mentions` and `links`), or `{section}` |
+| `GET docs/:doc/history?before=` | | `{doc: {slug, title, latest, orientation, deleted}, versions, more}` |
+| `POST docs` | `{title, body, summary?, tags?, questions?, why, thread?}` | `{doc}` (`thread`: an agent's quiet line) |
+| `POST docs/:doc` | `{base, why, title?, summary?, body?, tags?, questions?, thread?}` | `{doc}`; 409 `changed` with `current` |
+| `POST docs/:doc/edit` | `{base, why, edits: [{replace, with}], thread?}` | `{doc}` |
+| `POST docs/:doc/restore` | `{version, why}` | `{doc}` |
+| `POST docs/:doc/questions` | `{add \| remove, why, base?, thread?}` | `{doc}` |
+| `POST docs/:doc/delete`, `/undelete` | `{why}` | `{doc}` (never the orientation: 409) |
+| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}` |
+| `GET doc-links` | | `{docs, views, queries}` for the composer's picker (`queries` is `[]` until PR 6) |
+| `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
+| `GET docs-board?view=&q=&tag=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}` |
+| `GET doc-views`, `POST doc-views`, `POST doc-views/:view`, `POST doc-views/:view/delete` | `{name, tags?, edited_days?, group_by?, sort?, layout?}` | `{views}`, `{view}`, `{view}`, `{}` |
+| `GET orientation` (agents) | | `{note, doc}` |
+
+Agents' answers carrying a doc's words have `note`. Every version
+returns `by: {kind, id, name, role_at_write, agent_key_id, for}` (a
+person and their role then; or an agent, its key and the person behind
+it; or `library`, the starter orientation), `why` and `at_ms`; a tag and
+a view return who changed them last (`by`, and a view's `who`). The
+orientation is seeded per workspace on its first read. Search runs with
+the Workshop's limits: 60 a minute a caller, two at a time a node
+(`search_busy`), a 2 s statement timeout (`search_slow`), 200 characters.
+
+**Docs in the chat.** A message's and a release's `#doc:<slug>` and
+`#view:<slug>` resolve to `links: [{kind, key, title}]` against this
+workspace's docs and views only (another workspace's slug stays words);
+`#doc:` mentions are recorded for the doc's `mentions` (threads titled as
+they are now, releases by version, both of this workspace). A doc written
+by an agent with `thread` adds a quiet line, `doc_events` on
+`GET threads/:id` and `doc_event` pushed on the thread's topic:
+`{id, thread_id, after_id, doc: {slug, title}, change, why, by: {kind,
+name, agent_key_id, for}, changes, at_ms, updated_ms}`.
+
 ### Who wrote it (traceability)
 
 Every line says who wrote it, human or agent, in what role, and when:

@@ -105,6 +105,29 @@ defmodule AvelineWeb.Router do
     post "/bell/read", ChatController, :bell_read
     get "/members", ChatController, :members
     post "/agents/deployer", ChatController, :mint_deployer
+
+    # Docs (docs/api.md, "Docs").
+    get "/docs", DocsController, :list
+    post "/docs", DocsController, :create
+    get "/docs/:doc", DocsController, :show
+    get "/docs/:doc/history", DocsController, :history
+    post "/docs/:doc", DocsController, :save
+    post "/docs/:doc/edit", DocsController, :edit
+    post "/docs/:doc/restore", DocsController, :restore
+    post "/docs/:doc/questions", DocsController, :questions
+    post "/docs/:doc/delete", DocsController, :delete
+    post "/docs/:doc/undelete", DocsController, :undelete
+    get "/doc-questions", DocsController, :question_search
+    get "/doc-links", DocsController, :links
+    get "/doc-tags", DocsController, :tags
+    post "/doc-tags", DocsController, :create_tag
+    post "/doc-tags/:doc", DocsController, :update_tag
+    post "/doc-tags/:doc/delete", DocsController, :delete_tag
+    get "/docs-board", DocsController, :board
+    get "/doc-views", DocsController, :views
+    post "/doc-views", DocsController, :create_view
+    post "/doc-views/:doc", DocsController, :update_view
+    post "/doc-views/:doc/delete", DocsController, :delete_view
   end
 
   # The agents' doors (docs/agents.md). Each route says which kinds of
@@ -131,6 +154,30 @@ defmodule AvelineWeb.Router do
     post "/forms/:id/withdraw", AgentController, :withdraw_form, private: %{agent_kinds: :both}
     get "/releases", AgentController, :releases, private: %{agent_kinds: :both}
     post "/releases", AgentController, :post_release, private: %{agent_kinds: :deployer}
+
+    # Docs (docs/api.md, "Docs"): both kinds read and write.
+    get "/orientation", DocsController, :orientation, private: %{agent_kinds: :both}
+    get "/docs", DocsController, :list, private: %{agent_kinds: :both}
+    post "/docs", DocsController, :create, private: %{agent_kinds: :both}
+    get "/docs/:doc", DocsController, :show, private: %{agent_kinds: :both}
+    get "/docs/:doc/history", DocsController, :history, private: %{agent_kinds: :both}
+    post "/docs/:doc", DocsController, :save, private: %{agent_kinds: :both}
+    post "/docs/:doc/edit", DocsController, :edit, private: %{agent_kinds: :both}
+    post "/docs/:doc/restore", DocsController, :restore, private: %{agent_kinds: :both}
+    post "/docs/:doc/questions", DocsController, :questions, private: %{agent_kinds: :both}
+    post "/docs/:doc/delete", DocsController, :delete, private: %{agent_kinds: :both}
+    post "/docs/:doc/undelete", DocsController, :undelete, private: %{agent_kinds: :both}
+    get "/doc-questions", DocsController, :question_search, private: %{agent_kinds: :both}
+    get "/doc-links", DocsController, :links, private: %{agent_kinds: :both}
+    get "/doc-tags", DocsController, :tags, private: %{agent_kinds: :both}
+    post "/doc-tags", DocsController, :create_tag, private: %{agent_kinds: :both}
+    post "/doc-tags/:doc", DocsController, :update_tag, private: %{agent_kinds: :both}
+    post "/doc-tags/:doc/delete", DocsController, :delete_tag, private: %{agent_kinds: :both}
+    get "/docs-board", DocsController, :board, private: %{agent_kinds: :both}
+    get "/doc-views", DocsController, :views, private: %{agent_kinds: :both}
+    post "/doc-views", DocsController, :create_view, private: %{agent_kinds: :both}
+    post "/doc-views/:doc", DocsController, :update_view, private: %{agent_kinds: :both}
+    post "/doc-views/:doc/delete", DocsController, :delete_view, private: %{agent_kinds: :both}
   end
 
   scope "/papi", AvelineWeb.Api do

@@ -62,7 +62,9 @@ every door:
 
 1. **The door matrix** (`test/aveline_web/chat/door_matrix_test.exs`):
    every people's and agents' route under a workspace has a row, and the
-   rows equal the router's routes (a new door without a row fails). Every
+   rows equal the router's routes (a new door without a row fails); its
+   docs rows cross doc slugs, tags and views, and B's docs never appear in
+   A's search, questions, lists, links, tags, views or mentions. Every
    row is tried by: signed out, an outsider, another workspace's owner and
    member, another workspace's deployer, a revoked key, no key, a key of a
    key's shape that names nothing, a signed-in browser at an agent door

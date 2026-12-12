@@ -8,7 +8,8 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   Global tables (PR 1): users, login_tokens, code_strikes, sessions,
   workspaces, memberships. Workspace-scoped (PR 2, the chat): agents,
   threads, messages, files, reads, aside_tags, reactions, pins, presence,
-  releases, forms, grids. Every table a later PR adds inside a workspace carries
+  releases, forms, grids; (PR 4, docs): docs, doc_tags, doc_views,
+  doc_mentions, doc_events. Every table a later PR adds inside a workspace carries
   `workspace_id NOT NULL` and `UNIQUE (workspace_id, id)`, and its
   children reference it by composite key.
   """
@@ -423,6 +424,219 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
                "cardinality(variants) BETWEEN 1 AND 6 AND cardinality(pages) BETWEEN 1 AND 12 " <>
                  "AND jsonb_typeof(cells) = 'array'"
            )
+
+    # ---------- Docs (docs/api.md, "Docs"; lifted from the Workshop at v17) ----------
+
+    # A doc is its versions: one row each, sharing `base_id` (the first
+    # version's id); the current one is the row not superseded. Every
+    # version says who wrote it (a person and their role then, or an agent
+    # and the person behind it), when, and why.
+    create table(:docs, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :base_id, :bigint, null: false
+      add :version, :integer, null: false
+      add :superseded, :boolean, null: false, default: false
+      add :slug, :text, null: false
+      add :title, :text, null: false
+      add :summary, :text
+      add :body, :text, null: false
+      add :tags, {:array, :text}, null: false, default: fragment("'{}'::text[]")
+      add :questions, {:array, :text}, null: false, default: fragment("'{}'::text[]")
+      add :orientation, :boolean, null: false, default: false
+      add :why, :text, null: false
+      # user | deployer | builder | library (the starter orientation).
+      add :actor_kind, :text, null: false
+      add :actor_role, :text
+      add :actor_user, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :actor_agent, :bigint
+      # For an agent: the person behind it (a builder's person, or who
+      # minted the deployer's key; null for an operator's key).
+      add :actor_person, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :deleted_at, :utc_datetime_usec
+      add :inserted_at, :utc_datetime_usec, null: false
+
+      add :search, :tsvector,
+        generated:
+          "ALWAYS AS (setweight(to_tsvector('english'::regconfig, title), 'A') || " <>
+            "setweight(to_tsvector('english'::regconfig, coalesce(summary, '')), 'B') || " <>
+            "setweight(to_tsvector('english'::regconfig, body), 'C')) STORED"
+    end
+
+    create unique_index(:docs, [:workspace_id, :id])
+    create unique_index(:docs, [:workspace_id, :base_id, :version], name: :docs_base_version)
+    create unique_index(:docs, [:workspace_id, :base_id], where: "NOT superseded", name: :docs_one_current)
+    create unique_index(:docs, [:workspace_id, :slug], where: "NOT superseded", name: :docs_current_slug)
+
+    create unique_index(:docs, [:workspace_id],
+             where: "orientation AND NOT superseded",
+             name: :docs_one_orientation
+           )
+
+    create index(:docs, [:tags], using: "GIN", where: "NOT superseded", name: :docs_tags_index)
+    create index(:docs, [:search], using: "GIN", where: "NOT superseded", name: :docs_search_index)
+
+    create index(:docs, [:workspace_id, :inserted_at, :id],
+             where: "NOT superseded",
+             name: :docs_current_recent
+           )
+
+    composite_fk(:docs, :base_id, :docs, "NO ACTION")
+    composite_fk(:docs, :actor_agent, :agents, "NO ACTION")
+
+    create constraint(:docs, :docs_version, check: "version >= 1")
+    create constraint(:docs, :docs_slug, check: "slug ~ '^[a-z0-9][a-z0-9-]{0,59}$'")
+    create constraint(:docs, :docs_title, check: "char_length(title) BETWEEN 1 AND 200 AND title !~ #{plain}")
+
+    create constraint(:docs, :docs_summary,
+             check: "summary IS NULL OR (char_length(summary) BETWEEN 1 AND 255 AND summary !~ #{plain})"
+           )
+
+    create constraint(:docs, :docs_body, check: "char_length(body) <= 100000 AND octet_length(body) <= 400000")
+    create constraint(:docs, :docs_tags, check: "cardinality(tags) <= 16")
+
+    create constraint(:docs, :docs_questions,
+             check: "cardinality(questions) <= 20 AND array_to_string(questions, '') !~ #{plain}"
+           )
+
+    create constraint(:docs, :docs_why, check: "char_length(why) BETWEEN 1 AND 500 AND why !~ #{plain}")
+
+    # Who wrote a version, by kind: a person (their role then), an agent
+    # (named), or the library's starter text (nobody).
+    create constraint(:docs, :docs_actor,
+             check:
+               "(actor_kind = 'user' AND actor_role IN ('owner', 'member') AND actor_agent IS NULL) OR " <>
+                 "(actor_kind IN ('deployer', 'builder') AND actor_agent IS NOT NULL AND actor_user IS NULL " <>
+                 "AND actor_role IS NULL) OR " <>
+                 "(actor_kind = 'library' AND actor_user IS NULL AND actor_agent IS NULL AND actor_role IS NULL)"
+           )
+
+    create constraint(:docs, :docs_orientation_kept, check: "NOT (orientation AND deleted_at IS NOT NULL)")
+
+    create table(:doc_tags, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :slug, :text, null: false
+      add :description, :text, null: false
+      add :color, :text, null: false
+      add :position, :integer
+      add :created_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      # Who changed it last (a tag is not versioned: it keeps its last writer).
+      add :updated_kind, :text, null: false
+      add :updated_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :updated_agent, :bigint
+      add :inserted_at, :utc_datetime_usec, null: false
+      add :updated_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:doc_tags, [:workspace_id, :id])
+    create unique_index(:doc_tags, [:workspace_id, :slug])
+    composite_fk(:doc_tags, :updated_agent, :agents, "NO ACTION")
+
+    create constraint(:doc_tags, :doc_tags_slug,
+             check: "slug ~ '^[a-z0-9][a-z0-9-]{0,31}(:[a-z0-9][a-z0-9-]{0,31})?$'"
+           )
+
+    create constraint(:doc_tags, :doc_tags_description,
+             check: "char_length(description) BETWEEN 1 AND 280 AND description !~ #{plain}"
+           )
+
+    create constraint(:doc_tags, :doc_tags_color,
+             check: "color IN ('grey', 'blue', 'green', 'amber', 'red', 'pink', 'violet', 'ink')"
+           )
+
+    create constraint(:doc_tags, :doc_tags_position, check: "position IS NULL OR position BETWEEN 0 AND 999")
+
+    create constraint(:doc_tags, :doc_tags_updated,
+             check: "updated_kind IN ('user', 'deployer', 'builder') AND (updated_kind = 'user') = (updated_agent IS NULL)"
+           )
+
+    create table(:doc_views, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :slug, :text, null: false
+      add :name, :text, null: false
+      add :tags, {:array, :text}, null: false, default: fragment("'{}'::text[]")
+      add :edited_days, :integer
+      add :group_by, :text
+      add :sort, :text, null: false, default: "recent"
+      add :layout, :text, null: false, default: "list"
+      add :updated_kind, :text, null: false
+      add :updated_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :updated_agent, :bigint
+      add :inserted_at, :utc_datetime_usec, null: false
+      add :updated_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:doc_views, [:workspace_id, :id])
+    create unique_index(:doc_views, [:workspace_id, :slug])
+    composite_fk(:doc_views, :updated_agent, :agents, "NO ACTION")
+    create constraint(:doc_views, :doc_views_slug, check: "slug ~ '^[a-z0-9][a-z0-9-]{0,39}$'")
+
+    create constraint(:doc_views, :doc_views_name,
+             check: "char_length(name) BETWEEN 1 AND 60 AND name !~ #{plain}"
+           )
+
+    create constraint(:doc_views, :doc_views_shape,
+             check:
+               "cardinality(tags) <= 16 AND (edited_days IS NULL OR edited_days BETWEEN 1 AND 365) " <>
+                 "AND (group_by IS NULL OR group_by ~ '^[a-z0-9][a-z0-9-]{0,31}$') " <>
+                 "AND sort IN ('recent', 'title') AND layout IN ('list', 'board') " <>
+                 "AND updated_kind IN ('user', 'deployer', 'builder') " <>
+                 "AND (updated_kind = 'user') = (updated_agent IS NULL)"
+           )
+
+    # Where a doc is mentioned: a message (and its thread) or a release.
+    create table(:doc_mentions, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :doc_slug, :text, null: false
+      add :message_id, :bigint
+      add :thread_id, :bigint
+      add :release_id, :bigint
+      add :inserted_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:doc_mentions, [:workspace_id, :id])
+    create index(:doc_mentions, [:workspace_id, :doc_slug, :inserted_at], name: :doc_mentions_by_doc)
+    create index(:doc_mentions, [:workspace_id, :release_id], name: :doc_mentions_by_release)
+    composite_fk(:doc_mentions, :message_id, :messages, "CASCADE")
+    composite_fk(:doc_mentions, :thread_id, :threads, "CASCADE")
+    composite_fk(:doc_mentions, :release_id, :releases, "CASCADE")
+
+    create constraint(:doc_mentions, :doc_mentions_source,
+             check:
+               "(message_id IS NOT NULL AND thread_id IS NOT NULL AND release_id IS NULL) OR " <>
+                 "(release_id IS NOT NULL AND message_id IS NULL AND thread_id IS NULL)"
+           )
+
+    # A doc's change recorded against a thread by an agent: a quiet line in
+    # its flow, after message `after_message` (0: before the first).
+    create table(:doc_events, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :thread_id, :bigint, null: false
+      add :doc_slug, :text, null: false
+      add :change, :text, null: false
+      add :why, :text, null: false
+      add :actor_kind, :text, null: false
+      add :actor_agent, :bigint, null: false
+      add :changes, :integer, null: false, default: 1
+      add :after_message, :bigint, null: false, default: 0
+      add :inserted_at, :utc_datetime_usec, null: false
+      add :updated_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:doc_events, [:workspace_id, :id])
+    create index(:doc_events, [:workspace_id, :thread_id, :after_message], name: :doc_events_by_thread)
+    composite_fk(:doc_events, :thread_id, :threads, "CASCADE")
+    composite_fk(:doc_events, :actor_agent, :agents, "NO ACTION")
+
+    create constraint(:doc_events, :doc_events_shape,
+             check:
+               "change IN ('created', 'updated', 'retagged', 'deleted') AND changes >= 1 " <>
+                 "AND char_length(why) BETWEEN 1 AND 500 AND actor_kind IN ('deployer', 'builder')"
+           )
   end
 
   # A child names its parent by `(workspace_id, column)`, so it can only
@@ -438,7 +652,7 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   end
 
   def down do
-    for table <- ~w(grids forms releases presence pins reactions aside_tags reads files messages threads agents),
+    for table <- ~w(doc_events doc_mentions doc_views doc_tags docs grids forms releases presence pins reactions aside_tags reads files messages threads agents),
         do: execute("DROP TABLE IF EXISTS #{table} CASCADE")
 
     drop table(:memberships)

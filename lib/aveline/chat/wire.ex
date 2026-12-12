@@ -358,6 +358,34 @@ defmodule Aveline.Chat.Wire do
   defp answer_json(a),
     do: object([{"choices", a.choices}, {"other", a.other}, {"skipped", a.skipped}])
 
+  @doc """
+  A doc's change recorded against a thread, as people's client draws it
+  (a quiet line, not a message): `{id, thread_id, after_id, doc: {slug,
+  title}, change, why, by: {kind, name, agent_key_id, for}, changes,
+  at_ms, updated_ms}`; `title` null when the doc is gone.
+  """
+  @spec doc_event_json(map()) :: Jason.OrderedObject.t()
+  def doc_event_json(e) do
+    object([
+      {"id", e.id},
+      {"thread_id", e.thread_id},
+      {"after_id", e.after_id},
+      {"doc", object([{"slug", e.slug}, {"title", e.title}])},
+      {"change", e.change},
+      {"why", e.why},
+      {"by",
+       object([
+         {"kind", e.by.kind},
+         {"name", e.by.name},
+         {"agent_key_id", e.by.agent_key_id},
+         {"for", e.by.for && object([{"id", e.by.for.id}, {"name", e.by.for.name}])}
+       ])},
+      {"changes", e.changes},
+      {"at_ms", e.at_ms},
+      {"updated_ms", e.updated_ms}
+    ])
+  end
+
   defp message_json_(message, client_ref) do
     of = Map.get(message, :answer_of)
 
