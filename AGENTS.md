@@ -91,13 +91,23 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    saved queries (`Aveline.Queries.Refusal`, shared reasons in
    `Aveline.Refusal`, a one-line field's shape in `Aveline.Line`;
    `test/aveline/queries_refusal_test.exs` pins every reason's wire bytes).
-   Docs too (`Aveline.Docs.Refusal`; parse and decide in
-   `Aveline.Docs.Commands`, render in `Aveline.Docs.Json`;
+   Every area is converted: docs (`Aveline.Docs.Refusal`; parse and decide
+   in `Aveline.Docs.Commands`, render in `Aveline.Docs.Json`;
    `docs_refusals_test.exs` drives the doors to every refusal a request
    reaches); members and invites (`Aveline.Workspaces.MemberRefusal`,
    `members_refusals_test.exs`); builder agents and "My agent"
-   (`Aveline.Agents.Refusal`, `agents_refusals_test.exs`). Chat, cards, forms, grids and releases still carry the
-   Workshop's sentence tuples (`Aveline.Chat.Json`): they convert the same way.
+   (`Aveline.Agents.Refusal`, `agents_refusals_test.exs`); and the chat
+   side: threads, messages, images, reads, reactions, pins, the bell,
+   cards, forms, grids, releases and the agents' chat doors
+   (`Aveline.Chat.Refusal`; `test/aveline/chat_refusal_test.exs`). The
+   chat's pure door steps are `Aveline.Chat.Commands` (people),
+   `Aveline.Chat.AgentCommands` (agents), `Aveline.Cards.Commands`,
+   `Aveline.Chat.Uploads` and `Aveline.Releases.Commands`, deciding on
+   typed facts (`Aveline.Chat.Facts`: `Actor`, `Thread`, `Message`;
+   `Aveline.Chat.Forms.Form`, `Aveline.Chat.Grids.Grid`); the live
+   channel's decisions are `Aveline.Chat.LiveRules`. No module returns a
+   sentence-carrying tuple (`Aveline.Chat.Json.error/0`) but a renderer
+   (`refusal_tuples_test.exs`).
 
    **A worked example door**, `POST queries` (`Aveline.Queries.create_json/3`,
    the pure steps in `Aveline.Queries.Commands`):

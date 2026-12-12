@@ -40,7 +40,7 @@ defmodule AvelineWeb.Plugs.ChatUploads do
   defp gate(conn) do
     case People.upload_admit(Conn.member(conn)) do
       {:ok, user_id} -> hold(conn, user_id)
-      {:error, error} -> Reply.refuse(conn, error)
+      {:error, reason} -> Reply.refuse(conn, Aveline.Chat.Refusal.render(reason))
     end
   end
 
@@ -56,7 +56,7 @@ defmodule AvelineWeb.Plugs.ChatUploads do
         end)
 
       {:busy, _} ->
-        Reply.refuse(conn, People.upload_busy())
+        Reply.refuse(conn, Aveline.Chat.Refusal.render(:upload_busy))
     end
   end
 

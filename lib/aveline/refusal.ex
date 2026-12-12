@@ -36,14 +36,4 @@ defmodule Aveline.Refusal do
   def line(_label, :nul), do: "Plain text only."
   def line(label, :controls), do: label <> " is plain text on one line: no tabs or control characters."
   def line(label, {:too_long, max}), do: label <> " is #{max} characters at most."
-
-  @doc """
-  A chat-area refusal (still sentence-carrying) as a shared reason where
-  it is one: an account's minute of acts. Anything else is not a shared
-  reason (`:error`).
-  """
-  @spec from_chat(Json.error()) :: {:ok, common()} | :error
-  def from_chat({:limited, "rate_limited", _sentence, s}), do: {:ok, {:rate_limited, s}}
-  def from_chat({:not_found, _}), do: {:ok, :not_found}
-  def from_chat(_), do: :error
 end

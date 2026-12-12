@@ -69,18 +69,14 @@ defmodule AvelineWeb.Plugs.AgentDoor do
       :ok ->
         case Rules.gate(conn.private[:agent_kinds], agent.kind) do
           :ok -> conn |> assign(:chat_scope, scope) |> assign(:agent, agent)
-          {:error, :deployer_only} -> Reply.refuse(conn, Aveline.Chat.AgentDoors.deployer_only_error())
-          {:error, :builder_only} -> Reply.refuse(conn, Aveline.Chat.AgentDoors.builder_only_error())
+          {:error, :deployer_only} -> Reply.refuse(conn, Aveline.Chat.Refusal.render(:deployer_only))
+          {:error, :builder_only} -> Reply.refuse(conn, Aveline.Chat.Refusal.render(:builder_only))
         end
 
       # A valid key over its own minute is told to slow down, by name and
       # with `retry-after`: it is the workspace's own agent.
       {:refused, _, s} ->
-        Reply.refuse(
-          conn,
-          {:limited, "rate_limited", "This agent is over its #{@per_minute_agent} requests a minute. Slow down.",
-           max(s, 1)}
-        )
+        Reply.refuse(conn, Aveline.Chat.Refusal.render({:agent_limited, @per_minute_agent, max(s, 1)}))
     end
   end
 end

@@ -24,32 +24,42 @@ defmodule Aveline.Chat.Forms.Rules do
   @spec per_hour() :: pos_integer()
   def per_hour, do: 20
 
+  alias Aveline.Chat.Forms.Form
+  alias Aveline.Chat.Forms.Form.{Answer, Option, Question}
+
   # Words an option may not be: a card's own buttons (a form is never a card).
   @card_words ["ship it", "approve", "approved", "decline", "declined"]
 
   # ---------- Checks ----------
 
+  @typedoc "A form refused, as data (`Aveline.Chat.Refusal` says it)."
+  @type refusal :: {:invalid, :form, Aveline.Chat.Refusal.form_reason()}
+  @typedoc "Answers refused, as data."
+  @type answers_refusal :: {:invalid, :answers, Aveline.Chat.Refusal.answers_reason()}
+
   @doc """
   An agent's form: `%{"intro" => text?, "questions" => [%{"header",
   "question", "multi"?, "options" => [%{"label", "description"?,
-  "recommended"?}]}]}`. `{:ok, %{intro, questions}}` or `{:error,
-  sentence}`. Headers 1 to 16 characters, questions 1 to 280, labels 1 to
+  "recommended"?}]}]}`. `{:ok, %Form{}}` or `{:error,
+  reason}`. Headers 1 to 16 characters, questions 1 to 280, labels 1 to
   60, descriptions to 140, the intro to 280, all one line of plain text;
   2 to 4 options with distinct labels; `recommended` only on the first.
   """
-  @spec check(term()) :: {:ok, map()} | {:error, String.t()}
+  @spec check(term()) :: {:ok, Form.t()} | {:error, refusal()}
   def check(%{} = body) do
     with {:ok, intro} <- intro(body["intro"]),
          {:ok, questions} <- questions(body["questions"]) do
-      {:ok, %{intro: intro, questions: questions}}
+      {:ok, %Form{intro: intro, questions: questions}}
     end
   end
 
-  def check(_), do: {:error, "A form is {intro?, questions}."}
+  def check(_), do: form(:shape)
+
+  defp form(reason), do: {:error, {:invalid, :form, reason}}
 
   defp intro(nil), do: {:ok, nil}
   defp intro(""), do: {:ok, nil}
-  defp intro(raw), do: line(raw, 280, "The intro")
+  defp intro(raw), do: line(raw, 280, &form({:intro, &1}))
 
   defp questions(list) when is_list(list) and list != [] and length(list) <= 10 do
     list
@@ -62,22 +72,22 @@ defmodule Aveline.Chat.Forms.Rules do
     end)
   end
 
-  defp questions(_), do: {:error, "A form asks 1 to 10 questions."}
+  defp questions(_), do: form(:count)
 
   defp question(%{} = q, n) do
-    with {:ok, header} <- line(q["header"], 16, "Question #{n}'s header"),
-         {:ok, text} <- line(q["question"], 280, "Question #{n}"),
+    with {:ok, header} <- line(q["header"], 16, &form({:question, n, :header, &1})),
+         {:ok, text} <- line(q["question"], 280, &form({:question, n, :question, &1})),
          {:ok, options} <- options(q["options"], n),
          {:ok, multi} <- flag(q["multi"], n) do
-      {:ok, %{header: header, question: text, multi: multi, options: options}}
+      {:ok, %Question{header: header, question: text, multi: multi, options: options}}
     end
   end
 
-  defp question(_, n), do: {:error, "Question #{n} is {header, question, options, multi?}."}
+  defp question(_, n), do: form({:question, n, :shape})
 
   defp flag(nil, _), do: {:ok, false}
   defp flag(b, _) when is_boolean(b), do: {:ok, b}
-  defp flag(_, n), do: {:error, "Question #{n}'s multi is true or false."}
+  defp flag(_, n), do: form({:question, n, :multi})
 
   defp options(list, n) when is_list(list) and length(list) in 2..4 do
     result =
@@ -96,60 +106,64 @@ defmodule Aveline.Chat.Forms.Rules do
 
         if length(Enum.uniq(labels)) == length(labels),
           do: {:ok, opts},
-          else: {:error, "Question #{n}'s options have one label each, all different."}
+          else: form({:question, n, :labels})
 
       error ->
         error
     end
   end
 
-  defp options(_, n), do: {:error, "Question #{n} offers 2 to 4 options."}
+  defp options(_, n), do: form({:question, n, :options})
 
   defp option(%{} = o, n, i) do
-    with {:ok, label} <- line(o["label"], 60, "An option of question #{n}"),
+    with {:ok, label} <- line(o["label"], 60, &form({:option, n, :label, &1})),
          :ok <- not_card(label, n),
          {:ok, description} <- description(o["description"], n),
          {:ok, recommended} <- recommended(o["recommended"], i, n) do
-      {:ok, %{label: label, description: description, recommended: recommended}}
+      {:ok, %Option{label: label, description: description, recommended: recommended}}
     end
   end
 
-  defp option(_, n, _), do: {:error, "An option of question #{n} is {label, description?}."}
+  defp option(_, n, _), do: form({:option, n, :shape})
 
   defp not_card(label, n) do
     if String.downcase(label) in @card_words,
-      do: {:error, "Question #{n}: \"#{label}\" is a card's button, not an option: a form is never an approval."},
+      do: form({:option, n, {:card_word, label}}),
       else: :ok
   end
 
   defp description(nil, _), do: {:ok, nil}
   defp description("", _), do: {:ok, nil}
-  defp description(raw, n), do: line(raw, 140, "An option's description in question #{n}")
+  defp description(raw, n), do: line(raw, 140, &form({:option, n, :description, &1}))
 
   defp recommended(nil, _, _), do: {:ok, false}
   defp recommended(false, _, _), do: {:ok, false}
   defp recommended(true, 0, _), do: {:ok, true}
+  defp recommended(true, _, n), do: form({:option, n, :recommended_first})
+  defp recommended(_, _, n), do: form({:option, n, :recommended})
 
-  defp recommended(true, _, n),
-    do: {:error, "Question #{n}: only the first option may be the recommended one."}
+  # One line of plain text (`Aveline.Line`), or the refusal `refuse` makes of its reason.
+  defp line(raw, max, refuse) when is_binary(raw) do
+    case Aveline.Line.check(raw, max) do
+      {:ok, words} -> {:ok, words}
+      {:error, reason} -> refuse.(reason)
+    end
+  end
 
-  defp recommended(_, _, n), do: {:error, "Question #{n}: recommended is true or false."}
-
-  defp line(raw, max, what) when is_binary(raw), do: Aveline.Chat.Rules.check_line(raw, max, what)
-  defp line(_, _, what), do: {:error, what <> " is words."}
+  defp line(_, _, refuse), do: refuse.(:not_words)
 
   @doc """
   A person's answers to a form's questions, one a question in order:
   `%{"skipped" => true}` or `%{"choices" => [label], "other" => text?}`
   (a single-select question: one choice or the other text, not both).
-  `{:ok, answers}` (`[%{choices, other, skipped}]`) or `{:error,
-  sentence}`. At least one question answered; the other text at most 500
+  `{:ok, answers}` (`[%Answer{}]`) or `{:error,
+  reason}`. At least one question answered; the other text at most 500
   characters of plain text.
   """
-  @spec check_answers(map(), term()) :: {:ok, [map()]} | {:error, String.t()}
-  def check_answers(form, list) when is_list(list) do
+  @spec check_answers(Form.t(), term()) :: {:ok, [Answer.t()]} | {:error, answers_refusal()}
+  def check_answers(%Form{} = form, list) when is_list(list) do
     if length(list) != length(form.questions) do
-      {:error, "Answer each question, or skip it."}
+      answers(:count)
     else
       result =
         form.questions
@@ -165,7 +179,7 @@ defmodule Aveline.Chat.Forms.Rules do
       case result do
         {:ok, answers} ->
           if Enum.all?(answers, & &1.skipped),
-            do: {:error, "Answer at least one question."},
+            do: answers(:none),
             else: {:ok, answers}
 
         error ->
@@ -174,30 +188,31 @@ defmodule Aveline.Chat.Forms.Rules do
     end
   end
 
-  def check_answers(_, _), do: {:error, "Answers are a list, one a question."}
+  def check_answers(_, _), do: answers(:shape)
 
-  defp answer(_q, %{"skipped" => true}, _n), do: {:ok, %{choices: [], other: nil, skipped: true}}
+  defp answers(reason), do: {:error, {:invalid, :answers, reason}}
+
+  defp answer(_q, %{"skipped" => true}, _n), do: {:ok, %Answer{choices: [], other: nil, skipped: true}}
 
   defp answer(q, %{} = a, n) do
     choices = a["choices"] || []
     labels = Enum.map(q.options, & &1.label)
 
-    with true <- is_list(choices) || {:error, "Question #{n}'s choices are a list."},
-         true <-
-           Enum.all?(choices, &(&1 in labels)) || {:error, "Question #{n}: choose its options."},
+    with true <- is_list(choices) || answers({n, :choices}),
+         true <- Enum.all?(choices, &(&1 in labels)) || answers({n, :unknown_choice}),
          {:ok, other} <- other(a["other"], n) do
       choices = Enum.uniq(choices)
       picked = length(choices) + if(other, do: 1, else: 0)
 
       cond do
-        picked == 0 -> {:ok, %{choices: [], other: nil, skipped: true}}
-        not q.multi and picked > 1 -> {:error, "Question #{n} takes one answer."}
-        true -> {:ok, %{choices: choices, other: other, skipped: false}}
+        picked == 0 -> {:ok, %Answer{choices: [], other: nil, skipped: true}}
+        not q.multi and picked > 1 -> answers({n, :one})
+        true -> {:ok, %Answer{choices: choices, other: other, skipped: false}}
       end
     end
   end
 
-  defp answer(_, _, n), do: {:error, "Question #{n}'s answer is {choices, other?} or {skipped}."}
+  defp answer(_, _, n), do: answers({n, :shape})
 
   defp other(nil, _), do: {:ok, nil}
 
@@ -205,16 +220,16 @@ defmodule Aveline.Chat.Forms.Rules do
   defp other(raw, n) when is_binary(raw) do
     if String.trim(raw) == "",
       do: {:ok, nil},
-      else: Aveline.Chat.Rules.check_line(raw, 500, "Question #{n}'s own answer")
+      else: line(raw, 500, &answers({n, :other, &1}))
   end
 
-  defp other(_, n), do: {:error, "Question #{n}'s own answer is words."}
+  defp other(_, n), do: answers({n, :other, :not_words})
 
   # ---------- Words for a client that does not know forms ----------
 
   @doc "A form as plain words: the message's own text."
-  @spec words(map()) :: String.t()
-  def words(%{intro: intro, questions: questions}) do
+  @spec words(Form.t()) :: String.t()
+  def words(%Form{intro: intro, questions: questions}) do
     head =
       intro ||
         "#{length(questions)} question#{if length(questions) == 1, do: "", else: "s"} from the agent"
@@ -230,8 +245,8 @@ defmodule Aveline.Chat.Forms.Rules do
   end
 
   @doc "A form's answers as plain words: the answering message's own text."
-  @spec answer_words(map(), [map()]) :: String.t()
-  def answer_words(form, answers) do
+  @spec answer_words(Form.t(), [Answer.t()]) :: String.t()
+  def answer_words(%Form{} = form, answers) do
     lines =
       form.questions
       |> Enum.zip(answers)
@@ -241,10 +256,10 @@ defmodule Aveline.Chat.Forms.Rules do
   end
 
   @doc "One answer in words: the choices, the person's own words in quotes, or Skipped."
-  @spec answer_line(map()) :: String.t()
-  def answer_line(%{skipped: true}), do: "Skipped"
+  @spec answer_line(Answer.t()) :: String.t()
+  def answer_line(%Answer{skipped: true}), do: "Skipped"
 
-  def answer_line(a) do
+  def answer_line(%Answer{} = a) do
     (a.choices ++ if(a.other, do: ["\"" <> a.other <> "\""], else: []))
     |> Enum.join(", ")
   end

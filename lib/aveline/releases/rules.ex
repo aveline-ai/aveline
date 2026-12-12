@@ -31,10 +31,13 @@ defmodule Aveline.Releases.Rules do
   end
 
   @doc "`v553`: the deploy's label. `{:ok, {label, number}}`."
-  @spec check_version(String.t()) :: {:ok, {String.t(), pos_integer()}} | {:error, String.t()}
+  @typedoc "A release refused, as data (`Aveline.Chat.Refusal` says it)."
+  @type refusal :: {:invalid, :release, Aveline.Chat.Refusal.release_reason()}
+
+  @spec check_version(String.t()) :: {:ok, {String.t(), pos_integer()}} | {:error, refusal()}
   def check_version(raw) do
     raw = Text.trim(raw)
-    refused = {:error, "A version is v and its number, like v553."}
+    refused = refused(:version)
 
     case raw do
       "v" <> digits ->
@@ -56,32 +59,32 @@ defmodule Aveline.Releases.Rules do
   A full commit: 40 hex characters, or 64 in a SHA-256 repository, kept
   lowercase (the database's `releases_sha` check).
   """
-  @spec check_sha(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_sha(String.t()) :: {:ok, String.t()} | {:error, refusal()}
   def check_sha(raw) do
     sha = raw |> Text.trim() |> Text.lowercase()
 
     if Text.length(sha) in [40, 64] and all_in?(sha, "0123456789abcdef"),
       do: {:ok, sha},
-      else: {:error, "A sha is the full commit: 40 hex characters, or 64."}
+      else: refused(:sha)
   end
 
   @doc """
   A few plain sentences: trimmed, not empty, at most `max_body/0`
   characters and `max_body_bytes/0` bytes, no NUL. Line breaks stay, as `\\n`.
   """
-  @spec check_body(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  @spec check_body(String.t()) :: {:ok, String.t()} | {:error, refusal()}
   def check_body(raw) do
     body = raw |> Rules.newlines() |> Text.trim()
 
     cond do
       body == "" ->
-        {:error, "Say what shipped."}
+        refused(:body_empty)
 
       Text.contains?(body, <<0>>) ->
-        {:error, "That text has a character it cannot hold."}
+        refused(:body_char)
 
       Text.length(body) > max_body() or byte_size(body) > max_body_bytes() ->
-        {:error, "A release says what shipped in at most #{max_body()} characters."}
+        refused(:body_long)
 
       true ->
         {:ok, body}
@@ -93,16 +96,16 @@ defmodule Aveline.Releases.Rules do
   from 1 to `Aveline.Chat.Rules.max_number/0` (a larger one is refused here,
   never handed to Postgres). That each exists is the handler's.
   """
-  @spec check_thread_ids([term()]) :: {:ok, [pos_integer()]} | {:error, String.t()}
+  @spec check_thread_ids([term()]) :: {:ok, [pos_integer()]} | {:error, refusal()}
   def check_thread_ids(ids) do
     ids = Enum.uniq(ids)
 
     cond do
       length(ids) > max_threads() ->
-        {:error, "A release names at most #{max_threads()} threads."}
+        refused(:too_many_threads)
 
       not Enum.all?(ids, &(is_integer(&1) and &1 > 0 and &1 <= Rules.max_number())) ->
-        {:error, "A thread id is a number."}
+        refused(:thread_id)
 
       true ->
         {:ok, ids}
@@ -113,17 +116,19 @@ defmodule Aveline.Releases.Rules do
   When it shipped: the agent's ISO 8601 time (`parse_time/1`), else now;
   never more than ten minutes ahead, never before 2026.
   """
-  @spec check_time(String.t() | nil, integer()) :: {:ok, integer()} | {:error, String.t()}
+  @spec check_time(String.t() | nil, integer()) :: {:ok, integer()} | {:error, refusal()}
   def check_time(nil, now_ms), do: {:ok, now_ms}
 
   def check_time(text, now_ms) do
     case parse_time(text) do
-      {:ok, ms} when ms > now_ms + @max_future_ms -> {:error, "That time is in the future."}
-      {:ok, ms} when ms < @earliest_ms -> {:error, "That time is before 2026."}
+      {:ok, ms} when ms > now_ms + @max_future_ms -> refused(:future)
+      {:ok, ms} when ms < @earliest_ms -> refused(:too_early)
       {:ok, ms} -> {:ok, ms}
-      :error -> {:error, "A time is ISO 8601, like 2026-11-29T12:40:00Z."}
+      :error -> refused(:time_format)
     end
   end
+
+  defp refused(reason), do: {:error, {:invalid, :release, reason}}
 
   defp digits(raw, n) do
     if Text.length(raw) == n and all_in?(raw, "0123456789"), do: Text.parse_int(raw), else: :error

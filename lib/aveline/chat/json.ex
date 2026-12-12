@@ -11,9 +11,12 @@ defmodule Aveline.Chat.Json do
   error. Objects keep the order their fields are written in, so an answer
   reads the same whichever node wrote it.
 
-  The chat's refusals carry their sentence with them (the Workshop's
-  shape, kept so the lifted rules and their tests stay as they were; the
-  sign-in and workspace doors use `AvelineWeb.Envelope.explain/1`):
+  An error here carries its sentence, and only a renderer makes one
+  (`Aveline.Refusal` and each area's: `Aveline.Chat.Refusal`,
+  `Aveline.Queries.Refusal`, `Aveline.Docs.Refusal`,
+  `Aveline.Agents.Refusal`, `Aveline.Workspaces.MemberRefusal`; the
+  sign-in and workspace doors use `AvelineWeb.Envelope.explain/1`): every
+  other module returns a reason (`test/aveline/refusal_tuples_test.exs`):
 
       {:not_found, message}                     404, code "not_found"
       {:invalid, code, message}                 422
@@ -41,10 +44,6 @@ defmodule Aveline.Chat.Json do
   @doc "A success envelope: `ok` plus the handler's own fields, as JSON text."
   @spec ok([{String.t(), term()}]) :: String.t()
   def ok(fields), do: Jason.encode!(object([{"ok", true} | fields]))
-
-  @doc "The refusal a validating handler returns."
-  @spec invalid(String.t()) :: error()
-  def invalid(message), do: {:invalid, "validation_failed", message}
 
   @spec status(error()) :: pos_integer()
   def status({:not_found, _}), do: 404

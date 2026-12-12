@@ -62,7 +62,7 @@ defmodule Aveline.Releases.RulesTest do
 
   test "the words are plain and capped" do
     assert Releases.check_body("  Shipped.\r\nTwo lines.  ") == {:ok, "Shipped.\nTwo lines."}
-    assert {:error, "Say what shipped."} = Releases.check_body(" \n ")
+    assert {:error, {:invalid, :release, :body_empty}} = Releases.check_body(" \n ")
     assert {:error, _} = Releases.check_body("a\0b")
     assert {:ok, _} = Releases.check_body(String.duplicate("x", 2000))
     assert {:error, _} = Releases.check_body(String.duplicate("x", 2001))
@@ -111,13 +111,13 @@ defmodule Aveline.Releases.RulesTest do
 
     assert Releases.check_time(nil, @now) == {:ok, @now}
 
-    assert {:error, "That time is in the future."} =
+    assert {:error, {:invalid, :release, :future}} =
              Releases.check_time("2026-11-29T13:40:00Z", @now)
 
-    assert {:error, "That time is before 2026."} =
+    assert {:error, {:invalid, :release, :too_early}} =
              Releases.check_time("2025-01-01T00:00:00Z", @now)
 
-    assert {:error, "A time is ISO 8601" <> _} = Releases.check_time("soon", @now)
+    assert {:error, {:invalid, :release, :time_format}} = Releases.check_time("soon", @now)
   end
 
   test "the live version and the unrecorded build" do

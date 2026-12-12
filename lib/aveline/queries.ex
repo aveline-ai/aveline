@@ -66,13 +66,8 @@ defmodule Aveline.Queries do
 
   defp off_reason(who, full), do: {:conflict, {:queries_off, if(owner_side?(who), do: full, else: :hidden)}}
 
-  # An account's minute of acts (the chat's bucket), as this area's reason.
-  defp acting(user_id) do
-    with {:error, chat} <- People.acting(user_id) do
-      {:ok, reason} = Aveline.Refusal.from_chat(chat)
-      {:error, reason}
-    end
-  end
+  # An account's minute of acts (the chat's bucket): `{:rate_limited, s}`.
+  defp acting(user_id), do: People.acting(user_id)
 
   # ---------- Connections ----------
 
@@ -262,7 +257,7 @@ defmodule Aveline.Queries do
   defp allow(buckets) do
     case Limiter.allow(buckets) do
       :ok -> :ok
-      refused -> {:error, People.limited(refused)}
+      {:refused, _key, retry_after_s} -> {:error, {:rate_limited, max(retry_after_s, 1)}}
     end
   end
 

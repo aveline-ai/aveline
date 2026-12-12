@@ -73,7 +73,8 @@ defmodule Aveline.GuardsTest do
   @forbidden_erlang [:rand, :crypto, :os, :ets, :persistent_term, :erlang]
 
   # The stores and processes: a pure module never calls one, by any name
-  # (a full alias, a multi-alias `{Users}`, or an `alias ..., as:`).
+  # (a full alias, a multi-alias `{Users}`, or an `alias ..., as:`), and
+  # nothing under a `Store` (the chat's `Store.Threads`, `Store.Cards`, ...).
   @impure_last_segments [
     :Repo,
     :Users,
@@ -89,6 +90,10 @@ defmodule Aveline.GuardsTest do
     :Search,
     :Links,
     :Members,
+    :Broadcasts,
+    :Presence,
+    :UploadSlots,
+    :SearchSlots,
     :Builders
   ]
 
@@ -99,7 +104,7 @@ defmodule Aveline.GuardsTest do
           if {mod, fun} in @forbidden_calls, do: {node, ["#{Enum.join(mod, ".")}.#{fun}" | acc]}, else: {node, acc}
 
         {:__aliases__, _, mod} = node, acc ->
-          if mod in @forbidden_aliases or List.last(mod) in @impure_last_segments,
+          if mod in @forbidden_aliases or List.last(mod) in @impure_last_segments or :Store in mod,
             do: {node, [Enum.join(mod, ".") | acc]},
             else: {node, acc}
 
@@ -143,6 +148,9 @@ defmodule Aveline.GuardsTest do
       def b, do: Store.lookup("x", nil)
       def c, do: C.strong_rand_bytes(4)
       def d, do: Aveline.Accounts.Sessions.lookup("x")
+      def e, do: Aveline.Chat.Store.Threads.thread(nil, 1)
+      def f, do: Store.Cards.spend(nil, 1)
+      def g, do: Aveline.Chat.Store.Broadcasts.announce(nil, :inbox)
     end
     """
 
@@ -152,6 +160,9 @@ defmodule Aveline.GuardsTest do
     assert "Aveline.SignIn.LoginTokens" in found_aliased
     assert "alias :crypto" in found_aliased
     assert "Aveline.Accounts.Sessions" in found_aliased
+    assert "Aveline.Chat.Store.Threads" in found_aliased
+    assert "Store.Cards" in found_aliased
+    assert "Aveline.Chat.Store.Broadcasts" in found_aliased
 
     clean = """
     defmodule Fine do

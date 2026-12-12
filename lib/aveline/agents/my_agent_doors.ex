@@ -329,13 +329,8 @@ defmodule Aveline.Agents.MyAgentDoors do
 
   defp per_day(which), do: Map.fetch!(BuilderRules.per_day(), which)
 
-  # An account's minute of acts (the chat's bucket), as this area's reason.
-  defp acting(user_id) do
-    with {:error, chat} <- People.acting(user_id) do
-      {:ok, reason} = Aveline.Refusal.from_chat(chat)
-      {:error, reason}
-    end
-  end
+  # An account's minute of acts (the chat's bucket): `{:rate_limited, s}`.
+  defp acting(user_id), do: People.acting(user_id)
 
   defp allow(buckets) do
     case Aveline.Chat.Limiter.allow(buckets) do

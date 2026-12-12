@@ -30,76 +30,58 @@ defmodule Aveline.Chat.AgentDoors do
   An aside is never the agent's: no door here returns one, its files, its
   words in a preview or a title, its id as a cursor, or its moment as a
   thread's activity.
+
+  Each door is `parse -> load -> decide -> write -> render`: the pure
+  steps are `Aveline.Chat.AgentCommands` (and `Aveline.Cards.Commands`,
+  `Aveline.Chat.Uploads`, the forms' and grids' rules), deciding on typed
+  facts (`Aveline.Chat.Facts`: the agent as an `Actor`, the thread as a
+  `Thread`); this module loads and writes. A refusal is data
+  (`Aveline.Chat.Refusal`), said in the controller.
+
+  The long-poll inbox keeps its process plumbing here: it subscribes to
+  this workspace's wake-ups and waits in the request's own process
+  (`Aveline.Chat.Store.Broadcasts`); what it reads is decided by its
+  parsed `InboxRead` alone.
   """
 
-  import Aveline.Chat.Json, only: [object: 1, ok: 1, invalid: 1]
+  import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Agents.Agent
-  alias Aveline.Cards.Rules, as: Cards
+  alias Aveline.Cards.Commands, as: CardCommands
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Forms.Store, as: Forms
   alias Aveline.Chat.Grids.Rules, as: GridRules
   alias Aveline.Chat.Grids.Store, as: Grids
-  alias Aveline.Chat.{Json, Limiter, People, Rules, Scope, Store, Wire}
 
-  @type answer :: Json.answer()
+  alias Aveline.Chat.{
+    AgentCommands,
+    Commands,
+    Facts,
+    Limiter,
+    People,
+    Refusal,
+    Rules,
+    Scope,
+    Store,
+    Uploads,
+    Wire
+  }
 
-  @doc "The longest an inbox read waits, in seconds."
-  @spec max_wait_s() :: pos_integer()
-  def max_wait_s, do: 25
+  @typedoc "A door's answer: the JSON, or a refusal as data."
+  @type answer :: {:ok, String.t()} | {:error, Refusal.t()}
+
   @spec inbox_limit() :: pos_integer()
   def inbox_limit, do: 100
-
-  @doc "A builder at a door only the deployer may use: 403, and what to do instead."
-  @spec deployer_only_error() :: Json.error()
-  def deployer_only_error, do: People.card_refusal(:deployer_only)
-
-  @doc "The deployer at the handover door: 403."
-  @spec builder_only_error() :: Json.error()
-  def builder_only_error, do: {:forbidden, "builder_only", "Only a building agent hands its work over."}
-
-  @doc "A builder writing in a thread another agent owns: 403."
-  @spec not_yours_error() :: Json.error()
-  def not_yours_error,
-    do: {:forbidden, "not_your_thread", "That thread is another agent's: read it, but do not write in it."}
-
-  @doc "`:ok` for the deployer; a builder is refused (403)."
-  @spec deployer_only(Agent.t()) :: :ok | {:error, Json.error()}
-  def deployer_only(%Agent{kind: "deployer"}), do: :ok
-  def deployer_only(%Agent{}), do: {:error, deployer_only_error()}
-
-  @doc "`:ok` for a builder; the deployer is refused (403)."
-  @spec builder_only(Agent.t()) :: :ok | {:error, Json.error()}
-  def builder_only(%Agent{kind: "builder"}), do: :ok
-  def builder_only(%Agent{}), do: {:error, builder_only_error()}
-
-  @doc """
-  Whether the agent may write in the thread: the deployer in any; a
-  builder only in a thread it owns now.
-  """
-  @spec owns(Agent.t(), map()) :: :ok | {:error, Json.error()}
-  def owns(%Agent{kind: "deployer"}, _thread), do: :ok
-
-  def owns(%Agent{kind: "builder", id: id}, thread) do
-    case Map.get(thread, :agent) do
-      %{id: ^id} -> :ok
-      _ -> {:error, not_yours_error()}
-    end
-  end
 
   # A builder as a status names it: `%{id, name}`; nil for the deployer.
   defp builder_ref(%Agent{kind: "builder", id: id, name: name}), do: %{id: id, name: name}
   defp builder_ref(%Agent{}), do: nil
 
   defp gone_is_nobody(:ok), do: :ok
-  defp gone_is_nobody(:gone), do: {:error, Rules.not_found()}
+  defp gone_is_nobody(:gone), do: {:error, :not_found}
 
-  # What the Workshop's store knew a thread's owner by: nil is the deployer.
-  defp builder_id(%Agent{kind: "builder", id: id}), do: id
-  defp builder_id(%Agent{}), do: nil
-
-  defp caller(%Agent{kind: "deployer"}), do: {:agent, :deployer}
-  defp caller(%Agent{kind: "builder"}), do: {:agent, :builder}
+  defp actor(agent), do: Facts.agent(agent)
+  defp builder_id(agent), do: AgentCommands.builder_id(actor(agent))
 
   @doc """
   `GET whoami`: `{agent: {id, name, kind}, works_for, workspace, key, server: {version, min_cli}}`
@@ -128,13 +110,6 @@ defmodule Aveline.Chat.AgentDoors do
      ])}
   end
 
-  defp parse_int(raw, fallback) do
-    case raw && Rules.parse_bounded(raw) do
-      {:ok, n} -> n
-      _ -> fallback
-    end
-  end
-
   @doc """
   `GET inbox?after=&wait=`: `{messages, cursor, latest_id}`. The agent's
   own lines in this workspace with an id after `after`, oldest first. None
@@ -146,8 +121,7 @@ defmodule Aveline.Chat.AgentDoors do
   def inbox_json(scope, agent, raw_after, wait, now_s) do
     Aveline.Chat.Presence.seen(agent, &Store.Presence.put_seen(scope, &1), now_s)
 
-    cursor0 = max(parse_int(raw_after, 0), 0)
-    wait_s = parse_int(wait, 0) |> max(0) |> min(max_wait_s())
+    %AgentCommands.InboxRead{after: cursor0, wait_s: wait_s} = AgentCommands.parse_inbox(raw_after, wait)
     if wait_s > 0, do: Store.Broadcasts.subscribe_inbox(scope)
 
     found =
@@ -171,83 +145,33 @@ defmodule Aveline.Chat.AgentDoors do
      ])}
   end
 
-  # The agent's view of a thread: 404 while it holds only asides, and for
-  # any id that is not this workspace's.
+  # Load: the agent's view of a thread: 404 while it holds only asides,
+  # and for any id that is not this workspace's.
   defp find_thread(scope, id) when is_integer(id) and id > 0 do
     case Store.Threads.agent_thread(scope, id) do
-      nil -> {:error, Rules.not_found()}
+      nil -> {:error, :not_found}
       thread -> {:ok, thread}
     end
   end
 
-  defp find_thread(_scope, _), do: {:error, Rules.not_found()}
+  defp find_thread(_scope, _), do: {:error, :not_found}
 
-  defp existing_target(_scope, _agent, nil), do: {:ok, nil}
-
-  defp existing_target(scope, agent, id) do
+  # Load a thread the agent may write in.
+  defp writable_thread(scope, agent, id) do
     with {:ok, thread} <- find_thread(scope, id),
-         :ok <- owns(agent, thread),
+         :ok <- AgentCommands.owns(actor(agent), Facts.thread(thread)),
          do: {:ok, thread}
   end
 
+  defp existing_target(_scope, _agent, nil), do: {:ok, nil}
+  defp existing_target(scope, agent, id), do: writable_thread(scope, agent, id)
+
   # A new thread titled `title` (else from the words), made by nobody (an
   # agent) and owned by the agent that starts it.
-  defp target(scope, agent, nil, title, text) do
-    Store.Threads.create_thread(
-      scope,
-      (title && Rules.check_title(title)) || Rules.title_from(text),
-      nil,
-      false,
-      builder_id(agent)
-    )
-  end
+  defp target(scope, agent, nil, title, text),
+    do: Store.Threads.create_thread(scope, AgentCommands.new_thread_title(title, text), nil, false, builder_id(agent))
 
   defp target(_scope, _agent, thread, _title, _text), do: thread
-
-  defp thread_id_field(body) do
-    case Map.fetch(body, "thread_id") do
-      :error ->
-        {:ok, nil}
-
-      {:ok, nil} ->
-        {:ok, nil}
-
-      {:ok, id} when is_integer(id) ->
-        {:ok, id}
-
-      {:ok, raw} when is_binary(raw) ->
-        case Rules.parse_bounded(raw) do
-          {:ok, id} -> {:ok, id}
-          :error -> {:ok, 0}
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  defp optional(body, key, default, ok?) do
-    case Map.fetch(body, key) do
-      :error -> {:ok, default}
-      {:ok, value} -> if ok?.(value), do: {:ok, value}, else: :error
-    end
-  end
-
-  defp strings?(list), do: is_list(list) and Enum.all?(list, &is_binary/1)
-
-  defp decode_post(%{} = body) do
-    with {:ok, thread_id} <- thread_id_field(body),
-         {:ok, title} <- optional(body, "title", nil, &(is_nil(&1) or is_binary(&1))),
-         {:ok, text} <- optional(body, "text", "", &is_binary/1),
-         {:ok, replies} <- optional(body, "replies", [], &strings?/1),
-         {:ok, kind} <- optional(body, "kind", "text", &is_binary/1) do
-      {:ok, {thread_id, title, text, replies, kind}}
-    else
-      _ -> {:error, invalid("That is not a request.")}
-    end
-  end
-
-  defp decode_post(_), do: {:error, invalid("That is not a request.")}
 
   # The agent's writes: every line names the agent that wrote it.
   defp agent_draft(agent, fields) do
@@ -274,17 +198,17 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec post_json(Scope.t(), Agent.t(), term(), [binary()], integer()) :: answer()
   def post_json(scope, agent, body, files, now_ms) do
-    grid? = is_map(body) and Map.get(body, "grid") not in [nil, ""]
+    grid? = AgentCommands.grid?(body)
 
-    with {:ok, {thread_id, title, text, replies, kind}} <- decode_post(body),
-         {:ok, existing} <- existing_target(scope, agent, thread_id),
-         {:ok, kind} <- post_kind(kind),
-         {:ok, uploads} <- checked_images(files, grid?),
+    with {:ok, post} <- AgentCommands.parse_post(body),
+         {:ok, existing} <- existing_target(scope, agent, post.thread_id),
+         {:ok, kind} <- AgentCommands.post_kind(post.kind),
+         {:ok, uploads} <- Uploads.check_images(files, AgentCommands.image_cap(grid?)),
          {:ok, grid} <- grid_of(body, length(files), grid?),
-         {:ok, text} <- validated(Rules.check_text(text, uploads != [])),
-         {:ok, replies} <- validated(Rules.check_replies(replies)),
+         {:ok, text} <- Rules.check_text(post.text, uploads != []),
+         {:ok, replies} <- Rules.check_replies(post.replies),
          :ok <- store_room(scope, uploads),
-         %{} = thread <- target(scope, agent, existing, title, text) || {:error, Rules.not_found()},
+         %{} = thread <- target(scope, agent, existing, post.title, text) || {:error, :not_found},
          {:ok, message} <-
            posted(scope, grid, fn ->
              post_in_store(
@@ -312,10 +236,9 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec ask_json(Scope.t(), Agent.t(), term()) :: answer()
   def ask_json(scope, agent, body) do
-    with %{} <- body || {:error, invalid("That is not a request.")},
-         {:ok, thread} <- find_thread(scope, form_thread_id(body["thread_id"])),
-         :ok <- owns(agent, thread),
-         {:ok, form} <- validated(FormRules.check(body)),
+    with %{} <- body || {:error, :not_a_request},
+         {:ok, thread} <- writable_thread(scope, agent, AgentCommands.form_thread_id(body["thread_id"])),
+         {:ok, form} <- FormRules.check(body),
          :ok <- form_rate(agent),
          {:ok, made, message} <-
            asked(
@@ -332,24 +255,14 @@ defmodule Aveline.Chat.AgentDoors do
     end
   end
 
-  defp form_thread_id(n) when is_integer(n), do: n
-  defp form_thread_id(raw) when is_binary(raw), do: parse_int(raw, 0)
-  defp form_thread_id(_), do: 0
-
   defp form_rate(agent) do
     if Limiter.allow([{"chat_forms:#{agent.id}:hour", FormRules.per_hour(), 3600}]) == :ok,
       do: :ok,
-      else: {:error, {:limited, "forms_limited", "#{FormRules.per_hour()} forms an hour at most.", 3600}}
+      else: {:error, {:forms_limited, FormRules.per_hour()}}
   end
 
   defp asked({:ok, made, message}), do: {:ok, made, message}
-
-  defp asked({:error, :full}),
-    do:
-      {:error,
-       {:conflict, "forms_open",
-        "This thread has #{FormRules.max_open()} open forms: wait for an answer, or withdraw one."}}
-
+  defp asked({:error, :full}), do: {:error, {:conflict, {:forms_open, FormRules.max_open()}}}
   defp asked({:error, e}), do: {:error, e}
 
   @doc """
@@ -359,43 +272,41 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec withdraw_form_json(Scope.t(), Agent.t(), term()) :: answer()
   def withdraw_form_json(scope, agent, raw_id) do
-    with {:ok, id} <- positive(raw_id),
-         %{} = form <- Forms.get(scope, id) || {:error, Rules.not_found()},
-         {:ok, thread} <- find_thread(scope, form.thread_id),
-         :ok <- owns(agent, thread) do
-      case Forms.withdraw(scope, id) do
-        :ok ->
-          message = Store.Messages.message(scope, form.message_id)
+    with {:ok, id} <- Commands.parse_id(raw_id),
+         %{} = form <- Forms.get(scope, id) || {:error, :not_found},
+         {:ok, thread} <- writable_thread(scope, agent, form.thread_id),
+         :ok <- form_withdrawn(Forms.withdraw(scope, id)) do
+      message = Store.Messages.message(scope, form.message_id)
 
-          if message,
-            do: Store.Broadcasts.announce(scope, {:thread, thread.id, "card", Wire.message_json(message, nil)})
+      if message,
+        do: Store.Broadcasts.announce(scope, {:thread, thread.id, "card", Wire.message_json(message, nil)})
 
-          {:ok, ok([{"form_id", id}, {"state", "withdrawn"}])}
-
-        {:error, :closed} ->
-          {:error, {:conflict, "closed", "That form is answered or withdrawn already."}}
-      end
+      {:ok, ok([{"form_id", id}, {"state", "withdrawn"}])}
     end
   end
+
+  defp form_withdrawn(:ok), do: :ok
+  defp form_withdrawn({:error, :closed}), do: {:error, {:conflict, :form_closed}}
 
   defp grid_of(_body, _count, false), do: {:ok, nil}
-
-  defp grid_of(body, count, true) do
-    case GridRules.check(body["grid"], count) do
-      {:ok, grid} -> {:ok, grid}
-      {:error, sentence} -> {:error, invalid(sentence)}
-    end
-  end
+  defp grid_of(body, count, true), do: GridRules.check(body["grid"], count)
 
   defp posted(_scope, nil, post), do: post.()
   defp posted(scope, grid, post), do: Grids.post(scope, grid, post)
 
-  defp post_kind("text"), do: {:ok, "text"}
-  defp post_kind("status"), do: {:ok, "status"}
-  defp post_kind(_), do: {:error, invalid("A kind is text or status.")}
+  @doc "The agent's files' sizes on disk, before a byte is read (the controller asks it): ten, or a grid's 24."
+  @spec sizes([non_neg_integer()], boolean()) :: :ok | {:error, Refusal.t()}
+  def sizes(sizes, grid? \\ false), do: Uploads.check_sizes(sizes, AgentCommands.image_cap(grid?))
 
-  defp validated({:ok, value}), do: {:ok, value}
-  defp validated({:error, sentence}), do: {:error, invalid(sentence)}
+  defp store_room(scope, uploads), do: AgentCommands.store_budget(Store.Messages.usage(scope, nil), uploads)
+
+  defp post_in_store(scope, draft) do
+    case Store.Messages.post_budgeted(scope, draft, &AgentCommands.store_budget(&1, draft.uploads)) do
+      {:ok, message} -> {:ok, message}
+      {:error, :gone} -> {:error, :not_found}
+      {:error, {:over_budget, _} = over} -> {:error, over}
+    end
+  end
 
   @doc """
   `POST approvals {thread_id, title, body, ref}` with up to ten images: a
@@ -405,13 +316,12 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec approval_json(Scope.t(), Agent.t(), term(), term(), term(), term(), [binary()]) :: answer()
   def approval_json(scope, agent, thread_id, title, body, ref, files) do
-    with :ok <- deployer_only(agent),
-         {:ok, thread} <- find_thread(scope, parse_int(thread_id, 0)),
-         {:ok, title} <- card_title(title),
-         {:ok, body} <- validated(Rules.check_text(body || "", true)),
-         {:ok, ref} <- validated(Rules.check_ref(ref || "")),
-         {:ok, uploads} <- checked_images(files),
-         :ok <- card_post(caller(agent), Store.Cards.card_ref_taken?(scope, ref)),
+    with :ok <- AgentCommands.deployer_only(actor(agent)),
+         {:ok, thread} <- find_thread(scope, AgentCommands.parse_int(thread_id, 0)),
+         {:ok, card} <- CardCommands.parse_card(title, body, ref),
+         {:ok, uploads} <- Uploads.check_images(files, :agent),
+         :ok <-
+           CardCommands.decide_post(CardCommands.caller(actor(agent)), Store.Cards.card_ref_taken?(scope, card.ref)),
          :ok <- store_room(scope, uploads),
          {:ok, message} <-
            post_in_store(
@@ -419,8 +329,8 @@ defmodule Aveline.Chat.AgentDoors do
              agent_draft(agent, %{
                thread_id: thread.id,
                kind: "approval",
-               body: body,
-               card: {title, ref},
+               body: card.body,
+               card: {card.title, card.ref},
                uploads: uploads
              })
            ) do
@@ -429,91 +339,17 @@ defmodule Aveline.Chat.AgentDoors do
     end
   end
 
-  defp card_post(caller, taken?) do
-    case Cards.post(caller, taken?) do
-      :ok -> :ok
-      {:error, refusal} -> {:error, People.card_refusal(refusal)}
-    end
-  end
-
-  defp card_title(nil), do: {:error, invalid("A card needs a title.")}
-
-  defp card_title(title) do
-    case Rules.one_line(title, Rules.max_card_title()) do
-      "" -> {:error, invalid("A card needs a title.")}
-      t -> {:ok, t}
-    end
-  end
-
-  # The agent's files under a person's checks, with one difference: up to
-  # ten (24 in a grid).
-  defp checked_images(files, grid? \\ false) do
-    with :ok <- sizes_json(Enum.map(files, &byte_size/1), grid?) do
-      files |> People.check_images_up_to(image_cap(grid?), image_cap_message(grid?)) |> validated()
-    end
-  end
-
-  defp image_cap(true), do: GridRules.max_images()
-  defp image_cap(false), do: Rules.max_agent_images()
-  defp image_cap_message(true), do: "Up to #{GridRules.max_images()} images in a grid."
-  defp image_cap_message(false), do: People.too_many_agent_images_message()
-
-  @doc "The agent's files' sizes on disk, before a byte is read (the controller asks it)."
-  @spec sizes_json([non_neg_integer()], boolean()) :: :ok | {:error, Json.error()}
-  def sizes_json(sizes, grid? \\ false) do
-    case People.check_sizes_up_to(sizes, image_cap(grid?), image_cap_message(grid?)) do
-      :ok -> :ok
-      {:error, sentence} -> {:error, invalid(sentence)}
-    end
-  end
-
-  # The agent has no day's budget: its images count against the
-  # workspace's whole store.
-  defp store_check(usage, uploads) do
-    Rules.budget(%{usage | day_messages: 0, day_bytes: 0}, People.upload_bytes(uploads))
-  end
-
-  @doc "A multipart post with a file under any name but `images[]` (or the older `image`)."
-  @spec stray_file() :: Json.error()
-  def stray_file, do: invalid("Images go in images[] (or image), ten at most.")
-
-  defp store_room(scope, uploads) do
-    case store_check(Store.Messages.usage(scope, nil), uploads) do
-      :ok -> :ok
-      {:error, sentence} -> {:error, People.over_budget(sentence)}
-    end
-  end
-
-  defp post_in_store(scope, draft) do
-    case Store.Messages.post_budgeted(scope, draft, &store_check(&1, draft.uploads)) do
-      {:ok, message} -> {:ok, message}
-      {:error, :gone} -> {:error, Rules.not_found()}
-      {:error, sentence} -> {:error, People.over_budget(sentence)}
-    end
-  end
-
+  # Load: a card of this workspace by the path's id (any other message, or
+  # none, is not there), and its card as the state machine reads it.
   defp a_card(scope, raw_id) do
-    with {:ok, id} <- positive(raw_id),
-         %{kind: "approval", card: %{} = card} = message <- Store.Messages.message(scope, id) do
+    with {:ok, id} <- Commands.parse_id(raw_id),
+         %{} = message <- Store.Messages.message(scope, id) || {:error, :not_found},
+         {:ok, card} <- CardCommands.card(Facts.message(message)) do
       {:ok, id, message, card}
-    else
-      _ -> {:error, Rules.not_found()}
     end
   end
 
-  defp positive(raw) do
-    case Rules.parse_bounded(raw) do
-      {:ok, id} when id > 0 -> {:ok, id}
-      _ -> {:error, Rules.not_found()}
-    end
-  end
-
-  defp card_decision(card, action, agent) do
-    case Cards.decide(Cards.from_row(card), action, caller(agent)) do
-      {:ok, effect} -> {:ok, effect}
-      {:error, refusal} -> {:error, People.card_refusal(refusal)}
-    end
-  end
+  defp card_decision(card, action, agent), do: CardCommands.decide(card, action, CardCommands.caller(actor(agent)))
 
   @doc """
   `GET approvals/:message_id`: the card's server facts
@@ -523,7 +359,7 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec card_json(Scope.t(), Agent.t(), term()) :: answer()
   def card_json(scope, agent, raw_id) do
-    with :ok <- deployer_only(agent),
+    with :ok <- AgentCommands.deployer_only(actor(agent)),
          {:ok, _id, message, card} <- a_card(scope, raw_id),
          {:ok, {:verdict, _verdict}} <- card_decision(card, :check, agent) do
       {:ok, ok([{"approval", Wire.card_fact_json(message)}])}
@@ -537,10 +373,9 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec status_json(Scope.t(), Agent.t(), term(), integer()) :: answer()
   def status_json(scope, agent, body, now_ms) do
-    with {:ok, {thread_id, state, text}} <- decode_status(body),
-         {:ok, thread} <- find_thread(scope, thread_id),
-         :ok <- owns(agent, thread),
-         {:ok, status} <- validated(Rules.check_status(state, text, now_ms)),
+    with {:ok, command} <- AgentCommands.parse_status(body),
+         {:ok, thread} <- writable_thread(scope, agent, command.thread_id),
+         {:ok, status} <- Rules.check_status(command.state, command.text, now_ms),
          :ok <- gone_is_nobody(Store.Threads.set_status(scope, thread.id, status, builder_id(agent))) do
       status = status && Map.put(status, :agent, builder_ref(agent))
       said = Wire.status_json(status, now_ms)
@@ -557,11 +392,9 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec rename_json(Scope.t(), Agent.t(), term(), term(), integer()) :: answer()
   def rename_json(scope, agent, raw_id, body, now_ms) do
-    with {:ok, thread} <- find_thread(scope, parse_int(raw_id, 0)),
-         :ok <- owns(agent, thread),
-         {:ok, title} <- title_field(body),
-         title when is_binary(title) <- Rules.check_title(title) || {:error, invalid(Rules.title_refusal(title))},
-         :ok <- agent_rename(scope, thread.id, title, builder_id(agent)) do
+    with {:ok, thread} <- writable_thread(scope, agent, AgentCommands.parse_int(raw_id, 0)),
+         {:ok, title} <- AgentCommands.parse_title(body),
+         :ok <- agent_rename(Store.Threads.agent_rename_thread(scope, thread.id, title, builder_id(agent))) do
       thread = %{thread | title: title}
       Store.Broadcasts.announce(scope, {:thread, thread.id, "thread", Wire.thread_json(thread, 0, now_ms)})
 
@@ -574,29 +407,9 @@ defmodule Aveline.Chat.AgentDoors do
     end
   end
 
-  defp title_field(%{"title" => title}) when is_binary(title), do: {:ok, title}
-  defp title_field(_), do: {:error, invalid("That is not a request.")}
-
-  defp agent_rename(scope, id, title, builder_id) do
-    case Store.Threads.agent_rename_thread(scope, id, title, builder_id) do
-      :ok -> :ok
-      :named -> {:error, {:conflict, "named", named_message()}}
-      :gone -> {:error, Rules.not_found()}
-    end
-  end
-
-  @doc "The agent's rename of a thread a person named."
-  @spec named_message() :: String.t()
-  def named_message, do: "A person named this thread."
-
-  defp decode_status(%{"thread_id" => id, "state" => state} = body) when is_integer(id) and is_binary(state) do
-    case optional(body, "text", "", &is_binary/1) do
-      {:ok, text} -> {:ok, {id, state, text}}
-      :error -> {:error, invalid("That is not a request.")}
-    end
-  end
-
-  defp decode_status(_), do: {:error, invalid("That is not a request.")}
+  defp agent_rename(:ok), do: :ok
+  defp agent_rename(:named), do: {:error, {:conflict, :named}}
+  defp agent_rename(:gone), do: {:error, :not_found}
 
   @doc """
   `GET threads?before=`: `{threads, more}`, a page of the list: first
@@ -605,31 +418,31 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec threads_json(Scope.t(), Agent.t(), String.t() | nil, integer()) :: answer()
   def threads_json(scope, agent, before, now_ms) do
-    deployer? = agent.kind == "deployer"
+    deployer? = actor(agent).kind == :deployer
 
     {shown, next} =
       People.list_page(
         scope,
         nil,
         deployer?,
-        People.parse_cursor(before),
+        Commands.parse_cursor(before),
         if(deployer?, do: [], else: [no_cards: true])
       )
 
     {:ok,
      ok([
        {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, false, card_facts: deployer?))},
-       {"more", next && People.cursor_to_string(next)}
+       {"more", next && Commands.cursor_to_string(next)}
      ])}
   end
 
   @doc "`GET threads/:id?before=`: `{thread, messages, more}`, in the inbox's shape, oldest first, fifty a page."
   @spec thread_json(Scope.t(), Agent.t(), term(), String.t() | nil, integer()) :: answer()
   def thread_json(scope, agent, raw_id, before, now_ms) do
-    deployer? = agent.kind == "deployer"
+    deployer? = actor(agent).kind == :deployer
 
-    with {:ok, thread} <- find_thread(scope, parse_int(raw_id, 0)) do
-      before = max(parse_int(before, 0), 0)
+    with {:ok, thread} <- find_thread(scope, AgentCommands.parse_int(raw_id, 0)) do
+      before = max(AgentCommands.parse_int(before, 0), 0)
 
       page =
         Store.Messages.messages(scope, thread.id, before, People.page_size() + 1,
@@ -658,10 +471,10 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec spend_json(Scope.t(), Agent.t(), term()) :: answer()
   def spend_json(scope, agent, raw_id) do
-    with :ok <- deployer_only(agent),
+    with :ok <- AgentCommands.deployer_only(actor(agent)),
          {:ok, id, message, card} <- a_card(scope, raw_id),
          {:ok, :spend} <- card_decision(card, :spend, agent),
-         true <- Store.Cards.spend(scope, id) || {:error, People.card_refusal(:spent)} do
+         true <- Store.Cards.spend(scope, id) || {:error, {:card, :spent}} do
       spent = Store.Messages.message(scope, id) || message
       {:ok, ok([{"approval", Wire.card_fact_json(spent)}])}
     end
@@ -676,7 +489,7 @@ defmodule Aveline.Chat.AgentDoors do
   """
   @spec withdraw_json(Scope.t(), Agent.t(), term()) :: answer()
   def withdraw_json(scope, agent, raw_id) do
-    with :ok <- deployer_only(agent),
+    with :ok <- AgentCommands.deployer_only(actor(agent)),
          {:ok, id, message, card} <- a_card(scope, raw_id),
          {:ok, effect} <- card_decision(card, :withdraw, agent),
          {:ok, wrote?} <- withdraw(scope, id, effect) do
@@ -698,10 +511,8 @@ defmodule Aveline.Chat.AgentDoors do
       {:ok, true}
     else
       # An owner's tap landed first.
-      case Store.Messages.message(scope, id) do
-        %{card: %{state: "withdrawn"}} -> {:ok, false}
-        _ -> {:error, People.card_refusal(:not_pending)}
-      end
+      now = Store.Messages.message(scope, id)
+      CardCommands.lost_withdraw(now && Facts.message(now))
     end
   end
 
@@ -710,38 +521,41 @@ defmodule Aveline.Chat.AgentDoors do
   (404, as one not there). A builder reads only the images in the threads
   it owns.
   """
-  @spec file(Scope.t(), Agent.t(), term()) :: {:ok, map()} | {:error, Json.error()}
+  @spec file(Scope.t(), Agent.t(), term()) :: {:ok, map()} | {:error, Refusal.t()}
   def file(scope, agent, raw_id) do
-    with {:ok, id} <- positive(raw_id),
-         %{} = stored <- Store.Files.image(scope, id, agent: true) || {:error, Rules.not_found()},
+    with {:ok, id} <- Commands.parse_id(raw_id),
+         %{} = stored <- Store.Files.image(scope, id, agent: true) || {:error, :not_found},
          :ok <- file_thread_ok(scope, agent, stored.thread_id) do
       {:ok, stored}
     end
   end
 
-  defp file_thread_ok(_scope, %Agent{kind: "deployer"}, _thread_id), do: :ok
-
   defp file_thread_ok(scope, agent, thread_id) do
-    with {:ok, thread} <- find_thread(scope, thread_id), do: owns(agent, thread)
+    case actor(agent) do
+      %Facts.Actor{kind: :deployer} -> :ok
+      %Facts.Actor{kind: :builder} -> with {:ok, _thread} <- writable_thread(scope, agent, thread_id), do: :ok
+    end
   end
 
   @doc """
   `POST handover {thread_id, ref, text}`: a builder hands the work of a
-  thread it owns to the deployer. Builders arrive in PR 5: until then
-  every caller of this door is the deployer, refused (403).
+  thread it owns to the deployer (the deployer is refused, 403).
   """
   @spec handover_json(Scope.t(), Agent.t(), term(), integer()) :: answer()
   def handover_json(scope, agent, body, now_ms) do
-    with :ok <- builder_only(agent),
-         {:ok, {thread_id, ref, text}} <- decode_handover(body),
-         {:ok, thread} <- find_thread(scope, thread_id),
-         :ok <- owns(agent, thread),
-         {:ok, ref} <- validated(Rules.check_handover_ref(ref)),
-         {:ok, text} <- validated(Rules.check_text(text, false)),
+    with :ok <- AgentCommands.builder_only(actor(agent)),
+         {:ok, command} <- AgentCommands.parse_handover(body),
+         {:ok, thread} <- writable_thread(scope, agent, command.thread_id),
+         {:ok, handover} <- AgentCommands.check_handover(command),
          {:ok, message} <-
            post_in_store(
              scope,
-             agent_draft(agent, %{thread_id: thread.id, kind: "handover", body: text, handover_ref: ref})
+             agent_draft(agent, %{
+               thread_id: thread.id,
+               kind: "handover",
+               body: handover.text,
+               handover_ref: handover.ref
+             })
            ) do
       People.announce_message(scope, thread, message, nil)
       Store.Broadcasts.announce(scope, :inbox)
@@ -754,10 +568,4 @@ defmodule Aveline.Chat.AgentDoors do
        ])}
     end
   end
-
-  defp decode_handover(%{"thread_id" => id, "ref" => ref, "text" => text})
-       when is_integer(id) and is_binary(ref) and is_binary(text),
-       do: {:ok, {id, ref, text}}
-
-  defp decode_handover(_), do: {:error, invalid("A handover is {thread_id, ref, text}.")}
 end
