@@ -7,8 +7,8 @@
 // first, its words marked; a chat message references the doc (a chip);
 // a tag with a position and a saved view drawn as a board; a second
 // workspace sees none of it. Then queries: the owner adds a connection in
-// Settings (to a scratch database, `<lane database>_q`, read through the
-// suite's read-only role `aveline_query_test`), tests it, saves a query
+// Settings (to a scratch database, `<lane database>_q`, read through a
+// read-only login of its own, `<lane database>_qr`), tests it, saves a query
 // on it, runs it, and a chart of it draws in a doc and in a message.
 // At 1280 and 390, dark. It throws on the first thing that is wrong.
 //
@@ -20,10 +20,10 @@
 //   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 QUERY_CONNECTION_ALLOW=localhost,127.0.0.1/32 \
 //     node playwright/test-docs/test.js        # against a server started with the same
 //
-// The scratch database is made here with psql, named from the lane's (so
-// the guard's refusal of anything else holds), and the role is the test
-// suite's (bin/check runs the suite first; without the role the queries
-// half is skipped, and says so). Screenshots go to
+// The scratch database and its login are made here with psql, named from
+// the lane's (so the guard's refusal of anything else holds), and dropped
+// when the smoke ends; a Postgres user that may not create roles skips the
+// queries half, and says so. Screenshots go to
 // playwright/screenshots/test-docs (or $SHOTS).
 const { BASE: base, launch, serverUp } = require("../lib/browser");
 const { execFileSync } = require("child_process");
@@ -32,7 +32,10 @@ const path = require("path");
 
 const database = process.env.AVELINE_DEV_DATABASE;
 const queryDb = `${database}_q`;
-const ROLE = "aveline_query_test";
+// The smoke's own read-only login, named from the lane's database (never a
+// fixed cluster-wide name), made here and dropped when the smoke ends.
+const ROLE = `${database}_qr`;
+const ROLE_PASSWORD = `pw_${Date.now().toString(36)}`;
 const shots = process.env.SHOTS || path.join(__dirname, "..", "screenshots", "test-docs");
 fs.mkdirSync(shots, { recursive: true });
 
@@ -103,6 +106,29 @@ async function papi(who, method, pathname, body) {
 async function section(page, key) {
   if (await page.locator("#nav-open").isVisible()) await page.click("#nav-open");
   await page.click(`#nav-${key}`);
+}
+
+// The queries' scratch database and its read-only login, both named from
+// the lane's database: made fresh before the walks, dropped after. A
+// Postgres user that may not create roles skips the queries half.
+const scratch = { ready: false, why: "" };
+
+function makeScratch() {
+  const may = psql("postgres", "SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user");
+  if (may !== "t") {
+    scratch.why = "this Postgres user may not create a role for the scratch login";
+    return;
+  }
+  dropScratch();
+  psql("postgres", `CREATE ROLE "${ROLE}" LOGIN PASSWORD '${ROLE_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE`);
+  psql("postgres", `CREATE DATABASE "${queryDb}"`);
+  psql(queryDb, `CREATE TABLE signups (day date, n int); INSERT INTO signups VALUES ('2026-12-01', 3), ('2026-12-02', 5), ('2026-12-03', 4); GRANT CONNECT ON DATABASE "${queryDb}" TO "${ROLE}"; GRANT USAGE ON SCHEMA public TO "${ROLE}"; GRANT SELECT ON signups TO "${ROLE}";`);
+  scratch.ready = true;
+}
+
+function dropScratch() {
+  psql("postgres", `DROP DATABASE IF EXISTS "${queryDb}" WITH (FORCE)`);
+  psql("postgres", `DROP ROLE IF EXISTS "${ROLE}"`);
 }
 
 async function run(browser, width) {
@@ -211,22 +237,16 @@ async function run(browser, width) {
   check((await owner.page.locator(`#av-doc-row-${slug}`).count()) === 0, "the second workspace's docs hold none of the first's");
 
   // Queries, on a connection to a scratch database.
-  const roleThere = psql("postgres", `SELECT count(*) FROM pg_roles WHERE rolname = '${ROLE}'`) === "1";
-  if (!roleThere) {
-    console.log(`  --  queries skipped: no role ${ROLE} (bin/check's test suite makes it; run it first)`);
+  if (!scratch.ready) {
+    console.log(`  --  queries skipped: ${scratch.why}`);
   } else {
-    if (width >= 600) {
-      psql("postgres", `DROP DATABASE IF EXISTS "${queryDb}" WITH (FORCE)`);
-      psql("postgres", `CREATE DATABASE "${queryDb}"`);
-      psql(queryDb, `CREATE TABLE signups (day date, n int); INSERT INTO signups VALUES ('2026-12-01', 3), ('2026-12-02', 5), ('2026-12-03', 4); GRANT CONNECT ON DATABASE "${queryDb}" TO ${ROLE}; GRANT USAGE ON SCHEMA public TO ${ROLE}; GRANT SELECT ON signups TO ${ROLE};`);
-    }
     await owner.page.goto(`${base}/w/${wa.slug}/settings`);
     await owner.page.waitForSelector("#conn-add");
     await owner.page.click("#conn-add");
     await owner.page.fill("#conn-new-name", "metrics");
     await owner.page.fill("#conn-new-description", "The product's numbers");
     await owner.page.fill("#conn-new-url", `postgres://${ROLE}:<password>@127.0.0.1:5432/${queryDb}?sslmode=disable`);
-    await owner.page.fill("#conn-new-password", ROLE);
+    await owner.page.fill("#conn-new-password", ROLE_PASSWORD);
     await owner.page.fill("#conn-new-why", "Read the sign-ups");
     await owner.page.click("#conn-add-save");
     await owner.page.waitForSelector("#conn-metrics");
@@ -271,6 +291,7 @@ async function run(browser, width) {
 
 (async () => {
   await serverUp();
+  makeScratch();
   const browser = await launch();
   try {
     await run(browser, 1280);
@@ -278,6 +299,7 @@ async function run(browser, width) {
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {
     await browser.close();
+    if (scratch.ready) dropScratch();
   }
 })().catch((e) => {
   console.error(e);

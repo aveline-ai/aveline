@@ -246,9 +246,9 @@ chip in a message; tags with positions and a view drawn as a board; a
 second workspace seeing none of it. Then the queries: a connection added
 and tested in Settings, to a scratch database `<lane database>_q` it
 makes with psql (named from the lane's, so the guard's refusals hold),
-read through the test suite's read-only role `aveline_query_test`
-(`Aveline.QueryDB`; without the role the queries half is skipped and says
-so); a query saved on it and run; a chart of it in a doc and in a message.
+read through a read-only login of its own, `<lane database>_qr`, made and
+dropped by the smoke (a Postgres user that may not create roles skips
+the queries half, and says so); a query saved on it and run; a chart of it in a doc and in a message.
 `bin/check` starts the smokes' server with `QUERY_CONNECTION_ALLOW` naming
 this machine, so a connection may reach it. `bin/smokes-for` picks it when
 `lib/aveline/{docs,queries}`, `lib/aveline_web/` or `assets/` change.
