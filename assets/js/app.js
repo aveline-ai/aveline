@@ -9,6 +9,7 @@ import { Elm } from "../src/Main.elm";
 import { installWorkspace } from "./workspace/workspace.js";
 import "./tips.js";
 
+const SIDEBAR_KEY = "aveline:sidebar";
 const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttribute("content") || null;
 
 const app = Elm.Main.init({
@@ -26,7 +27,22 @@ const app = Elm.Main.init({
     })(),
     // Only on the page a mailed link opens: what the server read off it.
     login: meta("login"),
+    // The sidebar collapsed or not, as this browser remembers it.
+    sidebarCollapsed: (() => {
+      try {
+        return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
+      } catch (_) {
+        return false;
+      }
+    })(),
   },
+});
+
+// The sidebar's collapse (`Ui.Chrome`): kept in this browser only.
+app.ports.storeSidebar?.subscribe((collapsed) => {
+  try {
+    localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
+  } catch (_) {}
 });
 
 // A workspace's page and its bell (`Workspace.Page`, `Workspace.Bell`'s

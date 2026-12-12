@@ -1,6 +1,13 @@
 /* ========== base ==========
    The document: every page wears the bar (`Ui.Shell`, 56px, sticky). */
-:root { --bar-h: 56px; }
+:root {
+  --bar-h: 56px;
+  /* a workspace's frame (Ui.Shell, Ui.Sidebar): v1's sidebar widths, the
+     phone's slim bar */
+  --side-w: 232px;
+  --side-w-collapsed: 56px;
+  --slim-h: 48px;
+}
 
 html, body { touch-action: manipulation; background-color: var(--surface-page); }
 body {

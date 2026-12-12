@@ -183,7 +183,7 @@ socket itself (Playwright's `routeWebSocket`), for what the real server
 does not make easy to stage: a mock grid and its viewer, a builder's
 lines, 320 and 844x390.
 
-    mix assets.build && node playwright/workspace/walk.js    # stub on 4785; screenshots in /tmp/aveline-v2-pr3
+    mix assets.build && node playwright/workspace/walk.js    # stub on 4785; screenshots in /tmp/aveline-v2-sidebar
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

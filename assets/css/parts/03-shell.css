@@ -1,5 +1,6 @@
 /* ========== shell ==========
-   The bar, its menus and the tips (`Ui.Shell`, tips.js). Rule of the
+   The bar, its menus and the tips (`Ui.Shell`, tips.js), and a
+   workspace's frame: the sidebar, the phone's slim bar and drawer. Rule of the
    shell: nothing moves when a control changes. The bar is one fixed
    height; the menus float over the
    page; a held place keeps its box while who is reading is not known. */
@@ -84,3 +85,110 @@
 .av-tip[data-side="top"] .av-tip-arrow { bottom: -4px; }
 .av-tip[data-side="bottom"] .av-tip-arrow { top: -4px; }
 @media (prefers-reduced-motion: reduce) { .av-tip, .av-tip.is-open { transition: none; } }
+
+/* ---- A workspace's frame (Ui.Shell, Ui.Sidebar; Aveline v1's sidebar) ----
+   From 768px the sidebar is a column of fixed width beside the page,
+   sticky, collapsible to icons; under it the page has no bar of its own.
+   On a phone a slim bar of one height (menu, name, bell) and the same
+   sidebar as a drawer over the page. The bell is one element in one fixed
+   slot the sheet places: the sidebar's head, under the mark when
+   collapsed, the slim bar's end on a phone. Nothing in the frame moves as
+   a count changes or a menu or the drawer opens. */
+.av-shell {
+  --av-offset: 0px; --av-bell-ground: var(--surface-side);
+  display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; color: var(--fg);
+}
+.av-shell.is-collapsed { grid-template-columns: var(--side-w-collapsed) minmax(0, 1fr); }
+.av-slim { display: none; }
+.av-side {
+  grid-column: 1; grid-row: 1; position: sticky; top: 0; height: 100vh; height: 100dvh; box-sizing: border-box;
+  padding: 8px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface-side); border-right: 1px solid var(--border); z-index: var(--z-bar);
+}
+.av-shell > .av-page { grid-column: 2; grid-row: 1; min-width: 0; }
+.av-side-inner { display: flex; flex-direction: column; min-height: 100%; }
+.av-side-head { position: relative; flex: none; padding-right: 44px; margin-bottom: 6px; }
+.av-side-switch { position: relative; }
+.av-side-switch-btn, .av-side-user-btn {
+  display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: 36px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; text-align: left;
+  font-family: inherit; font-size: var(--fs-body); font-weight: var(--weight-medium);
+}
+.av-side-switch-btn:hover, .av-side-user-btn:hover { background: var(--surface-side-hover); }
+.av-side-switch-btn[aria-expanded="true"], .av-side-user-btn[aria-expanded="true"] { background: var(--surface-side-active); }
+.av-side-switch-btn:focus-visible, .av-side-user-btn:focus-visible, .av-side-row:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-side-switch-btn img { flex: none; width: 20px; height: 20px; }
+.av-side-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-side-chev { flex: none; display: grid; color: var(--fg-hint); }
+.av-side-rows { display: flex; flex-direction: column; gap: 1px; }
+.av-side-row {
+  display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 30px; padding: 0 8px; border-radius: 5px;
+  font-size: var(--fs-body); color: var(--fg-secondary); text-decoration: none;
+}
+.av-side-row:hover { background: var(--surface-side-hover); color: var(--fg); }
+.av-side-row.is-on { background: var(--surface-side-active); color: var(--fg); font-weight: var(--weight-medium); }
+.av-side-row .av-ico { flex: none; color: var(--fg-hint); }
+.av-side-row.is-on .av-ico { color: var(--link); }
+.av-side-row.is-nested { height: 26px; padding-left: 32px; font-size: var(--fs-sm); }
+.av-side-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The count keeps its room, so the label never moves as it comes and goes. */
+.av-side-count { flex: none; min-width: 28px; text-align: right; font-size: var(--fs-xs); color: var(--fg-hint); font-variant-numeric: tabular-nums; }
+#side-inbox-count:not(:empty) { color: var(--fg-strong); font-weight: var(--weight-semibold); }
+.av-side-spacer { flex: 1; min-height: 16px; }
+.av-side-foot { flex: none; margin: 8px -8px 0; padding: 8px 8px 0; border-top: 1px solid var(--border); }
+.av-side-user { position: relative; }
+.av-side-user-icon { flex: none; display: grid; color: var(--fg-hint); }
+.av-side-user-icon svg { width: 16px; height: 16px; }
+.av-side-menu { left: 0; right: auto; top: calc(100% + 4px); min-width: 200px; }
+.av-side-menu.is-up { top: auto; bottom: calc(100% + 4px); }
+.av-trap { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.av-side-edge {
+  position: fixed; top: 50%; left: calc(var(--side-w) - 12px); transform: translateY(-50%); z-index: calc(var(--z-bar) + 1);
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; cursor: pointer;
+  background: var(--surface-side); border: 1px solid var(--border-strong); color: var(--fg-hint);
+  opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.av-shell:hover .av-side-edge, .av-side-edge:focus-visible, .av-shell.is-collapsed .av-side-edge { opacity: 1; }
+.av-side-edge:hover { color: var(--fg); border-color: var(--fg-hint); }
+.av-side-edge:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-bell-slot { position: fixed; top: 4px; left: calc(var(--side-w) - 52px); z-index: calc(var(--z-bar) + 2); }
+.av-shell .av-bell-panel { top: 8px; left: calc(var(--side-w) + 8px); right: auto; }
+.av-drawer-scrim { position: fixed; inset: 0; z-index: calc(var(--z-sheet) - 1); background: var(--surface-scrim); }
+
+@media (min-width: 768px) {
+  .av-shell.is-collapsed .av-side { padding: 8px 6px; }
+  .av-shell.is-collapsed .av-side-head { padding-right: 0; padding-bottom: 44px; }
+  .av-shell.is-collapsed .av-side-name, .av-shell.is-collapsed .av-side-chev,
+  .av-shell.is-collapsed .av-side-label, .av-shell.is-collapsed .av-side-count,
+  .av-shell.is-collapsed .av-side-row.is-nested { display: none; }
+  .av-shell.is-collapsed .av-side-switch-btn, .av-shell.is-collapsed .av-side-row,
+  .av-shell.is-collapsed .av-side-user-btn { justify-content: center; padding: 0; }
+  .av-shell.is-collapsed .av-side-foot { margin: 8px 0 0; padding: 8px 0 0; }
+  .av-shell.is-collapsed .av-side-menu { position: fixed; top: 8px; bottom: auto; left: calc(var(--side-w-collapsed) + 4px); }
+  .av-shell.is-collapsed .av-side-menu.is-up { top: auto; bottom: 8px; }
+  .av-shell.is-collapsed .av-side-edge { left: calc(var(--side-w-collapsed) - 12px); }
+  .av-shell.is-collapsed .av-bell-slot { top: 48px; left: 6px; }
+  .av-shell.is-collapsed .av-bell-panel { left: calc(var(--side-w-collapsed) + 8px); }
+}
+
+@media (max-width: 767.98px) {
+  .av-shell, .av-shell.is-collapsed {
+    --av-offset: var(--slim-h);
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--slim-h) minmax(0, 1fr);
+  }
+  .av-slim {
+    grid-column: 1; grid-row: 1; position: sticky; top: 0; z-index: var(--z-bar); display: flex; align-items: center; gap: 4px;
+    box-sizing: border-box; height: var(--slim-h); padding: 0 52px 0 4px; background: var(--surface-side); border-bottom: 1px solid var(--border);
+  }
+  .av-slim-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); font-weight: var(--weight-medium); color: var(--fg-strong); }
+  .av-shell > .av-page { grid-column: 1; grid-row: 2; }
+  .av-side {
+    position: fixed; top: 0; bottom: 0; left: 0; height: auto; width: min(280px, 85vw); z-index: var(--z-sheet);
+    transform: translateX(-100%); visibility: hidden; border-right: 1px solid var(--border-strong);
+  }
+  .av-shell.is-drawer .av-side { transform: none; visibility: visible; box-shadow: var(--elev-sheet); }
+  .av-side-head { padding-right: 0; }
+  .av-side-edge { display: none; }
+  .av-bell-slot { top: 2px; left: auto; right: 4px; }
+  .av-shell .av-bell-panel { top: calc(var(--slim-h) + 8px); left: auto; right: 12px; }
+}

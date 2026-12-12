@@ -63,7 +63,7 @@
 @media (min-width: 1600px) { :root { --av-measure: 820px; } }
 
 .av-chat {
-  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   min-height: 0; overflow: hidden;
   height: calc(var(--av-vh, 100dvh) - var(--av-offset, 0px));
   background: var(--av-bg); color: var(--fg); font-family: var(--family-text);
@@ -94,14 +94,8 @@
 
 /* ---- The list ---- */
 .av-list { display: flex; flex-direction: column; background: var(--av-panel); }
-/* The section bar: the sections as pills (the current one filled, so it
-   reads at a glance), the gear at its end; one height, nothing in it moves
-   as a section changes. */
-.av-sections {
-  grid-column: 1 / -1; flex: none; height: 52px; display: flex; align-items: center; gap: 4px;
-  padding: 0 6px 0 8px; box-sizing: border-box; border-bottom: 1px solid var(--av-line); background: var(--av-panel); min-width: 0;
-}
-.av-sections .av-agent-open { flex: none; margin-left: auto; }
+/* (The Workshop's section bar is gone: a workspace's sections are the
+   sidebar's, `Ui.Sidebar`, 03-shell.) */
 /* A column's head: one height in every section, so the list starts at the
    same line whatever it holds. */
 .av-col-head {
@@ -1083,20 +1077,6 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-kn-skel { height: 58px; margin: 6px 0; }
 .av-kn-back { text-decoration: none; }
 .av-kn-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-/* Four sections, the version and the gear on one line on a phone: the
-   pills tighten; under 360px with all four the version leaves the bar
-   (the Releases column's head says what is live). Never a second row,
-   never a bar that scrolls. */
-@media (max-width: 419.98px) {
-  .av-sections { padding-left: 10px; gap: 0; }
-  .av-sections .av-tab { padding: 0 8px; gap: 5px; }
-  .av-sections .av-icon-btn { width: 40px; }
-}
-@media (max-width: 360px) {
-  .av-sections .av-tab { padding: 0 6px; }
-  .av-sections .av-ver { max-width: 52px; }
-  .av-sections.has-four .av-ver { display: none; }
-}
 
 /* ---- Docs (Workspace.DocsPane; docs/client.md, "Docs") ----
    The column's head: Docs | Tags, a segmented switch, and the one New
@@ -1442,8 +1422,6 @@ ol.av-md-list { list-style: decimal outside; }
 /* The note in the column: one line. */
 .av-list .av-kn-note { height: 34px; line-height: 1.45; }
 /* The live version beside Releases is quiet text, not a box. */
-.av-sections .av-ver { background: none; border: 0; padding: 0; color: var(--av-muted); font-weight: 600; }
-.av-sections .av-tab.is-on .av-ver { color: var(--fg-muted); }
 .av-rel-row { text-decoration: none; }
 .av-rel-detail .av-rel-body { font-size: 16px; }
 .av-rel-detail .av-rel-body { margin: 0 0 16px; }
@@ -1719,18 +1697,16 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   .av-viewer-nav.is-up { top: calc(56px + env(safe-area-inset-top)); }
 }
 
-/* Aveline's shell: the page fills the visual viewport under the bar
-   (`--bar-h`); the bell's count is ringed in the bar's own ground and its
-   panel floats just under the bar. While who is reading is not known, or
-   on a page of no workspace, the bell's slot is held, unseen, so the bar
-   never moves. */
-:root { --av-offset: var(--bar-h); --av-bell-ground: var(--surface-page-top); --av-bell-top: calc(var(--bar-h) + 8px); }
+/* Aveline's frame (03-shell): the page fills the visual viewport beside
+   the sidebar (under the slim bar on a phone: `--av-offset`); the bell's
+   count is ringed in the sidebar's ground. While who is reading is not
+   known the bell's slot is held, unseen. */
+:root { --av-offset: 0px; --av-bell-ground: var(--surface-side); --av-bell-top: 8px; }
 .av-bell.is-held { visibility: hidden; }
 .av-page.is-chat { min-height: 0; }
 
 /* Connect agent (Workspace.ConnectPanel): the deployer's key, once, and
-   the lines that configure an agent; the section bar's gears. */
-.av-gears { display: inline-flex; flex: none; gap: 4px; }
+   the lines that configure an agent. */
 .av-connect-lines {
   margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; border-radius: var(--round-md);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm);

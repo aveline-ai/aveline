@@ -1039,7 +1039,7 @@ suite =
                         |> List.map .id
                         |> Expect.equal [ 8 ]
             ]
-        , describe "the tabs"
+        , describe "the sections (the sidebar draws them; Ui.Sidebar)"
             [ test "Inbox is the default: the list, its switch, an empty pane" <|
                 \_ ->
                     let
@@ -1047,10 +1047,7 @@ suite =
                             listed [ thread ] |> Page.view |> Query.fromHtml
                     in
                     Expect.all
-                        [ \h -> h |> Query.find [ id "av-tab-inbox" ] |> Query.has [ selected True, Test.Html.Selector.attribute (Html.Attributes.href "/workspace") ]
-                        , \h -> h |> Query.find [ id "av-tab-releases" ] |> Query.has [ selected False, Test.Html.Selector.attribute (Html.Attributes.href "/workspace/releases") ]
-                        , \h -> h |> Query.find [ Test.Html.Selector.attribute (Html.Attributes.attribute "role" "tablist") ] |> Query.findAll [ Test.Html.Selector.attribute (Html.Attributes.attribute "role" "tab") ] |> Query.count (Expect.equal 3)
-                        , \h -> h |> Query.has [ id "av-inbox" ]
+                        [ \h -> h |> Query.has [ id "av-inbox" ]
                         , \h -> h |> Query.has [ id "av-archived" ]
                         , \h -> h |> Query.has [ class "av-pane-empty" ]
                         , \h -> h |> Query.hasNot [ class "is-releases" ]
@@ -1064,12 +1061,9 @@ suite =
                             releasesOpen (live Nothing False) [] |> Page.view |> Query.fromHtml
                     in
                     Expect.all
-                        [ \h -> h |> Query.find [ id "av-tab-releases" ] |> Query.has [ selected True ]
-                        , \h -> h |> Query.find [ id "av-tab-inbox" ] |> Query.has [ selected False ]
-                        , \h -> h |> Query.hasNot [ id "av-inbox" ]
+                        [ \h -> h |> Query.hasNot [ id "av-inbox" ]
                         , \h -> h |> Query.has [ id "av-releases" ]
                         , \h -> h |> Query.hasNot [ id "av-new" ]
-                        , \h -> h |> Query.has [ id "av-agent-open" ]
                         , \h -> h |> Query.find [ class "av-list" ] |> Query.has [ id "av-releases" ]
                         , \h -> h |> Query.find [ class "av-pane" ] |> Query.has [ id "av-rel-detail-empty" ]
                         ]
@@ -1084,8 +1078,7 @@ suite =
                             back |> Page.view |> Query.fromHtml
                     in
                     Expect.all
-                        [ \h -> h |> Query.find [ id "av-tab-inbox" ] |> Query.has [ selected True ]
-                        , \h -> h |> Query.has [ id "av-inbox" ]
+                        [ \h -> h |> Query.has [ id "av-inbox" ]
                         , \h -> h |> Query.has [ class "av-pane-empty" ]
                         , \h -> h |> Query.hasNot [ id "av-releases" ]
                         , \h -> h |> Query.find [ class "av-item" ] |> Query.has [ text "The level sheet" ]
@@ -1105,7 +1098,6 @@ suite =
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.has [ id "av-input" ]
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.find [ id "av-title" ] |> Query.has [ text "New thread" ]
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.hasNot [ id "av-releases" ]
-                        , \_ -> composing |> Page.view |> Query.fromHtml |> Query.find [ id "av-tab-inbox" ] |> Query.has [ selected True ]
                         , \_ -> arrived |> Page.view |> Query.fromHtml |> Query.has [ id "av-input" ]
                         , \_ -> Page.title arrived |> Expect.equal "Chat"
                         ]
@@ -1129,7 +1121,6 @@ suite =
                             [ Query.has [ id "av-input" ]
                             , Query.has [ id "av-context" ]
                             , Query.hasNot [ id "av-releases" ]
-                            , Query.find [ id "av-tab-inbox" ] >> Query.has [ selected True ]
                             ]
             , test "a thread from Releases (a release's chip, a deep link, the bell) opens on the Inbox" <|
                 \_ ->
@@ -1140,7 +1131,6 @@ suite =
                     Expect.all
                         [ \m -> m.releasesOpen |> Expect.equal False
                         , \m -> m |> Page.view |> Query.fromHtml |> Query.hasNot [ id "av-releases" ]
-                        , \m -> m |> Page.view |> Query.fromHtml |> Query.find [ id "av-tab-inbox" ] |> Query.has [ selected True ]
                         , \m -> m |> Page.view |> Query.fromHtml |> Query.has [ id "av-input" ]
                         ]
                         model
@@ -1154,38 +1144,18 @@ suite =
                             [ \m -> ( m.composing, m.draft ) |> Expect.equal ( False, "" )
                             , \m -> m |> Page.view |> Query.fromHtml |> Query.has [ class "av-pane-empty" ]
                             ]
-            , test "the arrow keys move between the tabs and select them" <|
-                \_ ->
-                    let
-                        go key model =
-                            Page.update (TabKey key) model |> (\( _, _, out ) -> out)
-                    in
-                    Expect.all
-                        [ \_ -> go "ArrowRight" (listed []) |> Expect.equal (Page.Go "/workspace/releases")
-                        , \_ -> go "End" (listed []) |> Expect.equal (Page.Go "/workspace/docs")
-                        , \_ -> go "Home" (listed []) |> Expect.equal Page.NoOut
-                        , \_ -> go "ArrowLeft" (releasesOpen (live Nothing False) []) |> Expect.equal (Page.Go "/workspace")
-                        , \_ -> go "ArrowRight" (releasesOpen (live Nothing False) []) |> Expect.equal (Page.Go "/workspace/docs")
-                        , \_ -> go "Home" (opened "owner" []) |> Expect.equal (Page.Go "/workspace")
-                        ]
-                        ()
             ]
         , describe "releases"
-            [ test "the Releases tab carries the live version, on either tab" <|
+            [ test "the live version is the page's to tell the sidebar, on either section" <|
                 \_ ->
-                    let
-                        tab m =
-                            m |> Page.view |> Query.fromHtml |> Query.find [ id "av-tab-releases" ]
-                    in
                     Expect.all
-                        [ \_ -> tab (releasesOpen (live (Just sha553) True) [ release 553 "Point numbers." ]) |> Query.find [ id "av-ver" ] |> Query.has [ text "v553" ]
+                        [ \_ -> Page.liveVersion (releasesOpen (live (Just sha553) True) [ release 553 "Point numbers." ]) |> Expect.equal (Just "v553")
                         , \_ ->
                             releasesOpen (live (Just sha553) True) [ release 553 "Point numbers." ]
                                 |> Page.open Route.Inbox
                                 |> Tuple.first
-                                |> tab
-                                |> Query.find [ id "av-ver" ]
-                                |> Query.has [ text "v553" ]
+                                |> Page.liveVersion
+                                |> Expect.equal (Just "v553")
                         ]
                         ()
             , test "no entry yet: no tag, and the empty words" <|
@@ -1198,7 +1168,7 @@ suite =
                             releasesOpen none [] |> Page.view |> Query.fromHtml
                     in
                     Expect.all
-                        [ \h -> h |> Query.hasNot [ id "av-ver" ]
+                        [ \_ -> releasesOpen none [] |> Page.liveVersion |> Expect.equal Nothing
                         , \h -> h |> Query.find [ id "av-rel-empty" ] |> Query.has [ text "No releases written up yet." ]
                         , \h -> h |> Query.hasNot [ id "av-rel-note" ]
                         ]
