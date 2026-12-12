@@ -17,6 +17,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Sections.elm` | the one list of the page's sections (below) |
 | `assets/src/Workspace/Route.elm` | the page's addresses under `pageBase` |
 | `assets/src/Workspace/Actor.elm` | who did it: a person or an agent, said plainly (below) |
+| `assets/src/Workspace/ConnectPanel.elm` | Connect agent: an owner mints or rotates the deployer's key, shown once (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; words as text; time words; icons; the role type |
@@ -72,7 +73,8 @@ One data-driven list, each entry its section, key (ids `av-tab-<key>`),
 label, route and icon; the section bar draws it today and the sidebar
 (decision 14, its own PR) will. **Chat** (the Workshop's inbox: never
 called Inbox where a person reads; `/w/<slug>` opens it) and **Releases**
-are shown. Hidden until their PRs flip them into `Sections.shipped`:
+and **Connect agent** (an owner's gear; below) are shown. Hidden until
+their PRs flip them into `Sections.shipped`:
 **Docs** (PR 4), **Queries** (PR 6; today a column of Docs), **My agent**
 (PR 5; the gear). A hidden section has no tab, no gear, no address, and
 the page asks nothing of its server (the `#` picker's docs, views and
@@ -83,24 +85,46 @@ skills (later), with their modules, routes, tests and sheet; the
 knowledge base's old addresses and its truth/dispute lines (v2 never had
 them).
 
-## The wire (what PR 2 serves)
+## Connect agent
 
-Exactly the Workshop's people's API at 0.15.0 (its docs/workshop.md "The
-API"), under `apiBase`, every answer the `{ok, ...}` envelope, every
-request with `x-csrf-token`:
+`<pageBase>/connect`, the gear at the section bar's end, an owner's alone
+(a member has no gear; at the address they read one sentence, and the
+server answers them the unknown answer anyway). "Make or rotate the
+deployer's key", a confirm (a new key stops the old one at once), then
+`POST <apiBase>/agents/deployer`: the key, shown once with Copy, and the
+three lines that configure an agent until the `aveline` CLI learns these
+verbs:
+
+    WORKSHOP_URL=<this instance's address>
+    WORKSHOP_API_PATH=/api/workspaces/<slug>
+    WORKSHOP_TOKEN=wsa_...
+
+The key lives only in the panel's model: leaving it, or "Done: forget
+it", loses it.
+
+## The wire (PR 2's server; docs/api.md)
+
+The Workshop's people's API at 0.15.0 (its docs/workshop.md "The API"),
+under `apiBase`, every answer the `{ok, ...}` envelope, every request
+with `x-csrf-token`. What the client reads of v2's additions is noted:
 
 | request | |
 |---|---|
-| `GET <apiBase>?before=`, `GET <apiBase>?archived=all&before=` | the list (`role`, `me`, `shortcuts`, `threads`, `more`, `people`); the base itself: PR 1's `GET /papi/workspaces/<slug>` (`{workspace}`) is no longer asked by the client |
+| `GET <apiBase>?before=`, `GET <apiBase>?archived=all&before=` | the list (`role`, `me`, `shortcuts`, `threads`, `more`, `people`; also `workspace`, which the shell does not need: it has the name and role from `<meta name="me">`) |
 | `GET threads/:id?before=` | a thread (`thread`, `pinned`, `messages`, `more`, `people`, `reactions`, `doc_events`) |
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}` or multipart with `images[]`; answers `{message, thread}` |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive`, `/pin`, `/unpin`, `/agent` | |
-| `POST threads/:id/forms/:form/answer` | `{answers}`; answers `{message}`: the form's own message, answered |
+| `POST threads/:id/forms/:form/answer` | `{answers}`; answers `{message, answer}`: the form's own message, answered (read), and the answering one (it arrives on the thread's channel too) |
 | `POST messages/:id/answer` | `{answer: approve \| decline}`; answers `{card}` (the card's message) |
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |
-| `GET releases?before=` | `{live, releases, more}`; a release may carry `by: {kind, name}` (optional, new: who recorded it; absent means the deployer) |
+| `GET releases?before=` | `{live, releases, more}`; a release's `by: {kind, name}` says who recorded it (`kind` `deployer`, `builder`, or `user`; the deployer's name "Agent"; absent: the deployer) |
+| `POST agents/deployer` | an owner's: `{agent, key, revoked}` (Connect agent) |
 | `GET bell?before=`, `POST bell/read` | the bell's entries and count; `{items}` read, answers `{unread}` |
 | `GET doc-links` | the `#` picker's docs, views, queries (asked only while Docs is shown) |
+
+A 404 from the list or a thread (a thread id that names nothing, another
+workspace's) is the unknown answer, and the page shows the shell's
+unknown page (`Out.NotFound`), never an error line.
 
 Images are fetched by the `url` each message carries.
 

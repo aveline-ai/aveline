@@ -1,0 +1,301 @@
+// A workspace's page against the REAL server (PR 2's chat, PR 3's page):
+// an owner and a member of one workspace in two browsers, and a third
+// account that is a member of nothing; the deployer's key minted in the
+// page; the agent driven over its own API with that key (fetch). Run it
+// against a dev server of yours, on a database of yours:
+//
+//   AVELINE_DEV_DATABASE=aveline_<you> mix ecto.setup
+//   PORT=4784 AVELINE_DEV_DATABASE=aveline_<you> mix phx.server       # in one shell
+//   PORT=4784 AVELINE_DEV_DATABASE=aveline_<you> node playwright/workspace/real.js
+//
+// The member is made with one INSERT into `memberships` on that database
+// (psql; invites arrive in PR 7). Screenshots to $SHOTS (default
+// /tmp/aveline-v2-pr3/real). It throws on the first thing wrong. The
+// second smoke, later (PR 8).
+const { chromium } = require("playwright");
+const { execFileSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+
+const port = process.env.PORT || 4784;
+const base = `http://localhost:${port}`;
+const database = process.env.AVELINE_DEV_DATABASE;
+if (!database || /^aveline_(v2_)?dev$|^aveline_test$/.test(database)) {
+  throw new Error("set AVELINE_DEV_DATABASE to a database of your own");
+}
+const shots = process.env.SHOTS || "/tmp/aveline-v2-pr3/real";
+fs.mkdirSync(shots, { recursive: true });
+
+function check(ok, what) {
+  if (!ok) throw new Error(`FAILED: ${what}`);
+  console.log(`  ok  ${what}`);
+}
+
+function sql(statement) {
+  return execFileSync("psql", ["-qtA", "-d", database, "-c", statement], { encoding: "utf8" }).trim();
+}
+
+// A tiny PNG (a 2x2 blue square) for the person's attachment.
+const png = path.join(shots, "attach.png");
+fs.writeFileSync(
+  png,
+  Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNkYPjPwMDAxMDAwMDAAAAZBAEBn8aqTQAAAABJRU5ErkJggg==", "base64"),
+);
+
+async function box(page, selector) {
+  const b = await page.locator(selector).first().boundingBox();
+  return b && [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)].join(",");
+}
+
+// A browser: a context, a page, its errors, the socket topics it joined and left.
+async function browserFor(browser, width, email) {
+  const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 800 }, colorScheme: "dark", hasTouch: width < 600 });
+  const page = await ctx.newPage();
+  const errors = [];
+  const joins = [];
+  const leaves = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("websocket", (ws) =>
+    ws.on("framesent", (f) => {
+      try {
+        const [, , topic, event] = JSON.parse(String(f.payload));
+        if (event === "phx_join") joins.push(topic);
+        if (event === "phx_leave") leaves.push(topic);
+      } catch (_) {}
+    }),
+  );
+  await page.goto(`${base}/dev/login-as/${encodeURIComponent(email)}?to=/`);
+  await page.waitForSelector(".av-bar");
+  const me = await (await page.request.get(`${base}/papi/me`)).json();
+  return { ctx, page, errors, joins, leaves, csrf: me.csrf, user: me.user };
+}
+
+async function shoot(page, name) {
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${shots}/${name}.png` });
+}
+
+async function papiPost(who, pathname, body) {
+  const res = await who.page.request.post(`${base}${pathname}`, { headers: { "x-csrf-token": who.csrf, "content-type": "application/json" }, data: body });
+  return { status: res.status(), body: await res.text() };
+}
+
+async function run(browser, ownerWidth, memberWidth) {
+  const tag = `o${ownerWidth}-m${memberWidth}`;
+  const id = Date.now().toString(36);
+  console.log(`walk ${tag}`);
+
+  const owner = await browserFor(browser, ownerWidth, `owner-${id}@example.com`);
+  const member = await browserFor(browser, memberWidth, `member-${id}@example.com`);
+  const stranger = await browserFor(browser, 390, `stranger-${id}@example.com`);
+
+  // Two workspaces of the owner's; the member joins the first.
+  const made = [];
+  for (const name of [`Real ${id}`, `Second ${id}`]) {
+    const r = await papiPost(owner, "/papi/workspaces", { name, slug: name.toLowerCase().replace(/\s+/g, "-") });
+    check(r.status === 200, `the owner makes ${name}`);
+    made.push(JSON.parse(r.body).workspace);
+  }
+  const [wa, wb] = made;
+  const memberId = sql(`SELECT id FROM users WHERE email = 'member-${id}@example.com'`);
+  sql(`INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) VALUES ('${wa.id}', '${memberId}', 'member', now(), now())`);
+  for (const who of [owner, member]) {
+    who.csrf = (await (await who.page.request.get(`${base}/papi/me`)).json()).csrf;
+  }
+
+  // Connect agent: the owner mints the deployer's key; the member has no way.
+  await owner.page.goto(`${base}/w/${wa.slug}`);
+  await owner.page.waitForSelector("#av-connect-open");
+  await owner.page.click("#av-connect-open");
+  await owner.page.click("#av-connect-mint");
+  await owner.page.click("#av-connect-confirm");
+  await owner.page.waitForSelector("#av-agent-token");
+  const key = await owner.page.inputValue("#av-agent-token");
+  check(/^wsa_/.test(key), "the deployer's key is shown once, in the page");
+  const lines = await owner.page.textContent("#av-connect-lines");
+  check(lines.includes(`WORKSHOP_API_PATH=/api/workspaces/${wa.slug}`) && lines.includes(`WORKSHOP_TOKEN=${key}`) && lines.includes(`WORKSHOP_URL=${base}`), "with the three lines that configure an agent");
+  await shoot(owner.page, `${tag}-01-connect-key`);
+  await member.page.goto(`${base}/w/${wa.slug}`);
+  await member.page.waitForSelector("#av-inbox");
+  check((await member.page.locator("#av-connect-open").count()) === 0, "a member has no Connect agent");
+  const memberMint = await papiPost(member, `/papi/workspaces/${wa.slug}/agents/deployer`, {});
+  check(memberMint.status === 404, "the server refuses a member the mint (the unknown answer)");
+
+  const agent = async (method, pathname, body) => {
+    const res = await fetch(`${base}/api/workspaces/${wa.slug}/agent${pathname}`, {
+      method,
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`agent ${method} ${pathname}: ${res.status} ${text}`);
+    return JSON.parse(text);
+  };
+  const who = await agent("GET", "/whoami");
+  check(who.agent.kind === "deployer", "the key is the deployer's (whoami)");
+
+  // A person starts a thread; both browsers open it.
+  await owner.page.goto(`${base}/w/${wa.slug}`);
+  await owner.page.click("#av-new");
+  await owner.page.fill("#av-input", "Can the tiles be bigger?");
+  await owner.page.click("#av-send");
+  await owner.page.waitForURL(/\/t\/\d+$/);
+  const threadId = Number(owner.page.url().split("/").pop());
+  await member.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
+  await member.page.waitForSelector("#av-log");
+  await owner.page.waitForTimeout(400);
+  check(owner.joins.includes(`w:${wa.id}:lobby`) && owner.joins.includes(`w:${wa.id}:t:${threadId}`), "the owner's socket joined w:<id>:lobby and w:<id>:t:<thread>");
+
+  // The agent writes: live in both browsers.
+  await agent("POST", "/messages", { thread_id: threadId, text: "On it: bigger tiles, five a row." });
+  for (const [p, name] of [[owner.page, "owner"], [member.page, "member"]]) {
+    await p.waitForFunction(() => /five a row/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });
+    check(true, `the agent's message lands live for the ${name}`);
+  }
+  const heads = await member.page.locator(".av-group-head").allInnerTexts();
+  check(heads.some((h) => /The deployer/.test(h) && /AGENT/.test(h)), "it is the deployer's, marked AGENT");
+  check(heads.some((h) => /OWNER/.test(h) && !/AGENT/.test(h)), "the owner's line, to the member, wears OWNER, not AGENT");
+  await shoot(owner.page, `${tag}-02-agent-live-owner`);
+  await shoot(member.page, `${tag}-03-agent-live-member`);
+
+  // A person attaches an image and reacts.
+  const [chooser] = await Promise.all([member.page.waitForEvent("filechooser"), member.page.click("#av-attach")]);
+  await chooser.setFiles(png);
+  await member.page.fill("#av-input", "Like this?");
+  await member.page.click("#av-send");
+  await owner.page.waitForSelector("#av-log img", { timeout: 8000 });
+  check(true, "the member's image lands live for the owner");
+  const firstAgent = await owner.page.locator("#av-log [data-msg-id]").nth(1).getAttribute("data-msg-id");
+  await owner.page.locator(`#av-react-${firstAgent}`).click({ force: true });
+  await owner.page.waitForSelector("#av-react-pick");
+  await owner.page.locator("#av-react-pick button").first().click();
+  await member.page.waitForSelector(".av-react", { timeout: 8000 });
+  check(true, "the owner's reaction shows for the member");
+  await shoot(member.page, `${tag}-04-image-reaction`);
+
+  // A card: the member cannot ship; the owner taps; approved, spent.
+  const sha = "1a2b3c4d5e6f708192a3b4c5d6e7f80912a3b4c5";
+  const card = await agent("POST", "/approvals", { thread_id: threadId, title: "Ship 1a2b3c4", body: "Bigger tiles. The gate is green.", ref: `deploy-${sha}` });
+  const cardId = card.message.id;
+  await member.page.waitForSelector(`[data-msg-id='${cardId}']`, { timeout: 8000 });
+  check((await member.page.locator(`#av-ship-${cardId}`).count()) === 0, "the member has no Ship it");
+  check(/Waiting for/.test(await member.page.locator(`[data-msg-id='${cardId}']`).innerText()), "the member reads Waiting for an owner");
+  const tap = await papiPost(member, `/papi/workspaces/${wa.slug}/messages/${cardId}/answer`, { answer: "approve" });
+  check(tap.status === 404, "the server refuses the member's tap (the unknown answer)");
+  check((await agent("GET", `/approvals/${cardId}`)).approval.state === "pending", "the card is still pending");
+  await owner.page.waitForSelector(`#av-ship-${cardId}`, { timeout: 8000 });
+  await shoot(owner.page, `${tag}-05-card-pending`);
+  await owner.page.click(`#av-ship-${cardId}`);
+  await owner.page.waitForSelector(`[data-msg-id='${cardId}'] .av-stamp`);
+  const facts = (await agent("GET", `/approvals/${cardId}`)).approval;
+  check(facts.state === "approved", "the agent's check says approved");
+  check(/PERSON/.test(await owner.page.locator(`[data-msg-id='${cardId}'] .av-stamp`).innerText()), "the stamp names the approver, a person");
+  await member.page.waitForSelector(`[data-msg-id='${cardId}'] .av-stamp`, { timeout: 8000 });
+  check(true, "the member sees the stamp live");
+  const spent = (await agent("POST", `/approvals/${cardId}/spend`)).approval;
+  check(spent.spent === true || spent.state === "spent" || !!spent.spent_at_ms, "spend works");
+  await shoot(owner.page, `${tag}-06-card-approved`);
+
+  // A release, with who recorded it.
+  await agent("POST", "/releases", { version: "v1", sha, text: "Bigger tiles.\nFive a row on a phone.", thread_ids: [threadId] });
+  await owner.page.waitForFunction(() => /Live in v1/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });
+  check(true, "the card says Live in v1");
+  await owner.page.goto(`${base}/w/${wa.slug}/releases?v=v1`);
+  await owner.page.waitForSelector("#av-rel-by");
+  check(/Recorded by the deployer/.test(await owner.page.textContent("#av-rel-by")), "the release says who recorded it");
+  await shoot(owner.page, `${tag}-07-release`);
+
+  // A form, asked by the agent, answered in the browser.
+  const form = await agent("POST", "/forms", {
+    thread_id: threadId,
+    intro: "One choice before I build it.",
+    questions: [{ header: "Size", question: "How big a tile?", options: [{ label: "48px", recommended: true }, { label: "56px" }] }],
+  });
+  await owner.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
+  const f = owner.page.locator(`#av-form-${form.form_id}`);
+  await f.waitFor();
+  await f.scrollIntoViewIfNeeded();
+  await shoot(owner.page, `${tag}-08-form-open`);
+  await f.locator("[role=radio]:visible").first().click();
+  await owner.page.locator(`#av-form-send-${form.form_id}`).click();
+  await owner.page.waitForFunction(() => /Answered by/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });
+  check(true, "the form is answered in the browser, by a person");
+  const thread = await agent("GET", `/threads/${threadId}`);
+  check(
+    thread.messages.some((m) => m.kind === "form_answers"),
+    "the agent reads the answered form and the answer",
+  );
+  await shoot(owner.page, `${tag}-09-form-answered`);
+
+  // Unread and the bell: the agent writes in another thread.
+  const other = await agent("POST", "/messages", { title: "Release notes", text: "Shall I write the notes?" });
+  await member.page.goto(`${base}/w/${wa.slug}`);
+  await member.page.waitForSelector("#av-bell-count", { timeout: 8000 });
+  check(true, "the member's bell counts the agent's news");
+  await shoot(member.page, `${tag}-10-unread-bell`);
+  await member.page.click("#av-bell");
+  await member.page.waitForSelector("#av-bell-panel");
+  await shoot(member.page, `${tag}-11-bell-panel`);
+  await member.page.keyboard.press("Escape");
+  const bellBefore = await box(member.page, "#av-bell");
+  await agent("POST", "/messages", { thread_id: other.thread.id, text: "Still here." });
+  await member.page.waitForTimeout(600);
+  check((await box(member.page, "#av-bell")) === bellBefore, "the bell holds still as news lands");
+
+  // Pin and archive.
+  await owner.page.goto(`${base}/w/${wa.slug}`);
+  await owner.page.waitForSelector(`#av-pin-${other.thread.id}`);
+  await owner.page.locator(`#av-pin-${other.thread.id}`).click({ force: true });
+  await owner.page.waitForFunction((tid) => document.querySelector(`#av-pin-${tid}`)?.getAttribute("aria-pressed") === "true", other.thread.id);
+  check(true, "a pin holds");
+  await owner.page.goto(`${base}/w/${wa.slug}/t/${other.thread.id}`);
+  await owner.page.click("#av-archive");
+  await owner.page.goto(`${base}/w/${wa.slug}`);
+  await owner.page.waitForSelector(".av-item");
+  check((await owner.page.locator(`a[href$='/t/${other.thread.id}']`).count()) === 0, "an archived thread leaves the list");
+  await owner.page.click("#av-archived");
+  await owner.page.waitForSelector(`a[href$='/t/${other.thread.id}']`);
+  check(true, "Show archived brings it back");
+  await shoot(owner.page, `${tag}-12-pin-archive`);
+
+  // Another workspace: none of the first's threads, its own topics.
+  await owner.page.click("#workspace-button");
+  await owner.page.click(`a[data-slug='${wb.slug}']`);
+  await owner.page.waitForSelector(".av-list-empty");
+  await owner.page.waitForTimeout(400);
+  check((await owner.page.locator(".av-item").count()) === 0, "the second workspace shows none of the first's threads");
+  check(owner.joins.includes(`w:${wb.id}:lobby`) && owner.leaves.includes(`w:${wa.id}:lobby`), "its lobby joined, the first's left");
+  await shoot(owner.page, `${tag}-13-second-workspace`);
+
+  // The third account: the unknown page for the workspace and a thread.
+  for (const p of [`/w/${wa.slug}`, `/w/${wa.slug}/t/${threadId}`]) {
+    const res = await stranger.page.goto(`${base}${p}`);
+    check(res.status() === 404, `a stranger at ${p} is answered 404`);
+    await stranger.page.waitForSelector("#not-found");
+  }
+  check(true, "and sees the unknown page");
+  await shoot(stranger.page, `${tag}-14-stranger`);
+  // A member at a thread id that names nothing: the unknown page, no error.
+  await member.page.goto(`${base}/w/${wa.slug}/t/999999`);
+  await member.page.waitForSelector("#not-found");
+  check(true, "a thread id that names nothing is the unknown page");
+
+  for (const [name, b] of [["owner", owner], ["member", member], ["stranger", stranger]]) {
+    check(b.errors.length === 0, `no page errors for the ${name} (${b.errors.join(" | ")})`);
+    await b.ctx.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    await run(browser, 1280, 390);
+    await run(browser, 390, 1280);
+    console.log(`the real walk passed; screenshots in ${shots}`);
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -68,6 +68,7 @@ import Workspace.AgentPanel as AgentPanel
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
+import Workspace.ConnectPanel as ConnectPanel
 import Workspace.DocsPane as Docs
 import Workspace.Form as Form
 import Workspace.Http as Api
@@ -193,6 +194,9 @@ type alias Model =
     , showArchived : Bool
     , releasesOpen : Bool
     , agentPanel : Maybe AgentPanel.Model
+
+    -- "Connect agent" (an owner's): the deployer's key, shown once
+    , connect : Maybe ConnectPanel.Model
     , moving : Bool
     , releases : Maybe R.Page
     , releasesOlder : List R.Release
@@ -393,6 +397,19 @@ view starts fresh each time (a token shown there goes with it).
 -}
 panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
 panelFor at model =
+    let
+        connect =
+            if at == Route.Connect then
+                Just (Maybe.withDefault (ConnectPanel.init model.config) model.connect)
+
+            else
+                Nothing
+    in
+    panelForAgent at { model | connect = connect }
+
+
+panelForAgent : Route.Route -> Model -> ( Model, Cmd Msg )
+panelForAgent at model =
     if at == Route.MyAgent then
         case model.agentPanel of
             Just _ ->
@@ -422,6 +439,7 @@ initPlain config at =
             , releasesOpen = isReleases at
             , releasePick = pickOf at
             , agentPanel = Nothing
+            , connect = Nothing
             , moving = False
             , releases = Nothing
             , releasesOlder = []
@@ -678,7 +696,7 @@ token once.
 -}
 onAgent : Model -> Bool
 onAgent model =
-    model.agentPanel /= Nothing && model.selected == Nothing && not model.composing
+    (model.agentPanel /= Nothing || model.connect /= Nothing) && model.selected == Nothing && not model.composing
 
 
 {-| The Docs pane fills the pane while its address is open.
@@ -708,7 +726,7 @@ Queries (today a column of Docs) and My agent (the gear).
 tabEntries : Model -> List Sections.Entry
 tabEntries model =
     Sections.visible model.config.sections
-        |> List.filter (\e -> e.section /= Sections.Queries && e.section /= Sections.MyAgent)
+        |> List.filter (\e -> List.member e.section [ Sections.Chat, Sections.Releases, Sections.Docs ])
 
 
 
@@ -769,6 +787,7 @@ type Msg
     | PickRelease String
     | ReleaseBack
     | AgentPanelMsg AgentPanel.Msg
+    | ConnectMsg ConnectPanel.Msg
     | Move String
     | Moved (Result Api.Error { message : Message, thread : Thread })
     | OlderReleases
@@ -1613,6 +1632,18 @@ updatePage msg model =
             -- releases door and says 404 to a role-holder. Who may see the
             -- Workspace at all is the route's gate and the list's read.
             ( { model | releasesFailed = True }, Cmd.none, NoOut )
+
+        ConnectMsg m ->
+            case model.connect of
+                Just panel ->
+                    let
+                        ( next, cmd ) =
+                            ConnectPanel.update m panel
+                    in
+                    ( { model | connect = Just next }, Cmd.map ConnectMsg cmd, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
 
         AgentPanelMsg m ->
             case model.agentPanel of
@@ -3472,20 +3503,44 @@ sectionBar model =
         ]
         [ Html.h1 [ class "av-sr-only" ] [ Html.text "Workspace" ]
         , tabsView model
-        , if Sections.isShown model.config.sections Sections.MyAgent then
-            Html.a
-                [ A.href (pathTo model Route.MyAgent)
-                , class "av-icon-btn av-agent-open"
-                , classList [ ( "is-on", onAgent model ) ]
-                , id "av-agent-open"
-                , A.attribute "data-tip" "My agent"
-                , A.attribute "aria-label" "My agent"
-                ]
-                [ Icon.icon "cog-6-tooth" Icon.S20 ]
-
-          else
-            Html.text ""
+        , Html.span [ class "av-gears" ] (List.map (gear model) (gearEntries model))
         ]
+
+
+{-| The section bar's gears at its end: My agent (when shown) and, for an
+owner, Connect agent.
+-}
+gearEntries : Model -> List Sections.Entry
+gearEntries model =
+    Sections.visible model.config.sections
+        |> List.filter
+            (\e ->
+                e.section
+                    == Sections.MyAgent
+                    || (e.section == Sections.Connect && model.role == "owner")
+            )
+
+
+gear : Model -> Sections.Entry -> Html Msg
+gear model e =
+    let
+        on =
+            case e.section of
+                Sections.Connect ->
+                    model.connect /= Nothing && onAgent model
+
+                _ ->
+                    model.agentPanel /= Nothing && onAgent model
+    in
+    Html.a
+        [ A.href (pathTo model e.route)
+        , class "av-icon-btn av-agent-open"
+        , classList [ ( "is-on", on ) ]
+        , id ("av-" ++ e.key ++ "-open")
+        , A.attribute "data-tip" e.label
+        , A.attribute "aria-label" e.label
+        ]
+        [ Icon.icon e.icon Icon.S20 ]
 
 
 {-| The list column: the list of the section you are in, under its own
@@ -4040,14 +4095,17 @@ paneView model =
         ]
         (case ( onReleases model, model.selected, model.composing ) of
             ( False, Nothing, False ) ->
-                case ( model.agentPanel, ( onDocs model, model.docs ) ) of
-                    ( Just panel, _ ) ->
+                case ( ( model.connect, model.agentPanel ), ( onDocs model, model.docs ) ) of
+                    ( ( Just panel, _ ), _ ) ->
+                        ConnectPanel.view { owner = model.role == "owner", slug = model.config.slug } panel |> List.map (Html.map ConnectMsg)
+
+                    ( ( Nothing, Just panel ), _ ) ->
                         AgentPanel.view { now = model.now } panel |> List.map (Html.map AgentPanelMsg)
 
-                    ( Nothing, ( True, Just d ) ) ->
+                    ( ( Nothing, Nothing ), ( True, Just d ) ) ->
                         Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
 
-                    ( Nothing, _ ) ->
+                    ( ( Nothing, Nothing ), _ ) ->
                         [ Html.div [ class "av-pane-empty", id "av-pane-empty" ]
                             [ Html.div [ class "av-empty-words" ]
                                 [ Html.p [ class "av-empty-title" ] [ Html.text "Pick a thread, or start one." ]

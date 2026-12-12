@@ -16,6 +16,8 @@ otherwise read from the shell's own session, routes and design.
     `pageBase ++ "/releases"`.
   - `topicPrefix`: the workspace's socket topics (`w:<workspace id>`): the
     lobby is `<prefix>:lobby`, a thread `<prefix>:t:<id>`.
+  - `slug`, `origin`: the workspace's slug and the instance's address
+    (`https://host`), for the lines "Connect agent" shows.
   - `reader`: who is reading and their role in THIS workspace, as the
     shell knows it (the server's answers say it again, and win).
   - `deployerName`: what the workspace calls its deployer wherever the
@@ -42,6 +44,8 @@ type alias Config =
     , apiBase : String
     , pageBase : String
     , topicPrefix : String
+    , slug : String
+    , origin : String
     , reader : Reader
     , deployerName : String
     , sections : List Section
@@ -88,6 +92,8 @@ defaults =
     , apiBase = "/papi/workspace"
     , pageBase = "/workspace"
     , topicPrefix = "w:test"
+    , slug = "demo"
+    , origin = "http://localhost"
     , reader = { name = "", role = Member }
     , deployerName = deployerDefault
     , sections = Sections.all

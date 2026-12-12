@@ -95,7 +95,7 @@ let state = fresh();
 const reset = () => { state = fresh(); };
 
 const releases = [
-  { id: 2, version: "v12", sha: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", body: "Bigger levels on the sheet.\nThe tiles fit five a row on a phone.", threads: [ { id: 13, title: "Ship v12" }, { id: 12, title: "Bigger levels" } ], shipped_at_ms: now - 25 * 60 * min, live: true, links: [] },
+  { id: 2, version: "v12", sha: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", body: "Bigger levels on the sheet.\nThe tiles fit five a row on a phone.", threads: [ { id: 13, title: "Ship v12" }, { id: 12, title: "Bigger levels" } ], shipped_at_ms: now - 25 * 60 * min, live: true, links: [], by: { kind: "deployer", name: "Agent" } },
   { id: 1, version: "v11", sha: "1234567890abcdef1234567890abcdef12345678", body: "The first sheet.", threads: [], shipped_at_ms: now - 3 * 24 * 60 * min, live: false, links: [] },
 ];
 
@@ -253,8 +253,8 @@ async function papi(req, res, url) {
     m.form.answered_at_ms = Date.now();
     const reply = message({ id: nextId++, thread_id: m.thread_id, author: ann, body: "Answered the questions above.", answers_to: m.form.id, at_ms: Date.now() });
     ws.messages[m.thread_id].push(reply);
-    // the answer is the form's own message, answered (Page.FormSent)
-    return send(res, 200, { ok: true, message: m });
+    // as PR 2's server: the form's own message, answered, and the answer
+    return send(res, 200, { ok: true, message: m, answer: reply });
   }
   if (rest[0] === "messages" && rest[2] === "answer") {
     const m = find(rest[1]);

@@ -10,7 +10,9 @@ flip on as their server lands, and which the shell's sidebar (decision
   - `Releases`: what shipped.
   - `Docs`: the docs, their tags and views (PR 4).
   - `Queries`: saved queries and charts, today a column of Docs (PR 6).
-  - `MyAgent`: "My agent", the gear in the section bar (PR 5).
+  - `MyAgent`: "My agent", a builder's own agent (PR 5).
+  - `Connect`: "Connect agent": an owner mints or rotates the deployer's
+    key (the gear in the section bar; an owner's alone).
 
 A section not shown has no tab, no gear and no address: the host draws
 its unknown page there (`allows`). Telegram (not wanted) and the library's
@@ -27,6 +29,7 @@ type Section
     | Docs
     | Queries
     | MyAgent
+    | Connect
 
 
 {-| A section as a bar or a sidebar draws it: `key` names its ids
@@ -51,14 +54,15 @@ entries =
     , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text" }
     , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar" }
     , { section = MyAgent, key = "agent", label = "My agent", route = Route.MyAgent, icon = "cog-6-tooth" }
+    , { section = Connect, key = "connect", label = "Connect agent", route = Route.Connect, icon = "cog-6-tooth" }
     ]
 
 
-{-| What this build shows: Chat and Releases.
+{-| What this build shows: Chat, Releases and Connect agent.
 -}
 shipped : List Section
 shipped =
-    [ Chat, Releases ]
+    [ Chat, Releases, Connect ]
 
 
 {-| Every section there is (the tests draw the page with all of them).
@@ -99,6 +103,9 @@ allows shown route =
 
         Route.MyAgent ->
             isShown shown MyAgent
+
+        Route.Connect ->
+            isShown shown Connect
 
         Route.Docs at ->
             isShown shown Docs && (not (isQuery at) || isShown shown Queries)

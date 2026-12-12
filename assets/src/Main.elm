@@ -80,6 +80,9 @@ type alias Model =
     , dialog : Maybe SignIn.Model
     , loginFlags : Maybe String
 
+    -- The instance's own address (`https://host`), for "Connect agent"'s lines
+    , origin : String
+
     -- The bell of the workspace on screen, a member's alone.
     , bell : Maybe { slug : String, bell : Bell.Model }
     }
@@ -135,6 +138,7 @@ init raw url key =
                 , menu = Nothing
                 , dialog = Nothing
                 , loginFlags = flags.login
+                , origin = originOf url
                 , bell = Nothing
                 }
     in
@@ -186,7 +190,7 @@ enter model loginFlags route =
         Route.Workspace slug at ->
             let
                 start place =
-                    Chat.init (workspaceConfig session place) at
+                    Chat.init (workspaceConfig model place) at
                         |> Tuple.mapBoth (\chat -> WorkspacePage { slug = slug, chat = chat }) (Cmd.map ChatMsg)
             in
             case ( session.me, placeOf session slug, model.page ) of
@@ -429,6 +433,19 @@ update msg model =
             ( model, Cmd.none )
 
 
+originOf : Url -> String
+originOf url =
+    (case url.protocol of
+        Url.Https ->
+            "https://"
+
+        Url.Http ->
+            "http://"
+    )
+        ++ url.host
+        ++ (url.port_ |> Maybe.map (\p -> ":" ++ String.fromInt p) |> Maybe.withDefault "")
+
+
 andThen : (Model -> ( Model, Cmd Msg )) -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
 andThen next ( model, cmd ) =
     next model |> Tuple.mapSecond (\more -> Cmd.batch [ cmd, more ])
@@ -448,7 +465,7 @@ settle model =
         ( Route.Workspace slug _, WorkspacePage current ) ->
             case placeOf model.session slug of
                 Just place ->
-                    syncBell { model | page = WorkspacePage { current | chat = Chat.withConfig (workspaceConfig model.session place) current.chat } }
+                    syncBell { model | page = WorkspacePage { current | chat = Chat.withConfig (workspaceConfig model place) current.chat } }
 
                 Nothing ->
                     ( { model | page = NotFoundPage }, Cmd.map ChatMsg Chat.leave ) |> andThen syncBell
@@ -475,7 +492,7 @@ syncBell model =
     case ( here, model.bell ) of
         ( Just place, Just b ) ->
             if b.slug == place.slug then
-                ( { model | bell = Just { b | bell = Bell.withConfig (workspaceConfig model.session place) b.bell } }, Cmd.none )
+                ( { model | bell = Just { b | bell = Bell.withConfig (workspaceConfig model place) b.bell } }, Cmd.none )
 
             else
                 startBell place model
@@ -492,7 +509,7 @@ syncBell model =
 
 startBell : Session.Place -> Model -> ( Model, Cmd Msg )
 startBell place model =
-    Bell.init (workspaceConfig model.session place) 0
+    Bell.init (workspaceConfig model place) 0
         |> Tuple.mapBoth (\bell -> { model | bell = Just { slug = place.slug, bell = bell } }) (Cmd.map BellMsg)
 
 
@@ -511,11 +528,14 @@ placeOf session slug =
 its page and its socket topics are, who is reading and their role there,
 the session's current token, and which sections this build shows.
 -}
-workspaceConfig : Session -> Session.Place -> Workspace.Config.Config
-workspaceConfig session place =
+workspaceConfig : Model -> Session.Place -> Workspace.Config.Config
+workspaceConfig model place =
     let
         d =
             Workspace.Config.defaults
+
+        session =
+            model.session
     in
     { d
         | csrf = session.csrf
@@ -523,6 +543,8 @@ workspaceConfig session place =
         , apiBase = "/papi/workspaces/" ++ place.slug
         , pageBase = Route.workspaceBase place.slug
         , topicPrefix = "w:" ++ place.id
+        , slug = place.slug
+        , origin = model.origin
         , reader =
             { name = Session.username session |> Maybe.withDefault ""
             , role =

@@ -74,8 +74,9 @@ type alias Release =
     -- The docs, views and queries its words reference, as they are now.
     , links : List ( String, String, String )
 
-    -- Who recorded it (`by`: `{kind, name}`, an agent or a person); a
-    -- server that does not say means the deployer, the only one that may.
+    -- Who recorded it (`by`: `{kind, name}`, `kind` the agent's,
+    -- `deployer` or `builder`, or `user` for a person; the deployer's name
+    -- "Agent"); a server that does not say means the deployer.
     , by : Maybe { agent : Bool, name : String }
     }
 
@@ -125,7 +126,7 @@ releaseDecoder =
                     (D.oneOf
                         [ D.field "by"
                             (D.nullable
-                                (D.map2 (\kind name -> { agent = kind == "agent", name = name })
+                                (D.map2 (\kind name -> { agent = kind /= "user", name = name })
                                     (D.field "kind" D.string)
                                     (D.field "name" D.string)
                                 )

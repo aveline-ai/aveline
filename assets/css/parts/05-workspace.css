@@ -1727,3 +1727,12 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 :root { --av-offset: var(--bar-h); --av-bell-ground: var(--surface-page-top); --av-bell-top: calc(var(--bar-h) + 8px); }
 .av-bell.is-held { visibility: hidden; }
 .av-page.is-chat { min-height: 0; }
+
+/* Connect agent (Workspace.ConnectPanel): the deployer's key, once, and
+   the lines that configure an agent; the section bar's gears. */
+.av-gears { display: inline-flex; flex: none; gap: 4px; }
+.av-connect-lines {
+  margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; border-radius: var(--round-md);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-sm);
+  background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--av-line);
+}

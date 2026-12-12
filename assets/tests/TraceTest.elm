@@ -48,14 +48,19 @@ card state =
 
 
 opened : Config -> List Message -> Query.Single Msg
-opened config messages =
+opened =
+    openedAs "member"
+
+
+openedAs : String -> Config -> List Message -> Query.Single Msg
+openedAs role config messages =
     let
         ( model, _ ) =
             Page.init config (Route.Thread 7)
 
         ( landed, _, _ ) =
             Page.update
-                (GotThread (Ok { role = "member", me = "bo", thread = thread, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [] }))
+                (GotThread (Ok { role = role, me = "bo", thread = thread, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [] }))
                 model
     in
     Page.view landed |> Query.fromHtml
@@ -133,6 +138,11 @@ suite =
                 releases Config.defaults (releaseJson "")
                     |> Query.find [ id "av-rel-by" ]
                     |> Query.has [ text "Recorded by the deployer", class "av-chip-agent" ]
+        , test "a release the server says the deployer recorded: its name, AGENT" <|
+            \_ ->
+                releases Config.defaults (releaseJson ",\"by\":{\"kind\":\"deployer\",\"name\":\"Agent\"}")
+                    |> Query.find [ id "av-rel-by" ]
+                    |> Query.has [ text "Recorded by the deployer", class "av-chip-agent" ]
         , test "a release recorded by a person says so" <|
             \_ ->
                 releases Config.defaults (releaseJson ",\"by\":{\"kind\":\"user\",\"name\":\"Ann\"}")
@@ -155,6 +165,13 @@ suite =
                             , Query.findAll [ id "av-tab-docs" ] >> Query.count (Expect.equal 0)
                             , Query.findAll [ id "av-agent-open" ] >> Query.count (Expect.equal 0)
                             ]
+            , test "Connect agent is an owner's gear; a member has none" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> openedAs "owner" { defaultsNamed | sections = Sections.shipped } [] |> Query.has [ id "av-connect-open" ]
+                        , \_ -> openedAs "member" { defaultsNamed | sections = Sections.shipped } [] |> Query.findAll [ id "av-connect-open" ] |> Query.count (Expect.equal 0)
+                        ]
+                        ()
             , test "with every section: Docs and the gear" <|
                 \_ ->
                     opened { defaultsNamed | sections = Sections.all } []

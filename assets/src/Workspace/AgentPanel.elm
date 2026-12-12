@@ -3,6 +3,7 @@ port module Workspace.AgentPanel exposing
     , Model
     , Msg(..)
     , Panel
+    , copy
     , init
     , panelDecoder
     , refresh
@@ -40,6 +41,14 @@ import Workspace.Time
 {-| JS to the clipboard: the token, at the reader's tap only.
 -}
 port workspaceCopy : String -> Cmd msg
+
+
+{-| Put a key on the clipboard, on the reader's tap (`workspace.js`; a
+browser without the clipboard selects the `#av-agent-token` field).
+-}
+copy : String -> Cmd msg
+copy =
+    workspaceCopy
 
 
 type alias Named =
