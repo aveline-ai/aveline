@@ -14,6 +14,9 @@ defmodule Aveline.Queries.Runs do
       this node (2), each its own connection, and at most
       `workspace_concurrency/0` (1) for one workspace, so no workspace holds
       every slot: past either the answer is `:busy` at once, never a wait.
+      A connection's test (`Aveline.Queries.test_connection_json/3`) takes
+      a slot like a run (its key `{workspace, :test, ...}`), and is never
+      cached.
     * **A budget a caller**, counted only for runs that really run (an
       answer from the cache or from another caller's run costs nothing):
       `Aveline.Queries.Rules.runs_per_minute/0` runs and
@@ -154,10 +157,12 @@ defmodule Aveline.Queries.Runs do
 
     Enum.each(flight.waiters, &GenServer.reply(&1, answer))
 
+    # A connection's test (`{workspace, :test, ...}`) shares the slots and
+    # is never kept: each is asked for now.
     cache =
       state.cache
       |> Map.reject(fn {_, entry} -> entry.until < at end)
-      |> Map.put(key, %{answer: answer, until: at + ttl})
+      |> then(fn cache -> if test?(key), do: cache, else: Map.put(cache, key, %{answer: answer, until: at + ttl}) end)
       |> trim()
 
     %{state | cache: cache, flights: Map.delete(state.flights, key)}
@@ -197,6 +202,8 @@ defmodule Aveline.Queries.Runs do
       nil -> false
     end
   end
+
+  defp test?(key), do: is_tuple(key) and tuple_size(key) > 1 and elem(key, 1) == :test
 
   # Runs in flight for the workspace a key names (its first element).
   defp in_flight(state, key) do

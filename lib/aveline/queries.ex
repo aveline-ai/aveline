@@ -188,41 +188,40 @@ defmodule Aveline.Queries do
          {:ok, password} <- secret(scope, c.id) do
       target = %{host: c.host, port: c.port, database: c.database, url: c.url, password: password}
 
-      task = Task.Supervisor.async_nolink(Aveline.TaskSupervisor, fn -> test_dial(target) end)
+      # The same slots as runs (Runs: two a node, one a workspace), so
+      # tests cannot pile up memory against a hostile server; never cached.
+      key = {scope.workspace_id, :test, c.id, make_ref()}
 
-      report =
-        (Task.yield(task, 15_000) || Task.shutdown(task, :brutal_kill))
-        |> case do
-          {:ok, report} ->
-            report
-
-          {:exit, :killed} ->
-            %{reachable: false, tls: false, off: nil, warnings: [], server: nil, error: Queries.too_large()}
-
-          _ ->
-            %{
-              reachable: false,
-              tls: false,
-              off: nil,
-              warnings: [],
-              server: nil,
-              error: "The database did not answer in time."
-            }
-        end
-
-      {:ok,
-       ok([
-         {"test",
-          object([
-            {"reachable", report.reachable},
-            {"tls", report.tls},
-            {"off", report.off},
-            {"warnings", report.warnings},
-            {"server", report.server},
-            {"error", report.error}
-          ])}
-       ])}
+      case Runs.run(key, fn -> {:ok, test_dial(target)} end, true, "test:" <> user_id) do
+        {:ok, report, _at} -> {:ok, test_answer(report)}
+        {:error, sentence, _at} -> {:ok, test_answer(failed_test(sentence))}
+        :busy -> {:error, {:limited, "queries_busy", "Other queries or tests are running. Try again in a moment.", 2}}
+        :limited -> {:error, {:limited, "queries_limited", "Too many tests for now. Try again in a minute.", 60}}
+      end
     end
+  end
+
+  # A test the node stopped: killed at its heap limit (too large), or past
+  # its time.
+  defp failed_test(sentence) do
+    error =
+      if sentence == Queries.too_large(), do: sentence, else: "The database did not answer in time."
+
+    %{reachable: false, tls: false, off: nil, warnings: [], server: nil, error: error}
+  end
+
+  defp test_answer(report) do
+    ok([
+      {"test",
+       object([
+         {"reachable", report.reachable},
+         {"tls", report.tls},
+         {"off", report.off},
+         {"warnings", report.warnings},
+         {"server", report.server},
+         {"error", report.error}
+       ])}
+    ])
   end
 
   defp test_dial(target) do

@@ -6,10 +6,10 @@ defmodule Aveline.FakePg do
   bootstrap) with well-formed type rows, each 1 MB, forever, which the
   driver keeps; `:huge_error` refuses the sign-in with a
   100 MB error message; `:notice_flood` sends 1 MB notices forever after
-  the sign-in. It serves until the test ends (linked to the test).
+  the sign-in; `:silent` never answers at all. It serves until stopped.
   """
 
-  @spec start(:flood_rows | :huge_error | :notice_flood) :: {:inet.port_number(), pid()}
+  @spec start(:flood_rows | :huge_error | :notice_flood | :silent) :: {:inet.port_number(), pid()}
   def start(mode) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
     {:ok, port} = :inet.port(listen)
@@ -46,6 +46,11 @@ defmodule Aveline.FakePg do
     with {:ok, <<len::32>>} <- :gen_tcp.recv(sock, 4, 5_000),
          {:ok, _startup} <- :gen_tcp.recv(sock, len - 4, 5_000) do
       case mode do
+        :silent ->
+          # Reads the startup and never answers (the dial waits its 5 s).
+          receive do
+          end
+
         :huge_error ->
           # Streamed: the message says 100 MB and comes 1 MB at a time.
           size = 100_000_000
