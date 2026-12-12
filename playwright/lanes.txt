@@ -33,4 +33,4 @@
 # (Ship it comes and goes); a member's agent asked, approved, revealed once
 # with the CLI line, its line "<them>'s agent"; the last owner's refusals;
 # More at 768; a removal sending the member home with a line.
-1 test-team    # 12s (by hand on port 4784, a fresh lane database, 2026-12-11)
+1 test-team    # 7s (bin/check --browser on port 4784, a fresh database, 2026-12-11)

@@ -4,6 +4,7 @@ port module Workspace.AgentPanel exposing
     , Msg(..)
     , Panel
     , copy
+    , forget
     , init
     , panelDecoder
     , refresh
@@ -127,7 +128,14 @@ init config =
     )
 
 
-{-| Read the panel again (the lobby said agents changed), keeping a token
+{-| The key shown, dropped: the reader navigated.
+-}
+forget : Model -> Model
+forget model =
+    { model | token = Nothing, copied = False }
+
+
+{-| Read the panel again (the lobby said agents changed), keeping a key
 on screen.
 -}
 refresh : Model -> ( Model, Cmd Msg )

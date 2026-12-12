@@ -1,13 +1,11 @@
-module Workspace.DeployerKey exposing (Model, Msg, Phase(..), init, update, view)
+module Workspace.DeployerKey exposing (Model, Msg(..), Phase(..), forget, init, update, view)
 
 {-| The deployer's key, the Agents panel of a workspace's settings
 (`Workspace.Settings`): an owner mints it, or rotates it (`POST
 <apiBase>/agents/deployer`; the old key stops at once), and sees it ONCE
-with a copy button and the three lines that configure an agent until the
-`aveline` CLI learns these verbs (docs/agents.md): `WORKSHOP_URL`,
-`WORKSHOP_API_PATH=/api/workspaces/<slug>` and the key. The key lives only
-in this model: leaving the settings loses it, and it is never fetched
-again. A member reads one sentence (the server refuses a member the door
+with a copy button and the CLI's line that configures an agent
+(`Workspace.AgentSetup`). The key lives only in this model, and only
+until the reader navigates (`forget`): it is never fetched again. A member reads one sentence (the server refuses a member the door
 anyway).
 -}
 
@@ -37,6 +35,18 @@ type alias Model =
     { config : Config
     , phase : Phase
     }
+
+
+{-| The key shown, dropped: the reader navigated.
+-}
+forget : Model -> Model
+forget model =
+    case model.phase of
+        Minted _ ->
+            { model | phase = Idle }
+
+        _ ->
+            model
 
 
 type Msg

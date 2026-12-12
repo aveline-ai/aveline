@@ -1,7 +1,8 @@
 // The team smoke (playwright/lanes.txt, lane 1): a workspace's people
 // against the real server. An owner (1280) makes an invite link in
 // Settings; a second browser (390, signed out) opens it, signs up there by
-// the six-digit code (the link held on the start) and joins as a member.
+// the six-digit code (the link held on the start, no next) and joins as a
+// member at /invite/continue (no token in the address).
 // Team: the owner promotes the member and the card's Ship it appears in
 // the member's open thread with no reload; a demote takes it away. The
 // member asks for an agent of their own, the owner approves it in
@@ -153,12 +154,13 @@ async function main() {
     await member.page.keyboard.press("Enter");
     await member.page.waitForSelector("#signin-code");
     const token = link.split("/invite/")[1];
-    check(startBody && startBody.invite === token && startBody.next === `/invite/${token}`, "the start carries the link and comes back to it");
+    check(startBody && startBody.invite === token && !("next" in startBody), "the start carries the link, and no next");
     const mail = await lastLogin(member.page, email);
     await member.page.fill("#signin-code", mail.code);
     await member.page.waitForSelector("#signin-continue");
     await member.page.click("#signin-continue");
     await member.page.waitForSelector("#invite-join");
+    check(member.page.url() === `${base}/invite/continue`, "signed in, the join page is /invite/continue: no token in the address");
     await shoot(member.page, "03-member-invite-join");
     await member.page.click("#invite-join");
     await member.page.waitForURL(new RegExp(`/w/${ws.slug}$`));

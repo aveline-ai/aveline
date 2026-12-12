@@ -1,4 +1,4 @@
-module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), init, panels, refreshAgents, update, view, visiblePanels)
+module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), forgetShown, init, panels, refreshAgents, update, view, visiblePanels)
 
 {-| A workspace's settings (`<base>/settings`, reached from the account
 menu): one column of titled panels, in the order of `panels`, the one list
@@ -123,6 +123,15 @@ init config =
             Cmd.none
         ]
     )
+
+
+{-| Every key and link shown once, dropped: the reader navigated (to
+another address, or to the settings again). A key is never kept past the
+view that showed it: not in the model, a draft, storage or the address.
+-}
+forgetShown : Model -> Model
+forgetShown model =
+    { model | deployer = DeployerKey.forget model.deployer, mine = AgentPanel.forget model.mine, invites = Invites.forget model.invites }
 
 
 {-| Someone's agent was added, asked for, answered or removed: "My agent"

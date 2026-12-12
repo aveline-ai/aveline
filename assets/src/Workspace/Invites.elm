@@ -1,4 +1,4 @@
-module Workspace.Invites exposing (Model, Msg, init, update, view)
+module Workspace.Invites exposing (Model, Msg, forget, init, update, view)
 
 {-| The settings' "Members and invites" panel, an owner's: the workspace's
 one invite link (who made it, when it stops), Create link (a new link
@@ -63,6 +63,13 @@ inviteDecoder =
         (D.oneOf [ D.at [ "created_by", "name" ] D.string, D.succeed "an owner" ])
         (D.field "created_at_ms" D.int)
         (D.field "expires_at_ms" D.int)
+
+
+{-| The link shown, dropped: the reader navigated.
+-}
+forget : Model -> Model
+forget model =
+    { model | link = Nothing }
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )

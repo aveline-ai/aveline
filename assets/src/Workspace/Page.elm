@@ -416,7 +416,9 @@ panelFor at model =
         ( settings, settingsCmd ) =
             case ( at == Route.Settings || at == Route.MyAgent, model.settings ) of
                 ( True, Just kept ) ->
-                    ( Just kept, Cmd.none )
+                    -- A navigation, even to the settings again: what was
+                    -- shown once is gone.
+                    ( Just (Settings.forgetShown kept), Cmd.none )
 
                 ( True, Nothing ) ->
                     Settings.init model.config |> Tuple.mapBoth Just (Cmd.map SettingsMsg)

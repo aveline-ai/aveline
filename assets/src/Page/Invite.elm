@@ -10,8 +10,15 @@ same. The page never joins on its own: a person presses Join.
     then into the workspace.
   - Already a member: says so, with Open (the same door, which keeps
     their role and answers where the workspace is).
-  - Signed out: the sign-in, with the link held (`invite` on the start)
-    and `next` back here.
+  - Signed out: the sign-in, with the link held (`invite` on the start,
+    and no `next`). The answer's `next` is `/invite/continue`: the same
+    page for the invite the session now carries, by no token (`GET
+    /papi/invites/continue`, Join `POST /papi/invites/continue/accept`);
+    a 404 there (the invite stopped, or this browser carries none) is the
+    unknown page.
+
+The token is never kept past this page: not in the sign-in's `next`, a
+draft or storage.
 
 -}
 
@@ -74,7 +81,7 @@ init : Session -> String -> Maybe Info -> ( Model, Cmd Msg )
 init session token known =
     let
         ( signIn, focus ) =
-            SignIn.init { next = "/invite/" ++ token, email = "" }
+            SignIn.init { next = "/", email = "" }
     in
     ( { token = token
       , info = Maybe.map Ready known |> Maybe.withDefault Loading
@@ -132,7 +139,7 @@ update session msg model =
                 SignIn.Continue next ->
                     if next == "/invite/" ++ model.token then
                         -- Signed in here: the page itself is next (Join).
-                        ( { model | signIn = SignIn.init { next = next, email = "" } |> Tuple.first |> SignIn.withInvite model.token }, Cmd.none, NoOut )
+                        ( { model | signIn = SignIn.init { next = "/", email = "" } |> Tuple.first |> SignIn.withInvite model.token }, Cmd.none, NoOut )
 
                     else
                         ( { model | signIn = signIn }, Cmd.map SignInMsg cmd, Go next )

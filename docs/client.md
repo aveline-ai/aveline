@@ -53,7 +53,15 @@ read from it at build or run time.
   /papi/invites/<token>/accept`, `{workspace}`), then `/w/<slug>`.
   Already in: said so, with Open (the same door, which keeps the role).
   Signed out: the sign-in (`Ui.SignIn.withInvite`: `invite` rides on
-  `/papi/auth/start`, `next` is the link), then Join.
+  `/papi/auth/start`, with no `next`); the answer's `next` is
+  `/invite/continue`, the same page for the invite the session carries
+  (`GET /papi/invites/continue`, Join `POST
+  /papi/invites/continue/accept`; a 404 is the unknown page). No token is
+  kept past the page.
+- A key shown once (the deployer's, a builder's) and a new invite link
+  live only in the settings' model, and are dropped the moment the reader
+  navigates, even to the settings again (`Settings.forgetShown`): never in
+  a draft, storage or the address.
 - The bell (`Workspace.Bell`) belongs to the workspace on screen: started
   there, given the newest token, and gone (its lobby left) anywhere else.
   Its panel and the account menu are never open together.

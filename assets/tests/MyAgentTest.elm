@@ -19,6 +19,7 @@ import Url
 import Workspace.AgentPanel as AgentPanel
 import Workspace.Api as W exposing (Author(..), Message)
 import Workspace.Config as Config
+import Workspace.DeployerKey as DeployerKey
 import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..), Row(..))
 import Workspace.Route as Route
@@ -246,6 +247,46 @@ suite =
                         , \q -> q |> Query.find [ id "av-route-auto" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false") ]
                         ]
                         v
+            , test "every key shown is dropped from the model the moment the reader navigates, even to the settings again" <|
+                \_ ->
+                    let
+                        defaults =
+                            Config.defaults
+
+                        ( start, _ ) =
+                            Page.init { defaults | reader = { name = "sam", role = Config.ownerRole } } Route.Settings
+
+                        ready =
+                            case Api.parseBody AgentPanel.panelDecoder (panelJson """{"id":"sam","role":"owner","agent":null,"route":"auto","request":null}""") of
+                                Ok p ->
+                                    Page.update (mine (AgentPanel.Got (Ok p))) start |> (\( m, _, _ ) -> m)
+
+                                Err _ ->
+                                    start
+
+                        shown =
+                            ready
+                                |> Page.update (mine (AgentPanel.Minted (Ok { name = "Sam's agent", token = "wsa_builder" })))
+                                |> (\( m, _, _ ) -> m)
+                                |> Page.update (SettingsMsg (Settings.DeployerMsg (DeployerKey.Got (Ok { key = "wsa_deployer", revoked = False }))))
+                                |> (\( m, _, _ ) -> m)
+
+                        again =
+                            Page.open Route.Settings shown |> Tuple.first
+
+                        toAgent =
+                            Page.open Route.MyAgent shown |> Tuple.first
+                    in
+                    Expect.all
+                        [ \_ -> view shown |> Query.findAll [ id "av-agent-token" ] |> Query.count (Expect.equal 1)
+                        , \_ -> view shown |> Query.findAll [ id "av-connect-token" ] |> Query.count (Expect.equal 1)
+                        , \_ -> view again |> Query.findAll [ id "av-agent-token" ] |> Query.count (Expect.equal 0)
+                        , \_ -> view again |> Query.findAll [ id "av-connect-token" ] |> Query.count (Expect.equal 0)
+                        , \_ -> view toAgent |> Query.findAll [ id "av-agent-token" ] |> Query.count (Expect.equal 0)
+                        , \_ -> view toAgent |> Query.findAll [ id "av-connect-token" ] |> Query.count (Expect.equal 0)
+                        , \_ -> Debug.toString again |> String.contains "wsa_" |> Expect.equal False
+                        ]
+                        ()
             , test "the key is shown once, said so, and gone when the reader leaves the view" <|
                 \_ ->
                     let

@@ -57,13 +57,15 @@ start session { email, next, invite } toMsg =
         "/papi/auth/start"
         (E.object
             (( "email", E.string email )
-                :: ( "next", E.string next )
                 :: (case invite of
+                        -- From an invite's page: the link, and no `next`
+                        -- (the server ignores one under /invite/; the
+                        -- answer's next is /invite/continue).
                         Just token ->
                             [ ( "invite", E.string token ) ]
 
                         Nothing ->
-                            []
+                            [ ( "next", E.string next ) ]
                    )
             )
         )

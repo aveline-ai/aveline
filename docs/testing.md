@@ -256,7 +256,8 @@ this machine, so a connection may reach it. `bin/smokes-for` picks it when
 `test-team` (the fourth) is a workspace's people against the real
 server: the owner (1280) makes an invite link in Settings; a signed-out
 browser (390) opens it, signs up there by the six-digit code (the start
-carries `invite`, `next` comes back to the link) and joins; Team's rail
+carries `invite` and no `next`; the answer's next is `/invite/continue`,
+no token in the address) and joins; Team's rail
 (role, who invited, "you") and the member's own row (Leave, no owner's
 controls); the owner promotes the member and Ship it appears in the
 member's open thread with no reload, then a demote takes it away; the
