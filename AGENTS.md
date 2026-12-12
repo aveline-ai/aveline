@@ -135,6 +135,9 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
   time; only `config/dev.exs` turns it on (`dev_routes_test.exs`).
 - **One migration** (`priv/repo/migrations/20261215000000_create_aveline.exs`),
   edited in place by every v2 PR until the owner ships; never a second.
+  A database that ran it once never runs the edit: `bin/check` rebuilds a
+  stale test database itself (`bin/fresh-test-db`) and says when your dev
+  database needs `mix ecto.reset` (docs/testing.md, "The one migration").
 - **No LiveView, no Gleam** anywhere (`guards_test.exs`). No
   `Phoenix.Component`; the shell is `AvelineWeb.Shell`, plain functions.
 - **UI**: phone first. Screenshots at 390 and 320 portrait and 844x390

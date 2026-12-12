@@ -133,6 +133,11 @@ if (( assets )); then
 fi
 
 if (( elixir )); then
+  # Built from the migration as it is now (the one migration is edited in
+  # place: docs/testing.md, "The one migration"). bin/merge and bin/gate
+  # set AVELINE_FRESH_TEST_DB=1: their test databases are rebuilt every run.
+  say "test database"
+  if [[ "${AVELINE_FRESH_TEST_DB:-}" == 1 ]]; then bin/fresh-test-db --always; else bin/fresh-test-db; fi
   if [[ "$mode" == "--all" || "$mode" == "--browser" ]]; then
     say "mix test (with the slow tests)"
     mix test --include slow

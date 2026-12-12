@@ -49,7 +49,7 @@ defmodule Aveline.Tooling.DeployTest do
     machines!(ctx, [{"m1", "started", "git-#{tip}", ["passing"]}])
     {out, 0} = deploy(ctx, ["--expect", tip], @app)
 
-    assert ["check --browser PORT=4788 DB=aveline_gate TEST_DB=aveline_gate_test"] = checks(ctx.s)
+    assert ["check --browser PORT=4788 DB=aveline_gate TEST_DB=aveline_gate_test FRESH=1"] = checks(ctx.s)
 
     assert fly_deploys(ctx.s) == [
              "fly deploy --app aveline-v2-test --ha=false --remote-only --image-label git-#{tip} (in aveline-deploy)"

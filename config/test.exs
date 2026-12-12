@@ -9,7 +9,10 @@ config :aveline, Aveline.Repo,
     System.get_env("AVELINE_TEST_DATABASE", "aveline_v2_test") <>
       System.get_env("MIX_TEST_PARTITION", ""),
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  # Small: the local Postgres is shared by several projects and checks
+  # (bin/check, bin/merge, bin/gate at once). test_helper.exs runs as many
+  # cases at a time as there are connections.
+  pool_size: String.to_integer(System.get_env("AVELINE_TEST_POOL_SIZE", "10"))
 
 config :aveline, AvelineWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],

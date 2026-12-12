@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# The test database, built from the migration as it is now.
+#
+#   bin/fresh-test-db            reuse the test database when it was built
+#                                from the current migration; else drop it
+#                                and build it again, and say so in one line
+#   bin/fresh-test-db --always   drop it and build it again whatever it was
+#                                built from (bin/merge's and bin/gate's
+#                                databases are theirs alone)
+#
+# Why: v2 has ONE migration file, edited in place until the first release
+# (docs/testing.md, "The one migration"). A database that already ran its
+# version never runs it again, so an edit to it (a new table, a column)
+# never reaches a database built before it: `mix test` fails with
+# "relation does not exist". So each database this builds carries, as its
+# comment (COMMENT ON DATABASE), the hash of priv/repo/migrations/* it was
+# built from; a different hash (or none) means stale.
+#
+# The test database is AVELINE_TEST_DATABASE (default aveline_v2_test)
+# suffixed by MIX_TEST_PARTITION. aveline_v2_dev and aveline_dev are
+# refused by name: no script drops a dev database. The dev database is only
+# read: when its tables differ from the fresh test database's, one line
+# says to run `mix ecto.reset`.
+#
+# FRESH_DB_MIGRATE replaces the build (a shell command run with
+# AVELINE_TEST_DATABASE set to the database to create and migrate): for
+# test/tooling/fresh_test_db_test.exs, which runs no mix inside mix.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+always=0
+case "${1:-}" in
+  "") ;;
+  --always) always=1 ;;
+  *)
+    echo "usage: bin/fresh-test-db [--always]" >&2
+    exit 2
+    ;;
+esac
+
+db="${AVELINE_TEST_DATABASE:-aveline_v2_test}${MIX_TEST_PARTITION:-}"
+case "$db" in
+  aveline_v2_dev | aveline_dev)
+    echo "bin/fresh-test-db: $db is a dev database; no script drops it. Name a test database of yours (AVELINE_TEST_DATABASE)" >&2
+    exit 2
+    ;;
+esac
+if ! [[ "$db" =~ ^[a-z][a-z0-9_]*$ ]]; then
+  echo "bin/fresh-test-db: the test database is lowercase letters, digits and _, got '$db'" >&2
+  exit 2
+fi
+
+# The file names and their content, so a rename counts too.
+want="aveline-migrations:$(cd priv/repo/migrations && { ls; cat -- *; } | shasum | cut -c1-40)"
+
+exists() { [[ "$(psql -d postgres -tAc "SELECT count(*) FROM pg_database WHERE datname = '$1'")" == 1 ]]; }
+stamp_of() { psql -d postgres -tAc "SELECT coalesce(shobj_description(oid, 'pg_database'), '') FROM pg_database WHERE datname = '$1'"; }
+drop() {
+  psql -d postgres -qc "DROP DATABASE IF EXISTS \"$1\" WITH (FORCE)" >/dev/null
+  if exists "$1"; then
+    echo "bin/fresh-test-db: could not drop $1" >&2
+    exit 1
+  fi
+}
+
+if exists "$db"; then
+  if ((always)); then
+    drop "$db"
+  elif [[ "$(stamp_of "$db")" != "$want" ]]; then
+    printf 'test database %s was built from another version of the migration: dropped, built again\n' "$db"
+    drop "$db"
+  fi
+fi
+
+if ! exists "$db"; then
+  if [[ -n "${FRESH_DB_MIGRATE:-}" ]]; then
+    AVELINE_TEST_DATABASE="$db" MIX_TEST_PARTITION="" bash -c "$FRESH_DB_MIGRATE"
+  else
+    AVELINE_TEST_DATABASE="$db" MIX_TEST_PARTITION="" MIX_ENV=test \
+      mix do ecto.create --quiet + ecto.migrate --quiet >/dev/null
+  fi
+  psql -d postgres -qc "COMMENT ON DATABASE \"$db\" IS '$want'"
+fi
+
+# The dev database: read, never dropped. Its tables and columns against
+# the fresh test database's.
+dev="${AVELINE_DEV_DATABASE:-aveline_v2_dev}"
+if [[ "$dev" != "$db" ]] && exists "$dev"; then
+  shape() {
+    psql -d "$1" -tAc "SELECT table_name || '.' || column_name || ':' || data_type FROM information_schema.columns
+                       WHERE table_schema = 'public' ORDER BY 1" | shasum
+  }
+  if [[ "$(shape "$dev")" != "$(shape "$db")" ]]; then
+    echo "your dev database $dev was built from another version of the migration: run AVELINE_DEV_DATABASE=$dev mix ecto.reset (it erases its rows)"
+  fi
+fi
