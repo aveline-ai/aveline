@@ -71,7 +71,8 @@ most once an hour. A sign-in **clears the session** and starts a fresh one
 holding only the new token (and a fresh CSRF token, returned in the
 answer): whatever the cookie held before is worth nothing after. **Log
 out** (`POST /papi/auth/logout`) revokes this browser's row and clears the
-session; **Log out everywhere** (`POST /papi/auth/logout-everywhere`, the
+session (agent keys are not sessions: Log out everywhere never revokes
+one; "Revoke my agent keys" does, docs/agents.md); **Log out everywhere** (`POST /papi/auth/logout-everywhere`, the
 account menu) revokes every session of the account. A cookie as it was (a
 copy someone kept) is nobody from then on. (Sockets arrive in PR 2:
 sign-out will drop that browser's sockets too.)

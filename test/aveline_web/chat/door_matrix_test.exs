@@ -46,6 +46,16 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"GET", "/bell", :member, nil},
     {"POST", "/bell/read", :member, %{"items" => []}},
     {"GET", "/members", :member, nil},
+    {"GET", "/agents", :member, nil},
+    {"POST", "/agents/mine", :member, %{}},
+    {"POST", "/agents/mine/revoke", :member, %{}},
+    {"POST", "/agents/requests", :member, %{}},
+    {"POST", "/agents/requests/:request/approve", :owner, %{}},
+    {"POST", "/agents/requests/:request/decline", :owner, %{}},
+    {"POST", "/agents/reveal", :member, %{}},
+    {"POST", "/agents/route", :member, %{"route" => "main"}},
+    {"POST", "/agents/:agent/revoke", :member, %{}},
+    {"POST", "/threads/:thread/agent", :owner, %{"to" => "main"}},
     {"GET", "/members/events", :owner, nil},
     {"GET", "/invites", :owner, nil},
     {"POST", "/invites", :owner, %{}},
@@ -254,6 +264,12 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     })
     |> ok!()
 
+    # A builder working for the member, and another member's open request
+    # for one (`:agent`, `:request` in a path).
+    {builder_key, builder_id} = builder!(ws, member)
+    requester = member!(ws, account("#{name}req"), "member")
+    {:ok, %{id: request}} = Aveline.Agents.Builders.insert_request(ws.scope, requester.id, DateTime.utc_now())
+
     %{
       ws: ws,
       owner: owner,
@@ -270,21 +286,18 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         view: view,
         conn: conn,
         query: query,
-        member: member.id
-      }
+        member: member.id,
+        request: request,
+        agent: builder_id
+      },
+      builder: builder_key
     }
   end
 
-  defp builder!(side) do
+  defp builder!(ws, person) do
     key = Aveline.Agents.new_key()
-
-    Aveline.Repo.query!(
-      "INSERT INTO agents (workspace_id, kind, user_id, token_hash, suffix, inserted_at) " <>
-        "VALUES ($1::text::uuid, 'builder', $2::text::uuid, $3, $4, now())",
-      [side.ws.id, side.member.id, Aveline.Agents.hash(key), Aveline.Agents.Rules.suffix(key)]
-    )
-
-    key
+    {:ok, %{id: id}} = Aveline.Agents.Builders.insert(ws.scope, person.id, person.id, key, DateTime.utc_now())
+    {key, id}
   end
 
   setup do
@@ -293,7 +306,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     revoked = a.key
     a = %{a | key: deployer(a.ws)}
     outsider = account("out")
-    %{a: a, b: b, revoked: revoked, outsider: outsider, builder: builder!(a)}
+    %{a: a, b: b, revoked: revoked, outsider: outsider, builder: a.builder}
   end
 
   defp fill(path, ids),
@@ -363,6 +376,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
           {"no key", nil},
           {"a revoked key", ctx.revoked},
           {"B's deployer", ctx.b.key},
+          {"B's builder", ctx.b.builder},
           {"a key of a key's shape that names nothing", Aveline.Agents.new_key()},
           {"a person's session token", "not-a-key"}
         ] do
@@ -409,7 +423,9 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     view: "no-such-view",
     conn: "no-such-conn",
     query: "no-such-query",
-    member: "00000000-0000-0000-0000-000000000000"
+    member: "00000000-0000-0000-0000-000000000000",
+    request: 999_999_999,
+    agent: 999_999_999
   }
 
   defp with_ids?(path, body),
@@ -455,7 +471,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   test "the members a workspace lists are its own", ctx do
     %{"members" => members} = person_get(ctx.a.ws, ctx.a.member, "/members") |> ok!()
     names = Enum.map(members, & &1["name"]) |> Enum.sort()
-    assert names == Enum.sort([ctx.a.owner.name, ctx.a.member.name])
+    assert Enum.sort([ctx.a.owner.name, ctx.a.member.name]) -- names == []
+    refute Enum.any?(names, &(&1 in [ctx.b.owner.name, ctx.b.member.name]))
     assert Enum.find(members, &(&1["name"] == ctx.a.owner.name))["role"] == "owner"
   end
 

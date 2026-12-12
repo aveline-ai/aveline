@@ -198,6 +198,30 @@ Every line says who wrote it, human or agent, in what role, and when:
   agent_kind, minted_by}` and the client's short `by: {kind, name}`
   (`kind` the agent's: `deployer` or `builder`).
 
+### My agent (builders)
+
+Under `/papi/workspaces/<slug>`, behind the workspace door (docs/agents.md,
+"Builder agents"):
+
+| door | body | answer |
+|---|---|---|
+| `GET /agents` | | `{me: {id, role, agent: {id, name, online, last_seen_ms, threads} \| null, route, request \| null}, deployer: {name, online, last_seen_ms}, requests, agents}`; `requests` (open: `{id, state, user, at_ms, decided_by}`) and `agents` (`{id, name, person, active, online, last_seen_ms, threads}`) are an owner's, empty for a member |
+| `POST /agents/mine` | | an owner: `{agent: {id, name, suffix}, key}` (the key once); a member `409 ask_instead`; `409 has_agent`; `429 agent_budget` |
+| `POST /agents/requests` | | a member: `{request}`; an owner `409 owner_adds`; `409 request_open`, `409 has_agent` |
+| `POST /agents/requests/:id/approve`, `/decline` | | owners: `{request}`; `409 answered` |
+| `POST /agents/reveal` | | `{agent, key}` (the key once); `409 not_approved`, `409 approver_gone` |
+| `POST /agents/mine/revoke` | | `{revoked: agent_id}`; `409 no_agent` |
+| `POST /agents/:id/revoke` | | its person or an owner: `{revoked: agent_id}` |
+| `POST /agents/route` | `{route: auto\|mine\|main}` | `{route}` |
+| `POST /threads/:id/agent` | `{to: mine\|main}` | its starter or an owner: `{message, thread}`; `409 already`; `422` no builder |
+
+And for the account: `POST /papi/me/agents/revoke` ("Revoke my agent
+keys", every workspace): `{revoked: n}`. The bell (`GET /bell`) carries
+agent events as items of `kind: "agent"`, `subject: "agent:<id>"`, `path:
+/w/<slug>/agent`; marking them read is `POST /bell/read` with those
+subjects. An agent's line names its writer: `author.agent_id`,
+`agent_kind`, `minted_by` and `for` (a builder's person).
+
 ### Members
 
 A member at an owners' door, and a `:user_id` that names nobody in this
@@ -260,7 +284,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `POST approvals/:id/spend` | deployer | `{approval}` |
 | `POST approvals/:id/withdraw` | deployer | `{approval}` |
 | `POST releases` | deployer | `{release, live}`: an upsert by version |
-| `POST handover` | builder | builders arrive in PR 5: the deployer is refused, 403 |
+| `POST handover` | builder | `{message}`: the deployer is refused, 403 `builder_only` |
 
 No key, a key of another shape, a wrong, revoked or rotated key, and
 another workspace's key all get the unknown answer, byte for byte. A

@@ -67,7 +67,7 @@ defmodule Aveline.Workspaces.Members do
            target_role = role_or_nil(scope, target_id),
            {:ok, effect} <- MemberRules.decide(actor_role, action, target_role, owners(scope)) do
         after_role = MemberRules.role_after(effect, target_role)
-        :ok = write(scope, target_id, effect, after_role, now)
+        :ok = write(scope, actor_id, target_id, effect, after_role, now)
         :ok = record(scope, target_id, actor_id, MemberRules.event(effect), target_role, after_role, now)
         %{effect: effect, from: target_role, to: after_role}
       else
@@ -85,24 +85,30 @@ defmodule Aveline.Workspaces.Members do
     end
   end
 
-  defp write(_scope, _target, :unchanged, _role, _now), do: :ok
+  defp write(_scope, _actor, _target, :unchanged, _role, _now), do: :ok
 
-  defp write(scope, target, effect, nil, now) when effect in [:leave, :remove] do
+  defp write(scope, actor, target, effect, nil, now) when effect in [:leave, :remove] do
     run!(scope, "DELETE FROM memberships WHERE workspace_id = $W AND user_id = $1::text::uuid", [target])
 
-    # Their builder keys stop with their membership (PR 5 mints them; the
-    # agent door already refuses a builder whose person holds no role).
-    run!(
-      scope,
-      "UPDATE agents SET revoked_at = $2 WHERE workspace_id = $W AND kind = 'builder' " <>
-        "AND user_id = $1::text::uuid AND revoked_at IS NULL",
-      [target, now]
-    )
+    # Their builder keys stop with their membership
+    # (`Aveline.Agents.BuilderRules.after_role_change/1`), each an agent
+    # event, so the history says who removed it.
+    revoked =
+      run!(
+        scope,
+        "UPDATE agents SET revoked_at = $2 WHERE workspace_id = $W AND kind = 'builder' " <>
+          "AND user_id = $1::text::uuid AND revoked_at IS NULL RETURNING id",
+        [target, now]
+      ).rows
+
+    for [agent_id] <- revoked, do: Aveline.Agents.Builders.add_event(scope, "removed", actor, target, agent_id, now)
 
     :ok
   end
 
-  defp write(scope, target, effect, role, now) when effect in [:promote, :demote] do
+  # A promotion or demotion keeps the person's builder: an owner's and a
+  # member's have the same powers (`BuilderRules.after_role_change/1`).
+  defp write(scope, _actor, target, effect, role, now) when effect in [:promote, :demote] do
     run!(
       scope,
       "UPDATE memberships SET role = $2, updated_at = $3 WHERE workspace_id = $W AND user_id = $1::text::uuid",

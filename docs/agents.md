@@ -17,8 +17,9 @@ There are two kinds:
   or by an operator (`Aveline.Release.mint_deployer/1` by `rpc`). It is the
   only agent that ships. Minting again rotates it: the old key stops at
   once.
-- **A builder** (PR 5): a person's own session on their own machine,
-  holding a key for one workspace that works for that person. It owns the
+- **A builder**: a person's own session on their own machine,
+  holding a key for one workspace that works for that person (see
+  "Builder agents" below for how one is made). It owns the
   threads that person starts and does the work of them, up to a pull
   request, then hands the work to the deployer. The server refuses it
   every door that approves or ships.
@@ -338,3 +339,40 @@ Every agent request names its key in `Authorization: Bearer wsa_...`
 address's budget is the visitor's and not every request's through the
 proxy (docs/identity.md, "Rate limits"; docs/testing.md, "Merging, gating,
 deploying").
+
+## Builder agents ("My agent")
+
+One builder a person a workspace, working for that person (`for` on
+every line it writes: docs/api.md, "Who wrote it"). Decided by
+`Aveline.Agents.BuilderRules`; the people's doors are
+`Aveline.Agents.MyAgentDoors` (docs/api.md, "My agent").
+
+- **An owner adds their own** in the page (`POST agents/mine`): the key is
+  in that answer once and never again (the instance keeps its sha256 and
+  last four).
+- **A member asks** (`POST agents/requests`); any owner approves or
+  declines it in the page. No key exists until the member **reveals** an
+  approval (`POST agents/reveal`), within a day, re-checked then: still
+  approved, its approver an owner now (else void: ask again), the member
+  still in. Each add, request, answer and removal is an agent event that
+  rings every owner's bell (and the person it is about). Three adds and
+  three requests an account a workspace a day.
+- **Revoked** by its person (`POST agents/mine/revoke`) or any owner
+  (`POST agents/:id/revoke`); at once when its person is removed from the
+  workspace or leaves (the event names who). **A demotion keeps it**: an
+  owner's builder and a member's have the same powers.
+- **"Revoke my agent keys"** (`POST /papi/me/agents/revoke`) revokes every
+  builder of the reader's, in every workspace. **Log out everywhere does
+  not**: it ends sessions; agent keys are not sessions.
+- **Routing.** A thread a person starts is owned by their builder when
+  their choice (`POST agents/route`: `auto`, `mine`, `main`) says so:
+  `mine` always, `auto` while the builder is online, `main` never. Its
+  starter or any owner may move a thread between the starter's builder
+  and the deployer (`POST threads/:id/agent {to: mine|main}`), never to
+  anyone else's builder; the move is a visible line and reaches the new
+  owner's inbox; a move is information, never an approval.
+- **At the agent doors** a builder hears and writes only in the threads it
+  owns, hands its work to the deployer with `handover`, and is refused
+  (403 `deployer_only`, `bin/workshop` exit 8) at `approval`, `approved`,
+  `spend`, `withdraw` and `release`, and (403) in any thread it does not
+  own. Another workspace's builder is nobody here (the unknown answer).

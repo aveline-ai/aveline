@@ -9,7 +9,8 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   workspaces, memberships; with the memberships (PR 7), the scoped
   invites and membership_events. Workspace-scoped (PR 2, the chat): agents,
   threads, messages, files, reads, aside_tags, reactions, pins, presence,
-  releases, forms, grids; (PR 4, docs): docs, doc_tags, doc_views,
+  releases, forms, grids; (PR 5, builders) agent_prefs, agent_requests,
+  agent_events, agent_event_reads; (PR 4, docs): docs, doc_tags, doc_views,
   doc_mentions, doc_events; (PR 6) connections, queries. Every table a later PR adds inside a workspace carries
   `workspace_id NOT NULL` and `UNIQUE (workspace_id, id)`, and its
   children reference it by composite key.
@@ -212,6 +213,79 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
              where: "kind = 'builder' AND revoked_at IS NULL AND user_id IS NOT NULL",
              name: :agents_one_live_builder_a_person
            )
+
+    # ---------- My agent (PR 5): builders, people's requests, their events ----------
+
+    # A person's choice for the threads they start: auto (their builder
+    # while it is online), mine, main (the deployer).
+    create table(:agent_prefs, primary_key: false) do
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all),
+        null: false,
+        primary_key: true
+
+      add :user_id, references(:users, type: :binary_id, on_delete: :delete_all), null: false, primary_key: true
+      add :route, :text, null: false
+      add :updated_at, :utc_datetime_usec, null: false
+    end
+
+    create constraint(:agent_prefs, :agent_prefs_route, check: "route IN ('auto', 'mine', 'main')")
+
+    # A member's request for a builder: pending, approved (by an owner;
+    # minted only when the member reveals it, within a day), declined,
+    # revealed or void. One open (pending or approved) a person a workspace.
+    create table(:agent_requests, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :user_id, references(:users, type: :binary_id, on_delete: :delete_all), null: false
+      add :state, :text, null: false
+      add :decided_by, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :decided_at, :utc_datetime_usec
+      add :agent_id, :bigint
+      add :inserted_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:agent_requests, [:workspace_id, :id])
+
+    create unique_index(:agent_requests, [:workspace_id, :user_id],
+             where: "state IN ('pending', 'approved')",
+             name: :agent_requests_one_open
+           )
+
+    create constraint(:agent_requests, :agent_requests_state,
+             check: "state IN ('pending', 'approved', 'declined', 'revealed', 'void')"
+           )
+
+    composite_fk(:agent_requests, :agent_id, :agents, "SET NULL (agent_id)")
+
+    # Every add, request, answer and removal of a builder (the owners'
+    # bells, and the history: who did it, about whom, which agent).
+    create table(:agent_events, primary_key: false) do
+      add :id, :bigserial, primary_key: true
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all), null: false
+      add :kind, :text, null: false
+      add :actor_id, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :subject_id, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :agent_id, :bigint
+      add :inserted_at, :utc_datetime_usec, null: false
+    end
+
+    create unique_index(:agent_events, [:workspace_id, :id])
+
+    create constraint(:agent_events, :agent_events_kind,
+             check: "kind IN ('added', 'requested', 'approved', 'declined', 'removed')"
+           )
+
+    composite_fk(:agent_events, :agent_id, :agents, "SET NULL (agent_id)")
+
+    # Each person's mark in the agent events their bell shows.
+    create table(:agent_event_reads, primary_key: false) do
+      add :workspace_id, references(:workspaces, type: :binary_id, on_delete: :delete_all),
+        null: false,
+        primary_key: true
+
+      add :user_id, references(:users, type: :binary_id, on_delete: :delete_all), null: false, primary_key: true
+      add :last_event_id, :bigint, null: false
+    end
 
     create table(:threads, primary_key: false) do
       add :id, :bigserial, primary_key: true
@@ -792,7 +866,7 @@ defmodule Aveline.Repo.Migrations.CreateAveline do
   end
 
   def down do
-    for table <- ~w(queries connections doc_events doc_mentions doc_views doc_tags docs grids forms releases presence pins reactions aside_tags reads files messages threads agents),
+    for table <- ~w(agent_event_reads agent_events agent_requests agent_prefs queries connections doc_events doc_mentions doc_views doc_tags docs grids forms releases presence pins reactions aside_tags reads files messages threads agents),
         do: execute("DROP TABLE IF EXISTS #{table} CASCADE")
 
     drop table(:membership_events)

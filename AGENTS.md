@@ -225,7 +225,8 @@ lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the 
                                  address_rules (pure); connections, store (scoped), dial, guard, runner, runs
 lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, search_rules, sections
                                  (pure); store, search, views, links (scoped stores), search_slots
-lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules (pure), doors, agent
+lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules and builder_rules (pure), doors,
+                                 builders (store), my_agent_doors ("My agent"), agent
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge
@@ -258,6 +259,7 @@ docs/                            identity, api, agents, queries, testing, design
 
 ## Not built yet
 
-PR 4 docs (the client half, on Ui.TwoPane); PR 5 builder agents; PR 6
-queries and connections (the client half, on Ui.TwoPane); the members page and the invite page's client
-(the server half of PR 7 is in: docs/api.md, "Members"); PR 9 the first instance.
+PR 4 docs (the client half, on Ui.TwoPane); the "My agent" panel's client (PR 5's server is in:
+docs/agents.md, "Builder agents"); PR 6 queries and connections (the client half, on Ui.TwoPane); the
+members page and the invite page's client (the server half of PR 7 is in: docs/api.md, "Members"); PR 9
+the first instance.
