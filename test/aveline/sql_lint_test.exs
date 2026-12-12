@@ -10,13 +10,16 @@ defmodule Aveline.SqlLintTest do
   use ExUnit.Case, async: true
 
   @scoped ~w(agents threads messages files reads aside_tags reactions pins presence releases forms grids
-             invites membership_events)
+             invites membership_events agent_prefs agent_requests agent_events agent_event_reads)
   @names Enum.join(@scoped, "|")
   @names_table ~r/\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:#{@names})\b/i
 
   # {file, a fragment of the statement}: why it may name a workspace table
   # without workspace_id.
   @allowlist [
+    # "Revoke my agent keys": a person's own builders, in every workspace
+    # they are in, by their own account (POST /papi/me/agents/revoke).
+    {"lib/aveline/agents/builders.ex", "UPDATE agents SET revoked_at = $2 WHERE kind = 'builder' AND user_id"},
     # An invite link is found by its token alone: the token names its
     # workspace, which every following statement then carries.
     {"lib/aveline/workspaces/members.ex", "WHERE i.token_hash = $1 AND w.deleted_at IS NULL"},

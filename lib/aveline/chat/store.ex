@@ -653,7 +653,8 @@ defmodule Aveline.Chat.Store do
   (SELECT a.kind FROM agents a WHERE a.workspace_id = m.workspace_id AND a.id = m.agent_id),
   (SELECT #{@agent_name} FROM agents a WHERE a.workspace_id = m.workspace_id AND a.id = m.agent_id),
   (SELECT a.minted_by::text FROM agents a WHERE a.workspace_id = m.workspace_id AND a.id = m.agent_id),
-  m.handover_ref
+  m.handover_ref,
+  (SELECT a.user_id::text FROM agents a WHERE a.workspace_id = m.workspace_id AND a.id = m.agent_id)
   """
 
   @doc """
@@ -868,7 +869,7 @@ defmodule Aveline.Chat.Store do
     |> Enum.group_by(&hd/1, fn [_, reaction, id, name] -> %{reaction: reaction, user_id: id, name: name} end)
   end
 
-  defp people(m), do: Enum.reject([m.user_id, m.answered_by_id, m.minted_by_id], &is_nil/1)
+  defp people(m), do: Enum.reject([m.user_id, m.answered_by_id, m.minted_by_id, m.for_id], &is_nil/1)
 
   defp named(m, named) do
     author =
@@ -879,13 +880,16 @@ defmodule Aveline.Chat.Store do
     card = m.card && Map.put(m.card, :answered_by_name, m.answered_by_id && Map.get(named, m.answered_by_id))
 
     writer =
-      m.writer && Map.put(m.writer, :minted_by_name, m.minted_by_id && Map.get(named, m.minted_by_id))
+      m.writer &&
+        m.writer
+        |> Map.put(:minted_by_name, m.minted_by_id && Map.get(named, m.minted_by_id))
+        |> Map.put(:for_name, m.for_id && Map.get(named, m.for_id))
 
     m
     |> Map.put(:author, author)
     |> Map.put(:card, card)
     |> Map.put(:writer, writer)
-    |> Map.drop([:author_kind, :user_id, :author_role, :answered_by_id, :minted_by_id])
+    |> Map.drop([:author_kind, :user_id, :author_role, :answered_by_id, :minted_by_id, :for_id])
   end
 
   defp message_raw([
@@ -913,7 +917,8 @@ defmodule Aveline.Chat.Store do
          agent_kind,
          agent_name,
          minted_by_id,
-         handover_ref
+         handover_ref,
+         for_id
        ]) do
     %{
       id: id,
@@ -923,6 +928,7 @@ defmodule Aveline.Chat.Store do
       author_role: author_role,
       answered_by_id: answered_by_id,
       minted_by_id: minted_by_id,
+      for_id: for_id,
       kind: kind,
       body: body,
       replies: replies || [],
@@ -945,7 +951,8 @@ defmodule Aveline.Chat.Store do
       # A builder, as the Workshop's wire names one (`null`: the deployer).
       agent: agent_kind == "builder" && %{id: agent_id, name: agent_name},
       # Whichever agent wrote it, for traceability.
-      writer: agent_id && %{id: agent_id, kind: agent_kind, name: agent_name, minted_by_id: minted_by_id},
+      writer:
+        agent_id && %{id: agent_id, kind: agent_kind, name: agent_name, minted_by_id: minted_by_id, for_id: for_id},
       handover_ref: handover_ref
     }
     |> then(fn m -> if m.agent == false, do: %{m | agent: nil}, else: m end)

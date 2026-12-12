@@ -91,6 +91,9 @@ defmodule AvelineWeb.Router do
 
     get "/me", AuthController, :me
     post "/me/username", AuthController, :rename
+    # "Revoke my agent keys": every builder of the reader's, every workspace
+    # (Log out everywhere ends sessions, never agent keys).
+    post "/me/agents/revoke", MyAgentController, :revoke_all
 
     post "/workspaces", WorkspaceController, :create
   end
@@ -129,6 +132,18 @@ defmodule AvelineWeb.Router do
     post "/invites", MembersController, :make_invite
     delete "/invites", MembersController, :revoke_invite
     post "/agents/deployer", ChatController, :mint_deployer
+
+    # "My agent": builders (docs/agents.md, "Builder agents").
+    get "/agents", MyAgentController, :panel
+    post "/agents/mine", MyAgentController, :mine
+    post "/agents/mine/revoke", MyAgentController, :revoke_mine
+    post "/agents/requests", MyAgentController, :ask
+    post "/agents/requests/:id/approve", MyAgentController, :approve
+    post "/agents/requests/:id/decline", MyAgentController, :decline
+    post "/agents/reveal", MyAgentController, :reveal
+    post "/agents/route", MyAgentController, :route
+    post "/agents/:id/revoke", MyAgentController, :revoke
+    post "/threads/:id/agent", MyAgentController, :move
 
     # Docs (docs/api.md, "Docs").
     get "/docs", DocsController, :list

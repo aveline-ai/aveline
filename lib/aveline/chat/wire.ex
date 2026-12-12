@@ -593,19 +593,21 @@ defmodule Aveline.Chat.Wire do
   @doc """
   Which agent wrote a line, for traceability (docs/api.md, "Who wrote
   it"): `agent_key_id` (the agent's row: a deployer's too, which the
-  Workshop's wire calls `null`), `agent_kind`, and the person behind it,
-  `minted_by` (`{id, name}`; null for an operator's key or a person since
-  gone).
+  Workshop's wire calls `null`), `agent_kind`, the person who minted its
+  key, `minted_by` (`{id, name}`; null for an operator's key or a person
+  since gone), and whose agent it is, `for` (a builder's person; null for
+  the deployer, which is the workspace's).
   """
   @spec writer_fields(map() | nil) :: [{String.t(), term()}]
   def writer_fields(%{id: id, kind: kind} = w),
     do: [
       {"agent_key_id", id},
       {"agent_kind", kind},
-      {"minted_by", person_json(Map.get(w, :minted_by_id), Map.get(w, :minted_by_name))}
+      {"minted_by", person_json(Map.get(w, :minted_by_id), Map.get(w, :minted_by_name))},
+      {"for", person_json(Map.get(w, :for_id), Map.get(w, :for_name))}
     ]
 
-  def writer_fields(_), do: [{"agent_key_id", nil}, {"agent_kind", nil}, {"minted_by", nil}]
+  def writer_fields(_), do: [{"agent_key_id", nil}, {"agent_kind", nil}, {"minted_by", nil}, {"for", nil}]
 
   defp person_json(nil, _name), do: nil
   defp person_json(id, name), do: object([{"id", id}, {"name", name || "Someone"}])

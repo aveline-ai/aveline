@@ -544,7 +544,8 @@ defmodule Aveline.Chat.People do
   and never the agent's (no inbox wake-up; the agent's reads leave it
   out). A new thread whose first message is an aside, given no title, is
   titled `Aveline.Chat.Rules.aside_title/0`, never from its words. A new
-  thread is the deployer's (builders, and routing to one, arrive in PR 5).
+  thread is owned by the agent the starter's routing choice names
+  (`Aveline.Agents.Builders.route_for/3`: their builder, or the deployer).
   """
   @spec post_json(Scope.t(), Member.t(), term(), String.t(), String.t() | nil, String.t() | nil, [binary()], integer()) ::
           answer()
@@ -569,7 +570,17 @@ defmodule Aveline.Chat.People do
       named = title && Rules.check_title(title)
       title_for = named || if(aside?, do: Rules.aside_title(), else: Rules.title_from(text))
 
-      thread = existing || Store.create_thread(scope, title_for, user_id, named != nil, nil)
+      # A new thread is owned by the agent the person's routing choice
+      # names (their builder, or the deployer): docs/agents.md, "Routing".
+      thread =
+        existing ||
+          Store.create_thread(
+            scope,
+            title_for,
+            user_id,
+            named != nil,
+            Aveline.Agents.Builders.route_for(scope, user_id, now_ms)
+          )
 
       draft = %{
         thread_id: thread.id,
@@ -912,9 +923,16 @@ defmodule Aveline.Chat.People do
       items =
         case before_ms(before) do
           {:ok, ms} ->
-            scope
-            |> Store.bell_notes(user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
-            |> Enum.map(&BellRules.note(&1, Scope.page_base(scope)))
+            threads =
+              scope
+              |> Store.bell_notes(user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
+              |> Enum.map(&BellRules.note(&1, Scope.page_base(scope)))
+
+            # Builders added, asked for, answered and removed ring it too.
+            agents =
+              Aveline.Agents.MyAgentDoors.bell_items(scope, user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
+
+            Enum.sort_by(threads ++ agents, & &1.latest_ms, :desc)
 
           :error ->
             []
@@ -922,7 +940,7 @@ defmodule Aveline.Chat.People do
 
       {:ok,
        ok([
-         {"unread", Store.bell_unread(scope, user_id)},
+         {"unread", bell_unread(scope, user_id)},
          {"items", items |> Enum.take(bell_page_size()) |> Enum.map(&bell_item_json/1)},
          {"more", length(items) > bell_page_size()}
        ])}
@@ -959,6 +977,11 @@ defmodule Aveline.Chat.People do
          {:ok, items} <- field(body, "items", &(is_list(&1) and length(&1) <= bell_read_most())),
          {:ok, marks} <- bell_marks(items) do
       threads = for {subject, at_ms} <- marks, {:ok, id} <- [Rules.parse_bounded(subject)], do: {id, at_ms}
+
+      agent_events =
+        for {"agent:" <> raw, _at_ms} <- marks, {:ok, id} <- [Rules.parse_bounded(raw)], id > 0, do: id
+
+      if agent_events != [], do: Aveline.Agents.Builders.mark(scope, user_id, Enum.max(agent_events))
       Enum.each(threads, fn {id, at_ms} -> Store.bell_mark(scope, user_id, id, BellRules.clamp_ms(at_ms)) end)
 
       case threads |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
@@ -966,9 +989,13 @@ defmodule Aveline.Chat.People do
         ids -> tell_read(scope, user_id, ids)
       end
 
-      {:ok, ok([{"unread", Store.bell_unread(scope, user_id)}])}
+      {:ok, ok([{"unread", bell_unread(scope, user_id)}])}
     end
   end
+
+  # The bell's count: the threads with news and the unread agent events.
+  defp bell_unread(scope, user_id),
+    do: Store.bell_unread(scope, user_id) + Aveline.Agents.Builders.bell_unread(scope, user_id)
 
   defp bell_marks(items) do
     marks =
