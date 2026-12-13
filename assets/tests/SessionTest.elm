@@ -35,6 +35,24 @@ suite =
 
                     Err error ->
                         Expect.fail (D.errorToString error)
+        , test "the instance's sign-up mode, from the shell's me; none (or one unknown) is worded as closed" <|
+            \_ ->
+                [ """{"csrf":"t","me":{"signed_in":false,"username":null,"workspaces":[],"signup":"open"}}"""
+                , """{"csrf":"t","me":{"signed_in":false,"username":null,"workspaces":[],"signup":"invite"}}"""
+                , """{"csrf":"t","me":{"signed_in":false,"username":null,"workspaces":[],"signup":"closed"}}"""
+                , """{"csrf":"t","me":{"signed_in":false,"username":null,"workspaces":[],"signup":"later"}}"""
+                , """{"csrf":"t","me":{"signed_in":false,"username":null,"workspaces":[]}}"""
+                , """{"csrf":"t","me":null}"""
+                ]
+                    |> List.map (D.decodeString Session.decoder >> Result.map .signup)
+                    |> Expect.equal
+                        [ Ok Session.SignupOpen
+                        , Ok Session.SignupInvite
+                        , Ok Session.SignupClosed
+                        , Ok Session.SignupClosed
+                        , Ok Session.SignupClosed
+                        , Ok Session.SignupClosed
+                        ]
         , test "an unknown role is refused, not guessed" <|
             \_ ->
                 D.decodeString Session.placeDecoder """{"id":"1","slug":"a","name":"A","role":"admin"}"""

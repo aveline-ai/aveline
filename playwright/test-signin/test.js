@@ -26,6 +26,27 @@ const run = Date.now().toString(36);
 // the __Host- one (lib/aveline_web/session_cookie.ex).
 const SESSION_COOKIE = "avl_session";
 
+// What a signed-out person reads, per SIGNUP (docs/identity.md, "Sign-up
+// mode"): the same for every address, an account's or not.
+const PRIVATE_NOTE = "Sign in with your email: we send a link and a code, no password.";
+const WORDS = {
+  open: {
+    lede: "Aveline: where a project's people and its agents work together.",
+    note: "New or returning, it's the same: we email you a link and a code. No password.",
+    sent: (email) => `We sent a link and a code to ${email}.`,
+  },
+  invite: {
+    lede: "This Aveline is private: people join by an owner's invite link.",
+    note: PRIVATE_NOTE,
+    sent: (email) => `If ${email} has an account here, a link and a code are on their way.`,
+  },
+  closed: {
+    lede: "This Aveline is private: its operator makes the accounts.",
+    note: PRIVATE_NOTE,
+    sent: (email) => `If ${email} has an account here, a link and a code are on their way.`,
+  },
+};
+
 function check(ok, what) {
   if (!ok) throw new Error(`FAILED: ${what}`);
   console.log(`  ok  ${what}`);
@@ -78,6 +99,13 @@ async function walk(browser, { width, height, scheme }) {
   // Signed out: home offers the sign-in.
   await page.goto(`${base}/`);
   await page.waitForSelector("#signin-email");
+  // The words follow the instance's sign-up mode, which the shell's me
+  // carries (the other modes' words: assets/tests/SignInTest.elm).
+  const mode = JSON.parse(await page.getAttribute("meta[name='me']", "content")).signup;
+  const words = WORDS[mode];
+  check(words, `${tag}: the shell names the sign-up mode (${mode})`);
+  check((await page.textContent("#home-lede")) === words.lede, `${tag}: ${mode}: the home page's line`);
+  check((await page.textContent("#signin-same")) === words.note, `${tag}: ${mode}: the line under the email`);
   await shoot(page, `${tag}-01-signed-out-home`);
 
   // The bar does not move when a menu opens.
@@ -92,6 +120,7 @@ async function walk(browser, { width, height, scheme }) {
   await page.fill("#signin-email", email);
   await page.click("#signin-send");
   await page.waitForSelector("#signin-code");
+  check((await page.textContent("#signin-sent")) === words.sent(email), `${tag}: ${mode}: check your email's line`);
   await shoot(page, `${tag}-03-check-your-email`);
   const mail = await lastLogin(page, email);
   await page.fill("#signin-code", mail.code);

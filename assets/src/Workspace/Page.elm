@@ -3437,7 +3437,7 @@ railView model =
     if onTeam model then
         case model.team of
             Just team ->
-                Team.railView { me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
+                Team.railView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
 
             Nothing ->
                 []

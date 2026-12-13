@@ -190,7 +190,13 @@ defmodule AvelineWeb.AuthApiTest do
       assert get_resp_header(page, "cache-control") == ["private, no-store"]
       assert is_nil(Repo.one(LoginToken).consumed_at)
       assert count(User) == 0
-      assert Jason.decode!(meta(html, "me")) == %{"signed_in" => false, "username" => nil, "workspaces" => []}
+
+      assert Jason.decode!(meta(html, "me")) == %{
+               "signed_in" => false,
+               "username" => nil,
+               "workspaces" => [],
+               "signup" => "open"
+             }
     end
 
     test "its request line is never logged: the path is the token" do
@@ -342,7 +348,14 @@ defmodule AvelineWeb.AuthApiTest do
       assert %{"user" => %{"email" => "her@example.com", "username" => name}} = json_response(me, 200)
 
       html = browser |> get("/") |> html_response(200)
-      assert Jason.decode!(meta(html, "me")) == %{"signed_in" => true, "username" => name, "workspaces" => []}
+
+      assert Jason.decode!(meta(html, "me")) == %{
+               "signed_in" => true,
+               "username" => name,
+               "workspaces" => [],
+               "signup" => "open"
+             }
+
       refute html =~ "her@example.com"
       assert get_resp_header(browser |> get("/"), "cache-control") == ["private, no-store"]
     end

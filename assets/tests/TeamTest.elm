@@ -6,6 +6,7 @@ for its person: what the reader sees, by role, and what changes live.
 
 import Expect
 import Html
+import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
 import Page.Invite as Invite
@@ -13,7 +14,7 @@ import Session
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
-import Test.Html.Selector exposing (id, text)
+import Test.Html.Selector exposing (attribute, id, text)
 import Workspace.AgentSetup as AgentSetup
 import Workspace.Api as W
 import Workspace.Config as Config
@@ -74,7 +75,7 @@ suite =
                     ()
         , test "the rail: each member's name, role, who invited them; the reader marked" <|
             \_ ->
-                Team.railView { me = "u-bo", now = 0, pageBase = "/w/acme" } (loaded Nothing)
+                Team.railView { owner = False, me = "u-bo", now = 0, pageBase = "/w/acme" } (loaded Nothing)
                     |> Html.div []
                     |> Query.fromHtml
                     |> Expect.all
@@ -82,6 +83,23 @@ suite =
                         , Query.find [ id "av-member-u-ann" ] >> Query.has [ text "OWNER" ]
                         , Query.find [ id "av-member-u-ann" ] >> Query.hasNot [ text " (you)" ]
                         ]
+        , test "an owner's rail points to where invite links are made (Settings); a member's does not" <|
+            \_ ->
+                Expect.all
+                    [ \_ ->
+                        Team.railView { owner = True, me = "u-ann", now = 0, pageBase = "/w/acme" } (loaded Nothing)
+                            |> Html.div []
+                            |> Query.fromHtml
+                            |> Query.find [ id "av-team-invite" ]
+                            |> Query.has [ attribute (Html.Attributes.href "/w/acme/settings"), text "Invite people" ]
+                    , \_ ->
+                        Team.railView { owner = False, me = "u-bo", now = 0, pageBase = "/w/acme" } (loaded Nothing)
+                            |> Html.div []
+                            |> Query.fromHtml
+                            |> Query.findAll [ id "av-team-invite" ]
+                            |> Query.count (Expect.equal 0)
+                    ]
+                    ()
         , test "an owner on a member: promote and remove; on an owner: demote" <|
             \_ ->
                 Expect.all
@@ -233,9 +251,9 @@ defaults =
 
 signedIn : Session.Session
 signedIn =
-    { csrf = "c", me = Just { signedIn = True, username = Just "bo", workspaces = [ { id = "1", slug = "acme", name = "Acme", role = Session.Member } ] } }
+    { csrf = "c", me = Just { signedIn = True, username = Just "bo", workspaces = [ { id = "1", slug = "acme", name = "Acme", role = Session.Member } ] }, signup = Session.SignupOpen }
 
 
 signedOut : Session.Session
 signedOut =
-    { csrf = "c", me = Just { signedIn = False, username = Nothing, workspaces = [] } }
+    { csrf = "c", me = Just { signedIn = False, username = Nothing, workspaces = [] }, signup = Session.SignupOpen }

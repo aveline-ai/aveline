@@ -153,7 +153,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing }, login = Nothing, invite = Nothing, width = 1280 }
+                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280 }
 
         ( model, cmd ) =
             go flags.login
@@ -840,7 +840,7 @@ view model =
             Just signIn ->
                 Dialog.view
                     { id = "signin-dialog", closeId = "signin-close", label = "Log in", heading = "LOG IN", onClose = ClosedDialog }
-                    [ Html.map DialogMsg (SignIn.view signIn) ]
+                    [ Html.map DialogMsg (SignIn.view model.session signIn) ]
 
             Nothing ->
                 Html.text ""
@@ -917,7 +917,7 @@ viewPage model =
             Html.div [ class "av-chat-held", Html.Attributes.attribute "aria-busy" "true" ] []
 
         LoginPage login ->
-            Html.map LoginMsg (Login.view login)
+            Html.map LoginMsg (Login.view model.session login)
 
         InvitePage invite ->
             Html.map InviteMsg (Invite.view model.session invite)

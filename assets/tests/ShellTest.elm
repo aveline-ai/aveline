@@ -62,7 +62,7 @@ frame f =
             { owner | role = f.role }
     in
     Shell.view
-        { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ] } }
+        { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ] }, signup = Session.SignupOpen }
         , frame =
             Shell.InWorkspace
                 { place = place

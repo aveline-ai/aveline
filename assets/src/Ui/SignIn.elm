@@ -1,8 +1,12 @@
 module Ui.SignIn exposing
     ( Model
-    , Msg
+    , Msg(..)
     , Out(..)
     , init
+    , lede
+    , mayJoin
+    , note
+    , sentLine
     , update
     , view
     , win
@@ -16,6 +20,15 @@ expired link's page (`Page.Login`). Every entry embeds this, so every
 entry is the same flow in the same words. New or returning is the same
 flow: whether an unknown address may become an account is the
 instance's SIGNUP, which the answer never reveals.
+
+The words follow the instance's sign-up mode (`Session.Signup`, from the
+shell) and whether this browser holds an invite link, never the address:
+every sentence here is the same for an address with an account and one
+without (`mayJoin`, `lede`, `note`, `sentLine`; tests/SignInTest.elm).
+An open instance (or an invite held where invites let people in) says
+"new or returning, it's the same"; a private one says it is private, and
+its "check your email" line says only that a mail goes if the address has
+an account here, since for a stranger none does.
 
     an email  ->  POST /papi/auth/start {email, next, invite?}
               ->  "Check your email", a six-digit field right there
@@ -302,24 +315,95 @@ check session model =
 
 
 
+-- WORDS
+
+
+{-| Whether a sign-in from here may make an account, as far as the words
+go: the instance is open, or it lets invited people in and this browser
+holds an invite link. The server decides for real
+(`Aveline.SignIn.SignupMode.may_create?/2`), and answers the same either way.
+-}
+mayJoin : Session.Signup -> Bool -> Bool
+mayJoin signup invited =
+    case signup of
+        Session.SignupOpen ->
+            True
+
+        Session.SignupInvite ->
+            invited
+
+        Session.SignupClosed ->
+            False
+
+
+{-| The home page's line over the sign-in, for a signed-out reader: what
+this instance is, and for a private one, how people get in.
+-}
+lede : Session.Signup -> String
+lede signup =
+    case signup of
+        Session.SignupOpen ->
+            "Aveline: where a project's people and its agents work together."
+
+        Session.SignupInvite ->
+            "This Aveline is private: people join by an owner's invite link."
+
+        Session.SignupClosed ->
+            "This Aveline is private: its operator makes the accounts."
+
+
+{-| The line under the email field.
+-}
+note : Session.Signup -> Bool -> String
+note signup invited =
+    if mayJoin signup invited then
+        "New or returning, it's the same: we email you a link and a code. No password."
+
+    else
+        "Sign in with your email: we send a link and a code, no password."
+
+
+{-| "Check your email"'s line, the address and whether this is a second
+mail aside. Where a stranger gets no mail (a private instance, no invite
+held), it says so for everyone alike: a mail goes if the address has an
+account here.
+-}
+sentLine : Session.Signup -> Bool -> { resent : Bool } -> { before : String, after : String }
+sentLine signup invited { resent } =
+    let
+        again =
+            if resent then
+                " again"
+
+            else
+                ""
+    in
+    if mayJoin signup invited then
+        { before = "We sent a link and a code to ", after = again ++ "." }
+
+    else
+        { before = "If ", after = " has an account here, a link and a code are on their way" ++ again ++ "." }
+
+
+
 -- VIEW
 
 
-view : Model -> Html Msg
-view model =
+view : Session -> Model -> Html Msg
+view session model =
     Html.div [ id "signin", class "si" ]
         (case model.state of
             Asking ->
-                asking model False
+                asking session.signup model False
 
             Sending ->
-                asking model True
+                asking session.signup model True
 
             Sent ->
-                sent model False
+                sent session.signup model False
 
             Checking ->
-                sent model True
+                sent session.signup model True
 
             Won _ ->
                 [ win
@@ -343,8 +427,8 @@ headline =
     Html.p [ id "signin-headline", class "si-title" ] [ Html.text "Sign in to Aveline" ]
 
 
-asking : Model -> Bool -> List (Html Msg)
-asking model busy =
+asking : Session.Signup -> Model -> Bool -> List (Html Msg)
+asking signup model busy =
     [ headline
     , Html.form [ id "signin-form", class "si-form", onSubmit SubmittedEmail ]
         [ Html.label [ class "sr-only", Attr.for emailId ] [ Html.text "Your email" ]
@@ -375,24 +459,22 @@ asking model busy =
                 )
             ]
         ]
-    , Html.p [ id "signin-same", class "si-note" ]
-        [ Html.text "New or returning, it's the same: we email you a link and a code. No password." ]
+    , Html.p [ id "signin-same", class "si-note si-same" ]
+        [ Html.text (note signup (model.invite /= Nothing)) ]
     ]
 
 
-sent : Model -> Bool -> List (Html Msg)
-sent model busy =
+sent : Session.Signup -> Model -> Bool -> List (Html Msg)
+sent signup model busy =
+    let
+        line =
+            sentLine signup (model.invite /= Nothing) { resent = model.resent }
+    in
     [ Html.p [ class "si-title" ] [ Html.text "Check your email" ]
     , Html.p [ id "signin-sent", class "si-note si-sent" ]
-        [ Html.text "We sent a link and a code to "
+        [ Html.text line.before
         , Html.span [ class "si-address" ] [ Html.text (String.trim model.email) ]
-        , Html.text
-            (if model.resent then
-                " again."
-
-             else
-                "."
-            )
+        , Html.text line.after
         ]
     , Html.form [ class "si-form", onSubmit SubmittedCode ]
         [ Html.label [ class "sr-only", Attr.for codeId ] [ Html.text "The six-digit code" ]

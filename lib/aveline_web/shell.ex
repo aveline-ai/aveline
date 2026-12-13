@@ -6,8 +6,8 @@ defmodule AvelineWeb.Shell do
     * `csrf`: the page's CSRF token (none on the unknown page, so two of
       them for one reader are byte-equal: `AvelineWeb.Unknown`);
     * `me`: who is reading (`AvelineWeb.Who`): signed in, username,
-      workspaces; **never the email**, since a page is HTML a cache or a
-      saved copy can keep;
+      workspaces, and the instance's sign-up mode (`signup`); **never the
+      email**, since a page is HTML a cache or a saved copy can keep;
     * `login`: only on the page a mailed link opens, what its token names;
     * `invite`: only on a valid invite link's page, the workspace's name
       and the reader's role there.

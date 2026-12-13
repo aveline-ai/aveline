@@ -57,7 +57,24 @@ read from it at build or run time.
   `/invite/continue`, the same page for the invite the session carries
   (`GET /papi/invites/continue`, Join `POST
   /papi/invites/continue/accept`; a 404 is the unknown page). No token is
-  kept past the page.
+  kept past the page. Signed out it says "You've been invited to
+  <name>. Sign in with your email to join it." (on a closed instance,
+  "...with your account's email...": the link lets in only an account the
+  instance has); the name is all the link tells a stranger.
+- **The signed-out words follow the instance's sign-up mode**
+  (`Session.signup`, from the shell's `<meta name="me">` `signup`: `open`,
+  `invite` or `closed`; a shell naming none is worded as closed). The home
+  page's line (`Ui.SignIn.lede`), the line under the email
+  (`Ui.SignIn.note`) and "Check your email"'s line (`Ui.SignIn.sentLine`)
+  take only the mode and whether this browser holds an invite link
+  (`Ui.SignIn.mayJoin`), never the address, so the page after a submit is
+  the same for an account's address and a stranger's. Where a stranger
+  gets a mail too (open, or an invite held where invites let people in):
+  "New or returning, it's the same..." and "We sent a link and a code to
+  <address>."; where none goes: "Sign in with your email: we send a link
+  and a code, no password." and "If <address> has an account here, a link
+  and a code are on their way." The words per mode: docs/identity.md,
+  "What a signed-out person reads"; their tests: tests/SignInTest.elm.
 - A key shown once (the deployer's, a builder's) and a new invite link
   live only in the settings' model, and are dropped the moment the reader
   navigates, even to the settings again (`Settings.forgetShown`): never in
@@ -276,7 +293,9 @@ member sees it (`ownersOnly`, `Settings.visiblePanels`):
 
 `<pageBase>/team` and `<pageBase>/team/<user id>`, a section on the shared
 frame. The rail: every member (`GET members`), their role, when they
-joined and who invited them, the reader marked "(you)". The content: the
+joined and who invited them, the reader marked "(you)"; for an owner, the
+rail's head carries a quiet "Invite people" link to Settings, where
+invite links are made (Members and invites). The content: the
 member picked; for an owner, Make an owner / Make a member (`POST
 members/:id/role`) and Remove (`DELETE members/:id`, after a confirm);
 for anyone on their own row, Leave this workspace (`POST leave`, then

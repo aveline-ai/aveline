@@ -176,8 +176,8 @@ update session msg model =
                     ( model, Cmd.none, NoOut )
 
 
-view : Model -> Html Msg
-view model =
+view : Session -> Model -> Html Msg
+view session model =
     Html.section [ id "login", class "lg" ]
         (case model.state of
             Confirm email ->
@@ -198,7 +198,7 @@ view model =
                 [ Html.p [ class "dlg-eyebrow" ] [ Html.text "LOG IN" ]
                 , Html.p [ id "login-expired", class "si-note lg-expired" ]
                     [ Html.text "That link has expired. We'll send a fresh one." ]
-                , Html.map SignInMsg (SignIn.view model.signIn)
+                , Html.map SignInMsg (SignIn.view session model.signIn)
                 ]
         )
 

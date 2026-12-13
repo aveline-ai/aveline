@@ -3,19 +3,26 @@ defmodule AvelineWeb.Who do
   Pure: data in, data out. Who is reading, in its two forms, from one
   rule so they cannot drift:
 
-    * `shell/2`, the shell's `<meta name="me">`: signed in, username and
-      workspaces, **never the email**;
+    * `shell/3`, the shell's `<meta name="me">`: signed in, username,
+      workspaces and the instance's sign-up mode (`signup`: `open`,
+      `invite` or `closed`, so a signed-out page words itself for it; the
+      same for every reader, and no secret), **never the email**;
     * `user/2`, the account as its own browser is told it (`/papi/me`, a
       sign-in's answer, a rename's): the same, and its email.
   """
   alias Aveline.Accounts.{Reader, User}
+  alias Aveline.SignIn.SignupMode
   alias Aveline.Workspaces.{Place, Rules}
 
-  @spec shell(Reader.t() | nil, [Place.t()]) :: map()
-  def shell(nil, _places), do: %{signed_in: false, username: nil, workspaces: []}
+  @spec shell(Reader.t() | nil, [Place.t()], SignupMode.t()) :: map()
+  def shell(nil, _places, signup), do: %{signed_in: false, username: nil, workspaces: [], signup: signup_name(signup)}
 
-  def shell(%Reader{username: username}, places),
-    do: %{signed_in: true, username: username, workspaces: Enum.map(places, &place/1)}
+  def shell(%Reader{username: username}, places, signup),
+    do: %{signed_in: true, username: username, workspaces: Enum.map(places, &place/1), signup: signup_name(signup)}
+
+  defp signup_name(:open), do: "open"
+  defp signup_name(:invite), do: "invite"
+  defp signup_name(:closed), do: "closed"
 
   @spec user(Reader.t() | User.t(), [Place.t()]) :: map()
   def user(%Reader{email: email, username: username}, places), do: account(email, username, places)

@@ -170,5 +170,5 @@ view session model =
             else
                 Html.section [ id "new-workspace", class "av-section av-narrow" ]
                     [ Html.p [ class "av-lede" ] [ Html.text "Sign in to create a workspace." ]
-                    , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
+                    , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view session model.signIn) ]
                     ]
