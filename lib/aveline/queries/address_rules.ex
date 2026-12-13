@@ -290,6 +290,20 @@ defmodule Aveline.Queries.AddressRules do
     end
   end
 
+  @doc """
+  Whether `host`, resolved to `ip`, is the instance's own database server
+  as `check/7` knows it (its host name, an address it resolves to, any
+  loopback address when it is on one): there a failed dial tells nothing
+  of what the server said (`Aveline.Queries.DialFailure.told/2`). False
+  under the suite's and dev's exact rule, where the server is the
+  scratch databases' too.
+  """
+  @spec own_server?(String.t(), ip(), instance()) :: boolean()
+  def own_server?(host, ip, instance) do
+    not Map.get(instance, :exact, false) and
+      instance_server?(host, normalize(ip), %{instance | ips: Enum.map(instance.ips, &normalize/1)})
+  end
+
   defp instance_server?(host, ip, instance) do
     named = is_binary(instance[:host]) and String.downcase(host) == String.downcase(instance.host)
     loopback = Enum.any?(instance.ips, &(classify(&1) == :loopback)) and classify(ip) == :loopback
@@ -308,7 +322,7 @@ defmodule Aveline.Queries.AddressRules do
   def read_all_host?(host, ip, read_all), do: allowed?(host, normalize(ip), read_all)
 
   @doc "What a person is told for a refusal (an owner reads it on the connection's test)."
-  @spec sentence(refusal() | :resolve) :: String.t()
+  @spec sentence(refusal()) :: String.t()
   def sentence(:instance), do: "That is this Aveline instance's own database: it is never queryable."
 
   def sentence(:identity),
@@ -320,8 +334,6 @@ defmodule Aveline.Queries.AddressRules do
 
   def sentence(:tls_required),
     do: "This address needs TLS: remove sslmode=disable, or ask the operator to allow the host."
-
-  def sentence(:resolve), do: "That host name does not resolve."
 
   def sentence(kind),
     do:

@@ -364,7 +364,7 @@ defmodule Aveline.QueriesRunnerTest do
     # A hostile server is told one of the fixed sentences, never its own words.
     defp plain_refusals do
       [Queries.too_large(), "The query could not be run."] ++
-        for(k <- [:unreachable, :timeout, :sign_in, :tls, :not_postgres], do: Aveline.Queries.Dial.dial_sentence(k))
+        for(k <- [:unreachable, :sign_in, :refused, :not_postgres], do: Aveline.Queries.Refusal.dial(k))
     end
 
     defp hostile(mode) do

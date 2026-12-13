@@ -188,14 +188,66 @@ The cost, plainly: the connection test door (10 a minute per owner, in
 the node's run slots) can now dial the server Aveline's database is on,
 so an owner of any workspace can try logins against it at that rate.
 
-**What a failed dial says** is one of a few fixed sentences, never the
-driver's or the server's own words: "Could not connect to that database:
-it did not answer, or it refused the sign-in." (a closed port, a wrong
-password, a database that does not exist and a role that does not exist
-all read the same), "That database did not answer in time.", "TLS with
-that database failed.", "That did not answer as Postgres.", or one of the
-rules' refusals above. So the test door (10 a minute) says reachable or
-not, and nothing a scanner or a password guesser could use.
+**What a failed dial says** is one fixed sentence for each kind of
+failure, never the driver's or the server's own words
+(`Aveline.Queries.DialFailure`, said by `Aveline.Queries.Refusal.dial/1`):
+the host name does not resolve; the connection was refused or nothing
+answered in time; the server offers no TLS; its TLS certificate could
+not be read (below, "TLS"); its certificate could not be verified
+(`verify-full`); another TLS failure; the sign-in was refused (a wrong
+user and a wrong password read the same, 28P01 or 28000);
+there is no database by that name (3D000); too many connections
+(53300); another refusal from the server; or it did not answer as
+Postgres. Or one of the rules' refusals above. A failed dial logs one
+line, `query dial failed: <reason> host=<host>`: never the URL, the user
+or what the server said.
+
+So the test door (10 a minute) says whether a server answered and why it
+would not let the connection in. It never says which of the user or the
+password was wrong, and a server's words go nowhere. **On the instance's
+own database server** (reachable only with
+`QUERY_OWN_SERVER=other_databases`, above) every refusal the server sends
+at sign-in reads the same, "That database refused the connection.": a
+missing database, a connection limit or a missing `CONNECT` privilege is
+answered only after the password was accepted, so telling them apart
+there would tell an owner the password of a role on Aveline's own server
+was right. (On any other server it tells nothing a successful dial would
+not.)
+
+## TLS
+
+- `sslmode=require` (and `prefer`, `allow`, `verify-ca`, read as it, and
+  no `sslmode` at all) encrypts and does **not** verify the server's
+  certificate, as libpq's `require`: it keeps the line private from
+  anyone watching it, not from a server pretending to be yours.
+- `sslmode=verify-full` checks the certificate against the system's CA
+  store (`:public_key.cacerts_get/0`), and the host name the URL gives
+  against the certificate.
+- `sslmode=disable`: no TLS, only for an address the operator allowed.
+
+**A certificate Erlang cannot read.** Even `require` reads the server's
+certificate (TLS needs its key). Erlang/OTP 28's certificate decoder
+enforces size limits from the X.509 standard on the certificate's
+names, and a certificate that breaks one cannot be used at all ("That
+database's TLS certificate could not be read"). Aveline runs OTP 28.5,
+which accepts the common case: a CommonName longer than the standard's
+64 characters, up to 255 (relaxed in OTP 28.4.2, OTP-20049; OTP 28.1
+refused it). Crunchy's
+postgres-operator names a cluster's server certificate after its
+primary service's host name, `<cluster>-primary.<namespace>.svc.cluster.local`,
+which is easily longer. Still refused by every
+released OTP (28.5.0.2 checked; OTP 29.2's lenient decoder is not used
+by its TLS), and no TLS option of Erlang's relaxes it: a country name
+(`C=`) that is not two or three letters (an empty one included); an
+email address in the name that is empty or longer than 255 characters;
+and, written as a PrintableString (as Go writes ASCII), an organization
+or unit name over 64 characters, a locality or state over 128, or a
+CommonName over 255.
+For such a server, on a private network, the operator's alternative is
+to allow its address (`QUERY_CONNECTION_ALLOW`) and connect it with
+`sslmode=disable` (Fly's private network, 6PN, carries traffic between
+its hosts over WireGuard). On the public internet there is no
+alternative but a certificate the server's owner reissues.
 
 ## Managed Postgres whose read-only logins read everything
 
