@@ -97,8 +97,8 @@ view session model =
 
             else
                 Html.section [ id "home", class "av-section av-narrow" ]
-                    [ Html.p [ class "av-lede" ] [ Html.text "Aveline: where a project's people and its agents work together." ]
-                    , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
+                    [ Html.p [ class "av-lede av-home-lede", id "home-lede" ] [ Html.text (SignIn.lede session.signup) ]
+                    , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view session model.signIn) ]
                     ]
 
 

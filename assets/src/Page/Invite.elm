@@ -1,4 +1,4 @@
-module Page.Invite exposing (Info, Model, Msg(..), Out(..), infoDecoder, init, update, view)
+module Page.Invite exposing (Info, Model, Msg(..), Out(..), infoDecoder, init, invitedLine, update, view)
 
 {-| An invite link's page (`/invite/<token>`). The server serves it only
 for a valid link (anything else is the unknown page), with the
@@ -172,14 +172,28 @@ view session model =
                             signedInView info model
 
                         else
-                            [ Html.p [ class "av-lede" ] [ Html.text "You were invited to this workspace on Aveline. Sign in or sign up with your email, then join." ]
-                            , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view model.signIn) ]
+                            [ Html.p [ class "av-lede", id "invite-lede" ] [ Html.text (invitedLine session.signup info) ]
+                            , Html.div [ class "av-sheet" ] [ Html.map SignInMsg (SignIn.view session model.signIn) ]
                             ]
                        )
                 )
 
         _ ->
             Html.section [ id "invite", class "av-section av-narrow" ] []
+
+
+{-| A signed-out holder of the link: they have been invited, to which
+workspace (its name is all the link tells anyone: docs/identity.md,
+"Invites"), and signing in is how they join. On a closed instance the
+link lets in only people who already have an account here.
+-}
+invitedLine : Session.Signup -> Info -> String
+invitedLine signup info =
+    if SignIn.mayJoin signup True then
+        "You've been invited to " ++ info.name ++ ". Sign in with your email to join it."
+
+    else
+        "You've been invited to " ++ info.name ++ ". Sign in with your account's email to join it."
 
 
 signedInView : Info -> Model -> List (Html Msg)

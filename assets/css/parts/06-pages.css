@@ -7,6 +7,10 @@
 .av-narrow { max-width: 440px; }
 .av-h1 { margin: 0 0 var(--space-5); font-size: var(--fs-3xl); font-weight: var(--weight-semibold); line-height: 1.25; color: var(--fg-strong); overflow-wrap: anywhere; }
 .av-lede { margin: 0 0 var(--space-5); font-size: var(--fs-xl); line-height: 1.4; color: var(--fg-muted); }
+/* Home's line for a signed-out reader is worded by the instance's sign-up
+   mode (Ui.SignIn.lede): two lines' room in every mode, so the sign-in
+   under it sits at one height whatever the instance says. */
+.av-home-lede { min-height: 2.8em; }
 
 .av-sheet {
   box-sizing: border-box; padding: var(--space-6) var(--space-5);

@@ -262,7 +262,11 @@ eventWords e =
             e.user ++ " " ++ other
 
 
-railView : { me : String, now : Int, pageBase : String } -> Model -> List (Html Msg)
+{-| The rail: its head (how many members, and for an owner a quiet way to
+where invite links are made: Settings, Members and invites), then the
+members.
+-}
+railView : { owner : Bool, me : String, now : Int, pageBase : String } -> Model -> List (Html Msg)
 railView ctx model =
     [ Html.div [ class "av-col-head av-team-head" ]
         [ Html.span [ class "av-col-meta" ]
@@ -281,6 +285,17 @@ railView ctx model =
                         "Members"
                 )
             ]
+        , if ctx.owner then
+            Html.a
+                [ A.href (Route.toPath ctx.pageBase Route.Settings)
+                , class "av-team-invite"
+                , id "av-team-invite"
+                , A.attribute "data-tip" "Invite links are made in Settings, Members and invites"
+                ]
+                [ Html.text "Invite people" ]
+
+          else
+            Html.text ""
         ]
     , Html.div [ class "av-col-body av-kn-log", id "av-team" ]
         [ Html.div [ class "av-kn" ]
@@ -292,7 +307,7 @@ railView ctx model =
                     [ Html.p [ class "av-kn-refused" ] [ Html.text e ] ]
 
                 Loaded ms ->
-                    List.map (memberRow ctx model) ms
+                    List.map (memberRow { me = ctx.me, now = ctx.now, pageBase = ctx.pageBase } model) ms
             )
         ]
     ]

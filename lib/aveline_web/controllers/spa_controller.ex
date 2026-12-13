@@ -54,7 +54,7 @@ defmodule AvelineWeb.SpaController do
     html =
       Shell.render(%{
         title: opts.title,
-        me: Who.shell(reader, Aveline.Workspaces.places(reader)),
+        me: Who.shell(reader, Aveline.Workspaces.places(reader), Aveline.Settings.signup_mode()),
         csrf: if(Map.get(opts, :csrf, true), do: get_csrf_token()),
         login: Map.get(opts, :login),
         invite: Map.get(opts, :invite),

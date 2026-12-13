@@ -3,6 +3,7 @@ module Session exposing
     , Place
     , Role(..)
     , Session
+    , Signup(..)
     , User
     , addPlace
     , decoder
@@ -21,7 +22,9 @@ module Session exposing
 
 {-| What the app knows about the browser reading it, from the shell's
 flags: the CSRF token for writes, who is reading (`<meta name="me">`:
-`{signed_in, username, workspaces}`, never the email; `AvelineWeb.Who`).
+`{signed_in, username, workspaces, signup}`, never the email;
+`AvelineWeb.Who`), and the instance's sign-up mode (`signup`), which a
+signed-out page words itself by (`Ui.SignIn`).
 There is one colour scheme, dark (decision 15): nothing to carry.
 
 `me` is Nothing when the shell carried none; the app then draws neither a
@@ -36,7 +39,19 @@ import Json.Decode as D exposing (Decoder)
 type alias Session =
     { csrf : String
     , me : Maybe Me
+    , signup : Signup
     }
+
+
+{-| Who may make an account on this instance (`SIGNUP`; docs/identity.md,
+"Sign-up mode"): anyone, only a browser holding a workspace's invite link,
+or nobody (the operator makes accounts). An instance's, the same for every
+reader; it decides words only, never what the server answers.
+-}
+type Signup
+    = SignupOpen
+    | SignupInvite
+    | SignupClosed
 
 
 {-| Who is reading, as the shell and the bar draw it.
@@ -75,9 +90,32 @@ type alias User =
 
 decoder : Decoder Session
 decoder =
-    D.map2 Session
+    D.map3 Session
         (D.field "csrf" D.string)
         (D.field "me" (D.nullable meDecoder))
+        -- A shell that names no mode (or one this build does not know) is
+        -- worded as closed: never invite a sign-up the instance refuses.
+        (D.oneOf [ D.at [ "me", "signup" ] signupDecoder, D.succeed SignupClosed ])
+
+
+signupDecoder : Decoder Signup
+signupDecoder =
+    D.string
+        |> D.andThen
+            (\mode ->
+                case mode of
+                    "open" ->
+                        D.succeed SignupOpen
+
+                    "invite" ->
+                        D.succeed SignupInvite
+
+                    "closed" ->
+                        D.succeed SignupClosed
+
+                    other ->
+                        D.fail ("unknown sign-up mode " ++ other)
+            )
 
 
 meDecoder : Decoder Me

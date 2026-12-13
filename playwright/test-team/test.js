@@ -149,6 +149,10 @@ async function main() {
     await member.page.goto(link);
     await member.page.waitForSelector("#signin-email");
     check((await member.page.textContent("#invite-title")) === `Join Team ${id}`, "the invite page names the workspace");
+    check(
+      (await member.page.textContent("#invite-lede")) === `You've been invited to Team ${id}. Sign in with your email to join it.`,
+      "the invite page says they were invited, to which workspace, and that signing in joins it"
+    );
     await shoot(member.page, "02-member-invite-signed-out");
     await member.page.fill("#signin-email", email);
     await member.page.keyboard.press("Enter");
@@ -178,6 +182,7 @@ async function main() {
     await member.page.locator(".av-member-row", { hasText: "(you)" }).click();
     await member.page.waitForSelector("#av-member-leave");
     check((await member.page.locator("#av-member-promote, #av-member-demote, #av-member-remove").count()) === 0, "a member's own row: Leave, and no owner's controls");
+    check((await member.page.locator("#av-team-invite").count()) === 0, "a member's Team has no way to invite links");
     await shoot(member.page, "03b-member-team-own-row");
 
     // ---- Team: the owner's rail and the member picked.
@@ -192,6 +197,14 @@ async function main() {
     await owner.page.waitForSelector("#av-team-events");
     check(/joined/.test(await owner.page.textContent("#av-team-events")), "the owner reads who joined");
     await shoot(owner.page, "04-owner-team");
+    // Where invite links are made, from Team: a quiet link to Settings.
+    check((await owner.page.textContent("#av-team-invite")) === "Invite people", "an owner's Team points to where invite links are made");
+    await owner.page.click("#av-team-invite");
+    await owner.page.waitForURL(new RegExp(`/w/${ws.slug}/settings$`));
+    await owner.page.waitForSelector("#settings-invites");
+    check(true, "Invite people opens Settings, with Members and invites");
+    await section(owner.page, "team");
+    await owner.page.waitForSelector(".av-member-row >> nth=1");
 
     // A thread of the member's with a card waiting: no Ship it for a member.
     await member.page.goto(`${base}/w/${ws.slug}`);

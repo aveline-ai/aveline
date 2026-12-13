@@ -38,9 +38,13 @@ Every page is the shell (`AvelineWeb.Shell`), which carries
 `<meta name="me">`:
 
 ```
-{"signed_in": true,  "username": "arie", "workspaces": [{"id", "slug", "name", "role"}]}
-{"signed_in": false, "username": null,   "workspaces": []}
+{"signed_in": true,  "username": "arie", "workspaces": [{"id", "slug", "name", "role"}], "signup": "invite"}
+{"signed_in": false, "username": null,   "workspaces": [],                                "signup": "invite"}
 ```
+
+`signup` is the instance's sign-up mode (below), the same for every
+reader and no secret: a signed-out page words itself by it ("What a
+signed-out person reads").
 
 **No email**: the shell is HTML a saved page or a cache can keep. So the
 shell is `private, no-store`. The app asks `/papi/me` on every boot too,
@@ -155,6 +159,32 @@ production instance defaults to `closed`**; development defaults to
 A token minted while open (or holding an invite revoked since) that is
 spent after the mode closed cannot make the account ("Sign-up is closed on this instance."; whoever sees that has
 proved the address is theirs, so it reveals nothing).
+
+## What a signed-out person reads
+
+The page words itself by the mode and by whether this browser holds an
+invite link, **never by the address** (`Ui.SignIn`; docs/client.md). The
+start's answer is the same bytes for every address in every mode, so the
+page after a submit is too, but for the address the person typed
+(`signup_mode_api_test.exs`, `assets/tests/SignInTest.elm`).
+
+| | `open` | `invite` | `closed` |
+|---|---|---|---|
+| home, the line | Aveline: where a project's people and its agents work together. | This Aveline is private: people join by an owner's invite link. | This Aveline is private: its operator makes the accounts. |
+| under the email | New or returning, it's the same: we email you a link and a code. No password. | Sign in with your email: we send a link and a code, no password. | the same as `invite` |
+| check your email | We sent a link and a code to <address>. | If <address> has an account here, a link and a code are on their way. | the same as `invite` |
+| an invite link's page | You've been invited to <name>. Sign in with your email to join it. | the same as `open` | You've been invited to <name>. Sign in with your account's email to join it. |
+
+With an invite link held, `invite` reads as `open` under the email and
+after the submit (a stranger holding it gets a mail and an account);
+`closed` does not change. Where a stranger gets no mail, "Check your
+email" never says a mail was sent: it says one goes if the address has an
+account here, for every address alike. The sign-in box's own words ("Sign
+in to Aveline", "Email me a link", "Check your email", "Use a different
+email", "Send again", "Type your email address first.", "That doesn't
+look like an email address", "The code is six digits.", "That sign-in
+link has expired. Ask for a new one.", "Sign-up is closed on this
+instance." once a code or link is spent) are the same in every mode.
 
 ## Invites
 

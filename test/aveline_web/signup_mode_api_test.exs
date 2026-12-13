@@ -60,6 +60,37 @@ defmodule AvelineWeb.SignupModeApiTest do
     assert Enum.uniq(answers) == [{200, ~s({"ok":true})}]
   end
 
+  test "the answer to a start is byte-equal for an account and a stranger, with or without an invite held, in invite and closed" do
+    Repo.insert!(%User{email: "her@example.com", username: "her"})
+    {_scope, _owner, token} = invite_token()
+
+    for mode <- [:invite, :closed], held <- [%{}, %{"invite" => token}] do
+      with_signup(mode)
+
+      answers =
+        for email <- ["her@example.com", "new@example.com"] do
+          response = build_conn() |> with_csrf() |> post("/papi/auth/start", Map.put(held, "email", email))
+          {response.status, response.resp_body, get_resp_header(response, "content-type")}
+        end
+
+      assert [{200, ~s({"ok":true}), _}] = Enum.uniq(answers), "#{mode} #{inspect(Map.keys(held))}"
+    end
+  end
+
+  for mode <- [:open, :invite, :closed] do
+    test "the shell tells the page the mode (#{mode}), the same for a stranger and an account, and never an email" do
+      Repo.insert!(%User{email: "her@example.com", username: "her"})
+      with_signup(unquote(mode))
+      browser = signed_in(build_conn(), "her@example.com")
+
+      for conn <- [build_conn(), browser] do
+        html = conn |> get("/") |> html_response(200)
+        assert Jason.decode!(meta(html, "me"))["signup"] == unquote(to_string(mode))
+        refute html =~ "her@example.com"
+      end
+    end
+  end
+
   describe "SIGNUP=invite: a valid invite held by the browser that signs in" do
     defp invite_token do
       owner = Repo.insert!(%User{email: "owner@example.com", username: "owner"})

@@ -131,7 +131,8 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    keeps the scoped `query!/3` (the `$W` rule), names and roles.
 6. **Elm owns the client** (`assets/src/`): one `Browser.application` owns
    every URL. The shell carries who is reading (`<meta name="me">`: signed
-   in, username, workspaces; **never the email**) and is `private,
+   in, username, workspaces, and the instance's SIGNUP mode, which the
+   signed-out words follow; **never the email**) and is `private,
    no-store`.
 
 ## Rules that bite
