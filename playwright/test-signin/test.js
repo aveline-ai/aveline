@@ -14,7 +14,7 @@
 // SIGNUP defaults to open, so the smoke makes its own accounts; production's
 // closed default does not reach it. Screenshots go to
 // playwright/screenshots/test-signin (or $SHOTS).
-const { BASE: base, launch, serverUp } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox } = require("../lib/browser");
 const fs = require("fs");
 const path = require("path");
 
@@ -64,9 +64,11 @@ async function lastLogin(page, email) {
   throw new Error(`no sign-in mail for ${email}`);
 }
 
+// Its box once drawn and still (playwright/lib/browser.js: never a box
+// taken mid-layout, never a missing element read as "no box").
 async function box(page, selector) {
-  const b = await page.locator(selector).boundingBox();
-  return b && [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)].join(",");
+  const b = await stableBox(page, selector);
+  return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)].join(",");
 }
 
 // Inside a workspace the switcher and the account are the top bar's; on a

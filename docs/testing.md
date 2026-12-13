@@ -95,6 +95,16 @@ A rule comes from what the product should do, not from the code.
 - **No fixed sleep before an assertion** (`bin/test-lint`): poll the
   condition, bounded. Waiting to see that something has NOT happened says
   so with `lint-ok: <why>` on the line above.
+- **A smoke measures only what is drawn and still**: a box through
+  `stableBox(page, selector)` and a size like `scrollHeight` through
+  `stableProp(page, selector, prop)` (`playwright/lib/browser.js`: on the
+  page, not zero-sized, unchanged for three animation frames), never a bare
+  `boundingBox()`, which is `null` for an element not yet laid out (right
+  after a resize or a navigation) and failed the gate once.
+- **A smoke that expects a live message waits for the join's answer**,
+  not its sending: the server's `phx_reply` ok to the page's `phx_join`
+  (test-chat's `joined`). A message written before that reaches the page
+  by the page's re-read on join, not live.
 - A test that waits real seconds on purpose is `@tag :slow`.
 - Test helpers live in `test_support/` (`AvelineWeb.ConnCase`:
   `with_csrf/1`, `carry_on/1`, `start_sign_in/3`, `signed_in/2`,

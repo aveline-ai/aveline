@@ -27,7 +27,7 @@
 // when the smoke ends; a Postgres user that may not create roles skips the
 // queries half, and says so. Screenshots go to
 // playwright/screenshots/test-docs (or $SHOTS).
-const { BASE: base, launch, serverUp } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -262,12 +262,20 @@ async function run(browser, width) {
     // why, and the form keeps its height (at the default width and 320).
     await owner.page.click("#conn-edit-metrics");
     await owner.page.waitForSelector("#conn-edit-form-metrics");
-    const formHeight = async () => (await owner.page.locator("#conn-edit-form-metrics").boundingBox()).height;
+    // Measured once the form is drawn and still: right after a resize the
+    // page lays itself out again (the frame is Elm's reading of the width).
+    const formHeight = async () => (await stableBox(owner.page, "#conn-edit-form-metrics")).height;
     const url0 = await owner.page.inputValue("#conn-edit-url-metrics");
     for (const width of [null, 320]) {
       const size = owner.page.viewportSize();
       const at = width ? ` at ${width}` : "";
-      if (width) await owner.page.setViewportSize({ width, height: size.height });
+      if (width) {
+        // The page draws its phone frame for the new width (Elm's reading
+        // of it): typing before that lands in a field about to be replaced.
+        await owner.page.setViewportSize({ width, height: size.height });
+        await owner.page.waitForSelector("#nav-open", { state: "visible" });
+        await stableBox(owner.page, "#conn-edit-form-metrics");
+      }
       await owner.page.fill("#conn-edit-url-metrics", url0);
       const h0 = await formHeight();
       check(!(await owner.page.locator("#conn-edit-password-metrics").evaluate((e) => e.required)), `an untouched URL needs no password${at}`);
@@ -317,7 +325,7 @@ async function run(browser, width) {
     });
     await owner.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
     await owner.page.waitForSelector(".av-msg.has-chart .av-chart-skel");
-    const logHeight = () => owner.page.evaluate(() => document.querySelector("#av-log").scrollHeight);
+    const logHeight = () => stableProp(owner.page, "#av-log", "scrollHeight");
     const waiting = await logHeight();
     release();
     await chartDrawn(owner.page, ".av-msg-chart av-chart");
@@ -329,18 +337,14 @@ async function run(browser, width) {
     // The chart's bubble spans the conversation's column (less the avatar's
     // indent and the reactions' room, kept beside every bubble).
     const spans = async (w) => {
-      const [bubble, column] = await owner.page.evaluate(() =>
-        [".av-msg.has-chart", "#av-log .av-rows"].map((sel) => {
-          const r = document.querySelector(sel).getBoundingClientRect();
-          return { left: r.left, right: r.right, width: r.width };
-        }),
-      );
+      const edges = (b) => ({ left: b.x, right: b.x + b.width, width: b.width });
+      const bubble = edges(await stableBox(owner.page, ".av-msg.has-chart"));
+      const column = edges(await stableBox(owner.page, "#av-log .av-rows"));
       check(bubble.width >= column.width - 72 && bubble.right >= column.right - 40, `at ${w} the chart's bubble spans the column (${Math.round(bubble.width)} of ${Math.round(column.width)})`);
     };
     await spans(width);
     if (width < 600) {
       await owner.page.setViewportSize({ width: 320, height: 568 });
-      await owner.page.waitForFunction(() => document.querySelector(".av-msg.has-chart").getBoundingClientRect().width < 320);
       await spans(320);
       await owner.page.setViewportSize({ width, height: 844 });
     }

@@ -72,4 +72,63 @@ async function serverUp(seconds = 60) {
   throw new Error(`the server at ${BASE} did not answer within ${seconds}s (${last})`);
 }
 
-module.exports = { BASE, launch, serverUp };
+/**
+ * The box of `selector`'s first match once it is on the page, drawn (not
+ * zero-sized, not hidden) and has held still for three animation frames:
+ * {x, y, width, height}. A measurement taken any sooner (right after a
+ * resize, a navigation or a click) can catch the element missing or
+ * half-laid-out. It waits on that condition, never a fixed time, and
+ * throws after `timeout` ms.
+ */
+async function stableBox(page, selector, timeout = 10000) {
+  const token = `${Date.now()}-${Math.random()}`;
+  const handle = await page.waitForFunction(
+    ([sel, tok]) => {
+      const seen = (window.__stableBoxes = window.__stableBoxes || {});
+      const el = document.querySelector(sel);
+      const r = el && el.isConnected ? el.getBoundingClientRect() : null;
+      if (!r || (r.width === 0 && r.height === 0) || getComputedStyle(el).visibility === "hidden") {
+        delete seen[tok];
+        return false;
+      }
+      const key = [r.x, r.y, r.width, r.height].join(",");
+      const was = seen[tok];
+      seen[tok] = { key, still: was && was.key === key ? was.still + 1 : 0 };
+      if (seen[tok].still < 3) return false;
+      delete seen[tok];
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    },
+    [selector, token],
+    { polling: "raf", timeout },
+  );
+  return handle.jsonValue();
+}
+
+/**
+ * `selector`'s numeric property `prop` (`scrollHeight`, say), once it has
+ * held for three animation frames. Throws after `timeout` ms.
+ */
+async function stableProp(page, selector, prop, timeout = 10000) {
+  const token = `${Date.now()}-${Math.random()}`;
+  const handle = await page.waitForFunction(
+    ([sel, name, tok]) => {
+      const seen = (window.__stableProps = window.__stableProps || {});
+      const el = document.querySelector(sel);
+      if (!el) {
+        delete seen[tok];
+        return false;
+      }
+      const v = el[name];
+      const was = seen[tok];
+      seen[tok] = { v, still: was && was.v === v ? was.still + 1 : 0 };
+      if (seen[tok].still < 3) return false;
+      delete seen[tok];
+      return { v };
+    },
+    [selector, prop, token],
+    { polling: "raf", timeout },
+  );
+  return (await handle.jsonValue()).v;
+}
+
+module.exports = { BASE, launch, serverUp, stableBox, stableProp };
