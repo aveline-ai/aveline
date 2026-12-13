@@ -349,6 +349,12 @@ letting the page in (the reader removed, or gone in another tab) is told
 to the page as `left`; the page reads the list again, and the unknown
 answer then means `Out.Gone`.
 
+Every answered join of a thread's channel (the first included) reads the
+thread again (`joined`), even while its first read is still on its way: a
+message written between that read and the join came on no channel. A
+read never takes a message off the page: one the page already holds,
+newer than the read's newest, stays (two reads can answer out of order).
+
 ## Ports
 
 | port | direction | module |

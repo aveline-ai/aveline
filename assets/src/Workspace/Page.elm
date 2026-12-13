@@ -986,7 +986,7 @@ updatePage msg model =
                             , shortcuts = page.shortcuts
                             , people = page.people
                             , reactionKinds = page.reactionKinds
-                            , current = Just { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents }
+                            , current = Just { thread = page.thread, messages = keepNewer model.current page, more = page.more, loadingOlder = False, docEvents = page.docEvents }
                             , threads =
                                 List.map
                                     (\t ->
@@ -1934,6 +1934,29 @@ landListPlain listing model =
     )
 
 
+{-| A thread's read, with the messages the page already holds that are
+newer than the read's newest (two reads can answer out of order, and a
+message can come on the channel while a read is on its way): a read never
+takes a message off the page.
+-}
+keepNewer : Maybe Open -> W.ThreadPage -> List Message
+keepNewer current page =
+    let
+        newest =
+            page.messages |> List.map .id |> List.maximum |> Maybe.withDefault 0
+    in
+    case current of
+        Just o ->
+            if o.thread.id == page.thread.id then
+                page.messages ++ List.filter (\m -> m.id > newest) o.messages
+
+            else
+                page.messages
+
+        Nothing ->
+            page.messages
+
+
 refetch : Model -> Cmd Msg
 refetch model =
     case model.selected of
@@ -2488,10 +2511,13 @@ incoming value model =
             ( { model | leaving = True }, W.fetchThreads model.config Nothing GotListing, NoOut )
 
         Ok ( "joined", _ ) ->
-            -- After a drop: anything missed while away.
+            -- After a drop: anything missed while away. Also on the first
+            -- join, even while the thread's first read is still on its way:
+            -- that read may have been answered before the channel joined,
+            -- and a message written between the two came on no channel.
             ( model
             , Cmd.batch
-                [ if model.current /= Nothing then
+                [ if model.selected /= Nothing then
                     refetch model
 
                   else

@@ -23,7 +23,7 @@
 // that adds a member until invites (PR 7). The guard has already refused
 // any database that is not a fresh lane's. Screenshots go to
 // playwright/screenshots/test-chat (or $SHOTS).
-const { BASE: base, launch, serverUp } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox } = require("../lib/browser");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -58,32 +58,43 @@ async function until(what, holds) {
   throw new Error(`FAILED: waited for ${what}`);
 }
 
+// Its box once drawn and still (playwright/lib/browser.js: never a box
+// taken mid-layout, never a missing element read as "no box").
 async function box(page, selector) {
-  const b = await page.locator(selector).first().boundingBox();
-  return b && [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)].join(",");
+  const b = await stableBox(page, selector);
+  return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)].join(",");
 }
 
-// A browser: a context, a page, its errors, the socket topics it joined and left.
+// A browser: a context, a page, its errors, the socket topics it asked to
+// join and left, and those the server answered ok (`joined`: subscribed,
+// so a broadcast from then on reaches it).
 async function browserFor(browser, width, email) {
   const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 800 }, colorScheme: "dark", hasTouch: width < 600 });
   const page = await ctx.newPage();
   const errors = [];
   const joins = [];
   const leaves = [];
+  const joined = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("websocket", (ws) =>
+  page.on("websocket", (ws) => {
     ws.on("framesent", (f) => {
       try {
         const [, , topic, event] = JSON.parse(String(f.payload));
         if (event === "phx_join") joins.push(topic);
         if (event === "phx_leave") leaves.push(topic);
       } catch (_) {}
-    }),
-  );
+    });
+    ws.on("framereceived", (f) => {
+      try {
+        const [joinRef, ref, topic, event, payload] = JSON.parse(String(f.payload));
+        if (event === "phx_reply" && joinRef !== null && joinRef === ref && payload && payload.status === "ok") joined.push(topic);
+      } catch (_) {}
+    });
+  });
   await page.goto(`${base}/dev/login-as/${encodeURIComponent(email)}?to=/`);
   await page.waitForSelector(".av-bar, .av-shell");
   const me = await (await page.request.get(`${base}/papi/me`)).json();
-  return { ctx, page, errors, joins, leaves, csrf: me.csrf, user: me.user };
+  return { ctx, page, errors, joins, leaves, joined, csrf: me.csrf, user: me.user };
 }
 
 async function shoot(page, name) {
@@ -183,6 +194,14 @@ async function run(browser, ownerWidth, memberWidth) {
   await member.page.waitForSelector("#av-log");
   await until("the owner's socket to join", () => owner.joins.includes(`w:${wa.id}:lobby`) && owner.joins.includes(`w:${wa.id}:t:${threadId}`));
   check(true, "the owner's socket joined w:<id>:lobby and w:<id>:t:<thread>");
+  // The agent writes only once both pages are subscribed to the thread (the
+  // server answered their joins) and both have read it: a message written
+  // before a join is answered reaches that page by its re-read, not live.
+  const threadTopic = `w:${wa.id}:t:${threadId}`;
+  await until("both pages' thread joins to be answered", () => owner.joined.includes(threadTopic) && member.joined.includes(threadTopic));
+  for (const p of [owner.page, member.page]) {
+    await p.waitForFunction(() => /Can the tiles be bigger/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });
+  }
 
   // The agent writes: live in both browsers.
   await agent("POST", "/messages", { thread_id: threadId, text: "On it: bigger tiles, five a row." });

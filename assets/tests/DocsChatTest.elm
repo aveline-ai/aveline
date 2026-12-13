@@ -164,6 +164,18 @@ suite =
                             , Query.findAll [ class "av-msg" ] >> Query.count (Expect.equal 1)
                             ]
             ]
+        , describe "a thread's reads"
+            [ test "a read that answers late (older than what the page holds) takes no message off the page" <|
+                \_ ->
+                    opened [ message 1 "first words" [], message 2 "came on the channel" [] ] []
+                        |> step (GotThread (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = [ message 1 "first words" [] ], more = False, people = [ { id = "ann", name = "Ann" } ], reactionKinds = [], docEvents = [] }))
+                        |> html
+                        |> Expect.all
+                            [ Query.has [ text "first words" ]
+                            , Query.has [ text "came on the channel" ]
+                            , Query.findAll [ attribute (Html.Attributes.attribute "data-msg-id" "1") ] >> Query.count (Expect.equal 1)
+                            ]
+            ]
         , describe "a rolling deploy"
             [ test "the new decoders read an old server's answers: no links, no lines" <|
                 \_ ->
