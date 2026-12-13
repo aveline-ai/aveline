@@ -102,6 +102,63 @@ async function shoot(page, name) {
   await page.screenshot({ path: `${shots}/${name}.png` });
 }
 
+// A phone's keyboard, as the page meets it: the visual viewport shrinks to
+// `visible` px while the layout viewport (innerHeight, 100dvh) keeps its
+// height, and the visual viewport says so (its resize). A real keyboard
+// cannot be emulated; this is what workspace.js reads of one. `null` puts
+// the viewport back.
+async function keyboard(page, visible) {
+  await page.evaluate((h) => {
+    const vv = window.visualViewport;
+    if (h === null) delete vv.height;
+    else Object.defineProperty(vv, "height", { configurable: true, get: () => h });
+    vv.dispatchEvent(new Event("resize"));
+  }, visible);
+  const want = visible === null ? "" : `${visible}px`;
+  await until(`--av-vh to be "${want}"`, () => page.evaluate((v) => document.documentElement.style.getPropertyValue("--av-vh") === v, want));
+}
+
+// In an open thread on a phone, with the keyboard up: the frame is no
+// taller than what is left above the keyboard (so the document has nothing
+// to scroll and cannot carry the composer away), the composer sits on the
+// keyboard, and a document that does scroll is put back at its top. With
+// the keyboard down again, the page is the screen's height as before.
+async function keyboardWalk(page, tag) {
+  const bottom = (b) => Math.round(b.y + b.height);
+  const full = await page.evaluate(() => window.innerHeight);
+  const before = await box(page, "#av-foot");
+  check(bottom(await stableBox(page, ".av-shell")) === full, "before the keyboard, the frame is the screen's height");
+  const visible = full - 336;
+  await keyboard(page, visible);
+  check(bottom(await stableBox(page, ".av-shell")) === visible, `with the keyboard up, the frame ends on it (${visible}px), not under it`);
+  const scrolled = await page.evaluate(() => {
+    window.scrollTo(0, 9999);
+    return [window.scrollY, document.body.scrollHeight];
+  });
+  check(scrolled[0] === 0 && scrolled[1] <= visible, `the document has nothing to scroll (scrollY ${scrolled[0]}, ${scrolled[1]}px of page in ${visible}px)`);
+  check(bottom(await stableBox(page, "#av-foot")) === visible, "the composer sits on the keyboard");
+  const composer = await stableBox(page, ".av-composer");
+  check(bottom(composer) <= visible && bottom(composer) > visible - 40, "its field is just above the keyboard");
+  await shoot(page, `${tag}-keyboard-up`);
+  // Something makes the document taller than the screen and the browser
+  // scrolls it (as Safari does to keep the caret in view): put back.
+  const moved = await page.evaluate(() => {
+    const tall = document.createElement("div");
+    tall.id = "smoke-tall";
+    tall.style.cssText = "position:absolute;top:3000px;left:0;width:1px;height:1px";
+    document.body.appendChild(tall);
+    window.scrollTo(0, 300);
+    return window.scrollY;
+  });
+  check(moved === 300, "(the smoke's tall document scrolls)");
+  await until("the scrolled document to be put back at its top", () => page.evaluate(() => window.scrollY === 0));
+  check(true, "a document scrolled under the keyboard is put back at its top");
+  await page.evaluate(() => document.getElementById("smoke-tall").remove());
+  await keyboard(page, null);
+  check(bottom(await stableBox(page, ".av-shell")) === full, "with the keyboard down, the frame is the screen's height again");
+  check((await box(page, "#av-foot")) === before, "and the composer is where it was");
+}
+
 async function papiPost(who, pathname, body) {
   const res = await who.page.request.post(`${base}${pathname}`, { headers: { "x-csrf-token": who.csrf, "content-type": "application/json" }, data: body });
   return { status: res.status(), body: await res.text() };
@@ -214,6 +271,9 @@ async function run(browser, ownerWidth, memberWidth) {
   check(heads.some((h) => /OWNER/.test(h) && !/AGENT/.test(h)), "the owner's line, to the member, wears OWNER, not AGENT");
   await shoot(owner.page, `${tag}-02-agent-live-owner`);
   await shoot(member.page, `${tag}-03-agent-live-member`);
+
+  // The phone's keyboard, in the open thread.
+  await keyboardWalk(ownerWidth < 600 ? owner.page : member.page, tag);
 
   // A person attaches an image and reacts.
   const [chooser] = await Promise.all([member.page.waitForEvent("filechooser"), member.page.click("#av-attach")]);
