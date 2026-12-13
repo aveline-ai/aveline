@@ -9,7 +9,9 @@
 // workspace sees none of it. Then queries: the owner adds a connection in
 // Settings (to a scratch database, `<lane database>_q`, read through a
 // read-only login of its own, `<lane database>_qr`), tests it, saves a query
-// on it, runs it, and a chart of it draws in a doc and in a message.
+// on it, runs it, and a chart of it draws in a doc and in a message: the
+// message's bubble spans the column (1280, 390, 320), its **words** bold,
+// and the thread's height the same while the chart waits and once drawn.
 // At 1280 and 390, dark. It throws on the first thing that is wrong.
 //
 // It runs on a server of its own on a fresh lane database
@@ -304,10 +306,44 @@ async function run(browser, width) {
     await chartDrawn(owner.page, "av-chart");
     check(owner.echarts() > before || before > 0, "ECharts loaded once a chart came on screen");
     await shoot(owner.page, `${tag}-09-chart-in-doc`);
-    await agent("POST", "/messages", { thread_id: threadId, text: "The numbers:\n\n```chart\nquery: signups-by-day\ndraw: line\nx: day\ny: n\n```" });
+    await agent("POST", "/messages", { thread_id: threadId, text: "The **numbers**:\n\n```chart\nquery: signups-by-day\ndraw: line\nx: day\ny: n\n```" });
+    // The rows are held back until the placeholder has been measured, so
+    // the thread's height is compared between the two (nothing may move).
+    let release;
+    const held = new Promise((r) => (release = r));
+    await owner.page.route("**/queries/signups-by-day/run", async (route) => {
+      await held;
+      await route.continue();
+    });
     await owner.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
+    await owner.page.waitForSelector(".av-msg.has-chart .av-chart-skel");
+    const logHeight = () => owner.page.evaluate(() => document.querySelector("#av-log").scrollHeight);
+    const waiting = await logHeight();
+    release();
     await chartDrawn(owner.page, ".av-msg-chart av-chart");
+    await owner.page.unroute("**/queries/signups-by-day/run");
     check(true, "a chart draws in a message");
+    const drawnHeight = await logHeight();
+    check(drawnHeight === waiting, `the thread's height is the same waiting and drawn (${waiting}, ${drawnHeight})`);
+    check((await owner.page.locator(".av-msg.has-chart .av-text strong").textContent()) === "numbers", "a chart message's **words** are bold, not asterisks");
+    // The chart's bubble spans the conversation's column (less the avatar's
+    // indent and the reactions' room, kept beside every bubble).
+    const spans = async (w) => {
+      const [bubble, column] = await owner.page.evaluate(() =>
+        [".av-msg.has-chart", "#av-log .av-rows"].map((sel) => {
+          const r = document.querySelector(sel).getBoundingClientRect();
+          return { left: r.left, right: r.right, width: r.width };
+        }),
+      );
+      check(bubble.width >= column.width - 72 && bubble.right >= column.right - 40, `at ${w} the chart's bubble spans the column (${Math.round(bubble.width)} of ${Math.round(column.width)})`);
+    };
+    await spans(width);
+    if (width < 600) {
+      await owner.page.setViewportSize({ width: 320, height: 568 });
+      await owner.page.waitForFunction(() => document.querySelector(".av-msg.has-chart").getBoundingClientRect().width < 320);
+      await spans(320);
+      await owner.page.setViewportSize({ width, height: 844 });
+    }
     await shoot(owner.page, `${tag}-11-chart-in-message`);
   }
 

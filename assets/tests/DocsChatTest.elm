@@ -15,7 +15,7 @@ import Json.Decode as D
 import Json.Encode as E
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
-import Test.Html.Selector exposing (attribute, class, containing, id, text)
+import Test.Html.Selector exposing (attribute, class, containing, id, tag, text)
 import Workspace.Api as W exposing (Author(..), Message)
 import Workspace.Config as Config
 import Workspace.Markdown as Markdown
@@ -142,6 +142,26 @@ suite =
                             , Query.findAll [ class "av-msg-chart" ] >> Query.first >> Query.has [ text "Open the query" ]
                             , Query.has [ text "Sign-ups:" ]
                             , Query.find [ class "av-msg" ] >> Query.findAll [ class "av-text" ] >> Query.count (Expect.equal 2)
+                            , Query.find [ class "av-group" ] >> Query.has [ class "has-chart" ]
+                            , Query.find [ class "av-msg" ] >> Query.has [ class "has-chart" ]
+                            ]
+            , test "a chart message's words are drawn like any message's: **bold** is bold, text first" <|
+                \_ ->
+                    opened [ message 1 "Games per day, from **Metrics growth**:\n\n```chart\nquery: metrics-daily\ndraw: line\nx: day\ny: n\n```" [] ] []
+                        |> html
+                        |> Query.find [ class "av-msg" ]
+                        |> Expect.all
+                            [ Query.find [ tag "strong" ] >> Query.has [ text "Metrics growth" ]
+                            , Query.hasNot [ text "**" ]
+                            , Query.children [] >> Query.first >> Query.has [ class "av-text" ]
+                            ]
+            , test "a message of words alone is not marked as a chart's: its bubble keeps its width" <|
+                \_ ->
+                    opened [ message 1 "Just words, with a ``` fence that is not a chart." [] ] []
+                        |> html
+                        |> Expect.all
+                            [ Query.findAll [ class "has-chart" ] >> Query.count (Expect.equal 0)
+                            , Query.findAll [ class "av-msg" ] >> Query.count (Expect.equal 1)
                             ]
             ]
         , describe "a rolling deploy"

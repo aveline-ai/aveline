@@ -48,11 +48,49 @@ const colours = (host) => {
   return { token, done: () => probe.remove() };
 };
 
-export const chartOption = (spec, css) => {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad = (n) => String(n).padStart(2, "0");
+
+// A time axis's label, as ECharts would write it (a year, a month's name
+// in bold, a day, a time), except a day so close to a month's first that
+// the two would touch ("29Oct"): that one is left out. `pxPerMs` is the
+// axis's scale now (the box's width over the data's span), read at each
+// layout, so a resize decides again.
+export const timeLabel = (value, pxPerMs) => {
+  const d = new Date(value);
+  if (d.getHours() || d.getMinutes()) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.getDate() === 1) return d.getMonth() === 0 ? `{b|${d.getFullYear()}}` : `{b|${MONTHS[d.getMonth()]}}`;
+  const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const next = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+  return Math.min(value - start, next - value) * pxPerMs < 30 ? "" : String(d.getDate());
+};
+
+// The legend's rows at a width: each entry its circle, gap and name (11px
+// text, about 6px a character), wrapped as ECharts wraps them; the plot
+// starts under them, so a phone's two rows never cover it.
+export const legendTop = (names, width) => {
+  let rows = 1;
+  let used = 0;
+  names.forEach((n) => {
+    const w = 30 + 6 * n.length;
+    if (used > 0 && used + w > width) {
+      rows += 1;
+      used = 0;
+    }
+    used += w;
+  });
+  return 10 + rows * 22;
+};
+
+export const chartOption = (spec, css, widthNow = () => 600) => {
   const token = (_css, name, fallback) => css.token(name, fallback);
   const xi = spec.columns.indexOf(spec.x);
   const xs = spec.rows.map((r) => r[xi]);
   const time = temporal(xs);
+  const stamps = time ? xs.map((v) => Date.parse(v)).filter((v) => !isNaN(v)) : [];
+  const span = stamps.length > 1 ? Math.max(...stamps) - Math.min(...stamps) : 0;
+  // The plot's width is the box's less its axes' labels (about 90px).
+  const pxPerMs = () => (span > 0 ? Math.max(0, widthNow() - 90) / span : 0);
   const series = spec.draw === "combo" ? spec.series : [{ kind: spec.draw, column: spec.y, right: false }];
   const right = series.some((s) => s.right);
   const muted = token(css, "--fg-muted", "#6b7280");
@@ -69,7 +107,7 @@ export const chartOption = (spec, css) => {
     animationDuration: 250,
     color: palette,
     textStyle: { fontFamily: "inherit" },
-    grid: { left: 8, right: 12, top: series.length > 1 ? 32 : 16, bottom: 8, containLabel: true },
+    grid: { left: 8, right: 12, top: series.length > 1 ? legendTop(series.map((s) => s.column), widthNow()) : 16, bottom: 8, containLabel: true },
     tooltip: {
       trigger: "axis",
       renderMode: "richText",
@@ -83,7 +121,17 @@ export const chartOption = (spec, css) => {
       data: time ? undefined : xs.map((v) => (v === null ? "" : String(v))),
       axisLine: { lineStyle: { color: line } },
       axisTick: { show: false },
-      axisLabel: { color: muted, fontSize: 11 },
+      // Ticks thin out to fit the width: a label that would overlap its
+      // neighbour is not drawn (a time axis's dates, "22 29 Oct 8"), and a
+      // category axis skips labels the same way (ECharts' own `auto`).
+      axisLabel: {
+        color: muted,
+        fontSize: 11,
+        hideOverlap: true,
+        interval: "auto",
+        formatter: time ? (value) => timeLabel(value, pxPerMs()) : undefined,
+        rich: { b: { color: muted, fontSize: 11, fontWeight: "bold" } },
+      },
     },
     yAxis: right ? [yAxis, { ...yAxis, splitLine: { show: false } }] : [yAxis],
     series: series.map((s) => {
@@ -111,12 +159,25 @@ class WorkspaceChart extends HTMLElement {
           this.dispatchEvent(new CustomEvent("workspaceseen"));
         }
       }, { rootMargin: "200px" });
-      this._observer.observe(this);
+      // The whole figure is watched, not this box alone: while it waits
+      // this box has no height, and a thread scrolled past its top (a
+      // phone held sideways) would never see it.
+      this._observer.observe(this.closest(".av-chart") || this);
     }
     this._theme = new MutationObserver(() => this.draw());
     this._theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    this._resize = () => this._chart && this._chart.resize();
-    window.addEventListener("resize", this._resize);
+    // Redrawn to its box whenever the box changes (the window, a pane, the
+    // phone turned), at once and without animation: nothing wobbles.
+    this._resize = new ResizeObserver(() => {
+      if (!this._chart) return;
+      this._chart.resize({ animation: { duration: 0 } });
+      const top = this._legendTop && this._legendTop();
+      if (top && top !== this._top) {
+        this._top = top;
+        this._chart.setOption({ grid: { top } }, { lazyUpdate: false });
+      }
+    });
+    this._resize.observe(this);
     this.draw();
   }
 
@@ -127,7 +188,7 @@ class WorkspaceChart extends HTMLElement {
   disconnectedCallback() {
     if (this._observer) this._observer.disconnect();
     if (this._theme) this._theme.disconnect();
-    window.removeEventListener("resize", this._resize);
+    if (this._resize) this._resize.disconnect();
     if (this._chart) {
       this._chart.dispose();
       this._chart = null;
@@ -146,7 +207,10 @@ class WorkspaceChart extends HTMLElement {
       if (!this.isConnected) return;
       if (!this._chart) this._chart = echarts.init(this);
       const css = colours(this);
-      const option = chartOption(spec, css);
+      const option = chartOption(spec, css, () => this.clientWidth);
+      const names = spec.draw === "combo" ? spec.series.map((s) => s.column) : [];
+      this._legendTop = names.length > 1 ? () => legendTop(names, this.clientWidth) : null;
+      this._top = option.grid.top;
       css.done();
       this._chart.setOption(option, { notMerge: true });
     });

@@ -1,7 +1,9 @@
 module Workspace.Text exposing (Marks, Run(..), chip, linkPath, mentionQuery, oneLine, pickQuery, refQuery, tagged, tokens, tokensMarked, tokensWith, view, viewLinked, viewLinks, viewMarked, viewWith)
 
 {-| A Workspace message's words, drawn as text and never as markup
-(docs/client.md): `backticked` spans in the mono face, and http(s)
+(docs/client.md): `backticked` spans in the mono face, `**bold**` spans
+in bold (the one piece of Markdown's emphasis a message keeps: agents
+write it), and http(s)
 addresses as links that open apart (`rel="noopener noreferrer"`).
 Everything is tokenised here and drawn with `Html.text`, so nothing a
 message says can become HTML; line breaks are kept by the style. A tag
@@ -19,6 +21,7 @@ import Html.Attributes exposing (attribute, class, href, rel, target)
 type Run
     = Plain String
     | Code String
+    | Strong String
     | Link String
     | Tag String
     | Ref Int String
@@ -359,8 +362,10 @@ pickQuery text =
             Nothing
 
 
-{-| The runs, in order. A backtick with no partner is plain; an address
-ends at whitespace, and trailing punctuation (`.,;:!?)`) stays outside it.
+{-| The runs, in order. A backtick with no partner is plain; `**` with no
+partner on its line is plain; an address ends at whitespace, and trailing
+punctuation (`.,;:!?)`) stays outside it. A bold span is words only (no
+link or chip inside it), and code wins over bold.
 -}
 tokens : String -> List Run
 tokens text =
@@ -369,12 +374,51 @@ tokens text =
             (\run ->
                 case run of
                     Plain words ->
-                        links words
+                        splitStrong words
+                            |> List.concatMap
+                                (\r ->
+                                    case r of
+                                        Plain w ->
+                                            links w
+
+                                        _ ->
+                                            [ r ]
+                                )
 
                     _ ->
                         [ run ]
             )
         |> List.filter ((/=) (Plain ""))
+
+
+{-| `**words**` as a `Strong` run: the words between are on one line, not
+empty, and neither start nor end with a space (as Markdown's emphasis
+asks); any other `**` stays as it is written.
+-}
+splitStrong : String -> List Run
+splitStrong words =
+    case String.indexes "**" words of
+        [] ->
+            [ Plain words ]
+
+        i :: _ ->
+            let
+                after =
+                    String.dropLeft (i + 2) words
+
+                inner =
+                    String.indexes "**" after |> List.head |> Maybe.map (\j -> String.left j after)
+            in
+            case inner of
+                Just w ->
+                    if w /= "" && String.trim w == w && not (String.contains "\n" w) then
+                        Plain (String.left i words) :: Strong w :: splitStrong (String.dropLeft (String.length w + 2) after)
+
+                    else
+                        Plain (String.left (i + 2) words) :: splitStrong after |> merge
+
+                Nothing ->
+                    [ Plain words ]
 
 
 splitCode : String -> List Run
@@ -595,6 +639,9 @@ viewLinked paths marks text =
 
                     Code words ->
                         Html.code [ class "av-code" ] (breakable words)
+
+                    Strong words ->
+                        Html.strong [ class "av-strong" ] [ Html.text words ]
 
                     Link url ->
                         Html.a [ href url, target "_blank", rel "noopener noreferrer", class "av-link" ] (breakable url)
