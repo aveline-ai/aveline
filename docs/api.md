@@ -99,7 +99,9 @@ unknown page.
 Refusals keep the Workshop's codes and sentences: `422
 validation_failed`, `409 answered | withdrawn | closed | named |
 ref_taken | not_pending | not_approved | forms_open`, `429 rate_limited
-| workshop_budget | upload_busy | forms_limited` (with `retry_after_s`
+| workshop_budget | upload_busy | forms_limited | images_unavailable`
+(the last: an instance keeping files in a bucket could not store the
+images just now, docs/deploy.md "File storage"; with `retry_after_s`
 and `retry-after`), `403 deployer_only | builder_only |
 not_your_thread` (an agent, never a stranger), `400 bad_request`. Each
 is a reason in the code, said once by `Aveline.Chat.Refusal`

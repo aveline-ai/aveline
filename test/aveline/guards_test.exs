@@ -72,6 +72,11 @@ defmodule Aveline.GuardsTest do
 
   @forbidden_erlang [:rand, :crypto, :os, :ets, :persistent_term, :erlang]
 
+  # The calls of a forbidden Erlang module that are pure functions of their
+  # arguments: a digest and an HMAC (the SigV4 signer,
+  # `Aveline.Files.SigV4`; a copy's checksum). Never its randomness.
+  @pure_erlang_calls [{:crypto, :hash}, {:crypto, :mac}]
+
   # The stores and processes: a pure module never calls one, by any name
   # (a full alias, a multi-alias `{Users}`, or an `alias ..., as:`), and
   # nothing under a `Store` (the chat's `Store.Threads`, `Store.Cards`, ...).
@@ -111,8 +116,10 @@ defmodule Aveline.GuardsTest do
         {:alias, _, [erlang_mod | _]} = node, acc when is_atom(erlang_mod) ->
           if erlang_mod in @forbidden_erlang, do: {node, ["alias :#{erlang_mod}" | acc]}, else: {node, acc}
 
-        {{:., _, [erlang_mod, _fun]}, _, _} = node, acc when is_atom(erlang_mod) ->
-          if erlang_mod in @forbidden_erlang, do: {node, [":#{erlang_mod}" | acc]}, else: {node, acc}
+        {{:., _, [erlang_mod, fun]}, _, _} = node, acc when is_atom(erlang_mod) ->
+          if erlang_mod in @forbidden_erlang and {erlang_mod, fun} not in @pure_erlang_calls,
+            do: {node, [":#{erlang_mod}" | acc]},
+            else: {node, acc}
 
         {:import, _, [{:__aliases__, _, [:Ecto, :Query]} | _]} = node, acc ->
           {node, ["import Ecto.Query" | acc]}
@@ -134,6 +141,7 @@ defmodule Aveline.GuardsTest do
       def c, do: :rand.uniform(3)
       def d, do: System.get_env("X")
       def e, do: Application.get_env(:a, :b)
+      def f, do: :crypto.strong_rand_bytes(16)
     end
     """
 
@@ -169,6 +177,7 @@ defmodule Aveline.GuardsTest do
       @moduledoc "#{@marker}"
       alias Aveline.SignIn.{Pending, SignupMode}
       def a(p), do: {Pending, SignupMode.may_create?(p, true)}
+      def b(x), do: {:crypto.hash(:sha256, x), :crypto.mac(:hmac, :sha256, "k", x)}
     end
     """
 
@@ -180,6 +189,7 @@ defmodule Aveline.GuardsTest do
     assert ":rand" in found
     assert "System" in found
     assert "Application" in found
+    assert ":crypto" in found
     assert "import Ecto.Query" in found
   end
 

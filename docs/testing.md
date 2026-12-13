@@ -83,6 +83,10 @@ every door:
 4. **The schema** (`test/aveline/schema_test.exs`): every table but the
    global ones has a non-null `workspace_id`, a unique key that holds it,
    and every foreign key between workspace tables is composite.
+5. **Files under either store** (`test/aveline_web/files_test.exs`,
+   `AvelineWeb.FilesTenancyTest`): a file of workspace A is never served
+   through workspace B, to B's owner or B's deployer, whether its bytes
+   are in its row or in the bucket.
 
 A rule comes from what the product should do, not from the code.
 
@@ -96,6 +100,31 @@ A rule comes from what the product should do, not from the code.
   `with_csrf/1`, `carry_on/1`, `start_sign_in/3`, `signed_in/2`,
   `with_signup/1`; `AvelineWeb.ChatCase`: accounts, workspaces, members,
   sessions, deployer keys and the chat's doors by workspace).
+
+## File storage
+
+File bytes live in the database or in an S3 bucket (docs/deploy.md, "File
+storage"). The tests' bucket is `Aveline.FakeS3` (`test_support/`): a Plug
+under Bandit on a port the system picks, path-style, objects in memory,
+checking every request's SigV4 signature for real; `FakeS3.mode/2` makes
+it fail, fail after n puts, stall, or answer wrong bytes. A test module
+asks for it with `file_store: :s3` (a tag, or a parameter) under
+`AvelineWeb.WorkshopCase` (not async: it sets the instance's setting).
+`AvelineWeb.Workshop.ApiTest` runs every test under both stores
+(`parameterize:`); `test/aveline_web/files_test.exs` holds the bucket's
+own cases and the mover; `test/aveline/files_sig_v4_test.exs` checks the
+signer against AWS's published test suite.
+
+A smoke against the bucket, by hand: start a fake S3 in a shell of its
+own (it prints the settings that point an instance at it), then run the
+smokes with those settings in the environment:
+
+    MIX_ENV=test mix run --no-start -e 'Aveline.FakeS3.serve_forever()'
+    # FILE_STORE=s3 BUCKET_NAME=aveline-test AWS_ENDPOINT_URL_S3=http://127.0.0.1:<port> ... S3_ADDRESSING=path
+    env <those settings> PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> bin/check --smokes
+
+The smokes' server boots with `config: files: kept in the bucket ...` in
+its log; stop the fake with Ctrl-C.
 
 ## The one migration
 

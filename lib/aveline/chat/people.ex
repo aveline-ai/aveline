@@ -415,47 +415,51 @@ defmodule Aveline.Chat.People do
          bytes = Uploads.bytes(uploads),
          # A first look, so a refused post makes no empty thread; the real
          # check is the write's own, under the account's lock.
-         :ok <- Rules.budget(Store.Messages.usage(scope, user_id), bytes) do
-      new = Commands.decide_post(text, uploads, title, Store.role_holders(scope))
+         :ok <- Rules.budget(Store.Messages.usage(scope, user_id), bytes),
+         new = Commands.decide_post(text, uploads, title, Store.role_holders(scope)),
+         # The images go where the instance keeps them (the bucket, first:
+         # a failed put refuses the post before any row is written).
+         {:ok, thread, message} <-
+           Aveline.Files.keep(Aveline.Settings.files(), scope, new.uploads, fn uploads ->
+             # A new thread is owned by the agent the person's routing choice
+             # names (their builder, or the deployer): docs/agents.md, "Routing".
+             thread =
+               existing ||
+                 Store.Threads.create_thread(
+                   scope,
+                   new.title,
+                   user_id,
+                   new.named?,
+                   Aveline.Agents.Builders.route_for(scope, user_id, now_ms)
+                 )
 
-      # A new thread is owned by the agent the person's routing choice
-      # names (their builder, or the deployer): docs/agents.md, "Routing".
-      thread =
-        existing ||
-          Store.Threads.create_thread(
-            scope,
-            new.title,
-            user_id,
-            new.named?,
-            Aveline.Agents.Builders.route_for(scope, user_id, now_ms)
-          )
+             draft = %{
+               thread_id: thread.id,
+               user_id: user_id,
+               kind: "text",
+               body: new.text,
+               replies: [],
+               card: nil,
+               answer_of: nil,
+               uploads: uploads,
+               tags: new.tags
+             }
 
-      draft = %{
-        thread_id: thread.id,
-        user_id: user_id,
-        kind: "text",
-        body: new.text,
-        replies: [],
-        card: nil,
-        answer_of: nil,
-        uploads: new.uploads,
-        tags: new.tags
-      }
+             with {:ok, message} <- Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, bytes)),
+                  do: {:ok, thread, message}
+           end) do
+      client_ref = Commands.clean_client_ref(client_ref)
+      Store.Reads.mark_read(scope, user_id, thread.id, message.id)
+      announce_message(scope, thread, message, client_ref)
+      # An aside never wakes the agent: it is not the agent's to read.
+      if not new.aside?, do: Store.Broadcasts.announce(scope, :inbox)
+      thread = Store.Threads.thread(scope, thread.id) || thread
 
-      with {:ok, message} <- Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, bytes)) do
-        client_ref = Commands.clean_client_ref(client_ref)
-        Store.Reads.mark_read(scope, user_id, thread.id, message.id)
-        announce_message(scope, thread, message, client_ref)
-        # An aside never wakes the agent: it is not the agent's to read.
-        if not new.aside?, do: Store.Broadcasts.announce(scope, :inbox)
-        thread = Store.Threads.thread(scope, thread.id) || thread
-
-        {:ok,
-         ok([
-           {"message", Wire.message_json(message, client_ref)},
-           {"thread", Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
-         ])}
-      end
+      {:ok,
+       ok([
+         {"message", Wire.message_json(message, client_ref)},
+         {"thread", Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))}
+       ])}
     end
   end
 
@@ -772,7 +776,8 @@ defmodule Aveline.Chat.People do
          # Each answer is up to 6 MB read into memory: a minute's worth per
          # account.
          :ok <- allow([{"chat_file:" <> user_id <> ":minute", files_per_minute(), 60}]),
-         do: found(Store.Files.image(scope, id))
+         {:ok, stored} <- found(Store.Files.image(scope, id)),
+         do: {:ok, Aveline.Files.load(Aveline.Settings.files(), stored)}
   end
 
   @doc """

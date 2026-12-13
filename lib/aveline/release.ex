@@ -10,6 +10,8 @@ defmodule Aveline.Release do
       bin/aveline rpc 'Aveline.Release.mint_deployer("acme", write: true)'
       bin/aveline rpc 'Aveline.Release.grant("acme", "them", "owner", write: true)'
       bin/aveline rpc 'Aveline.Release.revoke("acme", "them", write: true)'
+      bin/aveline rpc 'Aveline.Release.move_files(write: true)'      # into FILE_STORE's store
+      bin/aveline rpc 'Aveline.Release.sweep_files(write: true)'     # the bucket's orphans
       bin/aveline eval 'Aveline.Release.migrate()'     # what deploys run (bin/migrate)
 
   **Every task but `migrate/0` and `doctor/0` is a dry run** unless given
@@ -46,9 +48,12 @@ defmodule Aveline.Release do
   """
   @spec doctor() :: :ok | {:problems, [String.t()]}
   def doctor do
+    say("doctor: " <> Aveline.BootConfig.files_line(Aveline.Settings.files()))
+
     problems =
       Aveline.BootConfig.warnings(System.get_env()) ++
         database_problems() ++
+        files_problems(Aveline.Settings.files()) ++
         if(Aveline.Vault.usable?(), do: [], else: ["the encryption key is not usable: connections are unavailable"])
 
     case problems do
@@ -67,6 +72,102 @@ defmodule Aveline.Release do
         do: "migration #{version} #{name} has not run"
   rescue
     _ -> ["the database does not answer (DATABASE_URL)"]
+  end
+
+  # Files the bucket holds while no bucket is configured cannot be served.
+  defp files_problems(%Aveline.Files.Setting{bucket: nil}) do
+    case Aveline.Files.Store.in_bucket_count() do
+      0 -> []
+      n -> ["#{n} files are in a bucket, and no bucket is configured: they cannot be served (docs/deploy.md)"]
+    end
+  rescue
+    _ -> []
+  end
+
+  defp files_problems(_setting), do: []
+
+  @doc """
+  Move the files that exist into the store FILE_STORE names (or `to:
+  :s3 | :database`): into the bucket, each copied, read back and compared
+  (size and sha256) before its row names the object and drops its bytes;
+  back into the database (leaving the bucket: set FILE_STORE=database,
+  keep the bucket's settings, run this), each read, written into its row,
+  compared, then deleted from the bucket. Small batches, a pause after
+  each file (`pause_ms:`, default 250): the instance keeps serving. Stops
+  at the first failure, saying why; run it again to resume. A dry run
+  (no `write: true`) counts what each store holds.
+  """
+  @spec move_files(keyword()) :: :ok | {:error, atom()}
+  def move_files(opts \\ []) do
+    setting = Aveline.Settings.files()
+    to = Keyword.get(opts, :to, setting.store)
+    plan = Aveline.Files.Mover.plan()
+    from = if to == :s3, do: :database, else: :s3
+    waiting = plan |> Enum.map(fn {_slug, counts} -> Map.fetch!(counts, from) end) |> Enum.sum()
+
+    cond do
+      to not in [:s3, :database] ->
+        refused(:bad_store, "to: is :s3 or :database.")
+
+      setting.bucket == nil ->
+        refused(
+          :no_bucket,
+          "No bucket is configured (BUCKET_NAME, AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)."
+        )
+
+      not write?(opts) ->
+        for {slug, counts} <- plan,
+            counts.database + counts.s3 > 0,
+            do: say("#{slug}: #{counts.database} in the database, #{counts.s3} in the bucket")
+
+        say("dry run: #{waiting} files would move into the #{store_word(to)}; pass write: true (--write) to move them")
+
+      true ->
+        say("Moving #{waiting} files into the #{store_word(to)}.")
+
+        mover_opts = [pause_ms: Keyword.get(opts, :pause_ms, 250), say: &say/1]
+
+        case Aveline.Files.Mover.run(setting.bucket, to, mover_opts) do
+          %{moved: n, stopped: nil} ->
+            say("Done: #{n} moved.")
+
+          %{moved: n, stopped: stop} ->
+            refused(
+              :stopped,
+              "Stopped after #{n} moved: file #{stop.file_id} of #{stop.workspace} (#{inspect(stop.reason)}). " <>
+                "Run it again to resume."
+            )
+        end
+    end
+  end
+
+  defp store_word(:s3), do: "bucket"
+  defp store_word(:database), do: "database"
+
+  @doc """
+  The bucket's orphans: objects under `w/` that no row names, over an
+  hour old (left by a delete that failed, or a workspace removed by
+  hand). Listed; deleted with `write: true`.
+  """
+  @spec sweep_files(keyword()) :: :ok | {:error, atom()}
+  def sweep_files(opts \\ []) do
+    case Aveline.Settings.files() do
+      %Aveline.Files.Setting{bucket: nil} ->
+        refused(:no_bucket, "No bucket is configured.")
+
+      %Aveline.Files.Setting{bucket: bucket} ->
+        case Aveline.Files.Mover.orphans(bucket, DateTime.utc_now(), write?(opts)) do
+          {:ok, keys} ->
+            Enum.each(keys, &say("orphan: " <> &1))
+
+            if write?(opts),
+              do: say("Deleted #{length(keys)} orphans."),
+              else: say("dry run: #{length(keys)} orphans; pass write: true (--write) to delete them")
+
+          {:error, reason} ->
+            refused(:bucket, "The bucket did not list its objects (#{inspect(reason)}).")
+        end
+    end
   end
 
   @doc """

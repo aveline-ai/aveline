@@ -100,6 +100,7 @@ defmodule Aveline.Chat.Refusal do
           | {:conflict, {:forms_open, pos_integer()}}
           | {:forms_limited, pos_integer()}
           | :upload_busy
+          | :images_unavailable
           | {:agent_limited, pos_integer(), pos_integer()}
 
   @doc "The envelope's error for a reason."
@@ -178,6 +179,9 @@ defmodule Aveline.Chat.Refusal do
 
   def render({:forms_limited, n}), do: {:limited, "forms_limited", "#{n} forms an hour at most.", 3600}
   def render(:upload_busy), do: {:limited, "upload_busy", "One upload at a time. Try again in a moment.", 2}
+
+  def render(:images_unavailable),
+    do: {:limited, "images_unavailable", "The images could not be stored just now. Try again in a minute.", 60}
 
   def render({:agent_limited, n, s}),
     do: {:limited, "rate_limited", "This agent is over its #{n} requests a minute. Slow down.", s}

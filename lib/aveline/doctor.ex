@@ -13,6 +13,7 @@ defmodule Aveline.Doctor do
   def log(env) do
     problems = Aveline.BootConfig.warnings(env)
     Enum.each(problems, &Logger.warning("config: " <> &1))
+    Logger.info("config: " <> Aveline.BootConfig.files_line(Aveline.Settings.files()))
     problems
   end
 end

@@ -9,7 +9,9 @@ defmodule AvelineWeb.Workshop.ApiTest do
   Ported from the Workshop's `Workshop.Web.ApiTest` onto one workspace
   (`AvelineWeb.WorkshopCase`). Changed: the configured-token cases are a rotated key here (v2 mints every key); the constant-time compare is checked in `Aveline.Agents`; the page check reads the real shell.
   """
-  use AvelineWeb.WorkshopCase, async: false
+  # Every test twice: file bytes in the database, and in a bucket (a fake
+  # S3 of the test's own; docs/deploy.md, "File storage"): the wire is the same.
+  use AvelineWeb.WorkshopCase, async: false, parameterize: [%{file_store: :database}, %{file_store: :s3}]
 
   import ExUnit.CaptureLog
 

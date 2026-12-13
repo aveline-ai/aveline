@@ -208,13 +208,25 @@ defmodule Aveline.Chat.AgentDoors do
          {:ok, text} <- Rules.check_text(post.text, uploads != []),
          {:ok, replies} <- Rules.check_replies(post.replies),
          :ok <- store_room(scope, uploads),
-         %{} = thread <- target(scope, agent, existing, post.title, text) || {:error, :not_found},
-         {:ok, message} <-
-           posted(scope, grid, fn ->
-             post_in_store(
-               scope,
-               agent_draft(agent, %{thread_id: thread.id, kind: kind, body: text, replies: replies, uploads: uploads})
-             )
+         # The images go where the instance keeps them (the bucket, first:
+         # a failed put refuses the post before a thread or row is written).
+         {:ok, thread, message} <-
+           Aveline.Files.keep(Aveline.Settings.files(), scope, uploads, fn uploads ->
+             with %{} = thread <- target(scope, agent, existing, post.title, text) || {:error, :not_found},
+                  {:ok, message} <-
+                    posted(scope, grid, fn ->
+                      post_in_store(
+                        scope,
+                        agent_draft(agent, %{
+                          thread_id: thread.id,
+                          kind: kind,
+                          body: text,
+                          replies: replies,
+                          uploads: uploads
+                        })
+                      )
+                    end),
+                  do: {:ok, thread, message}
            end) do
       message = if grid, do: Store.Messages.message(scope, message.id) || message, else: message
       People.announce_message(scope, thread, message, nil)
@@ -324,16 +336,18 @@ defmodule Aveline.Chat.AgentDoors do
            CardCommands.decide_post(CardCommands.caller(actor(agent)), Store.Cards.card_ref_taken?(scope, card.ref)),
          :ok <- store_room(scope, uploads),
          {:ok, message} <-
-           post_in_store(
-             scope,
-             agent_draft(agent, %{
-               thread_id: thread.id,
-               kind: "approval",
-               body: card.body,
-               card: {card.title, card.ref},
-               uploads: uploads
-             })
-           ) do
+           Aveline.Files.keep(Aveline.Settings.files(), scope, uploads, fn uploads ->
+             post_in_store(
+               scope,
+               agent_draft(agent, %{
+                 thread_id: thread.id,
+                 kind: "approval",
+                 body: card.body,
+                 card: {card.title, card.ref},
+                 uploads: uploads
+               })
+             )
+           end) do
       People.announce_message(scope, thread, message, nil)
       {:ok, ok([{"message", Wire.agent_message_json(message, thread.title)}])}
     end
@@ -526,7 +540,7 @@ defmodule Aveline.Chat.AgentDoors do
     with {:ok, id} <- Commands.parse_id(raw_id),
          %{} = stored <- Store.Files.image(scope, id, agent: true) || {:error, :not_found},
          :ok <- file_thread_ok(scope, agent, stored.thread_id) do
-      {:ok, stored}
+      {:ok, Aveline.Files.load(Aveline.Settings.files(), stored)}
     end
   end
 
