@@ -379,16 +379,72 @@ defmodule Aveline.QueriesRunnerTest do
         password: "p"
       }
 
-      job = fn -> Runner.run(target, {:hostile, make_ref()}, "SELECT 1", tag()) end
-      :erlang.garbage_collect()
+      me = self()
+
+      job = fn ->
+        send(me, {:run_task, self()})
+        Runner.run(target, {:hostile, make_ref()}, "SELECT 1", tag())
+      end
+
+      for pid <- Process.list(), do: :erlang.garbage_collect(pid)
       # What the processes hold and the binaries they reference: not the
       # allocators' cached carriers, which a busy machine keeps a while.
       held = fn -> :erlang.memory(:processes) + :erlang.memory(:binary) end
       before = held.()
       {answer, peak} = peak_mb(fn -> Runs.run({:hostile, mode}, job, true, "test") end)
+      assert_received {:run_task, task}
+      # The run's processes die: its task, and the connection it started
+      # (every process that names the task among its ancestors), awaited
+      # rather than assumed, since a link's exit signal is asynchronous.
+      await_deaths([task | descendants(task)])
+      # The server's side too: FakePg.stop/1 awaits its connections.
       Aveline.FakePg.stop(server)
+      {answer, peak, settled_mb(held, before)}
+    end
+
+    # What the node still holds over `before`, read until it is under the
+    # bound or 5 s have passed: the lowest reading. A dead process's heap
+    # and the binaries only it referenced are freed after its DOWN is sent
+    # (the runtime finishes an exit, and defers the frees, when the
+    # schedulers get to it), so one reading right after the deaths can
+    # still count tens of MB of a run that is gone: 33.8 MB once in a
+    # gate, on a busy machine. What is asked is that the node comes back
+    # down, not how fast.
+    defp settled_mb(held, before, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
       for pid <- Process.list(), do: :erlang.garbage_collect(pid)
-      {answer, peak, (held.() - before) / 1_048_576}
+      kept = (held.() - before) / 1_048_576
+
+      if kept < kept_bound_mb() or System.monotonic_time(:millisecond) > deadline do
+        kept
+      else
+        Process.sleep(20)
+        settled_mb(held, before, deadline)
+      end
+    end
+
+    # A quarter of one run's heap limit (Queries.run_heap_bytes/0, 64 MB):
+    # the run is killed when its processes reach the limit, so a survivor
+    # still holding the flood (the run's task or connection, a log line or
+    # a cached answer carrying what came) holds tens of MB, as the peaks
+    # show (54 to 75 MB); once every hostile process is gone the node's own
+    # churn is a few MB either way. Measured over 120 runs beside one and
+    # then two full suites: single readings -2.7 to +8.1 MB, but for two
+    # (29 and 40 MB, the deferred frees) that read -0.7 MB 20 ms later.
+    # The bound sits between the two with room on both sides.
+    defp kept_bound_mb, do: Queries.run_heap_bytes() / 4 / 1_048_576
+
+    defp descendants(pid) do
+      for p <- Process.list(),
+          {:dictionary, dict} <- [Process.info(p, :dictionary)],
+          pid in Keyword.get(dict, :"$ancestors", []),
+          do: p
+    end
+
+    defp await_deaths(pids) do
+      for pid <- pids do
+        ref = Process.monitor(pid)
+        assert_receive {:DOWN, ^ref, :process, _, _}, 5_000, "a run's process outlived the run: #{inspect(pid)}"
+      end
     end
 
     test "endless 1 MB rows the driver keeps: a plain refusal; the peak stays near the limit, nothing stays" do
@@ -396,7 +452,7 @@ defmodule Aveline.QueriesRunnerTest do
       assert {:error, sentence, _} = answer
       assert sentence in plain_refusals()
       assert peak < 3 * Queries.run_heap_bytes() / 1_048_576, "peak #{peak} MB"
-      assert kept < 32, "kept #{kept} MB"
+      assert kept < kept_bound_mb(), "kept #{kept} MB"
     end
 
     test "endless 1 MB notices after the sign-in: refused, bounded" do
@@ -404,7 +460,7 @@ defmodule Aveline.QueriesRunnerTest do
       assert {:error, sentence, _} = answer
       assert sentence in plain_refusals()
       assert peak < 3 * Queries.run_heap_bytes() / 1_048_576, "peak #{peak} MB"
-      assert kept < 32, "kept #{kept} MB"
+      assert kept < kept_bound_mb(), "kept #{kept} MB"
     end
 
     test "a 100 MB error at sign-in: a plain refusal, never its words" do
@@ -412,7 +468,7 @@ defmodule Aveline.QueriesRunnerTest do
       assert {:error, sentence, _} = answer
       assert sentence in plain_refusals()
       assert peak < 3 * Queries.run_heap_bytes() / 1_048_576, "peak #{peak} MB"
-      assert kept < 32, "kept #{kept} MB"
+      assert kept < kept_bound_mb(), "kept #{kept} MB"
     end
   end
 

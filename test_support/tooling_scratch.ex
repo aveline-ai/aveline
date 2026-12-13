@@ -25,11 +25,13 @@ defmodule Aveline.ToolingScratch do
     {"GIT_COMMITTER_EMAIL", "t@t"}
   ]
 
-  # Logs every call with the environment the gate and merge give it, and
-  # exits FAKE_CHECK_EXIT (0).
+  # Logs every call with the environment the gate and merge give it,
+  # appends a line to FAKE_CHECK_TOUCH (a file) if named, and exits
+  # FAKE_CHECK_EXIT (0).
   @fake_check """
   #!/usr/bin/env bash
   echo "check $* PORT=${PORT:-} DB=${AVELINE_DEV_DATABASE:-} TEST_DB=${AVELINE_TEST_DATABASE:-} FRESH=${AVELINE_FRESH_TEST_DB:-}" >>"$SCRATCH_CALLS"
+  if [[ -n "${FAKE_CHECK_TOUCH:-}" ]]; then echo "# touched during the gate" >>"$FAKE_CHECK_TOUCH"; fi
   exit "${FAKE_CHECK_EXIT:-0}"
   """
 
@@ -117,7 +119,8 @@ defmodule Aveline.ToolingScratch do
       ~s|page.click("#signin-email"); page.click("#signin-send"); page.click("#signin-code");\n|
     )
 
-    write!(s, ".gitignore", ".aveline-deploy\n")
+    write!(s, ".gitignore", ".aveline-deploy\n/fly.toml\n")
+    write!(s, "fly.toml.example", File.read!(Path.join(@repo, "fly.toml.example")))
     write!(s, "README.md", "scratch\n")
     commit!(s, "the trunk")
     git!(s.checkout, ["remote", "add", "origin", s.origin])
@@ -132,6 +135,16 @@ defmodule Aveline.ToolingScratch do
     dest = Path.join(s.checkout, path)
     File.mkdir_p!(Path.dirname(dest))
     File.write!(dest, body)
+  end
+
+  @doc """
+  The operator's untracked fly.toml for `app`: the committed
+  fly.toml.example with its app set, then `edit` (a function of the text).
+  """
+  @spec fly_toml!(t(), String.t(), (String.t() -> String.t())) :: :ok
+  def fly_toml!(s, app, edit \\ & &1) do
+    body = File.read!(Path.join(s.checkout, "fly.toml.example"))
+    write!(s, "fly.toml", body |> String.replace("app = 'YOUR-FLY-APP'", "app = '#{app}'") |> edit.())
   end
 
   @doc "Commit everything in the checkout; the new HEAD."

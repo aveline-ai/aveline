@@ -13,9 +13,22 @@
 # .aveline-deploy at the top of your checkout (untracked: git ignores it;
 # the repo names nobody's instance). There is no default.
 #
+# The app's config: your fly.toml beside .aveline-deploy (untracked, made
+# from fly.toml.example), passed to Fly on every deploy, the first included
+# (an app with no machines has no config of its own to fall back on). It is
+# your config to set (region, size, env): what differs from the gated
+# commit's fly.toml.example is listed in one line, not refused. What it may
+# not do is change what is built: the image is always the gated commit's
+# Dockerfile, built from the pristine worktree.
+#
 # It refuses, before anything reaches Fly, when:
 #   - the app is unset, is not a Fly app name, or is `aveline`: that is the
 #     v1 instance, which v2 never deploys to;
+#   - fly.toml is missing, tracked by git, names another app, sets any key
+#     under [build] (image, dockerfile, build-target, args, builder...: each
+#     would build or ship something other than the gated commit), holds a
+#     multi-line string (only single-line values are read, so nothing can
+#     hide a key), or changes between this check and the deploy;
 #   - your checkout has uncommitted changes, or its bin/deploy, bin/gate or
 #     bin/lib differ from origin/<trunk>'s (the gatekeeper is the trunk's);
 #   - --expect is given and the trunk's tip is not SHA, before the gate or
@@ -24,12 +37,17 @@
 #     that tree already passed);
 #   - the deploy worktree is not a clean checkout of exactly that commit;
 #   - an argument is anything but the ones above (nothing passes through to
-#     Fly: an --image, a --config, an --env would ship what was not gated).
+#     Fly: an --image, a --dockerfile, an --env would ship what was not
+#     gated; the one --config is the fly.toml checked above).
 #
 # Then, from ../aveline-deploy (a worktree beside the repo, checked out at
-# the gated commit with nothing else in it; never your own checkout):
+# the gated commit with nothing else in it; never your own checkout), with
+# the build context and the Dockerfile named explicitly so the config's
+# directory never stands in for them:
 #
-#   fly deploy --app <app> --ha=false --remote-only --image-label git-<sha>
+#   fly deploy <worktree> --config <checkout>/fly.toml
+#     --dockerfile <worktree>/Dockerfile --ignorefile <worktree>/.dockerignore
+#     --app <app> --ha=false --remote-only --image-label git-<sha>
 #
 # and it verifies: exactly one machine is started, it runs the image
 # git-<sha>, its health checks (if Fly has any) pass, and the app answers
@@ -55,6 +73,116 @@ refuse() {
   exit "${refuse_status:-1}"
 }
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+# fly.toml, read by perl (core only: nothing to install), a line at a time:
+# tables, key = value (a value may span lines only inside brackets),
+# comments. Anything else is refused rather than guessed at.
+#   flytoml check FILE APP   exit 0, or 1 with the reason on stdout
+#   flytoml diff FILE        against the TOML on stdin: one line naming the
+#                            keys that differ (never their values), the app
+#                            name aside
+# shellcheck disable=SC2016
+flytoml_pl='
+use strict; use warnings;
+my ($mode, $file, $app) = @ARGV;
+
+# A line with its comment cut, outside quotes, and its bracket balance.
+sub scan {
+  my ($s) = @_;
+  my ($out, $q, $depth) = ("", "", 0);
+  for (my $i = 0; $i < length $s; $i++) {
+    my $c = substr($s, $i, 1);
+    if ($q) {
+      $out .= $c;
+      if ($q eq "\"" && $c eq "\\") { $out .= substr($s, ++$i, 1); next }
+      $q = "" if $c eq $q;
+      next;
+    }
+    last if $c eq "#";
+    if ($c eq "\"" || $c eq "\x27") { $q = $c }
+    elsif ($c eq "[" || $c eq "{") { $depth++ }
+    elsif ($c eq "]" || $c eq "}") { $depth-- }
+    $out .= $c;
+  }
+  $out =~ s/^\s+|\s+$//g;
+  return ($out, $depth);
+}
+
+# A dotted name, each part unquoted: [ "build" ] and build are one table.
+sub name {
+  return join ".", map { my $p = $_; $p =~ s/^\s+|\s+$//g; $p =~ s/^(["\x27])(.*)\1$/$2/; $p } split /\./, $_[0];
+}
+
+# A value as compared: spaces outside quotes gone, "plain" as \x27plain\x27.
+sub norm {
+  my ($v) = @_;
+  $v =~ s/"([^"\\\x27]*)"/\x27$1\x27/g;
+  my @parts = split /(\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*")/, $v;
+  return join "", map { /^["\x27]/ ? $_ : do { (my $x = $_) =~ s/\s+//g; $x } } @parts;
+}
+
+# [[table, key, value]]: table is "vm[1]" for the first [[vm]].
+sub parse {
+  my ($fh) = @_;
+  my (@kv, %aot, $pend, $depth);
+  my ($table, $n) = ("", 0);
+  while (my $line = <$fh>) {
+    $n++;
+    die "line $n holds a multi-line string; only single-line values are read\n" if $line =~ /\x27\x27\x27|"""/;
+    my ($s, $d) = scan($line);
+    if ($pend) {
+      $pend->[2] .= " $s";
+      $depth += $d;
+      if ($depth <= 0) { push @kv, $pend; undef $pend }
+      next;
+    }
+    next if $s eq "";
+    if ($s =~ /^\[\[(.+)\]\]$/) { my $t = name($1); $aot{$t}++; $table = "$t\[$aot{$t}\]"; next }
+    if ($s =~ /^\[([^\[\]]+)\]$/) { $table = name($1); next }
+    my ($k, $v) = $s =~ /^([^=]+?)\s*=\s*(.+)$/ or die "line $n is not a table, a key = value or a comment\n";
+    my $e = [$table, name($k), $v];
+    if ($d > 0) { $pend = $e; $depth = $d } else { push @kv, $e }
+  }
+  die "a value opened on a line is never closed\n" if $pend;
+  return @kv;
+}
+
+sub full { my ($t, $k) = @{ $_[0] }; return $t eq "" ? $k : "$t.$k" }
+
+my @mine = eval { open my $fh, "<", $file or die "cannot read it: $!\n"; parse($fh) };
+if ($@) { print $@; exit 1 }
+
+if ($mode eq "check") {
+  for my $e (@mine) {
+    (my $plain = full($e)) =~ s/\[\d+\]//g;
+    if ($plain =~ /^build(\.|$)/) {
+      print "it sets $plain: nothing in fly.toml may change what is built (the gated commit, from its Dockerfile); leave [build] empty\n";
+      exit 1;
+    }
+  }
+  my @apps = map { $_->[2] } grep { $_->[0] eq "" && $_->[1] eq "app" } @mine;
+  @apps or do { print "it names no app; set app = \x27$app\x27\n"; exit 1 };
+  (my $named = $apps[-1]) =~ s/^(["\x27])(.*)\1$/$2/;
+  $named eq $app or do { print "its app is \x27$named\x27, not \x27$app\x27, the app named for this deploy\n"; exit 1 };
+  exit 0;
+}
+
+my @theirs = eval { parse(\*STDIN) };
+if ($@ || !@theirs) { print "the commit has no readable fly.toml.example to compare it with\n"; exit 0 }
+my (%y, %x);
+$y{ full($_) } = norm($_->[2]) for @mine;
+$x{ full($_) } = norm($_->[2]) for @theirs;
+my @said;
+for my $k (sort keys %{ { %y, %x } }) {
+  next if $k eq "app";
+  if (!exists $x{$k}) { push @said, "$k (yours only)" }
+  elsif (!exists $y{$k}) { push @said, "$k (not in yours)" }
+  elsif ($y{$k} ne $x{$k}) { push @said, "$k (changed)" }
+}
+print @said ? "differs from the commit\x27s fly.toml.example in " . join(", ", @said) . " (your config: listed, not refused)\n"
+            : "the commit\x27s fly.toml.example but for the app name\n";
+'
+flytoml() { perl -e "$flytoml_pl" "$@"; }
 
 dry=0
 expect=""
@@ -108,6 +236,15 @@ if [[ -n "$(git status --porcelain)" ]]; then
   refuse "your checkout has uncommitted changes (above); commit or stash them, so the gatekeeper is a committed one"
 fi
 
+# The app's config, for every deploy: the operator's, checked (see above).
+cfg="$PWD/fly.toml"
+[[ -f "$cfg" ]] || refuse "no fly.toml: it is the app's config on every deploy (the first one has no other). cp fly.toml.example fly.toml and set app = '$app' in it (untracked; docs/deploy.md, step 1)"
+if git ls-files --error-unmatch fly.toml >/dev/null 2>&1; then
+  refuse "fly.toml is tracked by git; it is one person's instance's config and stays untracked"
+fi
+why="$(flytoml check "$cfg" "$app")" || refuse "fly.toml: $why"
+cfg_sum="$(shasum -a 256 <"$cfg")"
+
 command -v fly >/dev/null || refuse "fly is not on PATH"
 
 tip="$(bin/gate --tip)" || refuse "could not read origin/$trunk's tip"
@@ -121,6 +258,16 @@ short="${tip:0:12}"
 label="git-$tip"
 health="${AVELINE_HEALTH_URL:-https://$app.fly.dev/}"
 dir="$beside/aveline-deploy"
+cfg_line="$({ git show "$tip:fly.toml.example" 2>/dev/null || true; } | flytoml diff "$cfg")"
+ignore=()
+if git cat-file -e "$tip:.dockerignore" 2>/dev/null; then
+  ignore=(--ignorefile "$dir/.dockerignore")
+fi
+# The worktree is the build context, named as the argument, and the
+# Dockerfile is its own: neither is left to be found from --config's
+# directory, which is your checkout.
+fly_deploy=(fly deploy "$dir" --config "$cfg" --dockerfile "$dir/Dockerfile" ${ignore[@]+"${ignore[@]}"}
+  --app "$app" --ha=false --remote-only --image-label "$label")
 
 if ((dry)); then
   if bin/gate --check "$tip"; then
@@ -135,7 +282,8 @@ if ((dry)); then
     "gate:     $gate_line" \
     "promote:  $([[ -n "$shipped" ]] && echo "git push origin $tip:refs/heads/$shipped" || echo "none (bin/lib/trunk names no shipped branch)")" \
     "checkout: $dir, clean, at $tip" \
-    "deploy:   fly deploy --app $app --ha=false --remote-only --image-label $label" \
+    "config:   $cfg: $cfg_line" \
+    "deploy:   ${fly_deploy[*]}" \
     "verify:   exactly one started machine, on image $label, its checks passing; GET $health answers 200"
   exit 0
 fi
@@ -154,6 +302,7 @@ echo $$ >"$lock/pid"
 trap 'rm -rf "$lock"' EXIT
 
 say "$app: shipping origin/$trunk at $short"
+say "fly.toml: $cfg_line"
 bin/gate --commit "$tip" || refuse "$short did not pass the full gate"
 
 # The gate takes minutes: the trunk may have moved meanwhile.
@@ -171,7 +320,11 @@ checkout "$dir" "$tip" pristine
 [[ "$(git -C "$dir" rev-parse HEAD)" == "$tip" ]] || refuse "$dir is not at $tip"
 passed "$tip" || refuse "$short has no full gate pass"
 
-(cd "$dir" && fly deploy --app "$app" --ha=false --remote-only --image-label "$label")
+# The gate takes minutes: fly.toml is the one that was checked, or nothing.
+[[ -f "$cfg" && "$(shasum -a 256 <"$cfg")" == "$cfg_sum" ]] ||
+  refuse "fly.toml changed after it was checked; run bin/deploy again"
+
+(cd "$dir" && "${fly_deploy[@]}")
 
 # `<id> <state> <image tag> <checks passing>/<checks>` per machine, from
 # `fly machines list --json` (perl's core JSON::PP: nothing to install).

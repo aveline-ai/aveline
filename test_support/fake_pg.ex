@@ -18,15 +18,24 @@ defmodule Aveline.FakePg do
     {port, pid}
   end
 
-  @doc "Stop the server and every connection it serves (they are linked to it)."
+  @doc """
+  Stop the server and every connection it serves (they are linked to it),
+  and return once all of them are gone: a connection dies of its link
+  asynchronously, holding its socket and what it was sending until then.
+  """
   @spec stop(pid()) :: :ok
   def stop(pid) do
-    ref = Process.monitor(pid)
+    links = with {:links, links} <- Process.info(pid, :links), do: links
+    refs = for p <- [pid | links], is_pid(p), do: Process.monitor(p)
     Process.exit(pid, :kill)
 
-    receive do
-      {:DOWN, ^ref, :process, _, _} -> :ok
+    for ref <- refs do
+      receive do
+        {:DOWN, ^ref, :process, _, _} -> :ok
+      end
     end
+
+    :ok
   end
 
   defp accept(listen, mode) do
