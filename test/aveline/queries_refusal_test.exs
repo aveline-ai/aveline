@@ -175,9 +175,33 @@ defmodule Aveline.QueriesRefusalTest do
              "This connection's role can call pg_logical_emit_message, which writes to the database's log even from a read-only query. See docs/queries.md."
   end
 
+  # What a failed dial says (`Refusal.dial/1`, the reasons of
+  # `Aveline.Queries.DialFailure`), byte for byte: a connection's test
+  # carries it as its `error`, a run as its answer.
+  @dial [
+    {:resolve, "That host name does not resolve."},
+    {:unreachable, "Could not connect to that database: the connection was refused, or nothing answered in time."},
+    {:tls_none, "That database does not offer TLS, which its sslmode asks for."},
+    {:tls_unreadable,
+     "That database's TLS certificate could not be read: it breaks a rule of the certificate format that this instance's TLS enforces. See docs/queries.md, \"TLS\"."},
+    {:tls_unverified,
+     "That database's TLS certificate could not be verified (sslmode=verify-full): it is not signed by a known authority, has expired, or is not for that host name."},
+    {:tls_failed, "The TLS handshake with that database failed."},
+    {:sign_in, "That database refused the sign-in: the user or the password is wrong."},
+    {:no_database, "That server has no database by that name."},
+    {:too_many, "That database has too many connections open. Try again later."},
+    {:refused, "That database refused the connection."},
+    {:not_postgres, "That did not answer as Postgres."}
+  ]
+
+  test "every reason a dial fails for, said exactly" do
+    for {reason, sentence} <- @dial, do: assert(Refusal.dial(reason) == sentence, inspect(reason))
+  end
+
   test "the area's lib holds no refusal sentence but its renderer's" do
     for file <- ~w(lib/aveline/queries.ex lib/aveline/queries/rules.ex lib/aveline/queries/connections.ex
-                  lib/aveline/queries/guard.ex lib/aveline/queries/guard_rules.ex) do
+                  lib/aveline/queries/guard.ex lib/aveline/queries/guard_rules.ex lib/aveline/queries/dial.ex
+                  lib/aveline/queries/dial_failure.ex) do
       text = File.read!(file)
       refute text =~ ~r/\{:(conflict|limited|invalid|not_found|forbidden), "/, file
       refute text =~ ~r/\{:error, "[A-Z]/, file

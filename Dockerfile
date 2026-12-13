@@ -4,7 +4,7 @@
 #   https://hub.docker.com/_/debian (the runner)
 # The versions match .tool-versions.
 ARG ELIXIR_VERSION=1.19.2
-ARG OTP_VERSION=28.1.1
+ARG OTP_VERSION=28.5.0.2
 ARG DEBIAN_VERSION=bookworm-20260610-slim
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"

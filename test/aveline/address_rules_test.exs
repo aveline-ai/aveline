@@ -184,7 +184,7 @@ defmodule Aveline.AddressRulesTest do
   test "a name that resolves to a private address is judged by the address" do
     {:ok, ip} = Aveline.Queries.Dial.resolve("localhost")
     assert A.check("localhost", ip, 5432, "app", :on, op([]), @instance) == {:error, :loopback}
-    assert {:error, "That host name does not resolve."} = Aveline.Queries.Dial.resolve("no-such-host.invalid")
+    assert {:error, {:dial, :resolve}} = Aveline.Queries.Dial.resolve("no-such-host.invalid")
   end
 
   describe "QUERY_OWN_SERVER: the instance's own server, by the operator's setting" do

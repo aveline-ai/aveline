@@ -164,7 +164,7 @@ is not there; agents have no such doors).
 | `POST connections/:name` (owner) | `{description?, url?, password?, why?}` | `{connection}`. A `url` that changes where or as whom it dials (host, port, database, user) or weakens `sslmode` needs `password` in the same request, else 422 ("give the password again") and nothing changes; any other edit keeps the saved password (or sets the one given). 409 `connections_key` for a password with no usable CLOAK_KEY |
 | `POST connections/:name/password` (owner) | `{password, why?}` | `{connection}`; 409 `connections_key` |
 | `POST connections/:name/delete` (owner) | `{why?}` | `{}`; 409 `in_use` while a query names it |
-| `POST connections/:name/test` (owner) | | `{test: {reachable, tls, off, warnings, server, error}}` (`error`: one of a few fixed sentences, docs/queries.md); 409 `connections_key` |
+| `POST connections/:name/test` (owner) | | `{test: {reachable, tls, off, warnings, server, error}}` (`error`: a fixed sentence for each kind of failure, docs/queries.md, "What a failed dial says"); 409 `connections_key` |
 | `GET queries` | | `{queries: [{name, description, connection, version, deleted, docs, by, at_ms}], off: null, warnings: []}` |
 | `GET queries/:name?v=` | | `{query: {name, description, sql, connection, connection_gone, version, latest, deleted, why, by, at_ms}}` |
 | `GET queries/:name/history?before=` | | `{query: {name, latest, deleted}, versions, more}` |

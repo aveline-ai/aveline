@@ -196,6 +196,36 @@ defmodule Aveline.Queries.Refusal do
     do:
       "This connection's role can call pg_logical_emit_message, which writes to the database's log even from a read-only query. See docs/queries.md."
 
+  @doc """
+  What a failed dial says (`Aveline.Queries.DialFailure`), on a
+  connection's test and on a run: fixed sentences, never the driver's or
+  the server's words. A wrong user and a wrong password read the same.
+  """
+  @spec dial(Aveline.Queries.DialFailure.reason()) :: String.t()
+  def dial(:resolve), do: "That host name does not resolve."
+
+  def dial(:unreachable),
+    do: "Could not connect to that database: the connection was refused, or nothing answered in time."
+
+  def dial(:tls_none), do: "That database does not offer TLS, which its sslmode asks for."
+
+  def dial(:tls_unreadable),
+    do:
+      "That database's TLS certificate could not be read: it breaks a rule of the certificate format that " <>
+        "this instance's TLS enforces. See docs/queries.md, \"TLS\"."
+
+  def dial(:tls_unverified),
+    do:
+      "That database's TLS certificate could not be verified (sslmode=verify-full): it is not signed by a " <>
+        "known authority, has expired, or is not for that host name."
+
+  def dial(:tls_failed), do: "The TLS handshake with that database failed."
+  def dial(:sign_in), do: "That database refused the sign-in: the user or the password is wrong."
+  def dial(:no_database), do: "That server has no database by that name."
+  def dial(:too_many), do: "That database has too many connections open. Try again later."
+  def dial(:refused), do: "That database refused the connection."
+  def dial(:not_postgres), do: "That did not answer as Postgres."
+
   defp off(why), do: @off_prefix <> why <> @read_only_login
 
   # Role names come from the server: kept short, whatever it sends.

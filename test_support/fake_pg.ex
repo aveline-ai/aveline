@@ -7,9 +7,24 @@ defmodule Aveline.FakePg do
   driver keeps; `:huge_error` refuses the sign-in with a
   100 MB error message; `:notice_flood` sends 1 MB notices forever after
   the sign-in; `:silent` never answers at all. It serves until stopped.
+
+  And a server for the dial's failures: `{:refuse, sqlstate}` refuses
+  the sign-in with that code (no TLS asked); `:no_tls` answers a TLS
+  request "no"; `{:tls, cert}` (`Aveline.FakeCert`) speaks TLS with that
+  certificate, then refuses the sign-in (28P01), so a dial that got that
+  far reads as a refused sign-in, not as TLS.
   """
 
-  @spec start(:flood_rows | :huge_error | :notice_flood | :silent) :: {:inet.port_number(), pid()}
+  @type mode ::
+          :flood_rows
+          | :huge_error
+          | :notice_flood
+          | :silent
+          | {:refuse, String.t()}
+          | :no_tls
+          | {:tls, Aveline.FakeCert.t()}
+
+  @spec start(mode()) :: {:inet.port_number(), pid()}
   def start(mode) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
     {:ok, port} = :inet.port(listen)
@@ -49,6 +64,35 @@ defmodule Aveline.FakePg do
       _ ->
         :ok
     end
+  end
+
+  @ssl_request <<8::32, 80_877_103::32>>
+
+  defp serve(sock, {:refuse, code}) do
+    with {:ok, <<len::32>>} <- :gen_tcp.recv(sock, 4, 5_000),
+         {:ok, _startup} <- :gen_tcp.recv(sock, len - 4, 5_000),
+         do: send_msg(sock, ?E, refusal(code))
+
+    :gen_tcp.close(sock)
+  end
+
+  defp serve(sock, :no_tls) do
+    with {:ok, @ssl_request} <- :gen_tcp.recv(sock, 8, 5_000), do: :gen_tcp.send(sock, "N")
+    :gen_tcp.close(sock)
+  end
+
+  defp serve(sock, {:tls, cert}) do
+    with {:ok, @ssl_request} <- :gen_tcp.recv(sock, 8, 5_000),
+         :ok <- :gen_tcp.send(sock, "S"),
+         {:ok, tls} <- :ssl.handshake(sock, [cert: cert.cert, key: cert.key], 5_000) do
+      with {:ok, <<len::32>>} <- :ssl.recv(tls, 4, 5_000),
+           {:ok, _startup} <- :ssl.recv(tls, len - 4, 5_000),
+           do: :ssl.send(tls, frame(?E, refusal("28P01")))
+
+      :ssl.close(tls)
+    end
+
+    :gen_tcp.close(sock)
   end
 
   defp serve(sock, mode) do
@@ -114,8 +158,12 @@ defmodule Aveline.FakePg do
     end
   end
 
-  defp send_msg(sock, type, body) do
+  defp refusal(code), do: ["SFATAL", 0, "C", code, 0, "Mrefused by the fake", 0, 0]
+
+  defp send_msg(sock, type, body), do: :gen_tcp.send(sock, frame(type, body))
+
+  defp frame(type, body) do
     body = IO.iodata_to_binary(body)
-    :gen_tcp.send(sock, [type, <<byte_size(body) + 4::32>>, body])
+    [type, <<byte_size(body) + 4::32>>, body]
   end
 end
