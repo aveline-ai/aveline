@@ -19,6 +19,7 @@ defmodule Aveline.Tooling.DeployGuardsTest do
 
   setup do
     s = S.new!()
+    S.fly_toml!(s, "aveline-v2-test")
     machines = Path.join(s.root, "machines.json")
     %{s: s, machines: machines}
   end
@@ -58,6 +59,7 @@ defmodule Aveline.Tooling.DeployGuardsTest do
 
     test "the app is read from the untracked .aveline-deploy", ctx do
       S.write!(ctx.s, ".aveline-deploy", "# mine\nAVELINE_FLY_APP=my-v2  # the comment is not the name\n")
+      S.fly_toml!(ctx.s, "my-v2")
       {out, 0} = deploy(ctx, ["--dry-run"])
       assert out =~ "app:      my-v2"
     end
@@ -68,6 +70,59 @@ defmodule Aveline.Tooling.DeployGuardsTest do
       S.commit!(ctx.s, "track it")
       {out, 1} = deploy(ctx, ["--dry-run"])
       assert out =~ ".aveline-deploy is tracked by git"
+    end
+
+    test "no fly.toml: refused, naming the fix", ctx do
+      File.rm!(Path.join(ctx.s.checkout, "fly.toml"))
+
+      for args <- [[], ["--dry-run"]] do
+        {out, 1} = deploy(ctx, args, @app)
+        assert out =~ "refusing to deploy: no fly.toml"
+        assert out =~ "cp fly.toml.example fly.toml and set app = 'aveline-v2-test' in it"
+      end
+
+      assert S.calls(ctx.s) == []
+    end
+
+    test "a fly.toml that names another app is refused", ctx do
+      S.fly_toml!(ctx.s, "someone-else")
+      {out, 1} = deploy(ctx, [], @app)
+      assert out =~ "fly.toml: its app is 'someone-else', not 'aveline-v2-test'"
+      assert S.calls(ctx.s) == []
+    end
+
+    test "a fly.toml that changes what is built is refused: any key under [build]", ctx do
+      for {edit, key} <- [
+            {&String.replace(&1, "[build]\n", "[build]\n  image = 'registry.fly.io/other:latest'\n"), "build.image"},
+            {&String.replace(&1, "[build]\n", "[ \"build\" ]  # quoted\n  dockerfile = 'Other.Dockerfile'\n"),
+             "build.dockerfile"},
+            {&String.replace(&1, "[build]\n", "[build]\n  build-target = 'debug'\n"), "build.build-target"},
+            {&(&1 <> "\n[build.args]\n  MIX_ENV = 'dev'\n"), "build.args.MIX_ENV"},
+            {&String.replace(&1, "primary_region", "build.image = 'x'\nprimary_region"), "build.image"}
+          ] do
+        S.fly_toml!(ctx.s, "aveline-v2-test", edit)
+        {out, 1} = deploy(ctx, ["--dry-run"], @app)
+        assert out =~ "fly.toml: it sets #{key}: nothing in fly.toml may change what is built", out
+      end
+
+      assert S.calls(ctx.s) == []
+    end
+
+    test "a fly.toml with a multi-line string, a line it cannot read, or tracked by git is refused", ctx do
+      S.fly_toml!(ctx.s, "aveline-v2-test", &(&1 <> "\n[env]\n  X = '''\n[env]\n'''\n"))
+      {out, 1} = deploy(ctx, ["--dry-run"], @app)
+      assert out =~ "holds a multi-line string"
+
+      S.fly_toml!(ctx.s, "aveline-v2-test", &(&1 <> "\nnot toml\n"))
+      {out, 1} = deploy(ctx, ["--dry-run"], @app)
+      assert out =~ "is not a table, a key = value or a comment"
+
+      S.fly_toml!(ctx.s, "aveline-v2-test")
+      S.write!(ctx.s, ".gitignore", ".aveline-deploy\n")
+      S.commit!(ctx.s, "track it")
+      {out, 1} = deploy(ctx, ["--dry-run"], @app)
+      assert out =~ "fly.toml is tracked by git"
+      assert S.calls(ctx.s) == []
     end
 
     test "a dirty checkout is refused", ctx do
@@ -110,6 +165,25 @@ defmodule Aveline.Tooling.DeployGuardsTest do
     end
   end
 
+  test "a fly.toml that differs from the example otherwise is the operator's: listed, not refused", ctx do
+    S.fly_toml!(ctx.s, "aveline-v2-test", fn toml ->
+      toml
+      |> String.replace("memory = '1gb'", "memory = \"2gb\"  # bigger")
+      |> String.replace("primary_region = 'sjc'", "primary_region = \"sjc\"")
+      |> String.replace("  SIGNUP = 'closed'\n", "")
+      |> Kernel.<>("\n[[mounts]]\n  source = 'data'\n  destination = '/data'\n")
+    end)
+
+    {out, 0} = deploy(ctx, ["--dry-run"], @app)
+
+    assert out =~
+             "differs from the commit's fly.toml.example in env.SIGNUP (not in yours), " <>
+               "mounts[1].destination (yours only), mounts[1].source (yours only), vm[1].memory (changed) " <>
+               "(your config: listed, not refused)"
+
+    refute out =~ "2gb"
+  end
+
   test "--help says what it guarantees and exits 0", ctx do
     {out, 0} = deploy(ctx, ["--help"])
     assert out =~ "It refuses, before anything reaches Fly"
@@ -122,7 +196,14 @@ defmodule Aveline.Tooling.DeployGuardsTest do
     assert out =~ "commit:   #{tip} (origin/v2)"
     assert out =~ "gate:     the full gate: bin/gate --commit #{tip}"
     assert out =~ "promote:  none"
-    assert out =~ "fly deploy --app aveline-v2-test --ha=false --remote-only --image-label git-#{tip}"
+    deploy_dir = Path.join(ctx.s.root, "aveline-deploy")
+    config = Path.join(ctx.s.checkout, "fly.toml")
+    assert out =~ "config:   #{config}: the commit's fly.toml.example but for the app name"
+
+    assert out =~
+             "deploy:   fly deploy #{deploy_dir} --config #{config} --dockerfile #{deploy_dir}/Dockerfile " <>
+               "--app aveline-v2-test --ha=false --remote-only --image-label git-#{tip}"
+
     assert S.calls(ctx.s) == []
     refute File.exists?(Path.join(ctx.s.root, "aveline-deploy"))
     refute File.exists?(Path.join(ctx.s.root, "aveline-gate"))

@@ -112,12 +112,23 @@ Undo: `fly certs remove arie.aveline.ai`, delete the record.
     bin/deploy                    # or: bin/deploy --expect <the tip's full sha>
 
 `bin/deploy` refuses without an app name, refuses `aveline` (the v1
-instance), refuses a dirty checkout or a moved trunk, runs the full gate
-(`bin/gate`: every suite and every smoke) on the trunk's tip unless that
-tree passed, then `fly deploy --app YOUR-APP --ha=false --remote-only`
-from a clean worktree; Fly runs `bin/migrate` once (the release command)
-and starts one machine; it then checks one machine runs that image and
-the home page answers 200. Undo: see "Rollback".
+instance), refuses a dirty checkout or a moved trunk, and checks your
+`fly.toml` from step 1, which is the app's config on this and every later
+deploy (an app with no machines has no config of its own for Fly to fall
+back on): it must exist, stay untracked, say `app = 'YOUR-APP'`, and set
+nothing under `[build]` (the image is always the gated commit's
+Dockerfile). Anything else you changed from `fly.toml.example` (region,
+memory, env) is yours: the dry run lists those keys in one line and
+refuses none of them. It then runs the full gate (`bin/gate`: every suite
+and every smoke) on the trunk's tip unless that tree passed, then
+
+    fly deploy ../aveline-deploy --config <checkout>/fly.toml --dockerfile ../aveline-deploy/Dockerfile ... --app YOUR-APP --ha=false --remote-only
+
+building from a clean worktree of that commit (named as the build
+context; your checkout supplies only the config, and a `fly.toml` edited
+during the gate is refused). Fly runs `bin/migrate` once (the release
+command) and starts one machine; it then checks one machine runs that
+image and the home page answers 200. Undo: see "Rollback".
 
 **Then freeze the migration** (see "Upgrades"):
 

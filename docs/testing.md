@@ -331,16 +331,27 @@ a Fly instance of v2. The app is `AVELINE_FLY_APP`, or `AVELINE_FLY_APP=<app>`
 in `.aveline-deploy` at the top of your checkout (ignored by git): there is
 no default, and the repo names nobody's instance. It refuses, before
 anything reaches Fly, when the app is unset, is not a Fly app name, or is
-`aveline` (the v1 instance: v2 never deploys there); when your checkout is
+`aveline` (the v1 instance: v2 never deploys there); when your untracked
+`fly.toml` (the app's config on every deploy, the first included) is
+missing, tracked, names another app, sets any key under `[build]` (image,
+dockerfile, build-target, args...: each would build something other than
+the gated commit), holds a multi-line string, or changes during the gate;
+when your checkout is
 dirty or its `bin/deploy`, `bin/gate` or `bin/lib` differ from the trunk's;
 when `--expect` is not the trunk's tip (before the gate and again after
 it); when the tip did not pass the full gate (it runs `bin/gate --commit`,
 skipped when that tree passed); when the deploy worktree is not a clean
 checkout of exactly that commit; and on any other argument (nothing passes
-through to Fly). It ships from `../aveline-deploy` (a worktree with nothing
-but the commit's files):
+through to Fly). Where your `fly.toml` differs from the commit's
+`fly.toml.example` otherwise (region, size, env), the keys are listed in
+one line, not refused: it is your config. It ships from
+`../aveline-deploy` (a worktree with nothing but the commit's files), which
+is named as the build context and whose Dockerfile is named, so the
+config's directory (your checkout) never stands in for either:
 
-    fly deploy --app <app> --ha=false --remote-only --image-label git-<sha>
+    fly deploy ../aveline-deploy --config <checkout>/fly.toml \
+      --dockerfile ../aveline-deploy/Dockerfile --ignorefile ../aveline-deploy/.dockerignore \
+      --app <app> --ha=false --remote-only --image-label git-<sha>
 
 then verifies that exactly one machine is started, that it runs the image
 `git-<sha>` with its checks (if any) passing, and that the home page

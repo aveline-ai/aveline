@@ -1,6 +1,7 @@
 # A Fly app for one Aveline v2 instance (docs/deploy.md). Copy it to
-# fly.toml (git ignores fly.toml) and set `app` to your Fly app's name; the
-# deploy script reads the name from .aveline-deploy (AVELINE_FLY_APP=...).
+# fly.toml (git ignores fly.toml) and set `app` to your Fly app's name, the
+# same as in .aveline-deploy (AVELINE_FLY_APP=...): bin/deploy passes your
+# fly.toml to Fly as the app's config on every deploy, after checking it.
 # Nothing here is secret or names anyone: the secrets are set with
 # `fly secrets set` (docs/deploy.md, "Settings").
 
@@ -8,6 +9,8 @@ app = 'YOUR-FLY-APP'
 primary_region = 'sjc'
 kill_signal = 'SIGTERM'
 
+# Stays empty: bin/deploy refuses a fly.toml that sets anything under
+# [build]. What is built is always the gated commit, from its Dockerfile.
 [build]
 
 # Each deploy runs the migrations once, before the new machine starts.

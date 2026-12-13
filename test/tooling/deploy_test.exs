@@ -19,6 +19,7 @@ defmodule Aveline.Tooling.DeployTest do
 
   setup do
     s = S.new!()
+    S.fly_toml!(s, "aveline-v2-test")
     machines = Path.join(s.root, "machines.json")
     %{s: s, machines: machines}
   end
@@ -51,19 +52,46 @@ defmodule Aveline.Tooling.DeployTest do
 
     assert ["check --browser PORT=4788 DB=aveline_gate TEST_DB=aveline_gate_test FRESH=1"] = checks(ctx.s)
 
+    # The pristine worktree is the build context and its Dockerfile the
+    # one built; the operator's fly.toml is only the config.
+    deploy_dir = Path.join(ctx.s.root, "aveline-deploy")
+    config = Path.join(ctx.s.checkout, "fly.toml")
+
     assert fly_deploys(ctx.s) == [
-             "fly deploy --app aveline-v2-test --ha=false --remote-only --image-label git-#{tip} (in aveline-deploy)"
+             "fly deploy #{deploy_dir} --config #{config} --dockerfile #{deploy_dir}/Dockerfile " <>
+               "--app aveline-v2-test --ha=false --remote-only --image-label git-#{tip} (in aveline-deploy)"
            ]
 
     assert "curl -s -o /dev/null -w %{http_code} --max-time 10 https://aveline-v2-test.fly.dev/" in S.calls(ctx.s)
     assert out =~ "aveline-v2-test runs #{String.slice(tip, 0, 12)}"
-    deploy_dir = Path.join(ctx.s.root, "aveline-deploy")
+    assert out =~ "fly.toml: the commit's fly.toml.example but for the app name"
     assert S.git!(deploy_dir, ["rev-parse", "HEAD"]) |> String.trim() == tip
 
     # The same tree again: the gate is not run twice.
     {_, 0} = deploy(ctx, [], @app)
     assert length(checks(ctx.s)) == 1
     assert length(fly_deploys(ctx.s)) == 2
+  end
+
+  test "a .dockerignore at the commit is named as the ignore file, from the worktree", ctx do
+    S.write!(ctx.s, ".dockerignore", "_build\n")
+    tip = S.commit!(ctx.s, "a .dockerignore")
+    S.git!(ctx.s.checkout, ["push", "-q", "origin", "v2"])
+    S.pass!(ctx.s)
+    machines!(ctx, [{"m1", "started", "git-#{tip}", ["passing"]}])
+    {_, 0} = deploy(ctx, [], @app)
+    deploy_dir = Path.join(ctx.s.root, "aveline-deploy")
+    assert [call] = fly_deploys(ctx.s)
+    assert call =~ "--dockerfile #{deploy_dir}/Dockerfile --ignorefile #{deploy_dir}/.dockerignore --app"
+  end
+
+  test "a fly.toml changed during the gate ships nothing", ctx do
+    machines!(ctx, [{"m1", "started", "git-x", []}])
+    # The fake check (the gate) appends a line to it while it runs.
+    touch = {"FAKE_CHECK_TOUCH", Path.join(ctx.s.checkout, "fly.toml")}
+    {out, 1} = deploy(ctx, [], [touch | @app])
+    assert out =~ "fly.toml changed after it was checked"
+    assert fly_deploys(ctx.s) == []
   end
 
   test "a red gate ships nothing", ctx do
