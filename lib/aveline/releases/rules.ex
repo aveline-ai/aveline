@@ -262,7 +262,7 @@ defmodule Aveline.Releases.Rules do
   @doc """
   The commit a card's ref names when the card is a deploy's: `deploy-`
   and the full commit id as git prints it: 40 hex characters, or 64 in a
-  SHA-256 repository, lowercase (the ref `bin/workshop approval` is given
+  SHA-256 repository, lowercase (the ref `aveline approval` is given
   for a deploy). nil for any other ref. A deploy card reads as shipping
   once approved, and as live once a release with that commit is recorded.
   """

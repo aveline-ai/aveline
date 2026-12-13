@@ -256,6 +256,32 @@ async function run(browser, width) {
     check(/Reached the database/.test(said), `the test says what the guard found (${said.replace(/\s+/g, " ").slice(0, 120)})`);
     await shoot(owner.page, `${tag}-10-connections`);
 
+    // Edit: a URL that dials elsewhere makes the password required, says
+    // why, and the form keeps its height (at the default width and 320).
+    await owner.page.click("#conn-edit-metrics");
+    await owner.page.waitForSelector("#conn-edit-form-metrics");
+    const formHeight = async () => (await owner.page.locator("#conn-edit-form-metrics").boundingBox()).height;
+    const url0 = await owner.page.inputValue("#conn-edit-url-metrics");
+    for (const width of [null, 320]) {
+      const size = owner.page.viewportSize();
+      const at = width ? ` at ${width}` : "";
+      if (width) await owner.page.setViewportSize({ width, height: size.height });
+      await owner.page.fill("#conn-edit-url-metrics", url0);
+      const h0 = await formHeight();
+      check(!(await owner.page.locator("#conn-edit-password-metrics").evaluate((e) => e.required)), `an untouched URL needs no password${at}`);
+      await owner.page.fill("#conn-edit-url-metrics", url0.replace("127.0.0.1", "db.example.net"));
+      check(await owner.page.locator("#conn-edit-password-metrics").evaluate((e) => e.required), `another host makes the password required${at}`);
+      check((await owner.page.textContent("#conn-edit-pw-why-metrics .av-conn-pw-line:not(.is-off)")).includes("give the password again"), `and says why${at}`);
+      check(await owner.page.locator("#conn-edit-save-metrics").isDisabled(), `Save waits for the password${at}`);
+      check(Math.abs((await formHeight()) - h0) < 0.5, `the form keeps its height${at}`);
+      if (width) {
+        await shoot(owner.page, `${tag}-10b-connection-edit-320`);
+        await owner.page.setViewportSize(size);
+      }
+    }
+    await owner.page.click("#conn-edit-form-metrics .av-agent-btn:not(.is-primary)");
+    await owner.page.waitForSelector("#conn-edit-metrics");
+
     await section(owner.page, "queries");
     await owner.page.waitForSelector("#av-query-new");
     await owner.page.click("#av-query-new");

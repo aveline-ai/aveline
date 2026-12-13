@@ -237,8 +237,11 @@ member sees it (`ownersOnly`, `Settings.visiblePanels`):
   saved queries read, each through a read-only login. An owner sees each
   (its name, what it is, host, port, database, the URL template with
   `<password>`, how many queries use it), adds one (name, what it is, the
-  URL template, a write-only password, why), rotates its password (write
-  only), tests it (the guard's findings as sentences: reached or why not,
+  URL template, a write-only password, why), edits it (what it is, the
+  URL, why; the password field is required, and says why, once the URL
+  dials elsewhere, as someone else or with weaker TLS: its two sentences
+  share one grid cell so the form never changes height; docs/queries.md),
+  rotates its password (write only), tests it (the guard's findings as sentences: reached or why not,
   TLS, whether queries may run and why not, each warning) and deletes it
   (refused while a query names it). A member reads the names and hosts.
 - **Account**: the username, Log out everywhere (the shell's to do: the

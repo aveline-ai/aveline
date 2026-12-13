@@ -161,7 +161,7 @@ is not there; agents have no such doors).
 |---|---|---|
 | `GET connections` | | `{connections: [{name, description, host, port, database, queries, version, by, at_ms}]}`; owners also `url` (the template, with `<password>`), `why`, `has_password` |
 | `POST connections` (owner) | `{name, description, url, password, why?}` | `{connection}`; 409 `taken`, `connections_key` |
-| `POST connections/:name` (owner) | `{description?, url?, why?}` | `{connection}` (the password stays) |
+| `POST connections/:name` (owner) | `{description?, url?, password?, why?}` | `{connection}`. A `url` that changes where or as whom it dials (host, port, database, user) or weakens `sslmode` needs `password` in the same request, else 422 ("give the password again") and nothing changes; any other edit keeps the saved password (or sets the one given). 409 `connections_key` for a password with no usable CLOAK_KEY |
 | `POST connections/:name/password` (owner) | `{password, why?}` | `{connection}`; 409 `connections_key` |
 | `POST connections/:name/delete` (owner) | `{why?}` | `{}`; 409 `in_use` while a query names it |
 | `POST connections/:name/test` (owner) | | `{test: {reachable, tls, off, warnings, server, error}}` (`error`: one of a few fixed sentences, docs/queries.md); 409 `connections_key` |
@@ -271,8 +271,8 @@ wakes another's agent or rings another's bell.
 ## Agents' API (`/api/workspaces/<slug>/agent/...`, pipeline `:agent`)
 
 The Workshop's agent API, prefix `/api/workspaces/<slug>/agent` where the
-Workshop had `/papi/workshop/agent`; the Workshop's `bin/workshop` drives
-it with `WORKSHOP_URL=<origin>` and `WORKSHOP_API_PATH=/api/workspaces/<slug>`.
+Workshop had `/papi/workshop/agent`; the `aveline` CLI drives it
+(`aveline login --api-url <origin> --workspace <slug>`; docs/agents.md).
 A bearer key in `Authorization`, no session (docs/agents.md).
 
 | door | kinds | answer |

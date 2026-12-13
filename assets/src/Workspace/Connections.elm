@@ -1,4 +1,4 @@
-module Workspace.Connections exposing (Conn, Model, Msg, Test, init, testWords, update, view)
+module Workspace.Connections exposing (Conn, Model, Msg, Test, init, needsPassword, testWords, update, view)
 
 {-| The Connections panel of a workspace's settings (`Workspace.Settings`):
 the Postgres databases its saved queries read, through read-only logins
@@ -7,9 +7,12 @@ the Postgres databases its saved queries read, through read-only logins
   - **An owner**: every connection (its name, what it is for, its host,
     port and database, how many queries use it), Add a connection (a
     name, what it is for, the URL template with `<password>` where the
-    password goes, a write-only password, why), Rotate its password (write
-    only: no door ever answers one), Test (the guard's findings, said as
-    sentences), and Delete (refused while a query names it).
+    password goes, a write-only password, why), Edit (what it is, its
+    URL; a URL that dials elsewhere or as someone else, or with a weaker
+    sslmode, needs the password again: a saved password goes only to the
+    address it was entered for), Rotate its password (write only: no door
+    ever answers one), Test (the guard's findings, said as sentences), and
+    Delete (refused while a query names it).
   - **A member**: the names and hosts, read only (the server answers the
     writes to an owner alone).
 
@@ -59,13 +62,22 @@ type alias Form =
     { name : String, description : String, url : String, password : String, why : String, busy : Bool, error : Maybe String }
 
 
-{-| What a connection's row is doing: nothing, its password being
-rotated, its deletion being confirmed, or busy.
+{-| What a connection's row is doing: nothing, being edited, its
+password being rotated, its deletion being confirmed, or busy.
 -}
 type Acting
     = Idle
+    | Editing EditForm
     | Rotating { password : String, busy : Bool, error : Maybe String }
     | Deleting { busy : Bool, error : Maybe String }
+
+
+{-| An edit of a connection: what it is, its URL, a password (required
+when the URL readdresses it: `needsPassword`), why. `was` is the URL as
+the edit opened it.
+-}
+type alias EditForm =
+    { was : String, description : String, url : String, password : String, why : String, busy : Bool, error : Maybe String }
 
 
 type TestState
@@ -90,6 +102,10 @@ type Msg
     | Field String String
     | Add
     | Added (Result Api.Error Conn)
+    | AskEdit Conn
+    | EditField String String String
+    | SaveEdit String
+    | Saved String (Result Api.Error Conn)
     | AskRotate String
     | RotatePassword String String
     | Rotate String
@@ -186,6 +202,64 @@ update msg model =
         Added (Err e) ->
             ( { model | adding = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.adding }, Cmd.none )
 
+        AskEdit c ->
+            let
+                url =
+                    Maybe.withDefault "" c.url
+            in
+            ( setActing c.name (Editing { was = url, description = c.description, url = url, password = "", why = "", busy = False, error = Nothing }) model, Cmd.none )
+
+        EditField name key value ->
+            case Dict.get name model.acting of
+                Just (Editing f) ->
+                    ( setActing name (Editing (setEditField key value f)) model, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SaveEdit name ->
+            case Dict.get name model.acting of
+                Just (Editing f) ->
+                    if f.busy || (needsPassword f.was f.url && f.password == "") then
+                        ( model, Cmd.none )
+
+                    else
+                        ( setActing name (Editing { f | busy = True, error = Nothing }) model
+                        , post model
+                            ("/" ++ name)
+                            ([ ( "description", Enc.string f.description ), ( "url", Enc.string f.url ) ]
+                                ++ (if f.password == "" then
+                                        []
+
+                                    else
+                                        [ ( "password", Enc.string f.password ) ]
+                                   )
+                                ++ (if String.trim f.why == "" then
+                                        []
+
+                                    else
+                                        [ ( "why", Enc.string f.why ) ]
+                                   )
+                            )
+                            (D.field "connection" connDecoder)
+                            (Saved name)
+                        )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        Saved name (Ok _) ->
+            -- The password leaves the model with the form.
+            ( setActing name Idle model, fetch model.config )
+
+        Saved name (Err e) ->
+            case Dict.get name model.acting of
+                Just (Editing f) ->
+                    ( setActing name (Editing { f | busy = False, error = Just (Api.errorMessage e) }) model, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
         AskRotate name ->
             ( setActing name (Rotating { password = "", busy = False, error = Nothing }) model, Cmd.none )
 
@@ -272,6 +346,69 @@ setField key value f =
 
         _ ->
             f
+
+
+setEditField : String -> String -> EditForm -> EditForm
+setEditField key value f =
+    case key of
+        "description" ->
+            { f | description = value, error = Nothing }
+
+        "url" ->
+            { f | url = value, error = Nothing }
+
+        "password" ->
+            { f | password = value, error = Nothing }
+
+        "why" ->
+            { f | why = value, error = Nothing }
+
+        _ ->
+            f
+
+
+{-| Whether an edit from the URL `was` to `now` needs the password again
+(the server's rule, `Aveline.Queries.Commands.readdressed?/2`, said
+plainly): anything before the `?` changed (the user, host, port or
+database), or a weaker sslmode. The server decides; this only says so
+before the press.
+-}
+needsPassword : String -> String -> Bool
+needsPassword was now =
+    let
+        ( wasBase, wasTls ) =
+            address was
+
+        ( nowBase, nowTls ) =
+            address now
+    in
+    String.trim was /= String.trim now && (wasBase /= nowBase || nowTls < wasTls)
+
+
+address : String -> ( String, Int )
+address url =
+    case String.split "?" (String.trim url) of
+        base :: query :: _ ->
+            ( base, tlsRank query )
+
+        base :: [] ->
+            ( base, 1 )
+
+        [] ->
+            ( "", 1 )
+
+
+tlsRank : String -> Int
+tlsRank query =
+    case String.split "=" (String.toLower query) of
+        [ "sslmode", "disable" ] ->
+            0
+
+        [ "sslmode", "verify-full" ] ->
+            2
+
+        _ ->
+            1
 
 
 {-| The guard's findings, as sentences a person reads.
@@ -396,9 +533,13 @@ ownerRow model c =
         Idle ->
             Html.div [ class "av-agent-token-row" ]
                 [ Html.button [ A.type_ "button", class "av-agent-btn", id ("conn-test-" ++ c.name), A.disabled (Dict.get c.name model.tests == Just Testing), E.onClick (RunTest c.name) ] [ Html.text "Test" ]
+                , Html.button [ A.type_ "button", class "av-agent-btn", id ("conn-edit-" ++ c.name), E.onClick (AskEdit c) ] [ Html.text "Edit" ]
                 , Html.button [ A.type_ "button", class "av-agent-btn", id ("conn-rotate-" ++ c.name), E.onClick (AskRotate c.name) ] [ Html.text "Rotate password" ]
                 , Html.button [ A.type_ "button", class "av-link-btn", id ("conn-delete-" ++ c.name), E.onClick (AskDelete c.name) ] [ Html.text "Delete" ]
                 ]
+
+        Editing f ->
+            editView c.name f
 
         Rotating r ->
             Html.div [ class "av-conn-act" ]
@@ -432,6 +573,65 @@ ownerRow model c =
         Nothing ->
             Html.text ""
     ]
+
+
+editView : String -> EditForm -> Html Msg
+editView name f =
+    let
+        required =
+            needsPassword f.was f.url
+
+        input key label kind value =
+            Html.div [ class "av-conn-field" ]
+                [ Html.label [ class "av-doc-label", A.for ("conn-edit-" ++ key ++ "-" ++ name) ] [ Html.text label ]
+                , Html.input
+                    ([ id ("conn-edit-" ++ key ++ "-" ++ name), class "av-input av-doc-field", A.type_ kind, A.value value, E.onInput (EditField name key) ]
+                        ++ (if kind == "password" then
+                                [ A.attribute "autocomplete" "new-password", A.required required, A.attribute "aria-describedby" ("conn-edit-pw-why-" ++ name) ]
+
+                            else
+                                []
+                           )
+                    )
+                    []
+                ]
+
+        -- Both sentences hold the same grid cell, the one not said hidden,
+        -- so the form keeps its height whichever is shown.
+        hint on words =
+            Html.span
+                [ class
+                    (if on then
+                        "av-conn-pw-line"
+
+                     else
+                        "av-conn-pw-line is-off"
+                    )
+                , A.attribute "aria-hidden"
+                    (if on then
+                        "false"
+
+                     else
+                        "true"
+                    )
+                ]
+                [ Html.text words ]
+    in
+    Html.div [ class "av-conn-act", id ("conn-edit-form-" ++ name) ]
+        [ input "description" "What it is" "text" f.description
+        , input "url" "URL" "text" f.url
+        , input "password" "Password" "password" f.password
+        , Html.p [ class "av-doc-meta av-doc-hint av-conn-pw-why", id ("conn-edit-pw-why-" ++ name) ]
+            [ hint (not required) "Leave it empty to keep the saved password."
+            , hint required "Required: this URL dials elsewhere, as someone else, or with weaker TLS, so give the password again. A saved password goes only to the address it was entered for."
+            ]
+        , input "why" "Why" "text" f.why
+        , Html.div [ class "av-agent-token-row" ]
+            [ Html.button [ A.type_ "button", class "av-agent-btn is-primary", id ("conn-edit-save-" ++ name), A.disabled (f.busy || (required && f.password == "")), E.onClick (SaveEdit name) ] [ Html.text "Save" ]
+            , Html.button [ A.type_ "button", class "av-agent-btn", E.onClick (Cancel name) ] [ Html.text "Cancel" ]
+            ]
+        , errorLine f.error
+        ]
 
 
 errorLine : Maybe String -> Html msg

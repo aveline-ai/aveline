@@ -6,7 +6,7 @@ defmodule Aveline.Docs.Sections do
   to the next heading of the same or a higher level, its subsections
   included (lifted from the Workshop's `Workshop.Docs.Sections`). The search's snippets name the heading they sit under by the
   same rule (`Aveline.Docs.Search`), so a snippet's heading is always one
-  `bin/workshop doc get SLUG --section` finds. Pure.
+  `aveline doc get SLUG --section` finds. Pure.
 
   A line inside a fenced code block is never a heading (a shell comment
   in a fence stays code): a line of up to three spaces then three

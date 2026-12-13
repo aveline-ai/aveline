@@ -2,7 +2,9 @@
 
 This file is loaded into every agent session (`CLAUDE.md` is a symlink to
 it), so it holds only what every task needs: rules, commands and pointers.
-Detail lives in `docs/` and stays there.
+Detail lives in `docs/` and stays there. The owner's numbered decisions,
+which the code and docs cite by number ("decision 12"), are
+[docs/decisions.md](docs/decisions.md).
 
 ## What Aveline v2 is
 
@@ -23,7 +25,7 @@ lift): a workspace's Chat on the server, lifted from the Workshop
 (threads, messages with images, asides, reactions, pins, archive, read
 marks, the bell, approval cards, releases, forms, grids), the deployer
 agent and its key, the agents' API (`/api/workspaces/<slug>/agent`,
-drivable by the Workshop's `bin/workshop`), the socket, and the tenancy
+driven by the `aveline` CLI: docs/agents.md), the socket, and the tenancy
 tests. PR 3 (the client lift): a workspace's page at `/w/<slug>` is the
 Workshop's chat lifted into Elm (`Workspace.*`, docs/client.md): Chat,
 threads, cards, forms, grids, the image viewer, Releases, the bell,
@@ -191,17 +193,15 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
   before forgery protection so a stranger never sees a 403.
 - **Dev routes** (`/dev/*`) exist only under `:dev_routes`, read at compile
   time; only `config/dev.exs` turns it on (`dev_routes_test.exs`).
-- **One migration** (`priv/repo/migrations/20261215000000_create_aveline.exs`),
-  edited in place by every v2 PR until the owner ships; never a second.
-  A database that ran it once never runs the edit: `bin/check` rebuilds a
-  stale test database itself (`bin/fresh-test-db`) and says when your dev
-  database needs `mix ecto.reset` (docs/testing.md, "The one migration").
-  **The first production deploy freezes it**: right after it, write
-  `priv/repo/FROZEN` (the file's sha256: docs/deploy.md, "Upgrades") and
-  from then on every schema change is a NEW migration, expand-only (a
-  rolling deploy runs old code on the new schema);
-  `test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
-  migration.
+- **The first migration is frozen** (`priv/repo/migrations/20261215000000_create_aveline.exs`):
+  the first production deploy (d29e991) ran it, and `priv/repo/FROZEN`
+  holds its sha256 (docs/deploy.md, "Upgrades"). Never edit it:
+  `test/aveline/frozen_migration_test.exs` fails on any edit. Every
+  schema change is a NEW migration, **expand-only** (add tables and
+  nullable columns, backfill, switch readers; drop only in a later
+  release), because a deploy runs the new migration while the old code
+  still serves. `bin/check` still rebuilds a test database built from
+  other migrations (`bin/fresh-test-db`; docs/testing.md, "The one migration").
 - **No LiveView, no Gleam** anywhere (`guards_test.exs`). No
   `Phoenix.Component`; the shell is `AvelineWeb.Shell`, plain functions.
 - **UI**: phone first. Screenshots at 390 and 320 portrait and 844x390
@@ -316,9 +316,11 @@ playwright/                      the smokes test-signin, test-chat, test-docs, t
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
                                  smoke-dbs, merge, gate, deploy; lib/ (trunk, worktrees)
-docs/                            identity, api, agents, queries, testing, design-system, client, deploy (the runbook)
+docs/                            decisions (the owner's, by number), identity, api, agents (the aveline CLI's
+                                 rules for a session), queries, testing, design-system, client, deploy (the runbook)
 ```
 
 ## Not built yet
 
-PR 9 the first instance.
+Nothing of the brief's nine pull requests: the first instance has been
+deployed (d29e991), and the first migration is frozen.

@@ -99,11 +99,14 @@ A rule comes from what the product should do, not from the code.
 
 ## The one migration
 
-v2 has one migration file, edited in place by every pull request until
-the first release. Ecto runs a migration once per database (by its
-version), so a database built before an edit never gets it: its tables
-are the old ones, and `mix test` fails with "relation does not exist".
-So:
+v2's first migration was edited in place by every pull request until
+the first production deploy (d29e991); it is frozen now (`priv/repo/FROZEN`,
+`frozen_migration_test.exs`), and every schema change is a new,
+expand-only migration (AGENTS.md). The rebuilds below still matter: Ecto
+runs a migration once per database (by its version), so a local database
+built from an older set of migrations (an old edit of the first one, or
+a branch's new one since dropped) never matches; `mix test` would fail
+with "relation does not exist". So:
 
 - **The test database** is checked before every `mix test` in `bin/check`
   (`bin/fresh-test-db`): each one it builds carries, as its comment

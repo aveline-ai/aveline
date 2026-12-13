@@ -65,6 +65,8 @@ defmodule Aveline.QueriesRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A password is 1,000 characters at most.\"}}"},
     {{:invalid, :password, :multiline}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A password is one line.\"}}"},
+    {{:invalid, :password, :readdress}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"This changes where the connection dials or as whom (its host, port, database, user, or a weaker sslmode): give the password again. A saved password goes only to the address it was entered for.\"}}"},
     {{:invalid, :why, :missing}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Say why, in a line: it is kept in the doc's history.\"}}"},
     {{:invalid, :why, :multiline}, 422,

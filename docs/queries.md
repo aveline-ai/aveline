@@ -24,6 +24,19 @@ An owner of the workspace gives a connection:
   instance's `CLOAK_KEY`), used only to dial, never shown again by any
   page or door, and never logged. "Rotate password" replaces it.
 
+**A saved password goes only to the address it was entered for.** An
+edit that changes where or as whom the connection dials (its host,
+port, database or user, or a weaker `sslmode`: `verify-full` to
+`require`, or anything to `disable`) needs the password again in the
+same request; without it the edit is refused and nothing changes.
+Otherwise one owner could point a connection another owner made at a
+server of their own and catch its password at the next test or run (v1
+refused this too). A new description, a stronger `sslmode`, or the same
+address written differently (the host's case, the default port spelled
+out) keeps the saved password. The settings' Edit form marks the
+password required, and says why, as soon as the URL readdresses the
+connection.
+
 Members and agents see a connection's name, description, host, port and
 database (useful, and not secret to them); the template and its user are
 the owners' to read. Only an owner, in a browser, creates, edits,

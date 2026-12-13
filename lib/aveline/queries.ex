@@ -6,7 +6,7 @@ defmodule Aveline.Queries do
 
       GET  connections                   the connections, by name (owners also read each URL template)
       POST connections                   an owner: {name, description, url, password, why?}
-      POST connections/:name             an owner: {description?, url?, why?}
+      POST connections/:name             an owner: {description?, url?, password?, why?} (a new address: the password again)
       POST connections/:name/password    an owner: {password, why?} (a rotation)
       POST connections/:name/delete      an owner: {why?} (refused while a query names it)
       POST connections/:name/test        an owner: dial it and ask the guard, now
@@ -119,22 +119,24 @@ defmodule Aveline.Queries do
     end
   end
 
-  @doc "`POST connections/:name {description?, url?, why?}`: an owner's; the password stays. `{connection}`."
+  @doc """
+  `POST connections/:name {description?, url?, password?, why?}`: an
+  owner's. A change of where or as whom it dials (host, port, database,
+  user, a weaker sslmode) needs the password again in the same request;
+  otherwise the stored one stays. `{connection}`.
+  """
   @spec update_connection_json(Scope.t(), who(), term(), term()) :: answer()
   def update_connection_json(scope, who, name, body) do
     with {:ok, user_id} <- owner(who),
          :ok <- acting(user_id),
          %{} = body <- (is_map(body) && body) || {:error, :not_a_request},
          %{} = current <- (Queries.name?(name) && Connections.get(scope, name)) || {:error, :not_found},
-         {:ok, description} <- valid(Queries.check_description(Map.get(body, "description", current.description))),
-         url = Map.get(body, "url", current.url),
-         {:ok, parsed} <- valid(Queries.check_template(url)),
-         {:ok, why} <- valid(Queries.check_why(body["why"] || "Changed.")) do
-      fields = Map.merge(parsed, %{description: description, url: String.trim(url), why: why})
-
-      case Connections.update(scope, name, fields, user_id) do
+         {:ok, command} <- Commands.parse_edit_connection(body),
+         {:ok, edit} <- Commands.decide_edit_connection(command, current) do
+      case Connections.update(scope, name, edit, user_id) do
         {:ok, c} -> {:ok, ok([{"connection", connection_json(c, who)}])}
         {:error, :not_found} -> {:error, :not_found}
+        {:error, :no_key} -> {:error, {:conflict, {:key, :no_key}}}
       end
     end
   end

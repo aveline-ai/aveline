@@ -1746,6 +1746,11 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-conn-desc { margin: 0; font-size: var(--fs-sm); color: var(--fg-secondary); }
 .av-conn-meta { margin: 0; }
 .av-conn-act, .av-conn-field { display: flex; flex-direction: column; gap: 6px; }
+/* The edit's password line: both sentences share one grid cell and the
+   one not said is hidden, so the form never changes height. */
+.av-conn-pw-why { display: grid; }
+.av-conn-pw-line { grid-area: 1 / 1; }
+.av-conn-pw-line.is-off { visibility: hidden; }
 .av-conn-test { margin: 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--fg-secondary); }
 .av-conn-test.is-error { padding-left: 0; color: var(--fg-error); }
 
