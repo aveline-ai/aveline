@@ -11,9 +11,12 @@
    reader's own set right on a soft tint; a day's separator; the agent's
    status pinned under the title; chips over the composer; the release
    card. The whole page is the visual viewport's height under the host's
-   chrome (`--av-vh`, set by workspace.js as an iPhone's keyboard opens,
-   less `--av-offset`, the height of whatever the host draws above
-   it), so the composer rides on the keyboard.
+   chrome (`--av-vh`, set by workspace.js while a phone's keyboard is
+   open and taken away when it closes: 100dvh then; less `--av-offset`,
+   the height of whatever the host draws above it), so the composer rides
+   on the keyboard. The host's frame must be no taller (03-shell's
+   `.av-shell` follows `--av-vh` too), or the document scrolls under the
+   keyboard and takes the composer with it.
 
    Nothing moves when a control changes: the head, the status line, the
    chip row and the composer are fixed heights; badges keep their room;

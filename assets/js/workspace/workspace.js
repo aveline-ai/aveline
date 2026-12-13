@@ -399,24 +399,42 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   });
 
   // ---- The visual viewport: the keyboard ----
-  // iOS keeps the layout viewport when its keyboard opens and shrinks only
-  // the visual one; the Workspace sizes itself to that (`--av-vh`) and
-  // keeps the page at its top, so the composer sits on the keyboard and
-  // the newest message stays in view.
+  // iOS (and Chrome on Android) keeps the layout viewport when its keyboard
+  // opens and shrinks only the visual one. While that is so on a workspace
+  // page, `--av-vh` is the visual viewport's height: the page sizes itself
+  // to it and its frame is no taller (05-workspace's `.av-chat`, 03-shell's
+  // `.av-shell`), so the composer sits on the keyboard, the newest message
+  // stays in view and the document has nothing to scroll. Otherwise the
+  // property is taken away and the sheets fall back to 100dvh: a height
+  // left over from another page, a keyboard or the other way up never
+  // sizes anything.
   const vv = window.visualViewport;
   if (vv) {
+    const root = document.documentElement;
+    const keyboardUp = () => !!document.querySelector(".av-chat") && window.innerHeight - vv.height > 1;
+    // The page back at its top: the browser scrolls a document (or pans
+    // the visual viewport inside the layout one: `offsetTop`) to keep the
+    // caret in view, which would carry the composer off the keyboard. A
+    // scrollTo that moves nothing fires no event, so this cannot loop.
+    const settle = () => {
+      if (keyboardUp() && (window.scrollY !== 0 || vv.offsetTop !== 0)) window.scrollTo(0, 0);
+    };
     const fit = () => {
-      if (!document.querySelector(".av-chat")) return;
       // Pinned is what the reader last was (the scroll's own record, which
       // a glide keeps), not what the pane measures mid-resize.
       const el = pane();
       const pinned = el && (lastAt !== false || nearBottom(el));
-      document.documentElement.style.setProperty("--av-vh", `${Math.round(vv.height)}px`);
-      if (window.scrollY !== 0 && vv.height < window.innerHeight) window.scrollTo(0, 0);
+      if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
+      else root.style.removeProperty("--av-vh");
+      settle();
       if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) p.scrollTop = p.scrollHeight; });
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);
+    // The document's own scroll moves the layout viewport and tells the
+    // visual one nothing. A pane's scroll does not bubble to the window,
+    // so the reader's place in the thread is never touched here.
+    window.addEventListener("scroll", settle, { passive: true });
   }
 };
 
