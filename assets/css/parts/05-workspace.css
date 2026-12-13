@@ -59,6 +59,9 @@
      composer aligned with them. The page is the viewport's full width; the
      words are not. */
   --av-measure: 760px;
+  /* A doc's reading column: Aveline v1's (its .doc-layout, 1200px with
+     28px sides: 1144px of words), so a chart in a doc can be read. */
+  --av-doc-measure: 1144px;
 }
 @media (min-width: 1600px) { :root { --av-measure: 820px; } }
 
@@ -1384,6 +1387,15 @@ ol.av-md-list { list-style: decimal outside; }
 .av-doc-lead { margin: 0 0 6px; font-size: 16px; line-height: 1.55; color: var(--fg); }
 .av-doc-meta { margin: 0; font-size: var(--fs-xs); color: var(--av-muted); }
 .av-doc .av-md { font-size: 16px; line-height: 1.6; max-width: 72ch; }
+/* A doc's page, its history and their held places read at v1's doc width
+   (--av-doc-measure; v1 kept no narrower measure for its words), with
+   28px of room each side when the pane is narrower; the head aligns
+   (its measure less the log's own 12px sides). */
+@media (min-width: 1024px) {
+  .av-docs-detail-head { --av-measure: min(var(--av-doc-measure), 100% - 80px); }
+  .av-docs-detail-head ~ .av-detail-log > .av-detail { max-width: min(var(--av-doc-measure), 100% - 56px); }
+  .av-docs-detail-head ~ .av-detail-log .av-md { max-width: none; }
+}
 .av-doc .av-md-h { margin: 28px 0 12px; font-weight: 700; color: var(--fg-strong); }
 .av-doc .av-md-h.is-h1 { font-size: 24px; padding-bottom: 8px; border-bottom: 1px solid var(--av-line); }
 .av-doc .av-md-h.is-h2 { font-size: 19px; padding-bottom: 6px; border-bottom: 1px solid var(--av-line); }
@@ -1449,6 +1461,16 @@ ol.av-md-list { list-style: decimal outside; }
 av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-chart-canvas.is-table { height: 0; }
 .av-chart-skel { height: 200px; border-radius: var(--round-md); }
+/* A plot (a line, bar or combo chart; `is-plot`) is as tall as its width
+   suits (about 16:7, never under 280px nor over 440px), and its body keeps
+   that height in every state (waiting, drawn, failed, run again): nothing
+   under it moves when the rows come. */
+.av-chart.is-plot { container-type: inline-size; --av-plot-h: clamp(280px, 44cqi, 440px); }
+.av-chart.is-plot .av-chart-body { display: flex; flex-direction: column; height: var(--av-plot-h); overflow: hidden; }
+.av-chart.is-plot .av-chart-canvas { flex: 1 1 0; min-height: 0; height: auto; }
+.av-chart.is-plot .av-chart-canvas.is-table { flex: none; height: 0; }
+.av-chart.is-plot .av-chart-skel { flex: 1 1 0; height: auto; }
+.av-chart.is-plot .av-chart-state, .av-chart.is-plot .av-chart-note { flex: none; }
 .av-chart-state {
   margin: 0; padding: 14px 16px; border-radius: var(--round-md); background: var(--av-field);
   font-size: var(--fs-sm); color: var(--fg-secondary); overflow-wrap: anywhere;
@@ -1564,12 +1586,23 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-doc-line .av-ref { font-size: var(--fs-xs); font-weight: 600; max-width: min(24ch, 60%); vertical-align: bottom; }
 .av-doc-line-count { white-space: nowrap; }
 .av-doc-line-gone { text-decoration: line-through; }
-.av-msg-chart { margin: 8px 0 4px; min-width: 0; width: min(560px, 100%); }
+/* A message that draws a chart takes the conversation's whole column (the
+   owner: "you really need it to take as much space as available"): its
+   group, its row and its bubble stretch; the group's other messages keep
+   their usual width. Its plot is the doc's (`is-plot`), and never taller
+   than the thread shows at once (a phone held sideways): the log is a
+   size container only while it holds a chart. */
+.av-group.has-chart { align-self: stretch; max-width: 100%; }
+.av-group.has-chart .av-msg-row:not(.has-chart) { max-width: 92%; }
+.av-msg-row.has-chart { align-self: stretch; }
+.av-msg-row.has-chart > .av-msg { flex: 1 1 auto; }
+@media (max-width: 599.98px) { .av-group.has-chart:not(.is-mine) .av-group-body { padding-left: 0; } }
+.av-log:has(.av-msg-chart) { container-type: size; }
+.av-msg-chart { margin: 8px 0 4px; min-width: 0; }
 .av-msg-chart .av-chart { margin: 0; }
-.av-msg-chart .av-chart-body { height: 220px; overflow: hidden; position: relative; }
-.av-msg-chart av-chart, .av-msg-chart .av-chart-canvas { height: 220px; }
-.av-msg-chart .av-chart-canvas.is-table { height: 0; }
-.av-msg-chart .av-chart-skel { height: 220px; }
+.av-msg-chart .av-chart.is-plot { --av-plot-h: min(clamp(280px, 44cqi, 440px), max(140px, 100cqh - 32px)); }
+.av-msg-chart .av-chart:not(.is-plot) .av-chart-body { height: 220px; overflow: hidden; position: relative; }
+.av-msg-chart .av-chart:not(.is-plot) .av-chart-skel { height: 220px; }
 .av-msg-chart .av-chart-table { max-height: 220px; overflow: hidden; }
 .av-msg-chart-open { display: inline-block; margin-top: 4px; font-size: var(--fs-xs); }
 @media (max-width: 480px) { .av-doc-line { margin-left: 8px; } }

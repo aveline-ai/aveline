@@ -4338,7 +4338,7 @@ rowView model row =
         Group g ->
             Html.div
                 [ class "av-group"
-                , classList [ ( "is-mine", g.mine ), ( "is-agent", isAgent g.author ) ]
+                , classList [ ( "is-mine", g.mine ), ( "is-agent", isAgent g.author ), ( "has-chart", List.any hasChart g.messages ) ]
                 ]
                 [ Html.div [ class "av-group-head" ]
                     (if g.mine then
@@ -4449,10 +4449,10 @@ on a touch screen; its room is kept either way, so nothing moves).
 -}
 messageView : Model -> Message -> Html Msg
 messageView model m =
-    Html.div [ class "av-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ) ] ]
+    Html.div [ class "av-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ), ( "has-chart", hasChart m ) ] ]
         [ Html.div
             [ class "av-msg"
-            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ), ( "has-form", m.form /= Nothing ) ]
+            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ), ( "has-form", m.form /= Nothing ), ( "has-chart", hasChart m ) ]
             , id ("av-m-" ++ String.fromInt m.id)
             ]
             ((if m.aside then
@@ -4684,6 +4684,28 @@ bodyView model m =
                     Right source ->
                         [ chart source ]
             )
+
+
+{-| Whether a message draws a chart (its words hold a `chart` block, and
+it is words, not a form or a form's answer): such a message's bubble takes
+the whole width of the conversation's column, so the chart can be read.
+-}
+hasChart : Message -> Bool
+hasChart m =
+    m.form
+        == Nothing
+        && m.answersTo
+        == Nothing
+        && List.any
+            (\part ->
+                case part of
+                    Right _ ->
+                        True
+
+                    Left _ ->
+                        False
+            )
+            (chartParts m.body)
 
 
 {-| A message's words split at its `chart` fences: the text between, and

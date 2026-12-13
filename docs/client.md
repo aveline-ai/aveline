@@ -151,6 +151,29 @@ A **chart** (a fenced `chart` block naming a saved query) draws in a doc
 and in a chat message (`Workspace.Chart`): the `<av-chart>` element loads
 ECharts (`/vendor/echarts.esm.min.js`) only when one comes on screen.
 
+- A plot (line, bar, combo) is as tall as its width suits, about 16:7,
+  never under 280px nor over 440px (CSS container units on the figure),
+  and its box keeps that height while it waits, once drawn, on Run again
+  and on a failure: nothing under it moves. It redraws to its box when the
+  box changes (a `ResizeObserver`), without animation.
+- In the chat, a message that draws a chart (`has-chart` on its group,
+  row and bubble) takes the conversation's whole column, its text first;
+  the group's other messages keep their width. On a phone the bubble
+  starts under the avatar. Its plot is never taller than the thread shows
+  at once (a phone held sideways).
+- Date ticks thin out to the width: a label that would overlap another is
+  not drawn (ECharts' `hideOverlap`), and a day close enough to a month's
+  first to touch its name ("29Oct") is left out (`timeLabel`). The legend
+  wraps, and the plot starts under its rows.
+- A doc's page and its history read at Aveline v1's doc width
+  (`--av-doc-measure`, 1144px: v1's `.doc-layout`, 1200px less its 28px
+  sides), with 28px each side when the pane is narrower.
+
+A message's words are text, never markup (`Workspace.Text`): `backticks`
+are code, addresses links, and `**words**` bold (the one piece of
+Markdown's emphasis a message keeps, since agents write it); anything else
+is drawn as written.
+
 Skills, when they come, use it the same way: draw a section through
 `TwoPane.view` from `Workspace.Page` (`railView`, `contentView`), never a
 frame of its own.

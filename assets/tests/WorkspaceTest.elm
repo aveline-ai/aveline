@@ -505,6 +505,30 @@ suite =
                 \_ -> Text.tokens "a ` b" |> Expect.equal [ Plain "a ` b" ]
             , test "a javascript: address is never a link" <|
                 \_ -> Text.tokens "javascript:alert(1)" |> Expect.equal [ Plain "javascript:alert(1)" ]
+            , test "**words** are bold, as an agent writes them" <|
+                \_ ->
+                    Text.tokens "Games per day, from **Metrics growth**: see **this** and **that**"
+                        |> Expect.equal [ Plain "Games per day, from ", Strong "Metrics growth", Plain ": see ", Strong "this", Plain " and ", Strong "that" ]
+            , test "a ** with no partner, an empty pair, spaces inside or a line break stay as written" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Text.tokens "2 ** 8 is 256" |> Expect.equal [ Plain "2 ** 8 is 256" ]
+                        , \_ -> Text.tokens "a **** b" |> Expect.equal [ Plain "a **** b" ]
+                        , \_ -> Text.tokens "a ** b ** c" |> Expect.equal [ Plain "a ** b ** c" ]
+                        , \_ -> Text.tokens "**a\nb**" |> Expect.equal [ Plain "**a\nb**" ]
+                        ]
+                        ()
+            , test "code wins over bold, and bold is words, never markup" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Text.tokens "`**x**` **<b>y</b>**" |> Expect.equal [ Code "**x**", Plain " ", Strong "<b>y</b>" ]
+                        , \_ ->
+                            Html.div [] (Text.view "from **Metrics growth**:")
+                                |> Query.fromHtml
+                                |> Query.find [ tag "strong" ]
+                                |> Query.has [ text "Metrics growth" ]
+                        ]
+                        ()
             ]
         , describe "rows"
             [ test "one author's messages close together are one group; answers are no row" <|

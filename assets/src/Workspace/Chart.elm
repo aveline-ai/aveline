@@ -384,7 +384,9 @@ view ctx body =
                         )
                         []
             in
-            Html.figure [ class "av-chart", A.attribute "data-query" spec.query ]
+            -- A plot's box (`is-plot`) keeps one height in every state, so
+            -- nothing moves when its rows come, run again or change.
+            Html.figure [ class "av-chart", A.classList [ ( "is-plot", spec.draw /= Table ) ], A.attribute "data-query" spec.query ]
                 [ Html.figcaption [ class "av-chart-head" ]
                     [ Html.span [ class "av-chart-title" ] [ Html.text (Maybe.withDefault spec.query spec.title) ]
                     , Html.span [ class "av-chart-meta" ]
