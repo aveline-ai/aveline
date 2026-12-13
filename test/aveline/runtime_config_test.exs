@@ -12,7 +12,7 @@ defmodule Aveline.RuntimeConfigTest do
     "SECRET_KEY_BASE" => String.duplicate("k", 64),
     "PHX_HOST" => "aveline.example.com"
   }
-  @optional ~w(SIGNUP CLIENT_IP_HEADER PHX_SCHEME POSTMARK_TOKEN)
+  @optional ~w(SIGNUP CLIENT_IP_HEADER PHX_SCHEME POSTMARK_TOKEN QUERY_READ_ALL_HOSTS QUERY_OWN_SERVER)
 
   defp read(env, extra) do
     saved = for name <- Map.keys(@required) ++ @optional, into: %{}, do: {name, System.get_env(name)}
@@ -43,5 +43,19 @@ defmodule Aveline.RuntimeConfigTest do
   test "production: HTTPS only with HSTS for an https address, nothing for an http one" do
     assert read(:prod, %{})[:force_ssl] == [rewrite_on: [:x_forwarded_proto], hsts: true, host: "aveline.example.com"]
     assert read(:prod, %{"PHX_SCHEME" => "http"})[:force_ssl] == nil
+  end
+
+  test "the saved queries' operator settings, in production and elsewhere; unset is today's behaviour" do
+    for env <- [:prod, :dev] do
+      assert read(env, %{})[:query_read_all_hosts] == []
+      assert read(env, %{})[:query_own_server] == :refuse
+
+      set = read(env, %{"QUERY_READ_ALL_HOSTS" => "db.internal", "QUERY_OWN_SERVER" => "other_databases"})
+      assert set[:query_read_all_hosts] == [{:host, "db.internal"}]
+      assert set[:query_own_server] == :other_databases
+
+      assert_raise RuntimeError, ~r/QUERY_READ_ALL_HOSTS/, fn -> read(env, %{"QUERY_READ_ALL_HOSTS" => "a b"}) end
+      assert_raise RuntimeError, ~r/QUERY_OWN_SERVER/, fn -> read(env, %{"QUERY_OWN_SERVER" => "all"}) end
+    end
   end
 end

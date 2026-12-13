@@ -45,6 +45,22 @@ defmodule Aveline.Settings do
   @spec query_allow() :: [Aveline.Queries.AddressRules.allow()]
   def query_allow, do: Application.get_env(:aveline, :query_connection_allow, [])
 
+  @doc """
+  The operator's settings for where a connection may point and what the
+  role guard accepts there (`Aveline.Queries.AddressRules.operator/0`):
+  QUERY_CONNECTION_ALLOW, QUERY_CONNECTION_PORTS, QUERY_OWN_SERVER,
+  QUERY_READ_ALL_HOSTS.
+  """
+  @spec query_operator() :: Aveline.Queries.AddressRules.operator()
+  def query_operator do
+    %{
+      allow: query_allow(),
+      ports: query_ports(),
+      own_server: Application.get_env(:aveline, :query_own_server, :refuse),
+      read_all: Application.get_env(:aveline, :query_read_all_hosts, [])
+    }
+  end
+
   @doc "The ports a connection may use (QUERY_CONNECTION_PORTS)."
   @spec query_ports() :: [pos_integer()]
   def query_ports,

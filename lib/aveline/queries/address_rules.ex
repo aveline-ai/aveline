@@ -19,12 +19,34 @@ defmodule Aveline.Queries.AddressRules do
   TLS: required for every address not allowed by name or range (a
   `sslmode=disable` is refused there); an allowed address may say
   `sslmode=disable`, and is dialled without TLS unless its template asks.
+
+  Two more operator settings, passed in as data (`t:operator/0`), never
+  read here: `QUERY_OWN_SERVER` (`:refuse`, the default: the instance's
+  own database server is refused whole; `:other_databases`: on that server
+  only a database that is not the instance's own) and
+  `QUERY_READ_ALL_HOSTS` (`read_all_host?/3`: where the role guard accepts
+  a login that is a member of `pg_read_all_data`; matched by the same
+  matcher as the allow list).
   """
 
   import Bitwise
 
   @type ip :: :inet.ip_address()
   @type allow :: {:host, String.t()} | {:cidr, ip(), non_neg_integer()}
+  @type own_server :: :refuse | :other_databases
+
+  @typedoc """
+  The operator's settings for where a connection may point, read at boot
+  (config/runtime.exs, `Aveline.BootConfig`) and handed in by the dial:
+  `QUERY_CONNECTION_ALLOW`, `QUERY_CONNECTION_PORTS`, `QUERY_OWN_SERVER`
+  and `QUERY_READ_ALL_HOSTS`.
+  """
+  @type operator :: %{
+          required(:allow) => [allow()],
+          required(:ports) => [pos_integer()],
+          required(:own_server) => own_server(),
+          required(:read_all) => [allow()]
+        }
   @type refusal ::
           :loopback
           | :private
@@ -115,6 +137,24 @@ defmodule Aveline.Queries.AddressRules do
   def normalize({0, 0, 0, 0, 0, 0xFFFF, hi, lo}), do: {hi >>> 8, hi &&& 0xFF, lo >>> 8, lo &&& 0xFF}
   def normalize(ip), do: ip
 
+  @doc """
+  `QUERY_OWN_SERVER`: `refuse` (or unset: the default) or
+  `other_databases`. `{:ok, setting}` or `:error`.
+  """
+  @spec parse_own_server(String.t() | nil) :: {:ok, own_server()} | :error
+  def parse_own_server(value) when value in [nil, "", "refuse"], do: {:ok, :refuse}
+  def parse_own_server("other_databases"), do: {:ok, :other_databases}
+  def parse_own_server(_), do: :error
+
+  @doc "An allow list as the operator would write it (hosts and CIDRs, comma-separated): what the boot log says."
+  @spec render_allow([allow()]) :: String.t()
+  def render_allow(list) do
+    Enum.map_join(list, ", ", fn
+      {:host, h} -> h
+      {:cidr, ip, bits} -> "#{:inet.ntoa(ip)}/#{bits}"
+    end)
+  end
+
   defp max_bits({_, _, _, _}), do: 32
   defp max_bits({_, _, _, _, _, _, _, _}), do: 128
 
@@ -194,32 +234,35 @@ defmodule Aveline.Queries.AddressRules do
   @doc """
   The rule, at dial time, for a connection to `host` (as written) that
   resolved to `ip`, on `port`, naming `database`, wanting `tls` (`:off`,
-  `:on` or `:verify`): `:ok` with how to dial (`{:ok, :tls | :plain}`), or
-  `{:error, refusal}`.
+  `:on` or `:verify`), under the operator's settings: `:ok` with how to
+  dial (`{:ok, :tls | :plain}`), or `{:error, refusal}`.
 
-    * The instance's own database SERVER is refused always, allow list or
-      not: its host name as configured, every address it resolves to, at
-      any port and any database name (else an owner could point a
+    * The instance's own database SERVER (its host name as configured,
+      every address it resolves to, at any port; when it is on a loopback
+      address, every loopback address) is refused whole, allow list or
+      not, while `own_server` is `:refuse` (else an owner could point a
       connection at the server with another name or port and guess
-      passwords through the test door); when it is on a loopback address,
-      every loopback address.
+      passwords through the test door). With `:other_databases` only the
+      instance's own DATABASE name is refused there (compared exactly, as
+      Postgres compares a connection's database name); the session's own
+      answer is asked again after connecting (`instance_check/2`).
     * A port outside `ports` is refused.
     * An address that is not public is refused unless allowed by name or
       range.
     * TLS is required for every address the operator did not allow.
   """
-  @spec check(String.t(), ip(), pos_integer(), String.t(), :off | :on | :verify, [allow()], [pos_integer()], instance()) ::
+  @spec check(String.t(), ip(), pos_integer(), String.t(), :off | :on | :verify, operator(), instance()) ::
           {:ok, :tls | :plain} | {:error, refusal()}
-  def check(host, ip, port, database, tls, allow, ports, instance) do
+  def check(host, ip, port, database, tls, operator, instance) do
     # An IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4
     # address, for every comparison below.
     ip = normalize(ip)
     instance = %{instance | ips: Enum.map(instance.ips, &normalize/1)}
-    allowed = allowed?(host, ip, allow)
+    allowed = allowed?(host, ip, operator.allow)
 
     cond do
-      instance_server?(host, ip, port, database, instance) -> {:error, :instance}
-      port not in ports -> {:error, :port}
+      own?(host, ip, port, database, instance, operator.own_server) -> {:error, :instance}
+      port not in operator.ports -> {:error, :port}
       not allowed and classify(ip) != :public -> {:error, classify(ip)}
       not allowed and tls == :off -> {:error, :tls_required}
       tls == :off -> {:ok, :plain}
@@ -227,15 +270,42 @@ defmodule Aveline.Queries.AddressRules do
     end
   end
 
-  defp instance_server?(host, ip, port, database, instance) do
-    if Map.get(instance, :exact, false) do
-      ip in instance.ips and port == instance.port and database == instance.database
-    else
-      named = is_binary(instance[:host]) and String.downcase(host) == String.downcase(instance.host)
-      loopback = Enum.any?(instance.ips, &(classify(&1) == :loopback)) and classify(ip) == :loopback
-      named or ip in instance.ips or loopback
+  # Whether the dial reaches what the instance refuses of its own: the
+  # exact database (the suite's and dev's rule, whatever the setting), the
+  # whole server (`:refuse`), or, on that server, the instance's own
+  # database name (`:other_databases`).
+  defp own?(host, ip, port, database, instance, own_server) do
+    cond do
+      Map.get(instance, :exact, false) ->
+        ip in instance.ips and port == instance.port and database == instance.database
+
+      not instance_server?(host, ip, instance) ->
+        false
+
+      own_server == :refuse ->
+        true
+
+      own_server == :other_databases ->
+        database == instance.database
     end
   end
+
+  defp instance_server?(host, ip, instance) do
+    named = is_binary(instance[:host]) and String.downcase(host) == String.downcase(instance.host)
+    loopback = Enum.any?(instance.ips, &(classify(&1) == :loopback)) and classify(ip) == :loopback
+    named or ip in instance.ips or loopback
+  end
+
+  @doc """
+  Whether the operator listed this connection's server in
+  `QUERY_READ_ALL_HOSTS`: the same matcher as the allow list
+  (`allowed?/3`: a host name entry by the name the template gives, whose
+  resolution is the address dialled; a CIDR by the address dialled, an
+  IPv4-mapped IPv6 address as the IPv4 address it is). Where the dial goes
+  at all is `check/7`'s: this decides only what the role guard accepts.
+  """
+  @spec read_all_host?(String.t(), ip(), [allow()]) :: boolean()
+  def read_all_host?(host, ip, read_all), do: allowed?(host, normalize(ip), read_all)
 
   @doc "What a person is told for a refusal (an owner reads it on the connection's test)."
   @spec sentence(refusal() | :resolve) :: String.t()

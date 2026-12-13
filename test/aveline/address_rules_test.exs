@@ -81,6 +81,10 @@ defmodule Aveline.AddressRulesTest do
   @instance %{ips: [{127, 0, 0, 1}], port: 5432, database: "aveline", exact: true}
   @ports A.default_ports()
 
+  # The operator's settings, as the dial hands them in.
+  defp op(allow, own_server \\ :refuse, read_all \\ []),
+    do: %{allow: allow, ports: @ports, own_server: own_server, read_all: read_all}
+
   defp check(host, ip, opts \\ []) do
     {:ok, allow} = A.parse_allow(Keyword.get(opts, :allow, ""))
 
@@ -90,8 +94,7 @@ defmodule Aveline.AddressRulesTest do
       Keyword.get(opts, :port, 5432),
       Keyword.get(opts, :db, "app"),
       Keyword.get(opts, :tls, :on),
-      allow,
-      @ports,
+      op(allow),
       @instance
     )
   end
@@ -118,7 +121,7 @@ defmodule Aveline.AddressRulesTest do
   test "check: the instance's own database SERVER is refused always: any port, any database, allowed or not" do
     instance = %{ips: [{10, 0, 0, 5}], host: "db.internal", port: 5432, database: "aveline"}
     {:ok, allow} = A.parse_allow("10.0.0.0/8,db.internal")
-    refuse = fn host, ip, port, db -> A.check(host, ip!(ip), port, db, :off, allow, @ports, instance) end
+    refuse = fn host, ip, port, db -> A.check(host, ip!(ip), port, db, :off, op(allow), instance) end
 
     assert refuse.("10.0.0.5", "10.0.0.5", 5432, "aveline") == {:error, :instance}
     # Another database name or port on that server: the password-guessing route.
@@ -134,7 +137,7 @@ defmodule Aveline.AddressRulesTest do
     {:ok, all} = A.parse_allow("127.0.0.0/8,::1/128,localhost")
 
     for ip <- ["127.0.0.1", "127.0.0.2", "::1"] do
-      assert A.check("x", ip!(ip), 5433, "other", :off, all, @ports, local) == {:error, :instance}, ip
+      assert A.check("x", ip!(ip), 5433, "other", :off, op(all), local) == {:error, :instance}, ip
     end
   end
 
@@ -159,7 +162,7 @@ defmodule Aveline.AddressRulesTest do
         ] do
       {:ok, list} = A.parse_allow(allow)
       inst = if ip == ip!("10.0.0.5"), do: %{instance | ips: [mapped.("10.0.0.5")]}, else: instance
-      assert A.check("x", ip, 5432, "app", :off, list, @ports, inst) == expected, "#{allow} #{inspect(ip)}"
+      assert A.check("x", ip, 5432, "app", :off, op(list), inst) == expected, "#{allow} #{inspect(ip)}"
     end
   end
 
@@ -180,8 +183,107 @@ defmodule Aveline.AddressRulesTest do
 
   test "a name that resolves to a private address is judged by the address" do
     {:ok, ip} = Aveline.Queries.Dial.resolve("localhost")
-    assert A.check("localhost", ip, 5432, "app", :on, [], @ports, @instance) == {:error, :loopback}
+    assert A.check("localhost", ip, 5432, "app", :on, op([]), @instance) == {:error, :loopback}
     assert {:error, "That host name does not resolve."} = Aveline.Queries.Dial.resolve("no-such-host.invalid")
+  end
+
+  describe "QUERY_OWN_SERVER: the instance's own server, by the operator's setting" do
+    # A release's instance (no exact rule): its database on a managed
+    # cluster at 10.0.0.5, named db.internal, the address allowed.
+    @own %{ips: [{10, 0, 0, 5}], host: "db.internal", port: 5432, database: "aveline_prod"}
+
+    test "own server x setting x database name: only the instance's own database name is refused when other_databases" do
+      {:ok, allow} = A.parse_allow("10.0.0.0/8,db.internal")
+
+      for {host, ip, port} <- [
+            {"10.0.0.5", "10.0.0.5", 5432},
+            {"DB.internal", "10.0.0.9", 5432},
+            {"x", "::ffff:10.0.0.5", 6432}
+          ],
+          {db, refuse, other} <- [
+            {"aveline_prod", {:error, :instance}, {:error, :instance}},
+            {"analytics", {:error, :instance}, {:ok, :plain}},
+            {"postgres", {:error, :instance}, {:ok, :plain}},
+            # Postgres takes a connection's database name as written: a case
+            # variant is another database (or none). If it were the same
+            # one, the server's own answer refuses it after connecting
+            # (instance_check/2, below).
+            {"AVELINE_PROD", {:error, :instance}, {:ok, :plain}},
+            {"Aveline_Prod", {:error, :instance}, {:ok, :plain}}
+          ] do
+        assert A.check(host, ip!(ip), port, db, :off, op(allow, :refuse), @own) == refuse, "#{host} #{db} refuse"
+        assert A.check(host, ip!(ip), port, db, :off, op(allow, :other_databases), @own) == other, "#{host} #{db} other"
+      end
+    end
+
+    test "other_databases changes nothing else: the allow list, the ports, TLS, a neighbour" do
+      # Not allowed: the own server's private address is refused as private.
+      assert A.check("10.0.0.5", ip!("10.0.0.5"), 5432, "analytics", :on, op([], :other_databases), @own) ==
+               {:error, :private}
+
+      {:ok, allow} = A.parse_allow("10.0.0.0/8")
+
+      assert A.check("10.0.0.5", ip!("10.0.0.5"), 22, "analytics", :on, op(allow, :other_databases), @own) ==
+               {:error, :port}
+
+      assert A.check("10.0.0.5", ip!("10.0.0.5"), 5432, "analytics", :on, op(allow, :other_databases), @own) ==
+               {:ok, :tls}
+
+      # A public own server: TLS still required when nothing allows it.
+      public = %{@own | ips: [{203, 0, 113, 9}], host: "db.example.com"}
+
+      assert A.check("db.example.com", ip!("203.0.113.9"), 5432, "analytics", :off, op([], :other_databases), public) ==
+               {:error, :tls_required}
+
+      assert A.check("db.example.com", ip!("203.0.113.9"), 5432, "aveline_prod", :on, op([], :other_databases), public) ==
+               {:error, :instance}
+    end
+
+    test "the own server listed in QUERY_READ_ALL_HOSTS but QUERY_OWN_SERVER unset: still refused as the own server" do
+      {:ok, list} = A.parse_allow("10.0.0.0/8,db.internal")
+
+      for db <- ["aveline_prod", "analytics"] do
+        assert A.check("db.internal", ip!("10.0.0.5"), 5432, db, :off, op(list, :refuse, list), @own) ==
+                 {:error, :instance}
+      end
+    end
+
+    test "after connecting, from what the server says, both ways: the own database refused, a lookup failure refused" do
+      me = {"aveline_prod", "7691056949800126966"}
+
+      for {session, instance, expected} <- [
+            {{:ok, me}, {:ok, me}, {:error, :instance}},
+            {{:ok, {"analytics", "7691056949800126966"}}, {:ok, me}, :ok},
+            {{:ok, {"AVELINE_PROD", "7691056949800126966"}}, {:ok, me}, :ok},
+            {:error, {:ok, me}, {:error, :identity}},
+            {{:ok, {"analytics", "7691056949800126966"}}, :error, {:error, :identity}},
+            {:error, :error, {:error, :identity}}
+          ] do
+        assert A.instance_check(session, instance) == expected, inspect({session, instance})
+      end
+    end
+
+    test "the setting: refuse (or unset) and other_databases; anything else stops the boot" do
+      assert A.parse_own_server(nil) == {:ok, :refuse}
+      assert A.parse_own_server("") == {:ok, :refuse}
+      assert A.parse_own_server("refuse") == {:ok, :refuse}
+      assert A.parse_own_server("other_databases") == {:ok, :other_databases}
+      for bad <- ["yes", "Other_databases", "all", " refuse"], do: assert(A.parse_own_server(bad) == :error, bad)
+    end
+  end
+
+  test "read_all_host?: the allow list's matcher, on the address dialled, IPv4-mapped as IPv4" do
+    {:ok, list} = A.parse_allow("Db.Internal, 10.0.0.0/8, fdaa::/16")
+
+    assert A.read_all_host?("db.internal", ip!("192.168.0.9"), list)
+    assert A.read_all_host?("DB.INTERNAL", ip!("192.168.0.9"), list)
+    assert A.read_all_host?("other", ip!("10.1.2.3"), list)
+    assert A.read_all_host?("other", ip!("::ffff:10.1.2.3"), list)
+    assert A.read_all_host?("other", ip!("fdaa:0:1::3"), list)
+    refute A.read_all_host?("other", ip!("11.0.0.1"), list)
+    refute A.read_all_host?("db.internal.evil", ip!("203.0.113.9"), list)
+    refute A.read_all_host?("db.internal", ip!("10.0.0.1"), [])
+    assert A.render_allow(list) == "db.internal, 10.0.0.0/8, fdaa::/16"
   end
 
   test "every refusal has its sentence" do

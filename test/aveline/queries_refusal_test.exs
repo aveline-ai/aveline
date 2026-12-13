@@ -133,8 +133,49 @@ defmodule Aveline.QueriesRefusalTest do
     end
   end
 
+  # The role guard's sentences (`Refusal.guard_off/1`), byte for byte: the
+  # ones it said before they became data are unchanged.
+  @guard [
+    {:login_superuser,
+     "Queries are off: this connection logs in as a superuser. Connect with a read-only login: see docs/queries.md."},
+    {{:can_become_superuser, ["admin", "root"]},
+     "Queries are off: this connection's role can become admin, root, a superuser. Connect with a read-only login: see docs/queries.md."},
+    {{:attribute, :replication},
+     "Queries are off: this connection's role, or a role it can become, has REPLICATION. Connect with a read-only login: see docs/queries.md."},
+    {{:attribute, :createrole},
+     "Queries are off: this connection's role, or a role it can become, has CREATEROLE. Connect with a read-only login: see docs/queries.md."},
+    {{:attribute, :createdb},
+     "Queries are off: this connection's role, or a role it can become, has CREATEDB. Connect with a read-only login: see docs/queries.md."},
+    {{:attribute, :bypassrls},
+     "Queries are off: this connection's role, or a role it can become, has BYPASSRLS. Connect with a read-only login: see docs/queries.md."},
+    {{:roles, ["pg_monitor"]},
+     "Queries are off: this connection's role is or can become pg_monitor. Connect with a read-only login: see docs/queries.md."},
+    {{:roles, ["pg_read_all_data", "pg_signal_backend"]},
+     "Queries are off: this connection's role is or can become pg_read_all_data, pg_signal_backend. Connect with a read-only login: see docs/queries.md."},
+    {:read_all_unlisted,
+     "Queries are off: this connection's role is or can become pg_read_all_data, which reads every table of its database; the instance's operator can accept that for this server by listing it in QUERY_READ_ALL_HOSTS (docs/queries.md)."},
+    {:dblink,
+     "Queries are off: this connection's role can use dblink, a second connection that is not read-only. Connect with a read-only login: see docs/queries.md."},
+    {:fdw,
+     "Queries are off: this connection's role can use a foreign server (postgres_fdw), a second connection that is not read-only. Connect with a read-only login: see docs/queries.md."},
+    {:unknown, "Queries are off: the database would not say what this connection's role may do. Try again."}
+  ]
+
+  test "every reason the role guard turns queries off for, said exactly" do
+    for {reason, sentence} <- @guard do
+      assert Refusal.guard_off(reason) == sentence, inspect(reason)
+
+      assert Aveline.Chat.Json.error(Refusal.render({:conflict, {:queries_off, sentence}})) ==
+               {409, ~s|{"ok":false,"error":{"code":"queries_off","message":#{Jason.encode!(sentence)}}}|}
+    end
+
+    assert Refusal.guard_warning(:emit_message) ==
+             "This connection's role can call pg_logical_emit_message, which writes to the database's log even from a read-only query. See docs/queries.md."
+  end
+
   test "the area's lib holds no refusal sentence but its renderer's" do
-    for file <- ~w(lib/aveline/queries.ex lib/aveline/queries/rules.ex lib/aveline/queries/connections.ex) do
+    for file <- ~w(lib/aveline/queries.ex lib/aveline/queries/rules.ex lib/aveline/queries/connections.ex
+                  lib/aveline/queries/guard.ex lib/aveline/queries/guard_rules.ex) do
       text = File.read!(file)
       refute text =~ ~r/\{:(conflict|limited|invalid|not_found|forbidden), "/, file
       refute text =~ ~r/\{:error, "[A-Z]/, file

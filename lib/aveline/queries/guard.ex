@@ -6,47 +6,40 @@ defmodule Aveline.Queries.Guard do
   `Workshop.Queries.Guard`; docs/queries.md, "What the guard refuses"),
   asked of the connection itself with one catalog query and kept a node
   per connection id and version (an edit or a rotation asks again).
+  This module asks and keeps; the decision is `Aveline.Queries.GuardRules`
+  (pure: what is refused, and the one thing `QUERY_READ_ALL_HOSTS`
+  accepts) and its sentences `Aveline.Queries.Refusal.guard_off/1`.
   Queries are **off**, with a plain sentence and no switch to override it,
-  when the role can do more than read this app's data from a read-only
-  transaction:
-
-    * a **superuser**: server files, other roles' password hashes, ending
-      any session, replication slots that outlive the rollback;
-    * **REPLICATION**: replication slots and the WAL stream;
-    * a member of **pg_read_server_files**, **pg_write_server_files** or
-      **pg_execute_server_program** (the server's files and programs),
-      **pg_signal_backend** (ending other roles' sessions),
-      **pg_monitor** (every session's SQL and the server's settings),
-      **pg_read_all_data** (every table of every database the role can
-      reach, not only this app's) or **pg_checkpoint** (forcing
-      checkpoints);
-    * able to use **dblink** or **postgres_fdw** (EXECUTE on a dblink
-      function, USAGE on a foreign server or data wrapper): a second
-      connection that is not read-only, commits its own writes, can
-      outlive the rollback and can reach the database host's network.
+  when the role can do more than read from a read-only transaction: a
+  superuser; REPLICATION, CREATEROLE, CREATEDB, BYPASSRLS; a member of
+  `pg_read_server_files`, `pg_write_server_files`,
+  `pg_execute_server_program`, `pg_signal_backend`, `pg_monitor`,
+  `pg_write_all_data` or `pg_checkpoint`; `pg_read_all_data` unless the
+  dialled address is a read-all host; able to use dblink or postgres_fdw.
 
   A role that may EXECUTE `pg_logical_emit_message` (every role, unless
   revoked) can write WAL from a read-only transaction: a warning for the
   owners, not a refusal (docs/queries.md has the REVOKE).
   """
 
-  @refused_roles ~w(pg_read_server_files pg_write_server_files pg_execute_server_program
-                    pg_signal_backend pg_monitor pg_read_all_data pg_checkpoint)
-
-  @off_prefix "Queries are off: "
+  alias Aveline.Queries.{GuardRules, Refusal, RoleFacts}
 
   @doc """
   `{:ok, warnings}` or `{:off, sentence}` for the connection `key`
   (`{connection id, version}`), asked with `query` (a function of SQL and
   params answering `{:ok, result}`) the first time and kept in the node's
-  table (`Aveline.Queries.Runs` owns it). An unknown answer is not kept.
+  table (`Aveline.Queries.Runs` owns it) with whether the address dialled
+  was a read-all host (`read_all?`, `Aveline.Queries.Dial`). An unknown
+  answer is not kept.
   """
-  @spec check(term(), (String.t(), list() -> {:ok, term()} | {:error, term()})) ::
+  @spec check(term(), (String.t(), list() -> {:ok, term()} | {:error, term()}), boolean()) ::
           {:ok, [String.t()]} | {:off, String.t()}
-  def check(key, query) do
+  def check(key, query, read_all? \\ false) do
+    key = {key, read_all?}
+
     case lookup(key) do
       nil ->
-        case ask(query) do
+        case ask(query, read_all?) do
           {:unknown, sentence} ->
             {:off, sentence}
 
@@ -61,9 +54,10 @@ defmodule Aveline.Queries.Guard do
   end
 
   @doc "Ask again, keep nothing: what a connection's test reports."
-  @spec ask_now((String.t(), list() -> {:ok, term()} | {:error, term()})) :: {:ok, [String.t()]} | {:off, String.t()}
-  def ask_now(query) do
-    case ask(query) do
+  @spec ask_now((String.t(), list() -> {:ok, term()} | {:error, term()}), boolean()) ::
+          {:ok, [String.t()]} | {:off, String.t()}
+  def ask_now(query, read_all? \\ false) do
+    case ask(query, read_all?) do
       {:unknown, sentence} -> {:off, sentence}
       answer -> answer
     end
@@ -99,71 +93,66 @@ defmodule Aveline.Queries.Guard do
     ArgumentError -> :ok
   end
 
-  defp ask(query) do
-    # Every role this session can become, not only the one it is now: a
-    # query can `set_config('role', ...)` to any role the session user is
-    # a member of (inheriting or not, directly or not), or back to the
-    # session user. Each is checked.
-    sql = """
-    WITH r AS (
-      SELECT oid, rolname, rolsuper, rolreplication FROM pg_roles
-      WHERE pg_has_role(session_user, oid, 'MEMBER') OR rolname IN (session_user, current_user))
-    SELECT
-      (SELECT bool_or(rolsuper) FROM r WHERE rolname IN (session_user, current_user)),
-      (SELECT coalesce(string_agg(rolname, ', ' ORDER BY rolname), '') FROM r WHERE rolsuper),
-      (SELECT bool_or(rolreplication) FROM r),
-      (SELECT coalesce(string_agg(rolname, ', ' ORDER BY rolname), '') FROM r WHERE rolname = ANY($1)),
-      EXISTS (SELECT 1 FROM r, pg_proc p WHERE p.proname LIKE 'dblink%' AND has_function_privilege(r.oid, p.oid, 'EXECUTE')),
-      EXISTS (SELECT 1 FROM r, pg_foreign_server s WHERE has_server_privilege(r.oid, s.oid, 'USAGE'))
-        OR EXISTS (SELECT 1 FROM r, pg_foreign_data_wrapper w WHERE w.fdwname <> 'dblink_fdw'
-                     AND has_foreign_data_wrapper_privilege(r.oid, w.oid, 'USAGE')),
-      EXISTS (SELECT 1 FROM r, pg_proc p WHERE p.proname = 'pg_logical_emit_message'
-                AND has_function_privilege(r.oid, p.oid, 'EXECUTE'))
-    """
-
-    case query.(sql, [@refused_roles]) do
-      {:ok, %{rows: [[super?, supers, replication?, roles, dblink?, fdw?, emit?]]}} ->
-        # Role names come from the server: kept short, whatever it sends.
-        {supers, roles} = {clip(supers), clip(roles)}
-
-        cond do
-          super? ->
-            off("this connection logs in as a superuser.")
-
-          supers != "" ->
-            off("this connection's role can become #{supers}, a superuser.")
-
-          replication? ->
-            off("this connection's role, or a role it can become, has REPLICATION.")
-
-          roles != "" ->
-            off("this connection's role is or can become #{roles}.")
-
-          dblink? ->
-            off("this connection's role can use dblink, a second connection that is not read-only.")
-
-          fdw? ->
-            off(
-              "this connection's role can use a foreign server (postgres_fdw), a second connection that is not read-only."
-            )
-
-          true ->
-            {:ok,
-             if(emit?,
-               do: [
-                 "This connection's role can call pg_logical_emit_message, which writes to the database's log even from a read-only query. See docs/queries.md."
-               ],
-               else: []
-             )}
+  defp ask(query, read_all?) do
+    case facts(query) do
+      {:ok, facts} ->
+        case GuardRules.decide(facts, read_all?) do
+          {:ok, warnings} -> {:ok, Enum.map(warnings, &Refusal.guard_warning/1)}
+          {:off, reason} -> {:off, Refusal.guard_off(reason)}
         end
 
-      _ ->
-        {:unknown, @off_prefix <> "the database would not say what this connection's role may do. Try again."}
+      :unknown ->
+        {:unknown, Refusal.guard_off(:unknown)}
     end
   end
 
-  defp off(why), do: {:off, @off_prefix <> why <> " Connect with a read-only login: see docs/queries.md."}
+  # Every role this session can become, not only the one it is now: a
+  # query can `set_config('role', ...)` to any role the session user is a
+  # member of (inheriting or not, directly or not), or back to the session
+  # user. Each is checked.
+  @facts_sql """
+  WITH r AS (
+    SELECT oid, rolname, rolsuper, rolreplication, rolcreaterole, rolcreatedb, rolbypassrls FROM pg_roles
+    WHERE pg_has_role(session_user, oid, 'MEMBER') OR rolname IN (session_user, current_user))
+  SELECT
+    (SELECT bool_or(rolsuper) FROM r WHERE rolname IN (session_user, current_user)),
+    (SELECT coalesce(array_agg(rolname::text ORDER BY rolname), '{}') FROM r WHERE rolsuper),
+    (SELECT bool_or(rolreplication) FROM r),
+    (SELECT bool_or(rolcreaterole) FROM r),
+    (SELECT bool_or(rolcreatedb) FROM r),
+    (SELECT bool_or(rolbypassrls) FROM r),
+    (SELECT coalesce(array_agg(rolname::text ORDER BY rolname), '{}') FROM r WHERE rolname = ANY($1)),
+    EXISTS (SELECT 1 FROM r, pg_proc p WHERE p.proname LIKE 'dblink%' AND has_function_privilege(r.oid, p.oid, 'EXECUTE')),
+    EXISTS (SELECT 1 FROM r, pg_foreign_server s WHERE has_server_privilege(r.oid, s.oid, 'USAGE'))
+      OR EXISTS (SELECT 1 FROM r, pg_foreign_data_wrapper w WHERE w.fdwname <> 'dblink_fdw'
+                   AND has_foreign_data_wrapper_privilege(r.oid, w.oid, 'USAGE')),
+    EXISTS (SELECT 1 FROM r, pg_proc p WHERE p.proname = 'pg_logical_emit_message'
+              AND has_function_privilege(r.oid, p.oid, 'EXECUTE'))
+  """
 
-  defp clip(text) when is_binary(text), do: String.slice(text, 0, 200)
-  defp clip(_), do: ""
+  defp facts(query) do
+    case query.(@facts_sql, [GuardRules.asked_roles()]) do
+      {:ok, %{rows: [[super?, supers, replication?, createrole?, createdb?, bypassrls?, roles, dblink?, fdw?, emit?]]}}
+      when is_list(supers) and is_list(roles) ->
+        {:ok,
+         %RoleFacts{
+           login_superuser: super? == true,
+           superusers: names(supers),
+           replication: replication? == true,
+           createrole: createrole? == true,
+           createdb: createdb? == true,
+           bypassrls: bypassrls? == true,
+           roles: names(roles),
+           dblink: dblink? == true,
+           fdw: fdw? == true,
+           emit: emit? == true
+         }}
+
+      _ ->
+        :unknown
+    end
+  end
+
+  # Role names come from the server: only text is kept (the sentence clips it).
+  defp names(list), do: Enum.filter(list, &is_binary/1)
 end
