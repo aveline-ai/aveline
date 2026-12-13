@@ -22,7 +22,7 @@ defmodule Aveline.Queries.Refusal do
           | {:invalid, :description, :missing | Line.reason()}
           | {:invalid, :sql, :missing | :not_text | :too_long | :not_a_query}
           | {:invalid, :url, url_reason()}
-          | {:invalid, :password, :missing | :too_long | :multiline}
+          | {:invalid, :password, :missing | :too_long | :multiline | :readdress}
           | {:invalid, :why, :missing | Line.reason()}
           | {:invalid, :connection, :shape | :unknown}
           | {:invalid, :base, :missing}
@@ -83,6 +83,13 @@ defmodule Aveline.Queries.Refusal do
   def render({:invalid, :password, :missing}), do: invalid("A connection needs its password.")
   def render({:invalid, :password, :too_long}), do: invalid("A password is 1,000 characters at most.")
   def render({:invalid, :password, :multiline}), do: invalid("A password is one line.")
+
+  def render({:invalid, :password, :readdress}),
+    do:
+      invalid(
+        "This changes where the connection dials or as whom (its host, port, database, user, or a weaker sslmode): " <>
+          "give the password again. A saved password goes only to the address it was entered for."
+      )
 
   def render({:invalid, :why, :missing}), do: invalid("Say why, in a line: it is kept in the doc's history.")
   def render({:invalid, :why, line}), do: invalid(Refusal.line("A why", line))

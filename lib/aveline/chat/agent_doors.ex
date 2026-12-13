@@ -355,7 +355,7 @@ defmodule Aveline.Chat.AgentDoors do
   `GET approvals/:message_id`: the card's server facts
   (`Aveline.Chat.Wire.card_fact_json/1`). Anything but a card of this
   workspace is 404. This, read by the card id the agent got back when it
-  posted, is the only approval there is (`bin/workshop approved`).
+  posted, is the only approval there is (`aveline approved`).
   """
   @spec card_json(Scope.t(), Agent.t(), term()) :: answer()
   def card_json(scope, agent, raw_id) do

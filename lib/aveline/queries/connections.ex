@@ -143,15 +143,35 @@ defmodule Aveline.Queries.Connections do
     end
   end
 
-  @doc "A connection's description or URL changed (the version moves). `{:ok, c}` or `{:error, :not_found}`."
-  @spec update(Scope.t(), String.t(), map(), String.t()) :: {:ok, map()} | {:error, :not_found}
+  @doc """
+  A connection's description or URL changed, and its password when the
+  edit gives one (`Aveline.Queries.Commands.ConnectionEdit`; the version
+  moves). `{:ok, c}`, `{:error, :not_found}`, or `{:error, :no_key}` for
+  a new password without a usable CLOAK_KEY.
+  """
+  @spec update(Scope.t(), String.t(), Aveline.Queries.Commands.ConnectionEdit.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :no_key}
   def update(scope, name, f, user_id) do
+    case encrypted(f.password) do
+      {:ok, enc} -> edit(scope, name, f, enc, user_id)
+      {:error, :no_key} -> {:error, :no_key}
+    end
+  end
+
+  defp encrypted(nil), do: {:ok, nil}
+
+  defp encrypted(password) do
+    if Aveline.Vault.usable?(), do: {:ok, Aveline.Vault.encrypt!(password)}, else: {:error, :no_key}
+  end
+
+  defp edit(scope, name, f, enc, user_id) do
     case Store.run!(
            scope,
            "UPDATE connections SET description = $2, url_template = $3, host = $4, port = $5, database = $6, " <>
+             "password_enc = COALESCE($9::bytea, password_enc), " <>
              "version = version + 1, updated_by = $7::text::uuid, updated_role = 'owner', why = $8, updated_at = #{@now} " <>
              "WHERE workspace_id = $W AND name = $1 AND deleted_at IS NULL RETURNING id",
-           [name, f.description, f.url, f.host, f.port, f.database, user_id, f.why]
+           [name, f.description, f.url, f.host, f.port, f.database, user_id, f.why, enc]
          ).rows do
       [[id]] -> {:ok, by_id(scope, id)}
       [] -> {:error, :not_found}

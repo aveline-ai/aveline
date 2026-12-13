@@ -57,7 +57,8 @@ defmodule AvelineWeb.Chat.ConnectionsKeyTest do
     for conn <- [
           add_connection(ws, owner),
           person_post(ws, owner, "/connections/analytics/test"),
-          person_post(ws, owner, "/connections/analytics/password", %{"password" => "x"})
+          person_post(ws, owner, "/connections/analytics/password", %{"password" => "x"}),
+          person_post(ws, owner, "/connections/analytics", %{"password" => "x"})
         ] do
       assert {409, "connections_key"} = refused(conn)
       assert Jason.decode!(conn.resp_body)["error"]["message"] =~ "CLOAK_KEY is not set"

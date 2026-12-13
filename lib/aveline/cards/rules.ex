@@ -18,7 +18,7 @@ defmodule Aveline.Cards.Rules do
   workspace's answer alone).
 
   `verdict/1` is the agent's one approval check (`GET agent/approvals/:id`
-  read by `bin/workshop approved`), with its exit codes:
+  read by `aveline approved`), with its exit codes:
 
       approved 0   pending 10   declined 11   invalid 12   spent 13   withdrawn 14
 
@@ -141,7 +141,7 @@ defmodule Aveline.Cards.Rules do
   def verdict(%__MODULE__{state: :pending}), do: :pending
   def verdict(%__MODULE__{state: :declined}), do: :declined
 
-  @doc "The exit code `bin/workshop approved` gives for a verdict."
+  @doc "The exit code `aveline approved` gives for a verdict."
   @spec exit_code(verdict()) :: 0 | 10 | 11 | 12 | 13 | 14
   def exit_code(:approved), do: 0
   def exit_code(:pending), do: 10
@@ -154,7 +154,7 @@ defmodule Aveline.Cards.Rules do
   The verdict as the agent's script reads the card's facts off the wire
   (`GET agent/approvals/:id`, the `approval` object): the card it asked
   for (`card_id`, `ref`), or `:invalid`. Fails closed: any shape it does
-  not expect is `:invalid`. This is `bin/workshop`'s `json_verdict`,
+  not expect is `:invalid`. This is the Workshop script's `json_verdict` (and `aveline approved`'s reading),
   written once more so the server's facts and the script's reading of
   them are tested together.
   """
