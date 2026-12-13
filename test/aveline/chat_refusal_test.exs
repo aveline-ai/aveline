@@ -272,6 +272,8 @@ defmodule Aveline.ChatRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"forms_limited\",\"message\":\"20 forms an hour at most.\",\"retry_after_s\":3600}}"},
     {:upload_busy, 429,
      "{\"ok\":false,\"error\":{\"code\":\"upload_busy\",\"message\":\"One upload at a time. Try again in a moment.\",\"retry_after_s\":2}}"},
+    {:images_unavailable, 429,
+     "{\"ok\":false,\"error\":{\"code\":\"images_unavailable\",\"message\":\"The images could not be stored just now. Try again in a minute.\",\"retry_after_s\":60}}"},
     {{:agent_limited, 240, 9}, 429,
      "{\"ok\":false,\"error\":{\"code\":\"rate_limited\",\"message\":\"This agent is over its 240 requests a minute. Slow down.\",\"retry_after_s\":9}}"}
   ]
@@ -564,6 +566,7 @@ defmodule Aveline.ChatRefusalTest do
         {:conflict, {:forms_open, 3}},
         {:forms_limited, 20},
         :upload_busy,
+        :images_unavailable,
         {:agent_limited, 240, 9}
       ]
   end

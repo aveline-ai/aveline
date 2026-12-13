@@ -53,6 +53,19 @@ if config_env() != :prod do
   end
 end
 
+# FILE_STORE: where file bytes (the chat's images) live: database (the
+# default) or s3, with the bucket's settings as `fly storage create` names
+# them (BUCKET_NAME, AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID,
+# AWS_SECRET_ACCESS_KEY, AWS_REGION) and S3_ADDRESSING (virtual or path).
+# docs/deploy.md, "File storage". Production reads it with every other
+# setting (Aveline.BootConfig.parse/1, below); tests set it per case.
+if config_env() == :dev do
+  case Aveline.BootConfig.files(System.get_env()) do
+    {:ok, files} -> config :aveline, :files, files
+    {:error, problems} -> raise "Aveline cannot start: " <> Enum.join(problems, "; ")
+  end
+end
+
 case System.get_env("QUERY_CONNECTION_PORTS") do
   ports when is_binary(ports) and ports != "" ->
     parsed = ports |> String.split(",", trim: true) |> Enum.map(&Integer.parse(String.trim(&1)))
@@ -105,5 +118,6 @@ if config_env() == :prod do
 
   config :aveline,
     query_read_all_hosts: settings.query_read_all_hosts,
-    query_own_server: settings.query_own_server
+    query_own_server: settings.query_own_server,
+    files: settings.files
 end

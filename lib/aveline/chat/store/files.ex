@@ -12,8 +12,10 @@ defmodule Aveline.Chat.Store.Files do
   @type scope :: Scope.t()
 
   @doc """
-  An image a message of the workspace holds, with its bytes. With `agent:
-  true`, never one an aside holds.
+  An image a message of the workspace holds, with where its bytes are:
+  `store` ('database': `bytes` holds them; 's3': `object_key` names them
+  in the bucket, read by `Aveline.Files.load/2`). With `agent: true`,
+  never one an aside holds.
   """
   @spec image(scope(), integer(), keyword()) :: map() | nil
   def image(scope, id, opts \\ []) when is_integer(id) do
@@ -25,13 +27,24 @@ defmodule Aveline.Chat.Store.Files do
 
     case query!(
            scope,
-           "SELECT f.id, f.content_type, f.size, f.width, f.height, f.bytes, " <>
+           "SELECT f.id, f.content_type, f.size, f.width, f.height, f.bytes, f.store, f.object_key, f.sha256, " <>
              "(SELECT m.thread_id FROM messages m WHERE m.workspace_id = f.workspace_id AND m.id = f.message_id) " <>
              "FROM files f WHERE f.workspace_id = $W AND f.id = $1" <> hide,
            [id]
          ).rows do
-      [[id, type, size, w, h, bytes, thread_id]] ->
-        %{id: id, content_type: type, size: size, width: w, height: h, bytes: bytes, thread_id: thread_id}
+      [[id, type, size, w, h, bytes, store, key, sha256, thread_id]] ->
+        %{
+          id: id,
+          content_type: type,
+          size: size,
+          width: w,
+          height: h,
+          bytes: bytes,
+          store: store,
+          object_key: key,
+          sha256: sha256,
+          thread_id: thread_id
+        }
 
       _ ->
         nil

@@ -35,7 +35,8 @@ defmodule Aveline.BootConfig do
           mail_from: String.t(),
           postmark_stream: String.t(),
           query_read_all_hosts: [Aveline.Queries.AddressRules.allow()],
-          query_own_server: Aveline.Queries.AddressRules.own_server()
+          query_own_server: Aveline.Queries.AddressRules.own_server(),
+          files: Aveline.Files.Setting.t()
         }
 
   @doc """
@@ -57,7 +58,8 @@ defmodule Aveline.BootConfig do
       check_origin: origins(env),
       mail_from: optional(env, "MAIL_FROM", &address/1, "an email address"),
       query_read_all_hosts: read_all_hosts(env),
-      query_own_server: own_server(env)
+      query_own_server: own_server(env),
+      files: files_check(env)
     ]
 
     case for({_key, {:error, sentence}} <- checks, do: sentence) do
@@ -84,7 +86,8 @@ defmodule Aveline.BootConfig do
       mail_from: v.mail_from || "aveline@#{v.host}",
       postmark_stream: Map.get(env, "POSTMARK_STREAM", "outbound"),
       query_read_all_hosts: v.query_read_all_hosts,
-      query_own_server: v.query_own_server
+      query_own_server: v.query_own_server,
+      files: v.files
     }
   end
 
@@ -105,6 +108,106 @@ defmodule Aveline.BootConfig do
       {a, b} -> {:error, for({:error, sentence} <- [a, b], do: sentence)}
     end
   end
+
+  @bucket_settings ~w(BUCKET_NAME AWS_ENDPOINT_URL_S3 AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY)
+
+  @doc """
+  Where file bytes live (docs/deploy.md, "File storage"), read in every
+  environment (config/runtime.exs; production through `parse/1`):
+  `FILE_STORE` is `database` (the default: today's behaviour, Postgres
+  alone) or `s3`, with the bucket's settings under the names `fly storage
+  create` sets: `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, and `AWS_REGION` (default `auto`, Tigris's).
+  `S3_ADDRESSING` is `virtual` (the default) or `path`. With `s3`, each
+  missing bucket setting is a problem naming it (never a value); with
+  `database`, the bucket is still read when all four are set, so files
+  written to it earlier are served and can be moved back.
+  """
+  @spec files(env()) :: {:ok, Aveline.Files.Setting.t()} | {:error, [String.t()]}
+  def files(env) do
+    case files_check(env) do
+      {:ok, setting} -> {:ok, setting}
+      {:error, sentence} -> {:error, [sentence]}
+    end
+  end
+
+  defp files_check(env) do
+    case Map.get(env, "FILE_STORE", "database") do
+      store when store in ["", "database"] ->
+        if Enum.all?(@bucket_settings, &present?(env, &1)),
+          do: with({:ok, bucket} <- bucket(env), do: {:ok, %Aveline.Files.Setting{store: :database, bucket: bucket}}),
+          else: {:ok, Aveline.Files.Setting.database()}
+
+      "s3" ->
+        with {:ok, bucket} <- bucket(env), do: {:ok, %Aveline.Files.Setting{store: :s3, bucket: bucket}}
+
+      _ ->
+        {:error, "FILE_STORE is database or s3"}
+    end
+  end
+
+  defp bucket(env) do
+    with :ok <- @bucket_settings |> Enum.reject(&present?(env, &1)) |> missing(),
+         {:ok, endpoint} <- endpoint(Map.fetch!(env, "AWS_ENDPOINT_URL_S3")),
+         {:ok, addressing} <- addressing(Map.get(env, "S3_ADDRESSING")),
+         {:ok, region} <- region(Map.get(env, "AWS_REGION")) do
+      {:ok,
+       %Aveline.Files.Bucket{
+         name: Map.fetch!(env, "BUCKET_NAME"),
+         endpoint: endpoint,
+         region: region,
+         access_key_id: Map.fetch!(env, "AWS_ACCESS_KEY_ID"),
+         secret_access_key: Map.fetch!(env, "AWS_SECRET_ACCESS_KEY"),
+         addressing: addressing,
+         timeout_ms: 20_000
+       }}
+    end
+  end
+
+  defp missing([]), do: :ok
+  defp missing(names), do: {:error, "FILE_STORE is s3 but #{Enum.join(names, ", ")} #{is_are(names)} not set"}
+
+  defp is_are([_]), do: "is"
+  defp is_are(_), do: "are"
+
+  defp endpoint(raw) do
+    case URI.parse(raw) do
+      %URI{scheme: scheme, host: host, path: path, query: nil, userinfo: nil} = uri
+      when scheme in ["https", "http"] and is_binary(host) and host != "" and path in [nil, "", "/"] ->
+        {:ok, %URI{uri | path: nil, fragment: nil}}
+
+      _ ->
+        {:error, "AWS_ENDPOINT_URL_S3 is not an http(s):// address with no path or user"}
+    end
+  end
+
+  defp addressing(value) when value in [nil, "", "virtual"], do: {:ok, :virtual}
+  defp addressing("path"), do: {:ok, :path}
+  defp addressing(_), do: {:error, "S3_ADDRESSING is virtual or path"}
+
+  defp region(value) when value in [nil, ""], do: {:ok, "auto"}
+
+  defp region(value) do
+    if Regex.match?(~r/^[a-z0-9-]{1,40}$/, value),
+      do: {:ok, value},
+      else: {:error, "AWS_REGION is not a region name (auto, us-east-1)"}
+  end
+
+  @doc """
+  The one line the boot logs and the doctor prints about where file bytes
+  live: the store, and for the bucket its name and host (never a key).
+  """
+  @spec files_line(Aveline.Files.Setting.t()) :: String.t()
+  def files_line(%Aveline.Files.Setting{store: :database, bucket: nil}),
+    do: "files: kept in the database (FILE_STORE=database)"
+
+  def files_line(%Aveline.Files.Setting{store: :database, bucket: bucket}),
+    do: "files: new ones kept in the database (FILE_STORE=database); the bucket #{where(bucket)} is still read"
+
+  def files_line(%Aveline.Files.Setting{store: :s3, bucket: bucket}),
+    do: "files: kept in the bucket #{where(bucket)} (FILE_STORE=s3)"
+
+  defp where(%Aveline.Files.Bucket{name: name, endpoint: endpoint}), do: "#{name} at #{endpoint.host}"
 
   @doc """
   The degraded modes the instance runs in, one line each, no values (the

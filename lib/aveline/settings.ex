@@ -65,4 +65,12 @@ defmodule Aveline.Settings do
   @spec query_ports() :: [pos_integer()]
   def query_ports,
     do: Application.get_env(:aveline, :query_connection_ports, Aveline.Queries.AddressRules.default_ports())
+
+  @doc """
+  Where file bytes live (FILE_STORE and the bucket's settings,
+  `Aveline.BootConfig.files/1`): handed to `Aveline.Files` as data. Unset
+  (tests, a bare checkout): the database, no bucket.
+  """
+  @spec files() :: Aveline.Files.Setting.t()
+  def files, do: Application.get_env(:aveline, :files, Aveline.Files.Setting.database())
 end

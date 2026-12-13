@@ -353,7 +353,8 @@ defmodule Aveline.Chat.Store.Messages do
   `last_message_at`; answers the message as read back. `draft` is a map:
   thread_id, user_id (nil: an agent), kind, body, replies, card (`{title,
   ref}` or nil), answer_of, uploads (`%{content_type, width, height,
-  bytes}`), and optionally tags, `agent_id` (the agent that writes it:
+  bytes}`, and `object_key` when `Aveline.Files.keep/4` put the bytes in
+  the bucket: the row then names it and holds no bytes), and optionally tags, `agent_id` (the agent that writes it:
   every agent's line names its agent), `builder_id` (when that agent is a
   builder), `handover_ref` and `move_agent_id`.
   """
@@ -418,9 +419,11 @@ defmodule Aveline.Chat.Store.Messages do
             [[file_id]] =
               query!(
                 scope,
-                "INSERT INTO files (workspace_id, message_id, content_type, size, width, height, bytes, inserted_at) " <>
-                  "VALUES ($W, $1, $2, $3, $4, $5, $6, (now() AT TIME ZONE 'UTC')) RETURNING id",
-                [id, upload.content_type, byte_size(upload.bytes), upload.width, upload.height, upload.bytes]
+                "INSERT INTO files (workspace_id, message_id, content_type, size, width, height, bytes, store, " <>
+                  "object_key, sha256, inserted_at) VALUES ($W, $1, $2, $3, $4, $5, $6, $7, $8, $9, " <>
+                  "(now() AT TIME ZONE 'UTC')) RETURNING id",
+                [id, upload.content_type, byte_size(upload.bytes), upload.width, upload.height] ++
+                  held(upload) ++ [:crypto.hash(:sha256, upload.bytes)]
               ).rows
 
             file_id
@@ -442,6 +445,11 @@ defmodule Aveline.Chat.Store.Messages do
 
     scope |> message(id) |> Map.put(:sent_file_ids, file_ids)
   end
+
+  # Where an image's bytes are: in the bucket when `Aveline.Files.keep/4`
+  # put them there (the row names the object), else in the row.
+  defp held(%{object_key: key}) when is_binary(key), do: [nil, "s3", key]
+  defp held(%{bytes: bytes}), do: [bytes, "database", nil]
 
   # The advisory locks a post takes: the account's in this workspace, and
   # the workspace's store when it carries images.

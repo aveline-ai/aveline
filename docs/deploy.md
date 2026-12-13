@@ -34,6 +34,13 @@ boots, and the boot logs one line for it (`config: ...`), as does
 | `QUERY_READ_ALL_HOSTS` | no | none | hosts and CIDRs whose read-only logins may be members of `pg_read_all_data` (Fly Managed Postgres's `reader`); nothing else the guard refuses is accepted there; malformed stops the boot; logged, naming the hosts (docs/queries.md, "Managed Postgres whose read-only logins read everything") |
 | `QUERY_OWN_SERVER` | no | `refuse` | `refuse`: the server Aveline's database is on is never dialled. `other_databases`: other databases on it may be connected (its address still allowed by `QUERY_CONNECTION_ALLOW`), Aveline's own database never; anything else stops the boot; logged (docs/queries.md) |
 | `QUERY_CONNECTION_PORTS` | no | `5432,5433,6432` | ports a connection may use; malformed stops the boot |
+| `FILE_STORE` | no | `database` | where file bytes (the chat's images) live: `database` (the row holds them; Postgres alone) or `s3` (a bucket: "File storage", below). Anything else stops the boot. The boot logs one line saying which (and the bucket's name and host) |
+| `BUCKET_NAME` | with `s3` | | the bucket. `fly storage create` sets it. With `FILE_STORE=s3`, each of these four missing stops the boot, named |
+| `AWS_ENDPOINT_URL_S3` | with `s3` | | the bucket's endpoint, `https://host` and no path (`fly storage create` sets `https://fly.storage.tigris.dev`) |
+| `AWS_ACCESS_KEY_ID` | with `s3` | | the bucket's key pair (`fly storage create` sets both); never logged |
+| `AWS_SECRET_ACCESS_KEY` | with `s3` | | |
+| `AWS_REGION` | no | `auto` | the region requests are signed for (Tigris: `auto`) |
+| `S3_ADDRESSING` | no | `virtual` | `virtual` (`<bucket>.<host>`: what Tigris requires of buckets made since February 2025) or `path` (`<host>/<bucket>`: MinIO, the tests' fake) |
 | `PHX_SERVER` | set by `bin/server` | | serve HTTP |
 
 Health: `GET /api/heartbeat` answers 200 (`{ok, service, version,
@@ -196,11 +203,72 @@ for a checkout (`mix aveline.<task> ... --write`):
 | `grant(slug, username, "owner" \| "member")` | a role (recorded as the operator's) |
 | `revoke(slug, username)` | takes a role away, never the last owner's; their builders are revoked |
 | `migrate()` | runs pending migrations (what every deploy's `bin/migrate` does); writes |
+| `move_files(to: :s3 \| :database)` | moves the files that exist into the store FILE_STORE names (or `to:`); the dry run counts what each store holds ("File storage") |
+| `sweep_files()` | lists the bucket's objects no row names, over an hour old; deletes them with `write: true` |
+
+## File storage
+
+By default (`FILE_STORE=database`) a file's bytes live in its row, and
+Postgres is all an instance needs. With `FILE_STORE=s3` new files' bytes
+go to an S3-compatible bucket (Tigris on Fly) and the row names the
+object (`files.store`, `files.object_key`; the bytes' sha256 kept in
+`files.sha256`). Nothing changes on the wire: images are still served by
+the instance's own file route after the same session and workspace
+checks, with the same headers; the bucket is private and no browser is
+ever given its address or a signed URL. Each object's key is
+`w/<workspace id>/<random uuid>`, never a file's name.
+
+Writing: the upload's limits and image checks run first; then each image
+is put in the bucket; then the message and its rows are written. A put
+that fails refuses the post ("The images could not be stored just now.",
+429 `images_unavailable`) and writes no row; a post refused after its
+put deletes the objects it put. A delete that fails leaves an orphan
+(logged): `sweep_files()` lists and deletes those. A row never names an
+object that was not written. Reading: the object is read whole (6 MB at
+most a file), capped at its row's size, and served only at that size and
+sha256; a bucket that fails or answers wrong is a 500 and a log line,
+never another file.
+
+On Fly:
+
+1. `fly storage create --app YOUR-APP` (a private bucket; it sets
+   `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID` and
+   `AWS_SECRET_ACCESS_KEY` as the app's secrets, which restarts it; the
+   instance still keeps new files in the database until step 2).
+2. `fly secrets set FILE_STORE=s3 --app YOUR-APP` (restarts it). Deploy
+   the release that has this section first: an older release ignores
+   `FILE_STORE`. The boot logs `config: files: kept in the bucket ...`;
+   `doctor()` prints the same line.
+3. Move what exists: `move_files()` (a dry run: the counts), then
+   `move_files(write: true)`. Each file is copied, read back and compared
+   (size and sha256) before its row names the object and drops its
+   bytes; small batches, a pause after each file (`pause_ms:`, default
+   250) so the one CPU keeps serving. It stops at the first failure,
+   saying which file and why; run it again to resume. The database's
+   space comes back after Postgres's autovacuum (or a `VACUUM FULL files`
+   at a quiet time).
+
+Leaving the bucket: `fly secrets set FILE_STORE=database`, keep the
+bucket's four secrets, run `move_files(write: true)` (each file read,
+checked, written into its row, read back, then deleted from the bucket),
+then unset the secrets. While any row is in the bucket, the bucket's
+settings must stay: `doctor()` says how many files cannot be served
+without them.
+
+**Rolling back** past the release that added the bucket, with files in
+it, leaves those images unreadable (500) on the old code: move them back
+first. Deleting: nothing in the app deletes a file or a workspace yet;
+when a workspace is removed by hand, its objects are orphans for
+`sweep_files()`.
 
 ## Backups
 
 The one database holds everything (accounts, workspaces, chat, files,
-docs, queries; connection passwords encrypted under `CLOAK_KEY`). Take a
+docs, queries; connection passwords encrypted under `CLOAK_KEY`); with
+`FILE_STORE=s3`, the files' bytes are in the bucket instead, so **a
+backup is the dump and the bucket** (copy it with any S3 tool, e.g.
+`aws s3 sync s3://BUCKET ./aveline-files --endpoint-url
+https://fly.storage.tigris.dev`, using the app's bucket secrets). Take a
 dump on a schedule, from a machine that can reach it:
 
     pg_dump --format=custom --no-owner --dbname="$DATABASE_URL_FOR_BACKUPS" > aveline-$(date +%F).dump
@@ -233,7 +301,8 @@ is the normal path; this is the emergency one.
 
     fly logs --app YOUR-APP
 
-Look for `config:` lines at boot (degraded modes), `sign-in mail` lines
+Look for `config:` lines at boot (degraded modes; where files live), `files:`
+lines (a put to the bucket that failed, an orphan), `sign-in mail` lines
 (mail failures, by kind only), `limited` lines (a rate budget refused). No
 line ever holds a token, a code, a key or an invite link.
 

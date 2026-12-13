@@ -276,7 +276,8 @@ lib/aveline/workspaces/          rules, member_rules and member_refusal (pure), 
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
 lib/aveline/release.ex           operator tasks (dry runs unless write: true): migrate, doctor, sign_in_link,
-                                 create_workspace, mint_deployer, grant, revoke; mix twins in lib/mix/tasks/
+                                 create_workspace, mint_deployer, grant, revoke, move_files, sweep_files;
+                                 mix twins in lib/mix/tasks/
 lib/aveline/boot_config.ex       the production settings, parsed and checked (pure); doctor.ex: the boot's self-check
 lib/aveline/chat/                the Chat (lifted from the Workshop): store (every query scoped), people
                                  and agent_doors (the doors), rules, wire, json, text, image (pure),
@@ -293,6 +294,9 @@ lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules, build
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge
+lib/aveline/files.ex, files/     where file bytes live (FILE_STORE: database or an S3 bucket): keep/load (the
+                                 one place the doors go through); rules, sig_v4, s3_request (pure); s3 and
+                                 database (the two stores), store (rows), mover (move_files, the sweep)
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
 lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connections' passwords
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
@@ -311,6 +315,7 @@ assets/js/                       app.js (the Elm boot, the workspace's install),
                                  workspace/ (the socket, the viewer, charts, paste)
 priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
+test_support/fake_s3.ex          a fake S3 that checks SigV4 and misbehaves on demand (docs/testing.md, "File storage")
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
 playwright/                      the smokes test-signin, test-chat, test-docs, test-team (test-*/test.js, listed in lanes.txt;
                                  lib/: browser, guard), and workspace/: the workspace page's walk against

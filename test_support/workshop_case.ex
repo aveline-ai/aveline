@@ -48,9 +48,31 @@ defmodule AvelineWeb.WorkshopCase do
 
     scope = Scope.from_place(place)
     {:ok, %{key: key, agent: agent}} = Aveline.Agents.mint_deployer(scope, nil, DateTime.utc_now())
-    Process.put(:workshop_case, %{scope: scope, key: key, agent_id: agent.id})
+    Process.put(:workshop_case, %{scope: scope, key: key, agent_id: agent.id, fake_s3: file_store(tags)})
     :ok
   end
+
+  # `file_store: :s3` (a module's parameter, or a tag): the instance keeps
+  # file bytes in a fake S3 of the test's own (`Aveline.FakeS3`) for the
+  # test. The setting is the application's, so only a module that is not
+  # async may ask for it.
+  defp file_store(%{file_store: :s3} = tags) do
+    if tags[:async], do: raise("file_store: :s3 sets the instance's setting: the module must be async: false")
+    server = Aveline.FakeS3.start()
+    Application.put_env(:aveline, :files, %Aveline.Files.Setting{store: :s3, bucket: server.bucket})
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Application.delete_env(:aveline, :files)
+      Aveline.FakeS3.stop(server)
+    end)
+
+    server
+  end
+
+  defp file_store(_tags), do: nil
+
+  @doc "The test's fake S3 (`file_store: :s3`), else nil."
+  def fake_s3, do: state().fake_s3
 
   @endpoint AvelineWeb.Endpoint
 
