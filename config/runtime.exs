@@ -40,6 +40,19 @@ case Aveline.Queries.AddressRules.parse_allow(System.get_env("QUERY_CONNECTION_A
   {:error, entry} -> raise "QUERY_CONNECTION_ALLOW: #{entry} is neither a host name nor an address or CIDR"
 end
 
+# QUERY_READ_ALL_HOSTS: the servers (hosts and CIDRs) whose read-only
+# logins may be members of pg_read_all_data (a managed provider's reader
+# role). QUERY_OWN_SERVER: refuse (the default) or other_databases (other
+# databases on the instance's own database server may be connected; its
+# own database never). docs/queries.md. Production reads them with every
+# other setting (Aveline.BootConfig.parse/1, below).
+if config_env() != :prod do
+  case Aveline.BootConfig.queries(System.get_env()) do
+    {:ok, q} -> config :aveline, query_read_all_hosts: q.read_all, query_own_server: q.own_server
+    {:error, problems} -> raise "Aveline cannot start: " <> Enum.join(problems, "; ")
+  end
+end
+
 case System.get_env("QUERY_CONNECTION_PORTS") do
   ports when is_binary(ports) and ports != "" ->
     parsed = ports |> String.split(",", trim: true) |> Enum.map(&Integer.parse(String.trim(&1)))
@@ -89,4 +102,8 @@ if config_env() == :prod do
   end
 
   config :aveline, mail_from: settings.mail_from, postmark_stream: settings.postmark_stream
+
+  config :aveline,
+    query_read_all_hosts: settings.query_read_all_hosts,
+    query_own_server: settings.query_own_server
 end

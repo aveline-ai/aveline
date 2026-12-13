@@ -234,8 +234,8 @@ defmodule Aveline.Queries do
       {:error, sentence} ->
         %{reachable: false, tls: false, off: nil, warnings: [], server: nil, error: sentence}
 
-      {:ok, pid, tls?} ->
-        guard = Guard.ask_now(fn q, params -> Postgrex.query(pid, q, params) end)
+      {:ok, pid, dialled} ->
+        guard = Guard.ask_now(fn q, params -> Postgrex.query(pid, q, params) end, dialled.read_all)
 
         server =
           case Postgrex.query(pid, "SHOW server_version", []) do
@@ -245,7 +245,7 @@ defmodule Aveline.Queries do
 
         Dial.stop(pid, %{
           reachable: true,
-          tls: tls?,
+          tls: dialled.tls,
           off: match?({:off, _}, guard) && elem(guard, 1),
           warnings: if(match?({:ok, _}, guard), do: elem(guard, 1), else: []),
           server: server,

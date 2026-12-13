@@ -2,7 +2,8 @@ defmodule Aveline.Doctor do
   @moduledoc """
   The boot's self-check: one log line per degraded mode the instance runs
   in (`Aveline.BootConfig.warnings/1`: no mail, no CLOAK_KEY, SIGNUP open,
-  on Fly without CLIENT_IP_HEADER, ...), never a value. Production only;
+  on Fly without CLIENT_IP_HEADER, QUERY_READ_ALL_HOSTS or QUERY_OWN_SERVER
+  set, ...), never a secret. Production only;
   `Aveline.Release.doctor/0` prints the same list on demand.
   """
   require Logger

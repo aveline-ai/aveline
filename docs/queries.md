@@ -68,14 +68,25 @@ when the login is or can become:
 
 - a **superuser**: server files, every role's password hash, ending any
   session, replication slots that outlive the rollback;
-- **REPLICATION**: replication slots and the log stream;
+- **REPLICATION** (replication slots and the log stream), **CREATEROLE**,
+  **CREATEDB** or **BYPASSRLS** (reads past row-level security);
 - a member of `pg_read_server_files`, `pg_write_server_files`,
   `pg_execute_server_program` (the server's files and programs),
   `pg_signal_backend` (ending other roles' sessions), `pg_monitor` (every
-  session's SQL and the server's settings), `pg_read_all_data` (every
-  table of every database it can reach) or `pg_checkpoint`;
+  session's SQL and the server's settings), `pg_write_all_data` or
+  `pg_checkpoint`;
+- a member of `pg_read_all_data` (every table of the database it
+  connects to), **unless** the operator listed the server in
+  `QUERY_READ_ALL_HOSTS` (below, "Managed Postgres whose read-only logins
+  read everything"); the owners are told so;
 - able to use **dblink** or a **foreign server** (postgres_fdw): a second
   connection that is not read-only and commits its own writes.
+
+These hold on every server, listed or not: a listed server accepts
+`pg_read_all_data` and nothing else. The decision is pure
+(`Aveline.Queries.GuardRules`, on the facts the database gave and whether
+the address dialled is listed); every sentence is
+`Aveline.Queries.Refusal.guard_off/1`.
 
 A login that may call `pg_logical_emit_message` (every login, unless
 revoked as above) is a **warning** the owners read on the connection's
@@ -112,8 +123,9 @@ a DNS answer cannot change in between):
   unspecified, multicast and reserved addresses;
 - any port but 5432, 5433 and 6432 (`QUERY_CONNECTION_PORTS`, comma
   separated, to change the list);
-- **always** the instance's own database server, whatever the allow
-  list says: its host name as configured, every address that name resolves
+- the instance's own database server (unless the operator sets
+  `QUERY_OWN_SERVER=other_databases`, below; its own database is refused
+  always), whatever the allow list says: its host name as configured, every address that name resolves
   to at dial time, at **any** port and **any** database name (and, when it
   is on a loopback address, every loopback address), so no owner can point
   a connection at the server with another database name or port and guess
@@ -143,7 +155,25 @@ workspaces' owners should reach: an allowed range is every database in it. **Nev
 the instance refuses its own database server by name and by every address
 it resolves to (an IPv4-mapped IPv6 address, `::ffff:a.b.c.d`, compared as
 the IPv4 address it is), but an allowed range is the owners' to reach,
-neighbours of your Aveline database included.
+neighbours of your Aveline database included. (Its server shared with
+your projects on purpose: `QUERY_OWN_SERVER`, next.)
+
+**The instance's own database server, shared** (`QUERY_OWN_SERVER`): an
+operator whose Aveline database sits on the same managed cluster as the
+project databases he charts sets `QUERY_OWN_SERVER=other_databases`.
+Then a connection to that server is allowed to any database **but the
+instance's own**, which is still refused always, decided twice: at dial
+time by the database name the connection names (compared exactly, as
+Postgres takes a connection's database name), and after connecting by
+what the server says (`current_database()` and its cluster identifier,
+the check above; it fails closed when either cannot be read). Nothing
+else about the dial changes: the server's address must still be allowed
+by `QUERY_CONNECTION_ALLOW` if it is private (that is how the operator
+opts the address in: nothing is allowed automatically), and the ports and
+TLS rules hold. Unset, or `refuse`, the server is refused whole as above.
+The cost, plainly: the connection test door (10 a minute per owner, in
+the node's run slots) can now dial the server Aveline's database is on,
+so an owner of any workspace can try logins against it at that rate.
 
 **What a failed dial says** is one of a few fixed sentences, never the
 driver's or the server's own words: "Could not connect to that database:
@@ -153,6 +183,66 @@ all read the same), "That database did not answer in time.", "TLS with
 that database failed.", "That did not answer as Postgres.", or one of the
 rules' refusals above. So the test door (10 a minute) says reachable or
 not, and nothing a scanner or a password guesser could use.
+
+## Managed Postgres whose read-only logins read everything
+
+Some managed providers make no narrower login than "reads everything".
+On **Fly Managed Postgres**, `fly mpg users create --role reader` makes a
+login that is a member of a `reader` role, itself a member of
+`pg_read_all_data`; nobody gets a superuser, and no login with only
+`SELECT` on chosen tables can be made. The guard refuses such a login
+everywhere by default, so charts cannot work there at all.
+
+The instance's operator (no page, no door, no workspace switch: an
+environment setting read at boot) may accept them for named servers:
+
+```
+QUERY_READ_ALL_HOSTS=YOUR-CLUSTER.flycast,fdaa::/16
+```
+
+Hosts and CIDRs, comma-separated, the allow list's shape; malformed stops
+the boot. A connection whose **dialled address** matches an entry (the
+same matcher as `QUERY_CONNECTION_ALLOW`: a host name entry by the host
+the template names, whose address is the one dialled; a range by the
+address dialled, an IPv4-mapped IPv6 address as its IPv4 address) has
+`pg_read_all_data` accepted, and nothing else: every other refusal in
+"What the guard refuses" holds there, and the run is still the read-only,
+rolled-back transaction it always is. The boot log and
+`Aveline.Release.doctor()` say one line naming the listed hosts. It does
+not let the connection reach the server: that is still
+`QUERY_CONNECTION_ALLOW`'s (and `QUERY_OWN_SERVER`'s, for the instance's
+own server).
+
+**What it gives up**: such a login reads **every table in the database
+it connects to**, not only the ones an owner meant to chart. Anyone in a
+workspace that has the connection (members and agents included) can save
+a query that reads any of them, password hashes of the project's own
+users and its secrets tables included. It is per server, and the
+operator's, because it is a property of how that server's logins are
+made, and because it widens what every workspace on the instance can
+read there: a workspace owner cannot turn it on.
+
+**With both settings on** (one cluster holding Aveline's own database and
+the project databases, `QUERY_OWN_SERVER=other_databases` and the cluster
+listed in `QUERY_READ_ALL_HOSTS`), what remains possible, plainly:
+
+- a read-all login reads every table of the **one database it connects
+  to**; another project's database on the cluster is another connection;
+- it **cannot reach Aveline's own database through Aveline**: a
+  connection naming it is refused at dial time and again after
+  connecting;
+- Postgres has **no query across databases** without an extension:
+  `dblink` and `postgres_fdw` are not trusted extensions (only a
+  superuser, or the provider's admin, may `CREATE EXTENSION` them), a
+  read-all login has no `CREATE` on the database, and a run's read-only
+  transaction refuses `CREATE EXTENSION` anyway. **Caveat for the
+  operator**: if either is already installed in a project database, the
+  guard sees that the login may use it and turns queries off there (a
+  `REVOKE EXECUTE` on dblink's functions, or no `USAGE` on the foreign
+  server, turns them back on); check with `\dx` in each project
+  database you connect;
+- the test door can try logins against the cluster at 10 a minute per
+  owner (above, "Where a connection may point").
 
 ## A hostile server
 

@@ -146,6 +146,54 @@ defmodule Aveline.Queries.Refusal do
 
   def render(:test_limited), do: {:limited, "queries_limited", "Too many tests for now. Try again in a minute.", 60}
 
+  @off_prefix "Queries are off: "
+  @read_only_login " Connect with a read-only login: see docs/queries.md."
+
+  @doc """
+  Why the role guard turned a connection's queries off
+  (`Aveline.Queries.GuardRules.decide/2`), as the owners read it on the
+  connection's test and on a run (`{:conflict, {:queries_off, sentence}}`).
+  """
+  @spec guard_off(Aveline.Queries.GuardRules.reason()) :: String.t()
+  def guard_off(:login_superuser), do: off("this connection logs in as a superuser.")
+
+  def guard_off({:can_become_superuser, names}),
+    do: off("this connection's role can become #{join(names)}, a superuser.")
+
+  def guard_off({:attribute, :replication}),
+    do: off("this connection's role, or a role it can become, has REPLICATION.")
+
+  def guard_off({:attribute, :createrole}), do: off("this connection's role, or a role it can become, has CREATEROLE.")
+  def guard_off({:attribute, :createdb}), do: off("this connection's role, or a role it can become, has CREATEDB.")
+  def guard_off({:attribute, :bypassrls}), do: off("this connection's role, or a role it can become, has BYPASSRLS.")
+  def guard_off({:roles, names}), do: off("this connection's role is or can become #{join(names)}.")
+
+  def guard_off(:read_all_unlisted),
+    do:
+      @off_prefix <>
+        "this connection's role is or can become pg_read_all_data, which reads every table of its database; " <>
+        "the instance's operator can accept that for this server by listing it in QUERY_READ_ALL_HOSTS (docs/queries.md)."
+
+  def guard_off(:dblink), do: off("this connection's role can use dblink, a second connection that is not read-only.")
+
+  def guard_off(:fdw),
+    do:
+      off("this connection's role can use a foreign server (postgres_fdw), a second connection that is not read-only.")
+
+  def guard_off(:unknown),
+    do: @off_prefix <> "the database would not say what this connection's role may do. Try again."
+
+  @doc "A warning the owners read on a connection's test (the guard let it on)."
+  @spec guard_warning(Aveline.Queries.GuardRules.warning()) :: String.t()
+  def guard_warning(:emit_message),
+    do:
+      "This connection's role can call pg_logical_emit_message, which writes to the database's log even from a read-only query. See docs/queries.md."
+
+  defp off(why), do: @off_prefix <> why <> @read_only_login
+
+  # Role names come from the server: kept short, whatever it sends.
+  defp join(names), do: names |> Enum.join(", ") |> String.slice(0, 200)
+
   @doc "What a saved SQL that does not start as a query is told (a refusal, and a run's answer)."
   @spec not_a_query() :: String.t()
   def not_a_query, do: "A saved query reads: it starts with SELECT, WITH, VALUES, TABLE or a parenthesis."

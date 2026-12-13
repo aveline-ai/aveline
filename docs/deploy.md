@@ -31,6 +31,8 @@ boots, and the boot logs one line for it (`config: ...`), as does
 | `MAIL_FROM` | no | `aveline@<host>` | the sender; a Postmark sender signature must exist for it |
 | `POSTMARK_STREAM` | no | `outbound` | Postmark's message stream |
 | `QUERY_CONNECTION_ALLOW` | no | none | hosts and CIDRs a connection may reach though not public (`10.0.0.0/8, db.internal`); malformed stops the boot (docs/queries.md) |
+| `QUERY_READ_ALL_HOSTS` | no | none | hosts and CIDRs whose read-only logins may be members of `pg_read_all_data` (Fly Managed Postgres's `reader`); nothing else the guard refuses is accepted there; malformed stops the boot; logged, naming the hosts (docs/queries.md, "Managed Postgres whose read-only logins read everything") |
+| `QUERY_OWN_SERVER` | no | `refuse` | `refuse`: the server Aveline's database is on is never dialled. `other_databases`: other databases on it may be connected (its address still allowed by `QUERY_CONNECTION_ALLOW`), Aveline's own database never; anything else stops the boot; logged (docs/queries.md) |
 | `QUERY_CONNECTION_PORTS` | no | `5432,5433,6432` | ports a connection may use; malformed stops the boot |
 | `PHX_SERVER` | set by `bin/server` | | serve HTTP |
 
@@ -162,6 +164,22 @@ the connection. A database on a private address (Fly's `.flycast` or
 
 Allow your projects' databases only, never the range or host your Aveline
 database is on (docs/queries.md, "Where a connection may point").
+
+**Fly Managed Postgres** (its read-only logins are `fly mpg users create
+--role reader`, which read every table of their database): list the
+cluster as a read-all host too. If that cluster also holds Aveline's own
+database, the three settings that chart the project databases on it are:
+
+    fly secrets set --app YOUR-APP \
+      QUERY_CONNECTION_ALLOW='YOUR-CLUSTER-HOST' \
+      QUERY_READ_ALL_HOSTS='YOUR-CLUSTER-HOST' \
+      QUERY_OWN_SERVER=other_databases
+
+(`YOUR-CLUSTER-HOST` is the host in the cluster's connection string, the
+same one in Aveline's `DATABASE_URL`.) Aveline's own database stays
+refused; read docs/queries.md, "Managed Postgres whose read-only logins
+read everything", for what a read-all login can read. Undo: `fly secrets
+unset` the three.
 
 ## Operator tasks
 

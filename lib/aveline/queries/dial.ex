@@ -1,7 +1,7 @@
 defmodule Aveline.Queries.Dial do
   @moduledoc """
   Dialing a workspace's connection (docs/queries.md): resolve its host
-  once, ask the address rule (`Aveline.Queries.AddressRules.check/8`) of
+  once, ask the address rule (`Aveline.Queries.AddressRules.check/7`) of
   the address it resolved to, and connect to THAT address (the host name
   given to TLS for its name check), so a DNS answer cannot change
   between the check and the use. One Postgrex connection, no pool, no
@@ -29,32 +29,32 @@ defmodule Aveline.Queries.Dial do
   @typedoc "A connection as the store reads it, with its password."
   @type target :: %{host: String.t(), port: pos_integer(), database: String.t(), url: String.t(), password: String.t()}
 
+  @typedoc """
+  What a dial found: whether it is TLS, and whether the address dialled is
+  one the operator listed in QUERY_READ_ALL_HOSTS (what the role guard is
+  told).
+  """
+  @type dialled :: %{tls: boolean(), read_all: boolean()}
+
   @doc """
-  `{:ok, pid, tls?}` or `{:error, sentence}`. `timeout` bounds each
+  `{:ok, pid, dialled}` or `{:error, sentence}`. `timeout` bounds each
   statement the caller sends.
   """
-  @spec open(target(), pos_integer()) :: {:ok, pid(), boolean()} | {:error, String.t()}
+  @spec open(target(), pos_integer()) :: {:ok, pid(), dialled()} | {:error, String.t()}
   def open(%{} = target, timeout) do
+    operator = Aveline.Settings.query_operator()
+
     with {:ok, parsed} <- Aveline.Queries.Rules.check_template(target.url),
          {:ok, ip} <- resolve(parsed.host),
-         {:ok, mode} <- rule(parsed, ip),
+         {:ok, mode} <- rule(parsed, ip, operator),
          {:ok, pid} <- connect(parsed, ip, mode, target.password, timeout),
          :ok <- not_the_instance(pid) do
-      {:ok, pid, mode == :tls}
+      {:ok, pid, %{tls: mode == :tls, read_all: AddressRules.read_all_host?(parsed.host, ip, operator.read_all)}}
     end
   end
 
-  defp rule(parsed, ip) do
-    case AddressRules.check(
-           parsed.host,
-           ip,
-           parsed.port,
-           parsed.database,
-           parsed.tls,
-           Aveline.Settings.query_allow(),
-           Aveline.Settings.query_ports(),
-           instance()
-         ) do
+  defp rule(parsed, ip, operator) do
+    case AddressRules.check(parsed.host, ip, parsed.port, parsed.database, parsed.tls, operator, instance()) do
       {:ok, mode} -> {:ok, mode}
       {:error, refusal} -> {:error, AddressRules.sentence(refusal)}
     end

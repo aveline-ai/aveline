@@ -79,9 +79,9 @@ defmodule Aveline.Queries.Runner do
       {:error, sentence} ->
         {:error, sentence}
 
-      {:ok, pid, _tls?} ->
+      {:ok, pid, dialled} ->
         outcome =
-          case Guard.check(guard_key, fn q, params -> Postgrex.query(pid, q, params) end) do
+          case Guard.check(guard_key, fn q, params -> Postgrex.query(pid, q, params) end, dialled.read_all) do
             {:off, sentence} -> {:off, sentence}
             {:ok, _warnings} -> transact(pid, sql, tag, timeout)
           end

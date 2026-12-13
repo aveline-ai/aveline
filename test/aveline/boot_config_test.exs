@@ -22,6 +22,42 @@ defmodule Aveline.BootConfigTest do
     assert s.force_ssl == [rewrite_on: [:x_forwarded_proto], hsts: true, host: "arie.aveline.ai"]
     assert s.mail == :off and s.mail_from == "aveline@arie.aveline.ai" and s.postmark_stream == "outbound"
     refute s.ipv6
+    # Unset: today's behaviour exactly (no read-all host, the own server refused whole).
+    assert s.query_read_all_hosts == [] and s.query_own_server == :refuse
+  end
+
+  test "the saved queries' two operator settings: read-all hosts and the own server" do
+    env =
+      Map.merge(@required, %{
+        "QUERY_READ_ALL_HOSTS" => "Db.Internal, fdaa::/16",
+        "QUERY_OWN_SERVER" => "other_databases"
+      })
+
+    assert {:ok, s} = BootConfig.parse(env)
+    assert [{:host, "db.internal"}, {:cidr, _, 16}] = s.query_read_all_hosts
+    assert s.query_own_server == :other_databases
+
+    assert {:ok, %{read_all: [], own_server: :refuse}} = BootConfig.queries(%{})
+    assert {:ok, %{own_server: :refuse}} = BootConfig.queries(%{"QUERY_OWN_SERVER" => "refuse"})
+
+    assert {:error, [a, b]} = BootConfig.queries(%{"QUERY_READ_ALL_HOSTS" => "a b", "QUERY_OWN_SERVER" => "yes"})
+    assert a =~ "QUERY_READ_ALL_HOSTS" and b =~ "QUERY_OWN_SERVER"
+  end
+
+  test "each widening of what saved queries reach is one line: the read-all hosts named, never a credential" do
+    key = Base.encode64(:crypto.strong_rand_bytes(32))
+    good = Map.merge(@required, %{"CLOAK_KEY" => key, "POSTMARK_TOKEN" => "pm", "SIGNUP" => "closed"})
+
+    assert [line] = BootConfig.warnings(Map.put(good, "QUERY_READ_ALL_HOSTS", "db.internal,10.0.0.0/8"))
+    assert line =~ "QUERY_READ_ALL_HOSTS" and line =~ "db.internal, 10.0.0.0/8" and line =~ "pg_read_all_data"
+    refute line =~ "secret-pw" or line =~ key
+
+    assert [line] = BootConfig.warnings(Map.put(good, "QUERY_OWN_SERVER", "other_databases"))
+    assert line =~ "QUERY_OWN_SERVER is other_databases"
+
+    for quiet <- [%{"QUERY_READ_ALL_HOSTS" => " , "}, %{"QUERY_OWN_SERVER" => "refuse"}, %{"QUERY_OWN_SERVER" => ""}] do
+      assert BootConfig.warnings(Map.merge(good, quiet)) == [], inspect(quiet)
+    end
   end
 
   test "each one missing is named, all at once" do
@@ -40,7 +76,9 @@ defmodule Aveline.BootConfigTest do
       {"PHX_URL_PORT", "70000"},
       {"POOL_SIZE", "-7"},
       {"CHECK_ORIGIN", "arie.aveline.ai"},
-      {"MAIL_FROM", "nobody"}
+      {"MAIL_FROM", "nobody"},
+      {"QUERY_READ_ALL_HOSTS", "db.internal, 10.0.0.0/33"},
+      {"QUERY_OWN_SERVER", "everything"}
     ]
 
     for {name, value} <- table do

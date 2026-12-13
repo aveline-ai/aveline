@@ -10,7 +10,9 @@ defmodule Aveline.BootConfig do
       its value): a missing required setting or a malformed one stops the
       boot with all of them at once;
     * `warnings/1` names each degraded mode the instance runs in (no mail,
-      no CLOAK_KEY, SIGNUP open, ...): one line each, logged at boot
+      no CLOAK_KEY, SIGNUP open, ...) and each widening of what saved
+      queries reach (QUERY_READ_ALL_HOSTS, naming its hosts and never a
+      credential; QUERY_OWN_SERVER): one line each, logged at boot
       (`Aveline.Doctor`) and printed by the operator's doctor task.
 
   It reads only the map it is given.
@@ -31,7 +33,9 @@ defmodule Aveline.BootConfig do
           force_ssl: keyword() | nil,
           mail: {:postmark, String.t()} | :off,
           mail_from: String.t(),
-          postmark_stream: String.t()
+          postmark_stream: String.t(),
+          query_read_all_hosts: [Aveline.Queries.AddressRules.allow()],
+          query_own_server: Aveline.Queries.AddressRules.own_server()
         }
 
   @doc """
@@ -51,7 +55,9 @@ defmodule Aveline.BootConfig do
       url_port: integer(env, "PHX_URL_PORT", if(scheme == "http", do: 80, else: 443), 1..65_535),
       port: integer(env, "PORT", 4000, 1..65_535),
       check_origin: origins(env),
-      mail_from: optional(env, "MAIL_FROM", &address/1, "an email address")
+      mail_from: optional(env, "MAIL_FROM", &address/1, "an email address"),
+      query_read_all_hosts: read_all_hosts(env),
+      query_own_server: own_server(env)
     ]
 
     case for({_key, {:error, sentence}} <- checks, do: sentence) do
@@ -76,12 +82,33 @@ defmodule Aveline.BootConfig do
       force_ssl: if(v.scheme == "https", do: [rewrite_on: [:x_forwarded_proto], hsts: true, host: v.host]),
       mail: mail(env),
       mail_from: v.mail_from || "aveline@#{v.host}",
-      postmark_stream: Map.get(env, "POSTMARK_STREAM", "outbound")
+      postmark_stream: Map.get(env, "POSTMARK_STREAM", "outbound"),
+      query_read_all_hosts: v.query_read_all_hosts,
+      query_own_server: v.query_own_server
     }
   end
 
   @doc """
-  The degraded modes the instance runs in, one line each, no values: what
+  The two settings of where saved queries may go that every environment
+  reads (config/runtime.exs; production through `parse/1`):
+  `QUERY_READ_ALL_HOSTS` (hosts and CIDRs, the allow list's shape) and
+  `QUERY_OWN_SERVER` (`refuse` or `other_databases`). Unset, both are
+  today's behaviour: no read-all host, the own server refused whole.
+  """
+  @spec queries(env()) ::
+          {:ok,
+           %{read_all: [Aveline.Queries.AddressRules.allow()], own_server: Aveline.Queries.AddressRules.own_server()}}
+          | {:error, [String.t()]}
+  def queries(env) do
+    case {read_all_hosts(env), own_server(env)} do
+      {{:ok, read_all}, {:ok, own}} -> {:ok, %{read_all: read_all, own_server: own}}
+      {a, b} -> {:error, for({:error, sentence} <- [a, b], do: sentence)}
+    end
+  end
+
+  @doc """
+  The degraded modes the instance runs in, one line each, no values (the
+  read-all hosts aside: host names and ranges, never a credential): what
   the boot logs and `Aveline.Release.doctor/0` prints. Empty: nothing to say.
   """
   @spec warnings(env()) :: [String.t()]
@@ -96,12 +123,44 @@ defmodule Aveline.BootConfig do
       Map.get(env, "SIGNUP") == "open" && "SIGNUP is open: anyone who proves an address can make an account",
       (on_fly? and not present?(env, "CLIENT_IP_HEADER")) &&
         "on Fly without CLIENT_IP_HEADER: every request shares one address for the sign-in and agent budgets (set fly-client-ip)",
-      (on_fly? and Map.get(env, "PHX_SCHEME") == "http") && "on Fly with PHX_SCHEME=http: HTTPS is not forced"
+      (on_fly? and Map.get(env, "PHX_SCHEME") == "http") && "on Fly with PHX_SCHEME=http: HTTPS is not forced",
+      read_all_warning(env),
+      own_server(env) == {:ok, :other_databases} &&
+        "QUERY_OWN_SERVER is other_databases: connections may reach other databases on this instance's own database server, never its own database (docs/queries.md)"
     ]
     |> Enum.filter(&is_binary/1)
   end
 
+  # The hosts as the operator wrote them (normalised): never a credential.
+  defp read_all_warning(env) do
+    case read_all_hosts(env) do
+      {:ok, [_ | _] = hosts} ->
+        "QUERY_READ_ALL_HOSTS: logins that read every table (pg_read_all_data) are accepted on " <>
+          Aveline.Queries.AddressRules.render_allow(hosts) <> " (docs/queries.md)"
+
+      _ ->
+        false
+    end
+  end
+
   # ---------- Each setting ----------
+
+  defp read_all_hosts(env) do
+    case Aveline.Queries.AddressRules.parse_allow(Map.get(env, "QUERY_READ_ALL_HOSTS")) do
+      {:ok, hosts} ->
+        {:ok, hosts}
+
+      {:error, _entry} ->
+        {:error, "QUERY_READ_ALL_HOSTS is not a comma-separated list of host names, addresses or CIDRs"}
+    end
+  end
+
+  defp own_server(env) do
+    case Aveline.Queries.AddressRules.parse_own_server(Map.get(env, "QUERY_OWN_SERVER")) do
+      {:ok, own} -> {:ok, own}
+      :error -> {:error, "QUERY_OWN_SERVER is refuse or other_databases"}
+    end
+  end
 
   defp required(env, name, parse, shape) do
     case Map.get(env, name) do
