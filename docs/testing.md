@@ -262,10 +262,12 @@ reaction, a card the member cannot ship (no button; the server's 404 to
 a tap) and the owner ships, `approved` and `spend`, a release with who
 recorded it, a form answered in the browser and read by the agent,
 unread and the bell, pin and archive, a phone's keyboard in the open
-thread (the visual viewport made shorter than the layout one, since a
-real keyboard cannot be emulated: the frame ends on it, the document has
-nothing to scroll, the composer sits on it, a scrolled document is put
-back, and all of it is undone when it closes), another workspace's list and
+thread (the visual viewport made shorter than the layout one and then
+offset in it, since a real keyboard cannot be emulated: the frame sits
+exactly on it, the document has nothing to scroll, the bar is at its top
+and the composer at its bottom, a scrolled document is put back, and all
+of it is undone when it closes; `?kb=native` in a tab of its own leaves
+the frame alone, and `?vv=1` draws the temporary viewport readout), another workspace's list and
 socket topics, and the unknown page for the stranger and for a thread id
 that names nothing. Its member is made by one INSERT into `memberships`
 on the lane's database (psql), since no door adds a member until invites

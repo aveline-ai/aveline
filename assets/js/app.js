@@ -7,6 +7,7 @@
 import { Socket } from "phoenix";
 import { Elm } from "../src/Main.elm";
 import { installWorkspace } from "./workspace/workspace.js";
+import { installViewportReadout } from "./workspace/viewport_debug.js";
 import "./tips.js";
 
 const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttribute("content") || null;
@@ -52,3 +53,7 @@ const app = Elm.Main.init({
 // ECharts is a static file (/vendor/echarts.esm.min.js) imported only
 // while a chart is on screen.
 installWorkspace(app, meta("csrf-token") || "", { Socket });
+
+// Temporary (viewport_debug.js says why): the keyboard's numbers on the
+// page, only when the address asked with `?vv=1`.
+installViewportReadout();
