@@ -133,7 +133,7 @@ says where the work has since moved on from what a decision describes.
     releases or the doc names ... and the center becomes the content").
     Every section uses the same shared two-pane frame: a list rail of the
     section's items (threads; releases; doc names with their views and
-    tags; queries) and the content pane beside it; under 768px one pane
+    tags; queries) and the content pane beside it; under 1024px one pane
     at a time with a back arrow, as the chat does. The frame is one
     shared Elm piece; a new section uses it rather than inventing a
     layout.
