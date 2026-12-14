@@ -40,11 +40,10 @@ keys =
     List.map (.entry >> .key)
 
 
-{-| Five sections, as the fit is checked with (Team is not in the list
-until members: a stand-in of its length).
+{-| The six sections, as the fit is checked with.
 -}
-five : List Topbar.Tab
-five =
+six : List Topbar.Tab
+six =
     tabsAt Sections.all Route.Inbox
 
 
@@ -132,10 +131,10 @@ suite =
                         |> Query.has [ attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41"), text "Default · Owner" ]
             ]
         , describe "the top bar"
-            [ test "this build: Chat, Releases, Docs, Queries and Team, side by side, each its own entry" <|
-                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team" ]
+            [ test "this build: Chat, Releases, Docs, Queries, Team and Skills, side by side, each its own entry" <|
+                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team", "skills" ]
             , test "every section shipped: My agent has no entry (it is a settings panel)" <|
-                \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team" ]
+                \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team", "skills" ]
             , test "a section not shipped is not drawn" <|
                 \_ -> keys (tabsAt [ Chat ] Route.Inbox) |> Expect.equal [ "inbox" ]
             , test "an owner's bar and a member's are the same: the sections, the bell, the account; no Connect agent" <|
@@ -166,9 +165,9 @@ suite =
         , describe "the entry an address lights"
             [ test "each address its section; the settings and My agent none" <|
                 \_ ->
-                    [ Route.Inbox, Route.Thread 7, Route.Releases, Route.Release "v1", Route.Settings, Route.MyAgent, Route.Docs Route.DocList, Route.Docs (Route.DocPage "x"), Route.Docs Route.QueryList ]
+                    [ Route.Inbox, Route.Thread 7, Route.Releases, Route.Release "v1", Route.Settings, Route.MyAgent, Route.Docs Route.DocList, Route.Docs (Route.DocPage "x"), Route.Docs Route.QueryList, Route.Skills, Route.Skill "x" ]
                         |> List.map Sections.activeFor
-                        |> Expect.equal [ Just Chat, Just Chat, Just Releases, Just Releases, Nothing, Nothing, Just Docs, Just Docs, Just Queries ]
+                        |> Expect.equal [ Just Chat, Just Chat, Just Releases, Just Releases, Nothing, Nothing, Just Docs, Just Docs, Just Queries, Just Skills, Just Skills ]
             , test "a thread lights Chat, and only Chat" <|
                 \_ -> tabsAt Sections.shipped (Route.Thread 7) |> List.filter .active |> keys |> Expect.equal [ "inbox" ]
             , test "drawn: the lit entry says so" <|
@@ -182,14 +181,14 @@ suite =
         , describe "what a drawer's row counts, and that the top bar shows no numbers"
             [ test "Chat its unread threads, Releases the live version, nothing else" <|
                 \_ ->
-                    List.map (Topbar.counts { unread = 3, live = Just "v12" }) [ Chat, Releases, Docs, Queries ]
-                        |> Expect.equal [ Just "3", Just "v12", Nothing, Nothing ]
+                    List.map (Topbar.counts { unread = 3, live = Just "v12" }) [ Chat, Releases, Docs, Queries, Team, Skills ]
+                        |> Expect.equal [ Just "3", Just "v12", Nothing, Nothing, Nothing, Nothing ]
             , test "nothing unread: no count; past nine: 9+" <|
                 \_ ->
                     [ Topbar.counts { unread = 0, live = Nothing } Chat, Topbar.counts { unread = 12, live = Nothing } Chat ]
                         |> Expect.equal [ Nothing, Just "9+" ]
             , test "an entry is as wide as its word and its padding: nothing reserved for a count" <|
-                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 32 + 25, 64 + 25, 32 + 25, 56 + 25, 32 + 25 ]
+                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 32 + 25, 64 + 25, 32 + 25, 56 + 25, 32 + 25, 48 + 25 ]
             , test "the top bar's entries say their word alone, with 3 unread and v12 live" <|
                 \_ ->
                     Expect.all
@@ -210,22 +209,31 @@ suite =
                         ()
             ]
         , describe "the fit rule"
-            [ test "this build's five sections need 357 and fit at 768 (368 of room): all, no More" <|
+            [ test "this build's six sections need 434: more than 768 has (368), where Team and Skills go in More" <|
                 \_ ->
-                    ( List.sum (List.map (.entry >> Topbar.tabWidth) five) + 4 * 4, Topbar.budget 768, Topbar.fit (Topbar.budget 768) five |> (\f -> ( keys f.shown, keys f.more )) )
-                        |> Expect.equal ( 357, 368, ( [ "inbox", "releases", "docs", "queries", "team" ], [] ) )
+                    ( List.sum (List.map (.entry >> Topbar.tabWidth) six) + 4 * 5, Topbar.budget 768, Topbar.fit (Topbar.budget 768) six |> (\f -> ( keys f.shown, keys f.more )) )
+                        |> Expect.equal ( 434, 368, ( [ "inbox", "releases", "docs", "queries" ], [ "team", "skills" ] ) )
+            , test "where More comes and goes under 1024: two in it to 817, Skills alone to 833, none from 834" <|
+                \_ ->
+                    [ 768, 817, 818, 833, 834, 1023 ]
+                        |> List.map (\w -> Topbar.fit (Topbar.budget w) six |> (.more >> keys))
+                        |> Expect.equal [ [ "team", "skills" ], [ "team", "skills" ], [ "skills" ], [ "skills" ], [], [] ]
             , test "in less room: what fits beside More, the rest in it" <|
-                \_ -> Topbar.fit 300 five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team" ] )
+                \_ -> Topbar.fit 300 six |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team", "skills" ] )
             , test "the row's room is the sum of its entries and the 4px between them, to the pixel" <|
-                \_ -> [ Topbar.fit 357 five, Topbar.fit 356 five ] |> List.map (.more >> List.length) |> Expect.equal [ 0, 2 ]
-            , test "from 1024 the row starts at the rail's edge and still ends before the right end, all five in it" <|
+                \_ -> [ Topbar.fit 434 six, Topbar.fit 433 six ] |> List.map (.more >> List.length) |> Expect.equal [ 0, 1 ]
+            , test "More is a tab like the others: beside it, the entries and it use the room to the pixel" <|
+                \_ ->
+                    -- Chat, Releases, Docs, Queries (296 with their gaps), 4, More (57).
+                    [ Topbar.fit 357 six, Topbar.fit 356 six ] |> List.map (.shown >> List.length) |> Expect.equal [ 4, 3 ]
+            , test "from 1024 the row starts at the rail's edge and still ends before the right end, all six in it" <|
                 \_ ->
                     List.range Topbar.railFrom 1400
                         |> List.filter
                             (\w ->
                                 let
                                     f =
-                                        Topbar.fit (Topbar.budget w) five
+                                        Topbar.fit (Topbar.budget w) six
 
                                     rowEnd =
                                         Topbar.rowStart + List.sum (List.map (.entry >> Topbar.tabWidth) f.shown) + 4 * (List.length f.shown - 1)
@@ -233,39 +241,39 @@ suite =
                                 not (List.isEmpty f.more) || rowEnd + 16 > w - 12 - (44 + 120 + 8)
                             )
                         |> Expect.equal []
-            , test "the row's room steps down where the row moves to the rail's edge, and five still fit on both sides" <|
+            , test "the row's room steps down where the row moves to the rail's edge, and six still fit on both sides" <|
                 \_ ->
                     [ Topbar.budget 1023, Topbar.budget 1024 ]
-                        |> List.map (\room -> ( room, List.length (Topbar.fit room five).more ))
+                        |> List.map (\room -> ( room, List.length (Topbar.fit room six).more ))
                         |> Expect.equal [ ( 623, 0 ), ( 476, 0 ) ]
-            , test "at every width from 768, the row stays within its room" <|
+            , test "at every width from 768, the row (and More, when it is drawn) stays within its room" <|
                 \_ ->
                     List.range 768 1400
-                        |> List.all
+                        |> List.filter
                             (\w ->
                                 let
                                     f =
-                                        Topbar.fit (Topbar.budget w) five
+                                        Topbar.fit (Topbar.budget w) six
 
                                     used =
                                         List.sum (List.map (.entry >> Topbar.tabWidth) f.shown)
                                             + 4
-                                            * List.length f.shown
+                                            * (List.length f.shown - 1)
                                             + (if List.isEmpty f.more then
                                                 0
 
                                                else
-                                                72
+                                                4 + 57
                                               )
                                 in
-                                used <= Topbar.budget w + 4
+                                used > Topbar.budget w
                             )
-                        |> Expect.equal True
+                        |> Expect.equal []
             , test "More is drawn only when something is in it, and lit when the page is in it" <|
                 \_ ->
                     let
                         lit =
-                            List.map (\t -> { t | active = t.entry.key == "queries" }) five
+                            List.map (\t -> { t | active = t.entry.key == "queries" }) six
 
                         moreBar =
                             Topbar.view { pageBase = "/w/acme", fit = Topbar.fit 300 lit, moreOpen = True, onMore = (), onPick = always () }
@@ -274,19 +282,19 @@ suite =
                     Expect.all
                         [ \_ -> frame wide |> Query.findAll [ id "nav-more" ] |> Query.count (Expect.equal 0)
                         , \_ -> moreBar |> Query.find [ id "nav-more" ] |> Query.has [ class "is-on" ]
-                        , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.has [ id "nav-queries", id "nav-team" ]
+                        , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.has [ id "nav-queries", id "nav-team", id "nav-skills" ]
                         , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.find [ id "nav-team" ] |> Query.children [] |> Query.count (Expect.equal 1)
                         ]
                         ()
             ]
         , describe "the phone's drawer"
             [ test "open: the switcher, the sections, Settings, the account" <|
-                \_ -> frame { wide | width = 390, drawer = True } |> Query.find [ id "drawer" ] |> Query.has [ id "workspace-button", id "nav-inbox", id "nav-releases", id "nav-settings", id "account-button" ]
+                \_ -> frame { wide | width = 390, drawer = True } |> Query.find [ id "drawer" ] |> Query.has [ id "workspace-button", id "nav-inbox", id "nav-releases", id "nav-skills", id "nav-settings", id "account-button" ]
             , test "its rows are the list's" <|
                 \_ ->
                     Drawer.rows { pageBase = "/w/acme", entries = Sections.visible Sections.shipped, active = Just Chat, count = always Nothing, nested = always [], onPick = always (), settingsActive = False, onSettings = (), switcher = Html.text "", account = Html.text "" }
                         |> List.map (\r -> ( r.entry.key, r.active ))
-                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ), ( "team", False ) ]
+                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ), ( "team", False ), ( "skills", False ) ]
             , test "on the settings, its Settings row is lit" <|
                 \_ -> frame { wide | width = 390, drawer = True, at = Route.Settings } |> Query.find [ id "nav-settings" ] |> Query.has [ class "is-on" ]
             , test "it opens with focus on the switcher; Escape closes it and gives focus back to the menu button" <|

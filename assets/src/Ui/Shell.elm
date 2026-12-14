@@ -10,8 +10,8 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
     workspace's name with a chevron), the sections side by side in one
     even row that from 1024px starts at the line between a section's rail
     and its content (`Ui.Topbar`: each its word alone, no count and no
-    version; Chat, Releases, and Docs, Queries, Team
-    as they ship; "More" for what does not fit), and at its right end the bell and the
+    version; Chat, Releases, Docs, Queries, Team and Skills; "More" for
+    what does not fit), and at its right end the bell and the
     account (its menu: Settings, Log out, Log out everywhere). Each
     section owns everything under the bar. On a phone a slim bar (the menu
     button, the workspace's name, the bell) whose menu button opens the

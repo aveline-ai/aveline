@@ -12,7 +12,15 @@
 // on it, runs it, and a chart of it draws in a doc and in a message: the
 // message's bubble spans the column (1280, 390, 320), its **words** bold,
 // and the thread's height the same while the chart waits and once drawn.
-// At 1280 and 390, dark. It throws on the first thing that is wrong.
+// At 1280 and 390, dark. Then Skills (`skills`, below): an owner at
+// 1280, a member at 390 and a stranger; the deployer syncs two skills
+// through its key and the open page shows them live; one opened reads as
+// Markdown (a heading, a code block) without its frontmatter, with its
+// other files listed; the member, through the drawer, presses Sync and
+// both pages say who asked, live, nothing moving; a second sync clears it
+// live and the open skill's changed words arrive; a skill the sync removed
+// is the section's not-found; the stranger gets the unknown page. It
+// throws on the first thing that is wrong.
 //
 // It runs on a server of its own on a fresh lane database
 // (playwright/lib/guard.js), whose QUERY_CONNECTION_ALLOW lets a
@@ -30,6 +38,7 @@
 const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
 const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
@@ -91,7 +100,7 @@ async function browserFor(browser, width, email) {
   await page.goto(`${base}/dev/login-as/${encodeURIComponent(email)}?to=/`);
   await page.waitForSelector(".av-bar, .av-shell");
   const me = await (await page.request.get(`${base}/papi/me`)).json();
-  return { ctx, page, errors, csrf: me.csrf, echarts: () => echarts };
+  return { ctx, page, errors, csrf: me.csrf, user: me.user, echarts: () => echarts };
 }
 
 async function papi(who, method, pathname, body) {
@@ -369,6 +378,155 @@ async function run(browser, width) {
   await owner.ctx.close();
 }
 
+// ---- Skills (docs/api.md, "Skills"): what the repository holds under
+// .claude/skills, sent by the deployer through its key (the CLI's `aveline
+// skills sync` does the same over these doors), read in the page.
+const sha256 = (text) => crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+const skillEntry = (name, text, files) => ({ name, sha256: sha256(text), body: text, ...(files ? { files } : {}) });
+const MIGRATIONS = (line) =>
+  `---\nname: db-migrations\ndescription: Write and review a database migration, expand-only.\n---\n\n# Database migrations\n\n${line}\n\n\`\`\`sql\nALTER TABLE threads ADD COLUMN archived_at timestamptz;\n\`\`\`\n\n<b id="skill-html">not markup</b>\n`;
+const NOTES = "---\nname: release-notes\ndescription: Write a release's notes from the merged pull requests.\n---\n\n# Release notes\n\nOne line each, in the reader's words.\n";
+
+async function skills(browser) {
+  const id = Date.now().toString(36);
+  console.log("walk skills");
+  const owner = await browserFor(browser, 1280, `skills-owner-${id}@example.com`);
+  const member = await browserFor(browser, 390, `skills-member-${id}@example.com`);
+  const stranger = await browserFor(browser, 390, `skills-stranger-${id}@example.com`);
+  const ws = (await papi(owner, "POST", "/papi/workspaces", { name: `Skills ${id}`, slug: `skills-${id}` })).workspace;
+  const memberId = psql(database, `SELECT id FROM users WHERE email = 'skills-member-${id}@example.com'`);
+  psql(database, `INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) VALUES ('${ws.id}', '${memberId}', 'member', now(), now())`);
+  for (const who of [owner, member]) who.csrf = (await (await who.page.request.get(`${base}/papi/me`)).json()).csrf;
+  const key = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/agents/deployer`, {})).key;
+  const sync = async (commit, entries) => {
+    const res = await fetch(`${base}/api/workspaces/${ws.slug}/agent/skills/sync`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ commit, skills: entries }),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`agent POST /skills/sync: ${res.status} ${text}`);
+    return JSON.parse(text);
+  };
+  const o = owner.page;
+  const m = member.page;
+
+  // None yet: the content says what skills are and how they get here.
+  await o.goto(`${base}/w/${ws.slug}`);
+  await o.waitForSelector("#av-inbox");
+  await section(o, "skills");
+  await o.waitForSelector("#av-skills-empty");
+  check(o.url().endsWith(`/w/${ws.slug}/skills`), "the Skills tab opens /skills");
+  check((await o.locator("#nav-skills").getAttribute("class")).includes("is-on"), "Skills is lit in the bar");
+  check(/\.claude\/skills\/<name>\/SKILL\.md/.test(await o.textContent("#av-skills-empty")), "with none yet, the content says where skills live and how they get here");
+  check((await o.textContent("#av-skills-foot")) === "No skills, never synced", "the rail's foot says nothing was ever synced");
+  await frameHolds(o, check, "Skills, none yet");
+  await shoot(o, "skills-01-empty");
+
+  // The deployer syncs two: the open page shows them, live.
+  await sync("3f2a9c1d5e7b8a6c4d2e0f1a3b5c7d9e1f2a4b6c", [
+    skillEntry("db-migrations", MIGRATIONS("Every change is expand-only."), [{ path: "checklist.md", size: 1840 }, { path: "examples/add_column.exs", size: 612 }]),
+    skillEntry("release-notes", NOTES),
+  ]);
+  await o.waitForSelector("#av-skill-row-release-notes");
+  check(true, "a sync through the deployer's key reaches the open page live");
+  const rows = await o.locator("#av-skills-rows [data-rail-row]").evaluateAll((els) => els.map((e) => e.id));
+  check(rows.join(",") === "av-skill-row-db-migrations,av-skill-row-release-notes", "the rail lists the skills by name");
+  check((await o.textContent("#av-skill-row-db-migrations")).includes("Write and review a database migration, expand-only."), "a row says its skill's name and what it is for");
+  check(/^2 skills, synced .* from 3f2a9c1$/.test(await o.textContent("#av-skills-foot")), `the foot says how many, when and from which commit (${await o.textContent("#av-skills-foot")})`);
+  await o.waitForSelector("#av-skills-pick");
+  await frameHolds(o, check, "Skills, no skill picked");
+  await shoot(o, "skills-02-list");
+
+  // The rail's arrows move between its rows.
+  await o.focus("#av-skill-row-db-migrations");
+  await o.keyboard.press("ArrowDown");
+  check((await o.evaluate(() => document.activeElement.id)) === "av-skill-row-release-notes", "ArrowDown moves to the next skill");
+  await o.keyboard.press("ArrowUp");
+  check((await o.evaluate(() => document.activeElement.id)) === "av-skill-row-db-migrations", "ArrowUp moves back");
+
+  // One opened: its Markdown, not its frontmatter; its other files.
+  await o.keyboard.press("Enter");
+  await o.waitForSelector("#av-skill-body");
+  check(o.url().endsWith("/skills/db-migrations"), "a skill lives at /skills/<name>");
+  check((await o.textContent("#av-skill-name")) === "db-migrations", "the head says its name");
+  check(/^Synced from 3f2a9c1, .*, by the deployer$/.test(await o.textContent("#av-skill-synced")), `and the sync that wrote it (${await o.textContent("#av-skill-synced")})`);
+  check((await o.textContent("#av-skill-body h2")) === "Database migrations", "SKILL.md's heading is a heading");
+  check((await o.textContent("#av-skill-body pre code")).includes("ALTER TABLE threads ADD COLUMN archived_at timestamptz;"), "its code block is a code block");
+  const drawn = await o.textContent("#av-skill-body");
+  check(!drawn.includes("description:") && !drawn.includes("name: db-migrations"), "its frontmatter is not drawn");
+  check((await o.textContent("#av-skill-lead")) === "Write and review a database migration, expand-only.", "the frontmatter's description leads");
+  check(drawn.includes('<b id="skill-html">not markup</b>') && (await o.locator("#skill-html").count()) === 0, "HTML in a skill is its characters, never an element");
+  const files = await o.textContent("#av-skill-files");
+  check(files.includes("checklist.md") && files.includes("1.8 KB") && files.includes("examples/add_column.exs") && files.includes("612 bytes"), "its other files are listed, with sizes");
+  check(files.includes("live in the repository") && (await o.locator("#av-skill-files a").count()) === 0, "said to live in the repository, with no link to them");
+  check(/AGENT/.test(await o.textContent("#av-skill-record")), "its record says an agent sent it");
+  await frameHolds(o, check, "Skills, a skill open");
+  await shoot(o, "skills-03-skill");
+
+  // The member, on a phone: the section through the drawer.
+  await m.goto(`${base}/w/${ws.slug}`);
+  await m.waitForSelector("#av-inbox");
+  await m.click("#nav-open");
+  await m.waitForSelector("#drawer #nav-skills");
+  await shoot(m, "skills-04-drawer-390");
+  await m.click("#drawer #nav-skills");
+  await m.waitForSelector("#av-skill-row-db-migrations");
+  check(await m.locator("#av-skills-sync").isVisible(), "a member reads the skills on a phone, and has Sync");
+  await shoot(m, "skills-05-list-390");
+
+  // The member presses Sync: both pages say who asked, live; nothing moves.
+  const still = async (page) => [await stableBox(page, "#workspace .av-list .av-col-head"), await stableBox(page, "#av-skill-row-db-migrations")].map((b) => [b.x, b.y, b.width, b.height].join(",")).join(" ");
+  const before = { o: await still(o), m: await still(m) };
+  await m.click("#av-skills-sync");
+  await m.waitForSelector("#av-skills-pending");
+  await o.waitForSelector("#av-skills-pending");
+  const asked = new RegExp(`^Asked .* by ${member.user.username}: waiting for the deployer$`);
+  check(asked.test(await m.textContent("#av-skills-pending")), `the member's page says who asked (${await m.textContent("#av-skills-pending")})`);
+  check(asked.test(await o.textContent("#av-skills-pending")), "the owner's page says the same, live");
+  check((await m.locator("#av-skills-sync").count()) === 0 && (await o.locator("#av-skills-sync").count()) === 0, "the words take the button's place on both");
+  check((await still(o)) === before.o && (await still(m)) === before.m, "the rail's head and its first row are where they were on both");
+  await shoot(o, "skills-06-pending");
+  await shoot(m, "skills-07-pending-390");
+
+  // The deployer syncs again, one skill changed: the pending state clears
+  // and the open skill's words are the new ones, live.
+  const second = await sync("9b8a7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", [
+    skillEntry("db-migrations", MIGRATIONS("Backfill in batches of a thousand rows."), [{ path: "checklist.md", size: 1840 }, { path: "examples/add_column.exs", size: 612 }]),
+    skillEntry("release-notes", NOTES),
+  ]);
+  check(second.changed.join(",") === "db-migrations" && second.sync.requested !== null, "the second sync changed one skill and answered the request");
+  await o.waitForSelector("#av-skills-sync");
+  await m.waitForSelector("#av-skills-sync");
+  check((await o.locator("#av-skills-pending").count()) === 0 && (await m.locator("#av-skills-pending").count()) === 0, "a sync clears the pending state on both pages, live");
+  await until("the open skill's new words", async () => (await o.textContent("#av-skill-body")).includes("Backfill in batches of a thousand rows."));
+  check(!(await o.textContent("#av-skill-body")).includes("Every change is expand-only."), "the changed skill's words replace the old ones");
+  await until("the foot's new commit", async () => (await o.textContent("#av-skills-foot")).endsWith("from 9b8a7c6"));
+  check((await o.textContent("#av-skill-record")).includes(`asked for by ${member.user.username}`), "the skill's record says who asked for that sync");
+
+  // A third sync drops the open skill: the section's own not-found.
+  await sync("1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b", [skillEntry("release-notes", NOTES)]);
+  await o.waitForSelector("#av-skill-missing");
+  check((await o.locator("#av-skill-row-db-migrations").count()) === 0 && (await o.locator("#av-skill-row-release-notes").count()) === 1, "a skill removed while open is said gone, its row with it, the rail still there");
+  await frameHolds(o, check, "Skills, a skill that is gone");
+  await shoot(o, "skills-08-gone");
+
+  // A stranger: the unknown page at the section's addresses, and its doors.
+  for (const p of [`/w/${ws.slug}/skills`, `/w/${ws.slug}/skills/release-notes`]) {
+    const res = await stranger.page.goto(`${base}${p}`);
+    check(res.status() === 404, `a stranger at ${p} is answered 404`);
+    await stranger.page.waitForSelector("#not-found");
+  }
+  const nowhere = await stranger.page.request.get(`${base}/papi/workspaces/no-such-workspace-${id}/skills`);
+  const theirs = await stranger.page.request.get(`${base}/papi/workspaces/${ws.slug}/skills`);
+  check(theirs.status() === 404 && (await theirs.text()) === (await nowhere.text()), "and the list's door answers a stranger as it does for a workspace that is not there");
+
+  for (const [name, b] of [["owner", owner], ["member", member], ["stranger", stranger]]) {
+    check(b.errors.length === 0, `no page errors for the ${name} (${b.errors.join(" | ")})`);
+    await b.ctx.close();
+  }
+}
+
 (async () => {
   await serverUp();
   makeScratch();
@@ -376,6 +534,7 @@ async function run(browser, width) {
   try {
     await run(browser, 1280);
     await run(browser, 390);
+    await skills(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {
     await browser.close();

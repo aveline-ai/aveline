@@ -35,7 +35,13 @@ suite =
                 [ route "/w/acme/releases", route "/w/acme/releases?v=v12" ]
                     |> Expect.equal [ Workspace "acme" W.Releases, Workspace "acme" (W.Release "v12") ]
         , test "an address under a workspace that names nothing is unknown" <|
-            \_ -> [ route "/w/acme/nope", route "/w/acme/t/x", route "/w/acme/skills", route "/w/acme/knowledge" ] |> Expect.equal [ NotFound, NotFound, NotFound, NotFound ]
+            \_ -> [ route "/w/acme/nope", route "/w/acme/t/x", route "/w/acme/skills/a/b", route "/w/acme/knowledge" ] |> Expect.equal [ NotFound, NotFound, NotFound, NotFound ]
+        , test "the skills, and one picked; a name that is no skill's name is unknown" <|
+            \_ ->
+                [ route "/w/acme/skills", route "/w/acme/skills/db-migrations", route "/w/acme/skills/Not_A_Name", route "/w/acme/skills/-x" ]
+                    |> Expect.equal [ Workspace "acme" W.Skills, Workspace "acme" (W.Skill "db-migrations"), NotFound, NotFound ]
+        , test "not shown, Skills has no address" <|
+            \_ -> [ routeWith [ Sections.Chat ] "/w/acme/skills", routeWith [ Sections.Chat ] "/w/acme/skills/x" ] |> Expect.equal [ NotFound, NotFound ]
         , test "the settings have their address, whatever is shipped" <| \_ -> [ route "/w/acme/settings", route "/w/acme/connect" ] |> Expect.equal [ Workspace "acme" W.Settings, NotFound ]
         , test "this build shows Docs, Queries, Team and My agent's address (the settings)" <|
             \_ ->

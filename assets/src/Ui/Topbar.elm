@@ -2,9 +2,9 @@ module Ui.Topbar exposing (Fit, Tab, budget, counts, fit, railFrom, rowStart, ta
 
 {-| A workspace's sections in its top bar (the owner's decision 14: one
 top bar on a wide screen, every section a top-level entry): Chat,
-Releases, and Docs, Queries, Team as they ship, side by side in one even
-row (every entry the same kind of
-tab, the same 4px between each), the route's lit. A view over the ONE
+Releases, Docs, Queries, Team and Skills, side by side in one even row
+(every entry the same kind of tab, the same 4px between each), the
+route's lit. A view over the ONE
 `Workspace.Sections` list.
 
 **Where the row starts.** From 1024px (`railFrom`) a section's rail and
@@ -59,9 +59,10 @@ type alias Fit =
 
 {-| An entry's width in pixels, never under what the browser draws: 8 a
 character of its label at the bar's 13px medium face (measured: "Chat"
-27.6px, "Releases" 53.7, "Docs" 29.3, "Queries" 46.1, "Team" 32.5: the
-widest a character is Team's 8.1, which the padding's spare pixel
-covers), and 25 of padding (24, and a pixel for the face's rounding).
+27.6px, "Releases" 53.7, "Docs" 29.3, "Queries" 46.1, "Team" 32.5,
+"Skills" 32.1: the widest a character is Team's 8.1, which the padding's
+spare pixel covers), and 25 of padding (24, and a pixel for the face's
+rounding).
 Nothing else: an entry shows its word alone.
 -}
 tabWidth : Sections.Entry -> Int
@@ -92,9 +93,13 @@ cut at 120, their gap 8) and the gaps around the row (28). From
 `railFrom`: the width less where the row starts (`rowStart`), the same
 right end, the bar's padding after it (12) and the gaps between the row
 and the right end (16). The row starting further right, its room is
-less at 1024 (476) than at 1023 (623): this build's five sections need
-390, so they fit at both, and what does not fit goes in More as at any
-width.
+less at 1024 (476) than at 1023 (623): this build's six sections need
+434 (57 + 89 + 57 + 81 + 57 + 73, and five gaps of 4), so they fit at
+both, and from 834px under it (the room there is the width less 400).
+From 768 to 833 what does not fit goes in More: Team and Skills up to
+817 (Chat, Releases, Docs and Queries beside More need 296 + 4 + 57 =
+357, and 768 has 368), Skills alone from 818 (five beside More need
+418).
 -}
 budget : Int -> Int
 budget width =
@@ -105,11 +110,12 @@ budget width =
         width - 24 - 176 - (44 + 120 + 8) - 28
 
 
-{-| The More button's width.
+{-| The More button's width: a tab like the others, its word by the same
+rule (`tabWidth`: 4 characters and the padding, 57; drawn, 54.1).
 -}
 moreWidth : Int
 moreWidth =
-    72
+    8 * 4 + 25
 
 
 {-| The tabs that fit in `room` pixels (4 between each), in order; the

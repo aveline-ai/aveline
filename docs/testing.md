@@ -251,15 +251,19 @@ it answers 200).
 where)`) is measured at 1280 wide wherever a smoke has a section on
 screen: test-chat (Chat with a thread open and with none picked,
 Releases), test-docs (Docs with none picked and a doc open, Queries the
-same), test-team (Team with nobody and a member picked, the settings).
+same; Skills with none yet, with no skill picked, with one open and with
+one that is gone), test-team (Team with nobody and a member picked, the
+settings).
 Each time: the bottom edge of the rail's head and of the content's head
 are the same y, to the pixel (the content's head is its `.av-head`, or
-the blank one the frame draws where there is none); and the bar's five
+the blank one the frame draws where there is none); and the bar's six
 sections are one row (one top, one height) whose first starts 8px right
 of the rail's right edge, with 4px between each, ending before the bell,
 each saying its word and nothing else (no unread count, no version) and
 as wide as that word plus 12px each side (`rowHolds`, which test-team
-also calls at 768).
+also calls at 900, where the six still fit, and at 768 with `{ more:
+["team", "skills"] }`: there the row is the other four and More, a tab
+measured like them, and More's menu, opened, holds those two in order).
 A new section's smoke calls it too.
 
     PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test bin/check --browser
@@ -323,9 +327,22 @@ makes with psql (named from the lane's, so the guard's refusals hold),
 read through a read-only login of its own, `<lane database>_qr`, made and
 dropped by the smoke (a Postgres user that may not create roles skips
 the queries half, and says so); a query saved on it and run; a chart of it in a doc and in a message.
+Then Skills (its own walk, `skills`: an owner at 1280, a member at 390, a
+stranger), the skills put there as the CLI would, by `POST
+agent/skills/sync` with the deployer's key the owner minted: the empty
+state's words; a sync reaching the open page live; the rail by name with
+its foot, the arrows moving between rows; a skill opened: its heading and
+code block drawn, its frontmatter not, HTML in it left as characters, its
+other files with sizes and no links; the member, through the drawer,
+pressing Sync, and both pages saying who asked, live, with the rail's
+head and first row where they were; a second sync clearing that on both
+and bringing the open skill's changed words; a third removing the open
+skill (the section's not-found, the rail still there); the stranger
+getting the unknown page at both addresses and the unknown answer at the
+list's door.
 `bin/check` starts the smokes' server with `QUERY_CONNECTION_ALLOW` naming
 this machine, so a connection may reach it. `bin/smokes-for` picks it when
-`lib/aveline/{docs,queries}`, `lib/aveline_web/` or `assets/` change.
+`lib/aveline/{docs,queries,skills}`, `lib/aveline_web/` or `assets/` change.
 
 `test-team` (the fourth) is a workspace's people against the real
 server: the owner (1280) makes an invite link in Settings; a signed-out
@@ -338,7 +355,7 @@ member's open thread with no reload, then a demote takes it away; the
 member asks for an agent, the owner approves it in Settings, the member
 reveals the key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor
-leave; at 768 the five sections fit in one row with no More; a removal sends the member's
+leave; at 768 the row is four sections and More (Team and Skills in it), at 900 all six; a removal sends the member's
 browser home with one line. The lane's server runs `SIGNUP=open` (one
 server a lane; a setting per smoke would need a server per smoke), so the
 sign-up proves the flow and the held link, not an invite-only instance

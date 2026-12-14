@@ -1301,12 +1301,12 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-tag-color.is-ink { background: var(--av-tag-ink); }
 .av-tag-delete { margin-top: 24px; }
 
-/* ---- Skills (Workspace.SkillsPane): the library's skills, read only.
-   The Truths | Skills switch over the Knowledge tab's pane keeps one
-   height on either side; each row is one height (the name, then what it
-   is for clamped to two lines); a skill's text is drawn by
-   Workspace.Markdown as text, code in the mono face, long lines scrolling
-   inside their block. ---- */
+/* ---- A rail's rows and Markdown (lifted with the Workshop's skills
+   pane; now Docs', Queries' and Skills' rows, and the Markdown a doc and
+   a skill are read in): what a row is for, clamped to two lines; a text
+   drawn by Workspace.Markdown as text, code in the mono face, long lines
+   scrolling inside their block. Skills' own rules are at the sheet's
+   end (Workspace.Skills). ---- */
 .av-sk-row:focus-visible, .av-sk-sources-toggle:focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
@@ -1823,3 +1823,34 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-member-when { color: var(--av-muted); }
 .av-agent-mine { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
 .av-agent-confirm { display: flex; flex-direction: column; gap: 8px; }
+
+/* ---- Skills (Workspace.Skills): the repository's skills in the rail,
+   the one picked read as a doc is. The rail's head is one box: what was
+   said about the last ask (a refusal, or who asked and when) and Sync;
+   while a request waits the words take the button's place too, and the
+   head keeps the frame's height either way. The foot (the last sync) is
+   one fixed line under the rows. ---- */
+.av-skills-said {
+  flex: 1; min-width: 0; margin: 0; padding-left: 8px; font-size: var(--fs-xs); line-height: 1.4; color: var(--av-muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.av-skills-said.is-refused { color: var(--fg-error); }
+.av-skills-sync { min-width: 72px; }
+.av-skills-sync:disabled { opacity: .6; cursor: default; box-shadow: none; }
+.av-skill-name, .av-skill-title { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.av-skill-name { font-size: var(--fs-sm); }
+.av-sk-desc.is-none { color: var(--av-hint); }
+.av-skills-foot {
+  flex: none; box-sizing: border-box; height: 36px; margin: 0; padding: 0 16px; border-top: 1px solid var(--av-line);
+  font-size: var(--fs-xs); line-height: 35px; color: var(--av-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* With no skills, a phone's rail (all there is under 1024px) says what the
+   content says beside it from there. */
+.av-skills-how { line-height: 1.5; }
+@media (min-width: 1024px) { .av-skills-how { display: none; } }
+.av-skill-file-list { list-style: none; margin: 12px 0 0; padding: 0; max-width: 72ch; }
+.av-skill-file { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--av-line); font-size: var(--fs-sm); }
+.av-skill-file-path { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg); }
+.av-skill-file-size { flex: none; color: var(--av-muted); font-variant-numeric: tabular-nums; }
+.av-skill-record .av-doc-meta { margin: 0 0 4px; line-height: 1.6; overflow-wrap: anywhere; }
+.av-skill-sha code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }

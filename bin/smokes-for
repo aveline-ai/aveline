@@ -25,8 +25,8 @@
 #   5. the chat's server or anything of the client or the web edge
 #      changed (lib/aveline/{chat,cards,releases,agents}, lib/aveline_web/,
 #      assets/)                                -> test-chat
-#   6. the docs' or the queries' server, the web edge or the client
-#      changed (lib/aveline/{docs,queries}, lib/aveline_web/, assets/)
+#   6. the docs', the queries' or the skills' server, the web edge or the
+#      client changed (lib/aveline/{docs,queries,skills}, lib/aveline_web/, assets/)
 #                                              -> test-docs
 #   7. members, invites or agents' server, the web edge or the client
 #      changed (lib/aveline/{workspaces,agents,sign_in}, lib/aveline_web/,
@@ -110,10 +110,10 @@ if grep -qE "$chat" <<<"$changed" && grep -qx test-chat <<<"$smokes"; then
   pick test-chat "the chat's server, the web edge or the client changed ($(grep -E "$chat" <<<"$changed" | head -1))"
 fi
 
-# 6. The docs and queries: their server, the web edge, the client.
-docs='^(lib/aveline/(docs|queries)(\.ex$|/)|lib/aveline_web/|assets/)'
+# 6. The docs, queries and skills: their server, the web edge, the client.
+docs='^(lib/aveline/(docs|queries|skills)(\.ex$|/)|lib/aveline_web/|assets/)'
 if grep -qE "$docs" <<<"$changed" && grep -qx test-docs <<<"$smokes"; then
-  pick test-docs "the docs' or queries' server, the web edge or the client changed ($(grep -E "$docs" <<<"$changed" | head -1))"
+  pick test-docs "the docs', queries' or skills' server, the web edge or the client changed ($(grep -E "$docs" <<<"$changed" | head -1))"
 fi
 
 # 7. The team: members, invites and builders' server, the web edge, the client.

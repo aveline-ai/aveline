@@ -20,6 +20,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
+| `assets/src/Workspace/Skills.elm` | Skills: the repository's skills in the rail, Sync, the one picked read as Markdown (below) |
 | `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
@@ -90,8 +91,8 @@ Inside a workspace, from 768px, ONE top bar and no sidebar (the owner:
 "keep screen space for each section"): the mark and the workspace's name
 with a chevron (the switcher: the reader's workspaces, New workspace, All
 workspaces), then the sections side by side from `Workspace.Sections`
-(`Ui.Topbar`: Chat, Releases, then Docs, Queries, Team as each ships,
-each its word alone), the lit one the address's; at the
+(`Ui.Topbar`: Chat, Releases, Docs, Queries, Team, Skills, each its
+word alone), the lit one the address's; at the
 right end the bell and the account (the username; on it Settings, Log
 out, Log out everywhere). Each section owns everything under the bar; no
 bar of sections sits under it.
@@ -123,11 +124,22 @@ room is the bar's width less what its other parts reserve (`budget`: from
 1024px, less where the row starts). Entries are taken in order while they
 fit; when some do not, those that fit beside a "More" button stay and the
 rest go in More's menu (their words alone, as in the bar), More lit when
-the page is in it. Five (Chat, Releases, Docs, Queries, Team) need 357px
-by the rule (325 drawn) and the room at 768 is 368: they always fit, and
-More is for a sixth section or a longer word. The room steps down at
-1024px, where the row moves right (623px at 1023, 476px at 1024): five
-fit on both sides.
+the page is in it. More is a tab like the others: its word and the same
+padding (57px by the rule, 54 drawn). The six (Chat, Releases, Docs,
+Queries, Team, Skills) need 434px by the rule (385 drawn). So:
+
+| the bar's width | the row's room | in the row | in More |
+|---|---|---|---|
+| 768 to 817 | 368 to 417 | Chat, Releases, Docs, Queries | Team, Skills |
+| 818 to 833 | 418 to 433 | Chat, Releases, Docs, Queries, Team | Skills |
+| 834 to 1023 | 434 to 623 | all six | (no More) |
+| from 1024 | from 476 | all six | (no More) |
+
+The room steps down at 1024px, where the row moves right (623px at 1023,
+476px at 1024): six fit on both sides. The rule reserves the switcher's
+and the account's longest names (120px each), so a workspace or a person
+with a short name sees free room beside More under 834px: the row never
+depends on a name's length.
 
 Under 768px a slim bar (the menu button `#nav-open`, the workspace's name,
 the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
@@ -256,9 +268,13 @@ are code, addresses links, and `**words**` bold (the one piece of
 Markdown's emphasis a message keeps, since agents write it); anything else
 is drawn as written.
 
-Skills, when they come, use it the same way: draw a section through
-`TwoPane.view` from `Workspace.Page` (`railView`, `contentView`), never a
-frame of its own.
+- **Team** (`Workspace.Team`): the members | the member picked.
+- **Skills** (`Workspace.Skills`, below): the rail's head Sync (or who
+  asked), the rows the skills by name, its foot the last sync | the skill
+  picked, its `SKILL.md` as Markdown.
+
+A new section uses it the same way: drawn through `TwoPane.view` from
+`Workspace.Page` (`railView`, `contentView`), never a frame of its own.
 
 Outside a workspace (home, a new workspace, the sign-in pages, the
 unknown page) the frame is a plain bar: the mark and the account menu.
@@ -294,17 +310,18 @@ One data-driven list, each entry its section, key (its entry's id
 `nav-<key>`), label, route and icon: the top bar and the drawer are views
 over it (`Sections.visible shipped`, `Sections.activeFor route`).
 **Chat** (the Workshop's inbox: never called Inbox where a person reads;
-`/w/<slug>` opens it), **Releases**, **Docs**, **Queries** and **Team**
-are shown (five: all fit in the top bar from 768px). **My agent** has no entry: it is a panel of the
+`/w/<slug>` opens it), **Releases**, **Docs**, **Queries**, **Team** and
+**Skills** are shown (six: all in the top bar from 834px, the last two in
+More under it; "The fit rule", above). **My agent** has no entry: it is a panel of the
 settings, and its address (`<pageBase>/agent`, where the bell's `agent`
 items lead) shows the settings. A section not shown has no entry, no address, and the page
 asks nothing of its server (the `#` picker's docs, views and queries
 included).
 
-Removed outright, not hidden: Telegram (not wanted) and the library's
-skills (later), with their modules, routes, tests and sheet; the
-knowledge base's old addresses and its truth/dispute lines (v2 never had
-them).
+Removed outright, not hidden: Telegram (not wanted) and the Workshop's
+library skills (v2's Skills are a workspace's own, from its repository:
+below), with their modules, routes and tests; the knowledge base's old
+addresses and its truth/dispute lines (v2 never had them).
 
 ## The settings (`Workspace.Settings`)
 
@@ -377,6 +394,67 @@ history (`GET members/events`: joined, left, removed, promoted, demoted).
 A lobby `members` activity, and the reader's own `role` event, read it
 again.
 
+## Skills (`Workspace.Skills`)
+
+`<pageBase>/skills` and `<pageBase>/skills/<name>`, a section on the
+shared frame, read only (the server: docs/api.md, "Skills"). A
+workspace's skills are what its project's repository holds under
+`.claude/skills/<name>/SKILL.md`; the instance fetches nothing, the
+workspace's deployer sends them, and the page reads `GET skills` and `GET
+skills/<name>`. A name is the server's (lowercase letters, digits and
+hyphens, a letter or a digit first, 64 at most: `Route.skillName`);
+anything else is no address.
+
+- **The rail.** Its head (the frame's, no height of its own) is one box:
+  a line for what was said and the section's one action, **Sync**. The
+  rows are the skills by name: the name (the folder's, in the mono face)
+  and what its frontmatter says it is for, two lines at most ("No
+  description" where it says none), links marked `data-rail-row`. Its
+  foot is one fixed line, the last sync: "6 skills, synced 2 h ago from
+  3f2a9c1" ("No skills, never synced" before the first).
+- **Sync** asks; it fetches nothing. Any member may press it: `POST
+  skills/sync-request`, a request the deployer hears. While one is
+  pending (the list's `pending`, or the answer to the press) the head
+  says "Asked 2 min ago by bo: waiting for the deployer" where the button
+  was, the button gone: the head keeps its height, so nothing under it
+  moves. Once the request is ten minutes old the server takes a new ask
+  (`Skills.freshFor`), so the button is back beside "...: no answer
+  yet". A refusal (`429 rate_limited`) is said on the same line, in the
+  server's words. The agent is named as everywhere (`Config.deployerName`).
+- **The content.** A skill's head: its name, and under it "Synced from
+  3f2a9c1, 2 h ago, by the deployer" (the sync that added or last changed
+  that skill; `Workspace.Actor`, `Workspace.Time`). Then the
+  frontmatter's description as a lead line, `SKILL.md` from `body_line`
+  on (`Skills.body`: the frontmatter is not drawn), "Other files in this
+  skill" (each path and size, said to live in the repository: the
+  instance holds their names alone, so none is a link) when there are
+  any, and the record (decision 12): when, the agent with its AGENT chip,
+  who made its key, who asked for that sync and their role then, the
+  whole commit, `SKILL.md`'s size and sha256. It reads at a doc's measure
+  and in a doc's type (the same classes: `av-docs-detail-head`, `av-doc`,
+  `av-md`).
+- **A skill's words are data.** They are drawn by `Workspace.Markdown.view`,
+  the renderer Docs use: every piece is `Html.text`. Raw HTML is its
+  characters, a link is its words and its address in brackets and never
+  an anchor (as in a doc), a `chart` fence is code (a skill runs no
+  query), and the doc chips (`#doc:`) are not resolved. Nothing on the
+  page runs, follows or obeys what a skill says.
+- **Nothing picked**: "Pick a skill to read it." **None yet**: what
+  skills are and how they get here (the repository's path, the deployer
+  sends them, Sync asks it to), in the content, and in the rail too
+  under 1024px, where the rail is all there is.
+- **Not there.** A name that names no skill, or a skill a sync removed
+  while it was open (`GET skills/<name>` answers the unknown answer), is
+  the section's own "No skill of that name here." in the content, with
+  the rail beside it: never the shell's unknown page, never an error.
+- **Live.** The lobby's `activity` `{kind: "skills", event}`: `synced`
+  reads the list and the open skill again (what is drawn stays until the
+  answer lands), `requested` the list (for its `pending`), only while
+  the section is open. **The bell hears neither** (`Bell.heard`): a sync
+  and an ask write no bell entry on the server, so there is nothing new
+  for it to read, and Skills has no count anywhere.
+- Leaving the section drops its model; coming back reads it afresh.
+
 A thread's head offers its starter (and any owner) "Move to my agent" or
 "Move to the deployer" (`POST threads/:id/agent`) while the starter has
 an agent; a builder's line is "<person>'s agent" from its `author.for`.
@@ -401,6 +479,7 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 | `GET agents`, `POST agents/mine`, `agents/requests`, `agents/requests/:id/approve\|decline\|cancel`, `agents/reveal`, `agents/mine/revoke`, `agents/:id/revoke`, `agents/route` | My agent (the settings' Agents panel) |
 | `GET members`, `GET members/events`, `POST members/:id/role`, `DELETE members/:id`, `POST leave` | Team |
 | `GET invites`, `POST invites`, `DELETE invites` | the settings' Members and invites |
+| `GET skills`, `GET skills/<name>`, `POST skills/sync-request` | Skills: `{skills, last_sync, pending}`; `{skill}` (a 404 is the section's not-found); `{}` in, `{pending, asked}` out |
 | `GET bell?before=`, `POST bell/read` | the bell's entries and count; `{items}` read, answers `{unread}` |
 | `GET doc-links` | the `#` picker's docs, views, queries (asked only while Docs is shown) |
 
@@ -411,7 +490,8 @@ unknown page (`Out.NotFound`), never an error line.
 Images are fetched by the `url` each message carries.
 
 The socket: `/socket` with `_csrf_token` as its connect param; topics
-`w:<workspace uuid>:lobby` (`activity`, and the reader's own `read`,
+`w:<workspace uuid>:lobby` (`activity`, whose `kind` may be `skills`,
+`members`, `agents`, `logo`, `doc`, `release`; and the reader's own `read`,
 `note`, `pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
 `card`, `status`, `thread`, `reactions`, `typing`, `doc_event`); the page
 sends `typing` up the thread's channel. `workspace.js` joins only a topic

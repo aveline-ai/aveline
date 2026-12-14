@@ -330,6 +330,12 @@ heard value =
                 Ok "logo" ->
                     False
 
+                -- Nor do the skills: a sync, or a request for one, writes
+                -- no entry (docs/api.md, "Skills": "rings no bell"), so
+                -- the bell has nothing new to read.
+                Ok "skills" ->
+                    False
+
                 _ ->
                     True
 

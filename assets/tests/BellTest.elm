@@ -130,7 +130,7 @@ suite =
 
                     Err e ->
                         Expect.fail (D.errorToString e)
-        , test "the count is asked again for a message, a card, an archive, a rename, a read and a rejoin; not for a status, a release or a doc" <|
+        , test "the count is asked again for a message, a card, an archive, a rename, a read and a rejoin; not for a status, a release, a doc or the skills (a sync or an ask rings no bell)" <|
             \_ ->
                 [ line "activity" "text"
                 , line "activity" "approval"
@@ -141,12 +141,13 @@ suite =
                 , line "activity" "status"
                 , line "activity" "release"
                 , line "activity" "doc"
+                , line "activity" "skills"
                 , line "read" ""
                 , line "joined" ""
                 , line "connection" ""
                 ]
                     |> List.map Bell.heard
-                    |> Expect.equal [ True, True, True, True, True, True, False, False, False, True, True, False ]
+                    |> Expect.equal [ True, True, True, True, True, True, False, False, False, False, True, True, False ]
         , test "the bell says its count, 9+ past nine, and draws none at zero" <|
             \_ ->
                 let

@@ -9,19 +9,25 @@
  * 1. **One line under the heads.** The bottom edge of the rail's head
  *    (`.av-list .av-col-head`) and of the content's head are at the same y,
  *    to the pixel. The content's head is its `.av-head`, or, where a
- *    content has none (nothing picked, Team's history), the blank head the
+ *    content has none (nothing picked, Team's history, Skills with no
+ *    skill picked), the blank head the
  *    frame draws in its place (the pane's `::before`). A place with no
  *    rail (the settings, a board) has no line to meet: `whole: true` skips
  *    this half.
  * 2. **One even row in the bar** (`rowHolds`, which a walk at another
- *    wide width may call by itself). The five sections are drawn in one
- *    row (one top, one height), Chat, Releases, Docs, Queries, Team in that
- *    order, with the same GAP (4) px between each; each says its word and
- *    nothing else (the owner: "I dont want any numbers in the top bar": no
- *    unread count, no version) and is exactly as wide as that word plus
- *    TAB_PAD (12) px each side, within 1px; the row ends before the bell.
- *    At 1280 the first starts ROW_PAD (8) px right of the rail's right
- *    edge (of where it is, RAIL_W, in a place with no rail).
+ *    wide width may call by itself). The six sections are drawn in one
+ *    row (one top, one height), Chat, Releases, Docs, Queries, Team, Skills
+ *    in that order, with the same GAP (4) px between each; each says its
+ *    word and nothing else (the owner: "I dont want any numbers in the top
+ *    bar": no unread count, no version) and is exactly as wide as that
+ *    word plus TAB_PAD (12) px each side, within 1px; the row ends before
+ *    the bell. At 1280 the first starts ROW_PAD (8) px right of the rail's
+ *    right edge (of where it is, RAIL_W, in a place with no rail). Where
+ *    the bar is too narrow for all six (under 834px: Ui.Topbar's fit
+ *    rule), `rowHolds(page, check, where, { more: [keys] })` names the
+ *    sections More holds: the row is then the others and the More button,
+ *    a tab like them (its word, the same padding, the same gap), and
+ *    More's menu, opened, lists exactly those, in order.
  *
  * `check(ok, what)` is the smoke's own. The page must be 1280 wide (the
  * caller's to see to: the helper throws otherwise, so a walk at another
@@ -34,8 +40,8 @@ const RAIL_W = 340;
 const ROW_PAD = 8;
 const GAP = 4;
 const TAB_PAD = 12;
-const SECTIONS = ["inbox", "releases", "docs", "queries", "team"];
-const WORDS = ["Chat", "Releases", "Docs", "Queries", "Team"];
+const SECTIONS = ["inbox", "releases", "docs", "queries", "team", "skills"];
+const WORDS = ["Chat", "Releases", "Docs", "Queries", "Team", "Skills"];
 
 const bottom = (b) => Math.round(b.y + b.height);
 
@@ -76,38 +82,54 @@ async function frameHolds(page, check, where, opts = {}) {
   check(start === ROW_PAD, `${where}: the row starts ${ROW_PAD}px right of the split line (${start}px, the line at ${railRight})`);
 }
 
-// The bar's row by itself, at any width that draws all five (from 768):
-// one row, equal gaps, each tab its word alone and as wide as the word
-// plus the same padding, ending before the bell. Returns the tabs' boxes.
-async function rowHolds(page, check, where) {
+// The bar's row by itself, at any width that draws the top bar (from
+// 768): one row, equal gaps, each tab its word alone and as wide as the
+// word plus the same padding, ending before the bell. `opts.more` names
+// the sections the bar is too narrow for (none: all six are in the row):
+// the row is then the others and More, and More's menu holds those.
+// Returns the tabs' boxes.
+async function rowHolds(page, check, where, opts = {}) {
+  const inMore = opts.more || [];
+  const keys = SECTIONS.filter((k) => !inMore.includes(k)).concat(inMore.length ? ["more"] : []);
+  const words = keys.map((k) => (k === "more" ? "More" : WORDS[SECTIONS.indexOf(k)]));
+  const row = inMore.length ? `${keys.length - 1} sections and More` : `${keys.length} sections`;
   const tabs = [];
-  for (const key of SECTIONS) tabs.push(await stableBox(page, `.av-tabsbar > #nav-${key}`));
-  check((await page.locator(".av-tabsbar > *").count()) === SECTIONS.length, `${where}: the bar's row is the five sections, nothing else`);
+  for (const key of keys) tabs.push(await stableBox(page, `.av-tabsbar #nav-${key}.av-top-tab`));
+  check((await page.locator(".av-tabsbar .av-top-tab").count()) === keys.length, `${where}: the bar's row is the ${row}, nothing else`);
   const first = tabs[0];
   check(
     tabs.every((t) => t.y === first.y && t.height === first.height),
-    `${where}: the five sections are in one row (tops ${tabs.map((t) => t.y).join(", ")})`,
+    `${where}: the ${row} are in one row (tops ${tabs.map((t) => t.y).join(", ")})`,
   );
   const said = [];
   const pads = [];
-  for (let i = 0; i < SECTIONS.length; i++) {
-    said.push(await page.locator(`.av-tabsbar > #nav-${SECTIONS[i]}`).innerText());
-    const label = await stableBox(page, `.av-tabsbar > #nav-${SECTIONS[i]} > .av-top-label`);
+  for (let i = 0; i < keys.length; i++) {
+    said.push(await page.locator(`.av-tabsbar #nav-${keys[i]}.av-top-tab`).innerText());
+    const label = await stableBox(page, `.av-tabsbar #nav-${keys[i]}.av-top-tab > .av-top-label`);
     pads.push([label.x - tabs[i].x, tabs[i].x + tabs[i].width - (label.x + label.width)]);
   }
-  check(said.join("|") === WORDS.join("|"), `${where}: each section says its word and nothing else, no count and no version (${said.join(", ")})`);
+  check(said.join("|") === words.join("|"), `${where}: each says its word and nothing else, no count and no version (${said.join(", ")})`);
   check(
     pads.every(([l, r]) => Math.abs(l - TAB_PAD) <= 0.5 && Math.abs(r - TAB_PAD) <= 0.5),
-    `${where}: each section is as wide as its word plus ${TAB_PAD}px each side (${pads.map(([l, r]) => `${Math.round(l * 10) / 10}/${Math.round(r * 10) / 10}`).join(", ")})`,
+    `${where}: each is as wide as its word plus ${TAB_PAD}px each side (${pads.map(([l, r]) => `${Math.round(l * 10) / 10}/${Math.round(r * 10) / 10}`).join(", ")})`,
   );
   const gaps = tabs.slice(1).map((t, i) => Math.round((t.x - (tabs[i].x + tabs[i].width)) * 100) / 100);
   check(
     gaps.every((g) => g === GAP),
-    `${where}: the same ${GAP}px between each section (${gaps.join(", ")})`,
+    `${where}: the same ${GAP}px between each (${gaps.join(", ")})`,
   );
   const last = tabs[tabs.length - 1];
   const bell = await stableBox(page, ".av-topbar .av-bell");
   check(last.x + last.width < bell.x, `${where}: the row ends before the bell (${Math.round(last.x + last.width)} < ${Math.round(bell.x)})`);
+  if (inMore.length) {
+    await page.click("#nav-more");
+    await page.waitForSelector("#more-menu");
+    const held = await page.locator("#more-menu > a").evaluateAll((rows) => rows.map((a) => `${a.id}:${a.innerText.trim()}`));
+    const want = inMore.map((k) => `nav-${k}:${WORDS[SECTIONS.indexOf(k)]}`);
+    check(held.join("|") === want.join("|"), `${where}: More holds the rest, their words alone, in order (${held.join(", ")})`);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#more-menu", { state: "detached" });
+  }
   return tabs;
 }
 

@@ -15,7 +15,7 @@
 // answer, Remove brings the mark back. The owner makes the workspace their
 // default on home's list: a fresh load of / opens it, home inside the app
 // still lists, cleared it lists again. At 768 the top bar's
-// five sections fit in one row, with no More. Dark (the one scheme). It throws on the first
+// six sections' row keeps four and puts Team and Skills in More (all six at 900). Dark (the one scheme). It throws on the first
 // thing that is wrong.
 //
 // The lane's server runs SIGNUP=open (one server for the lane: a setting
@@ -356,16 +356,23 @@ async function main() {
     const gone = await owner.page.request.get(`${base}${logoPath}`);
     check(gone.status() === unknown.status && (await gone.text()) === unknown.body, "the removed logo's address names nothing, even for the owner");
 
-    // ---- 768, the narrowest wide bar: the five sections, each its word
-    // alone, fit in one row with no More (they needed it while Chat and
-    // Releases kept room for a count; More itself is held by the Elm
-    // tests, ShellTest "the fit rule"), and the bar does not overflow.
+    // ---- 768, the narrowest wide bar: six sections do not fit there
+    // (Ui.Topbar's fit rule; ShellTest "the fit rule" holds its numbers):
+    // Chat, Releases, Docs and Queries in the row, each its word alone,
+    // and More, a tab like them, holding Team and Skills; the bar does not
+    // overflow. At 900, still one pane, all six are in the row.
     await owner.page.setViewportSize({ width: 768, height: 800 });
     await owner.page.goto(`${base}/w/${ws.slug}`);
-    await owner.page.waitForSelector("#nav-team");
-    await rowHolds(owner.page, check, "at 768");
-    check((await owner.page.locator("#nav-more").count()) === 0, "at 768 the five sections need no More");
+    await owner.page.waitForSelector("#nav-more");
+    await rowHolds(owner.page, check, "at 768", { more: ["team", "skills"] });
     check(await owner.page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; }), "at 768 the bar holds its row without overflowing");
+    await owner.page.setViewportSize({ width: 900, height: 800 });
+    await owner.page.waitForSelector(".av-tabsbar > #nav-skills");
+    await rowHolds(owner.page, check, "at 900");
+    check((await owner.page.locator("#nav-more").count()) === 0, "at 900 the six sections need no More");
+    check(await owner.page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; }), "at 900 the bar holds its row without overflowing");
+    await owner.page.setViewportSize({ width: 768, height: 800 });
+    await owner.page.waitForSelector("#nav-more");
     await shoot(owner.page, "11-owner-768-row");
     await owner.page.setViewportSize({ width: 1280, height: 800 });
 

@@ -1,7 +1,7 @@
 module Workspace.Markdown exposing (Block(..), Inline(..), blocks, inlines, view, viewMarked, viewWith)
 
-{-| A small, safe reading of Markdown, for the library's skills
-(docs/client.md, "Skills"): headings, paragraphs, lists, block quotes,
+{-| A small, safe reading of Markdown, for a doc's body and a skill's
+`SKILL.md` (docs/client.md, "Docs" and "Skills"): headings, paragraphs, lists, block quotes,
 fenced code, tables kept as preformatted text, and inline code and bold.
 Everything is drawn as text (`Html.text`): raw HTML stays words, and a
 link is shown as its words and its address in brackets, never as an
