@@ -28,7 +28,9 @@ says where the work has since moved on from what a decision describes.
    `WORKSHOP_URL` and `WORKSHOP_API_PATH=/api/workspaces/<slug>`.
    *Since done: the CLI 1.x (aveline-ai/cli, branch `v2`) has every verb,
    and sessions use it (docs/agents.md).*
-6. **No Telegram** (not wanted). Skills come later.
+6. **No Telegram** (not wanted). Skills come later. *Since done: a
+   workspace's skills are its repository's `.claude/skills` (docs/api.md,
+   "Skills").*
 7. **Elixir and Elm only. No Gleam in v2** (a second language is not
    worth it when the Workshop's logic is already tested Elixir). Keep the
    discipline Gleam enforced, in Elixir: decisions live in PURE modules

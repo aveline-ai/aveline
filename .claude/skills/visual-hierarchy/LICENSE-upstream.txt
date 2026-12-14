@@ -1,0 +1,15 @@
+== GOV.UK Design System, Button component guidance -- read 2026-12-02 ==
+== source: alphagov/govuk-design-system @ 8ab4698a, src/components/button/index.md ==
+== page: https://design-system.service.gov.uk/components/button/ ==
+
+One sentence pair in SKILL.md, section 3 ("Avoid using multiple default
+buttons on a single page. Having more than one main call to action reduces
+their impact, and makes it harder for users to know what to do next."), is
+quoted verbatim from the page above, whose content the site states is
+available under the Open Government Licence v3.0.
+
+Contains public sector information licensed under the Open Government
+Licence v3.0.
+https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/
+
+(c) Crown copyright

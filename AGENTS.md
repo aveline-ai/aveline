@@ -340,6 +340,7 @@ bin/                             check, test-lint, check-prod-release, check-hex
                                  smoke-dbs, merge, gate, deploy; lib/ (trunk, worktrees)
 docs/                            decisions (the owner's, by number), identity, api, agents (the aveline CLI's
                                  rules for a session), queries, testing, design-system, client, deploy (the runbook)
+.claude/skills/                  this repository's agent skills (how-to; its README says what each is for): this file and docs/ win
 ```
 
 ## Not built yet
