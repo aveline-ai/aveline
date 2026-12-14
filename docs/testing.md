@@ -260,10 +260,10 @@ the blank one the frame draws where there is none); and the bar's six
 sections are one row (one top, one height) whose first starts 8px right
 of the rail's right edge, with 4px between each, ending before the bell,
 each saying its word and nothing else (no unread count, no version) and
-as wide as that word plus 12px each side (`rowHolds`, which test-team
-also calls at 900, where the six still fit, and at 768 with `{ more:
-["team", "skills"] }`: there the row is the other four and More, a tab
-measured like them, and More's menu, opened, holds those two in order).
+as wide as that word plus 12px each side, with room left for the longest
+account name (`rowHolds`, which test-team also calls at 1024, the
+narrowest the top bar is drawn; at 1023, 900 and 768 it checks the slim
+bar instead, and that the drawer holds the six sections).
 A new section's smoke calls it too.
 
     PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test bin/check --browser
@@ -355,7 +355,7 @@ member's open thread with no reload, then a demote takes it away; the
 member asks for an agent, the owner approves it in Settings, the member
 reveals the key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor
-leave; at 768 the row is four sections and More (Team and Skills in it), at 900 all six; a removal sends the member's
+leave; at 1024 the row is all six sections, under it (1023, 900, 768) the slim bar and its drawer; a removal sends the member's
 browser home with one line. The lane's server runs `SIGNUP=open` (one
 server a lane; a setting per smoke would need a server per smoke), so the
 sign-up proves the flow and the held link, not an invite-only instance

@@ -242,6 +242,8 @@ suite =
                     Expect.all
                         [ \_ -> content empty |> Query.find [ id "av-skills-empty" ] |> Query.has [ text "No skills yet.", text ".claude/skills/<name>/SKILL.md", text "Sync asks it to." ]
                         , \_ -> rail empty |> Query.has [ id "av-skills-none", id "av-skills-sync" ]
+                        , \_ -> rail empty |> Query.find [ id "av-skills-none" ] |> Query.has [ class "av-skills-how" ]
+                        , \_ -> rail empty |> Query.find [ id "av-skills-sync" ] |> Query.has [ class "av-btn-secondary" ]
                         , \_ -> rail empty |> Query.find [ id "av-skills-foot" ] |> Query.has [ text "No skills, never synced" ]
                         , \_ -> rail empty |> Query.findAll [ attribute (Html.Attributes.attribute "data-rail-row" "") ] |> Query.count (Expect.equal 0)
                         ]

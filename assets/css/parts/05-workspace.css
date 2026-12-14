@@ -1836,7 +1836,7 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 }
 .av-skills-said.is-refused { color: var(--fg-error); }
 .av-skills-sync { min-width: 72px; }
-.av-skills-sync:disabled { opacity: .6; cursor: default; box-shadow: none; }
+.av-skills-sync:disabled { opacity: .6; cursor: default; background: transparent; }
 .av-skill-name, .av-skill-title { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .av-skill-name { font-size: var(--fs-sm); }
 .av-sk-desc.is-none { color: var(--av-hint); }
@@ -1844,9 +1844,10 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   flex: none; box-sizing: border-box; height: 36px; margin: 0; padding: 0 16px; border-top: 1px solid var(--av-line);
   font-size: var(--fs-xs); line-height: 35px; color: var(--av-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* With no skills, a phone's rail (all there is under 1024px) says what the
-   content says beside it from there. */
-.av-skills-how { line-height: 1.5; }
+/* With no skills, the rail under 1024px (all there is there) says so and
+   how they get here; from 1024px the content beside it does, and the
+   rail's list is blank: said once. */
+.av-skills-how .av-sk-none { line-height: 1.5; }
 @media (min-width: 1024px) { .av-skills-how { display: none; } }
 .av-skill-file-list { list-style: none; margin: 12px 0 0; padding: 0; max-width: 72ch; }
 .av-skill-file { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--av-line); font-size: var(--fs-sm); }

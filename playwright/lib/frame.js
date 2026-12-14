@@ -21,13 +21,14 @@
  *    word and nothing else (the owner: "I dont want any numbers in the top
  *    bar": no unread count, no version) and is exactly as wide as that
  *    word plus TAB_PAD (12) px each side, within 1px; the row ends before
- *    the bell. At 1280 the first starts ROW_PAD (8) px right of the rail's
- *    right edge (of where it is, RAIL_W, in a place with no rail). Where
- *    the bar is too narrow for all six (under 834px: Ui.Topbar's fit
- *    rule), `rowHolds(page, check, where, { more: [keys] })` names the
- *    sections More holds: the row is then the others and the More button,
- *    a tab like them (its word, the same padding, the same gap), and
- *    More's menu, opened, lists exactly those, in order.
+ *    the bell, and before where the bell would be with the longest
+ *    account name (the account's button is cut at ACCOUNT_MAX), so the
+ *    row fits whatever the workspace and the reader are called. The first
+ *    starts ROW_PAD (8) px right of the rail's right edge (of where it
+ *    is, RAIL_W, in a place with no rail). The top bar is drawn from
+ *    1024px only (decision 17: under it the slim bar and the drawer, at
+ *    every width), so there is no More and no rule for what fits: a
+ *    seventh section would fail the check above at 1024 and need one.
  *
  * `check(ok, what)` is the smoke's own. The page must be 1280 wide (the
  * caller's to see to: the helper throws otherwise, so a walk at another
@@ -40,6 +41,11 @@ const RAIL_W = 340;
 const ROW_PAD = 8;
 const GAP = 4;
 const TAB_PAD = 12;
+// The bar's right end, for the room the row has: the bar's padding, the
+// account's button at its widest (03-shell: max-width), the bar's gap.
+const BAR_PAD = 12;
+const ACCOUNT_MAX = 120;
+const END_GAP = 8;
 const SECTIONS = ["inbox", "releases", "docs", "queries", "team", "skills"];
 const WORDS = ["Chat", "Releases", "Docs", "Queries", "Team", "Skills"];
 
@@ -83,16 +89,14 @@ async function frameHolds(page, check, where, opts = {}) {
 }
 
 // The bar's row by itself, at any width that draws the top bar (from
-// 768): one row, equal gaps, each tab its word alone and as wide as the
-// word plus the same padding, ending before the bell. `opts.more` names
-// the sections the bar is too narrow for (none: all six are in the row):
-// the row is then the others and More, and More's menu holds those.
-// Returns the tabs' boxes.
-async function rowHolds(page, check, where, opts = {}) {
-  const inMore = opts.more || [];
-  const keys = SECTIONS.filter((k) => !inMore.includes(k)).concat(inMore.length ? ["more"] : []);
-  const words = keys.map((k) => (k === "more" ? "More" : WORDS[SECTIONS.indexOf(k)]));
-  const row = inMore.length ? `${keys.length - 1} sections and More` : `${keys.length} sections`;
+// 1024): one row, all six sections, equal gaps, each tab its word alone
+// and as wide as the word plus the same padding, ending before the bell
+// and before where the bell is when the account's name is the longest
+// drawn. Returns the tabs' boxes.
+async function rowHolds(page, check, where) {
+  const keys = SECTIONS;
+  const words = WORDS;
+  const row = `${keys.length} sections`;
   const tabs = [];
   for (const key of keys) tabs.push(await stableBox(page, `.av-tabsbar #nav-${key}.av-top-tab`));
   check((await page.locator(".av-tabsbar .av-top-tab").count()) === keys.length, `${where}: the bar's row is the ${row}, nothing else`);
@@ -121,15 +125,16 @@ async function rowHolds(page, check, where, opts = {}) {
   const last = tabs[tabs.length - 1];
   const bell = await stableBox(page, ".av-topbar .av-bell");
   check(last.x + last.width < bell.x, `${where}: the row ends before the bell (${Math.round(last.x + last.width)} < ${Math.round(bell.x)})`);
-  if (inMore.length) {
-    await page.click("#nav-more");
-    await page.waitForSelector("#more-menu");
-    const held = await page.locator("#more-menu > a").evaluateAll((rows) => rows.map((a) => `${a.id}:${a.innerText.trim()}`));
-    const want = inMore.map((k) => `nav-${k}:${WORDS[SECTIONS.indexOf(k)]}`);
-    check(held.join("|") === want.join("|"), `${where}: More holds the rest, their words alone, in order (${held.join(", ")})`);
-    await page.keyboard.press("Escape");
-    await page.waitForSelector("#more-menu", { state: "detached" });
-  }
+  const width = page.viewportSize().width;
+  const room = width - BAR_PAD - ACCOUNT_MAX - END_GAP - bell.width - 2 * END_GAP;
+  check(
+    last.x + last.width <= room,
+    `${where}: the row fits with the longest account name too (ends at ${Math.round(last.x + last.width)}, room to ${Math.round(room)})`,
+  );
+  check(
+    await page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; }),
+    `${where}: the bar holds its row without overflowing`,
+  );
   return tabs;
 }
 

@@ -87,7 +87,7 @@ read from it at build or run time.
 
 ## The frame (`Ui.Shell`, `Ui.Topbar`, `Ui.Drawer`, `Ui.Chrome`; decision 14)
 
-Inside a workspace, from 768px, ONE top bar and no sidebar (the owner:
+Inside a workspace, from 1024px, ONE top bar and no sidebar (the owner:
 "keep screen space for each section"): the mark and the workspace's name
 with a chevron (the switcher: the reader's workspaces, New workspace, All
 workspaces), then the sections side by side from `Workspace.Sections`
@@ -99,49 +99,35 @@ bar of sections sits under it.
 
 **One even row** (the owner: "start chat / releases etc where docs is and
 they were all the same"). Every section is the same kind of tab, 4px
-between each. From 1024px, where a section's rail and its content are
-side by side, the row starts at the line between them: 8px right of the
+between each. The bar is drawn where a section's rail and its content
+are side by side, and the row starts at the line between them: 8px right of the
 rail's edge (348px), in every section, the settings and a board included,
 so it never moves. The sheet does it with the frame's own width
 (`--rail-w`, 02-base: the switcher's box is as wide as the rail, so a
-workspace's name changes nothing), and `Ui.Topbar.rowStart` is the same
-number for the fit rule. The switcher is at most 176px from 12px in, so
-it cannot reach the row. Under 1024px there is one pane and no line: the
-row follows the switcher.
+workspace's name changes nothing). The switcher is at most 176px from
+12px in, so it cannot reach the row.
 
 **Every tab is its word** (the owner: "as big as needed to fit them, not
 extra padding"; "I dont want any numbers in the top bar"): the label and
-12px each side, nothing reserved. The top bar and More show no unread
+12px each side, nothing reserved. The top bar shows no unread
 count and no version, so nothing in the row changes as news arrives. The
 numbers are where they were: unread threads in the thread list and the
 bell, the live version in the Releases section, and both on their rows
 in the phone's drawer (`Ui.Drawer`, fed by `Ui.Topbar.counts`).
 
-**The fit rule** (`Ui.Topbar.fit`, tested): every entry's width is known
-before it is drawn (`tabWidth`: 8px a character at the bar's face, which
-is never under what the browser draws, and 25 of padding); the row's
-room is the bar's width less what its other parts reserve (`budget`: from
-1024px, less where the row starts). Entries are taken in order while they
-fit; when some do not, those that fit beside a "More" button stay and the
-rest go in More's menu (their words alone, as in the bar), More lit when
-the page is in it. More is a tab like the others: its word and the same
-padding (57px by the rule, 54 drawn). The six (Chat, Releases, Docs,
-Queries, Team, Skills) need 434px by the rule (385 drawn). So:
+**The six always fit, and there is no More** (decision 17). The top bar
+is drawn from 1024px only. There the row has 476px (the width less where
+it starts, 348; the bell, 44; the account, cut at 120; the bar's padding
+and gaps), whatever the workspace and the reader are called (the
+switcher's box is the rail's width, the account's is cut), and the six
+are drawn in 385px. Nothing chooses what fits: no fit rule, no More menu.
+A seventh section, or longer words, would need the sum done again, and
+the smoke would say so first (`rowHolds` at 1024: the row must end
+before where the bell is with the longest account name).
 
-| the bar's width | the row's room | in the row | in More |
-|---|---|---|---|
-| 768 to 817 | 368 to 417 | Chat, Releases, Docs, Queries | Team, Skills |
-| 818 to 833 | 418 to 433 | Chat, Releases, Docs, Queries, Team | Skills |
-| 834 to 1023 | 434 to 623 | all six | (no More) |
-| from 1024 | from 476 | all six | (no More) |
-
-The room steps down at 1024px, where the row moves right (623px at 1023,
-476px at 1024): six fit on both sides. The rule reserves the switcher's
-and the account's longest names (120px each), so a workspace or a person
-with a short name sees free room beside More under 834px: the row never
-depends on a name's length.
-
-Under 768px a slim bar (the menu button `#nav-open`, the workspace's name,
+Under 1024px (a phone, and any narrower window: the owner uses a desktop
+and a phone, and a width between them gets the phone's bar, not a third
+design) a slim bar (the menu button `#nav-open`, the workspace's name,
 the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
 `role="dialog"`): the switcher, the sections, Settings, the account. Focus
 moves to the switcher, is kept inside (an edge on either side sends it
@@ -311,8 +297,8 @@ One data-driven list, each entry its section, key (its entry's id
 over it (`Sections.visible shipped`, `Sections.activeFor route`).
 **Chat** (the Workshop's inbox: never called Inbox where a person reads;
 `/w/<slug>` opens it), **Releases**, **Docs**, **Queries**, **Team** and
-**Skills** are shown (six: all in the top bar from 834px, the last two in
-More under it; "The fit rule", above). **My agent** has no entry: it is a panel of the
+**Skills** are shown (six: all in the top bar's row from 1024px, all in
+the drawer under it). **My agent** has no entry: it is a panel of the
 settings, and its address (`<pageBase>/agent`, where the bell's `agent`
 items lead) shows the settings. A section not shown has no entry, no address, and the page
 asks nothing of its server (the `#` picker's docs, views and queries
@@ -406,7 +392,8 @@ hyphens, a letter or a digit first, 64 at most: `Route.skillName`);
 anything else is no address.
 
 - **The rail.** Its head (the frame's, no height of its own) is one box:
-  a line for what was said and the section's one action, **Sync**. The
+  a line for what was said and the section's one action, **Sync** (the
+  quiet button, `av-btn-secondary`: the section is for reading). The
   rows are the skills by name: the name (the folder's, in the mono face)
   and what its frontmatter says it is for, two lines at most ("No
   description" where it says none), links marked `data-rail-row`. Its
@@ -439,10 +426,11 @@ anything else is no address.
   an anchor (as in a doc), a `chart` fence is code (a skill runs no
   query), and the doc chips (`#doc:`) are not resolved. Nothing on the
   page runs, follows or obeys what a skill says.
-- **Nothing picked**: "Pick a skill to read it." **None yet**: what
-  skills are and how they get here (the repository's path, the deployer
-  sends them, Sync asks it to), in the content, and in the rail too
-  under 1024px, where the rail is all there is.
+- **Nothing picked**: "Pick a skill to read it." **None yet**: "No
+  skills yet." and what skills are and how they get here (the
+  repository's path, the deployer sends them, Sync asks it to), said
+  once: in the content from 1024px (the rail's list is blank there), in
+  the rail under it, where the rail is all there is.
 - **Not there.** A name that names no skill, or a skill a sync removed
   while it was open (`GET skills/<name>` answers the unknown answer), is
   the section's own "No skill of that name here." in the content, with

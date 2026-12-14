@@ -83,7 +83,9 @@ when a control changes: fixed heights, reserved widths, an error line
 always laid out, menus and dialogs that float, held places while who is
 reading is not known.
 
-A control that gives way to words (Skills' Sync, while a request waits:
+A section whose rail's head holds an action that is not what the section
+is for (Skills is for reading; its Sync only asks) uses the quiet button
+(`av-btn-secondary`), not the primary one. A control that gives way to words (Skills' Sync, while a request waits:
 "Asked 2 min ago by bo: waiting for the deployer") does it inside a box
 whose size the frame already fixes (the rail's head), on the line that
 is always laid out there for what was said; the words are clamped to the

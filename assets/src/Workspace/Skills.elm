@@ -40,7 +40,8 @@ its foot the last sync. The content is the skill picked: its name, the
 sync that last wrote it, its `SKILL.md` as Markdown, and the folder's
 other files as a list of paths and sizes.
 
-  - **Sync asks; it does not fetch.** Pressing it posts a request the
+  - **Sync asks; it does not fetch.** A quiet button (the sheet's
+    secondary one: reading is what the section is for). Pressing it posts a request the
     deployer hears (`POST skills/sync-request`). While one is pending
     the head says who asked and when in the button's place; once it is
     ten minutes old (the server then takes a new ask) the button is back
@@ -572,12 +573,12 @@ railView ctx model =
 
             Loaded listing ->
                 if List.isEmpty listing.skills then
-                    Html.div [ class "av-sk-rows" ]
-                        [ Html.p [ class "av-sk-none", id "av-skills-none" ] [ Html.text "No skills yet." ]
-
-                        -- Under 1024px the rail is all there is: it says
-                        -- what the content says beside it from there.
-                        , Html.p [ class "av-sk-none av-skills-how" ] [ Html.text (howWords model.config) ]
+                    -- Said once: from 1024px the content beside the rail
+                    -- says it, and the rail's list is blank (the sheet
+                    -- hides this); under it the rail is all there is.
+                    Html.div [ class "av-sk-rows av-skills-how", id "av-skills-none" ]
+                        [ Html.p [ class "av-sk-none" ] [ Html.text "No skills yet." ]
+                        , Html.p [ class "av-sk-none" ] [ Html.text (howWords model.config) ]
                         ]
 
                 else
@@ -633,7 +634,7 @@ asking ctx model =
       else
         Html.button
             [ A.type_ "button"
-            , class "av-btn-primary av-skills-sync"
+            , class "av-btn-secondary av-skills-sync"
             , id "av-skills-sync"
             , A.disabled (model.asking || model.list == Loading)
             , A.attribute "data-tip" ("Ask " ++ model.config.deployerName ++ " to send the repository's skills again")

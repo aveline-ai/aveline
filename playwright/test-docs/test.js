@@ -420,6 +420,11 @@ async function skills(browser) {
   check((await o.locator("#nav-skills").getAttribute("class")).includes("is-on"), "Skills is lit in the bar");
   check(/\.claude\/skills\/<name>\/SKILL\.md/.test(await o.textContent("#av-skills-empty")), "with none yet, the content says where skills live and how they get here");
   check((await o.textContent("#av-skills-foot")) === "No skills, never synced", "the rail's foot says nothing was ever synced");
+  check(
+    (await o.locator("#av-skills-none").isHidden()) && (await o.getByText("No skills yet.").filter({ visible: true }).count()) === 1,
+    "with none yet, \"No skills yet.\" is said once at 1280: in the content, the rail's list blank",
+  );
+  check((await o.locator("#av-skills-sync").getAttribute("class")).includes("av-btn-secondary"), "Sync is the quiet button");
   await frameHolds(o, check, "Skills, none yet");
   await shoot(o, "skills-01-empty");
 

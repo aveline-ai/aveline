@@ -14,8 +14,9 @@
 // show it, the member has no control, a stranger's fetch is the unknown
 // answer, Remove brings the mark back. The owner makes the workspace their
 // default on home's list: a fresh load of / opens it, home inside the app
-// still lists, cleared it lists again. At 768 the top bar's
-// six sections' row keeps four and puts Team and Skills in More (all six at 900). Dark (the one scheme). It throws on the first
+// still lists, cleared it lists again. The top bar is drawn from 1024
+// (all six sections in its row, room for the longest names); at 1023, 900
+// and 768 it is the phone's slim bar and drawer. Dark (the one scheme). It throws on the first
 // thing that is wrong.
 //
 // The lane's server runs SIGNUP=open (one server for the lane: a setting
@@ -95,16 +96,13 @@ async function lastLogin(page, email) {
 }
 
 // A section of the workspace: the drawer's row on a phone, the bar's tab
-// (or More's) on a wide screen.
+// on a wide screen.
 async function section(page, key) {
   if (await page.locator("#nav-open").isVisible()) {
     await page.click("#nav-open");
     await page.click(`#nav-${key}`);
-  } else if (await page.locator(`.av-top #nav-${key}, .av-bar #nav-${key}`).first().isVisible().catch(() => false)) {
-    await page.click(`#nav-${key}`);
   } else {
-    await page.click("#nav-more");
-    await page.click(`#more-menu #nav-${key}`);
+    await page.click(`#nav-${key}`);
   }
 }
 
@@ -356,24 +354,32 @@ async function main() {
     const gone = await owner.page.request.get(`${base}${logoPath}`);
     check(gone.status() === unknown.status && (await gone.text()) === unknown.body, "the removed logo's address names nothing, even for the owner");
 
-    // ---- 768, the narrowest wide bar: six sections do not fit there
-    // (Ui.Topbar's fit rule; ShellTest "the fit rule" holds its numbers):
-    // Chat, Releases, Docs and Queries in the row, each its word alone,
-    // and More, a tab like them, holding Team and Skills; the bar does not
-    // overflow. At 900, still one pane, all six are in the row.
-    await owner.page.setViewportSize({ width: 768, height: 800 });
+    // ---- Which bar (decision 17). 1024 is the narrowest the top bar is
+    // drawn: all six sections in its row, with room for the longest
+    // account name (rowHolds), starting at the split line. Under it, at
+    // 1023, 900 and 768, the phone's slim bar: no row, and the menu
+    // button's drawer holds the six sections, Settings and the account.
+    await owner.page.setViewportSize({ width: 1024, height: 800 });
     await owner.page.goto(`${base}/w/${ws.slug}`);
-    await owner.page.waitForSelector("#nav-more");
-    await rowHolds(owner.page, check, "at 768", { more: ["team", "skills"] });
-    check(await owner.page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; }), "at 768 the bar holds its row without overflowing");
-    await owner.page.setViewportSize({ width: 900, height: 800 });
     await owner.page.waitForSelector(".av-tabsbar > #nav-skills");
-    await rowHolds(owner.page, check, "at 900");
-    check((await owner.page.locator("#nav-more").count()) === 0, "at 900 the six sections need no More");
-    check(await owner.page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; }), "at 900 the bar holds its row without overflowing");
-    await owner.page.setViewportSize({ width: 768, height: 800 });
-    await owner.page.waitForSelector("#nav-more");
-    await shoot(owner.page, "11-owner-768-row");
+    await rowHolds(owner.page, check, "at 1024");
+    await shoot(owner.page, "11-owner-1024-row");
+    for (const width of [1023, 900, 768]) {
+      await owner.page.setViewportSize({ width, height: 800 });
+      await owner.page.waitForSelector("#nav-open");
+      check((await owner.page.locator(".av-topbar, .av-tabsbar, #nav-more").count()) === 0, `at ${width} there is no top bar and no row: the slim bar`);
+      check(await owner.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `at ${width} the page does not scroll sideways`);
+      await owner.page.click("#nav-open");
+      await owner.page.waitForSelector("#drawer");
+      const held = await owner.page.locator("#drawer .av-drawer-rows > a").evaluateAll((rows) => rows.map((a) => a.id));
+      check(
+        ["inbox", "releases", "docs", "queries", "team", "skills"].every((k) => held.includes(`nav-${k}`)) && (await owner.page.locator("#drawer #nav-settings, #drawer #account-button").count()) === 2,
+        `at ${width} the drawer holds the six sections, Settings and the account (${held.join(", ")})`,
+      );
+      if (width === 768) await shoot(owner.page, "11-owner-768-drawer");
+      await owner.page.keyboard.press("Escape");
+      await owner.page.waitForSelector("#drawer", { state: "detached" });
+    }
     await owner.page.setViewportSize({ width: 1280, height: 800 });
 
     // ---- Remove: the member's browser goes home, with a line.

@@ -6,21 +6,22 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
     pages, the unknown page): a minimal bar, the mark home and the account
     menu, over the page.
   - **In a workspace** (`/w/<slug>/...`, a member's; the owner's decision
-    14): on a wide screen ONE top bar: the switcher (the mark and the
-    workspace's name with a chevron), the sections side by side in one
-    even row that from 1024px starts at the line between a section's rail
-    and its content (`Ui.Topbar`: each its word alone, no count and no
-    version; Chat, Releases, Docs, Queries, Team and Skills; "More" for
-    what does not fit), and at its right end the bell and the
-    account (its menu: Settings, Log out, Log out everywhere). Each
-    section owns everything under the bar. On a phone a slim bar (the menu
+    14): on a wide screen (from 1024px) ONE top bar: the switcher (the mark
+    and the workspace's name with a chevron), the sections side by side in
+    one even row that starts at the line between a section's rail and its
+    content (`Ui.Topbar`: each its word alone, no count and no version;
+    Chat, Releases, Docs, Queries, Team and Skills), and at its right end
+    the bell and the account (its menu: Settings, Log out, Log out
+    everywhere). Each section owns everything under the bar. Under 1024px
+    (a phone, and a narrow window: decision 17) a slim bar (the menu
     button, the workspace's name, the bell) whose menu button opens the
     drawer (`Ui.Drawer`): the switcher, the sections, Settings, the account;
     focus kept inside it, Escape or a tap beside it closes it, choosing a
     section closes it.
 
 Which of the two a workspace draws is the shell's reading of the window's
-width (`narrow`, under 768px), so every control is drawn once, under one
+width (`narrow`, under 1024px: where a section is one pane at a time, so
+the bar's row has no line to start at), so every control is drawn once, under one
 id. Rule of the shell: nothing moves when a control changes. The bars are
 one fixed height (`--bar-h`, `--slim-h`), the drawer's counts keep their room, the
 menus and the drawer float over the page; while the server has not said
@@ -46,7 +47,6 @@ import Workspace.Sections as Sections exposing (Section)
 type Menu
     = Workspaces
     | Account
-    | More
 
 
 {-| The bell's slot in a workspace: held unseen (who is reading not yet
@@ -109,15 +109,14 @@ menuId menu =
         Account ->
             "account-menu"
 
-        More ->
-            "more-menu"
 
-
-{-| Under this width a workspace draws the slim bar and the drawer.
+{-| Under this width a workspace draws the slim bar and the drawer: the
+width from which a section's rail and its content are side by side, and
+the six sections always fit in the top bar's row (`Ui.Topbar`).
 -}
 narrowBelow : Int
 narrowBelow =
-    768
+    Topbar.railFrom
 
 
 view : Config msg -> List (Html msg) -> Html msg
@@ -193,9 +192,7 @@ wide config frame content =
             [ switcher config frame "av-menu-left"
             , Topbar.view
                 { pageBase = frame.pageBase
-                , fit = Topbar.fit (Topbar.budget frame.width) tabs
-                , moreOpen = config.open == Just More
-                , onMore = config.onToggle More
+                , tabs = tabs
                 , onPick = frame.onPick
                 }
             , Html.span [ class "av-spacer" ] []
@@ -207,7 +204,8 @@ wide config frame content =
         ]
 
 
-{-| A phone: the slim bar, and the drawer while it is open.
+{-| A phone, or any window under 1024px: the slim bar, and the drawer
+while it is open.
 -}
 narrow : Config msg -> WorkspaceFrame msg -> List (Html msg) -> Html msg
 narrow config frame content =

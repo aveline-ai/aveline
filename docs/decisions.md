@@ -112,7 +112,8 @@ says where the work has since moved on from what a decision describes.
     full width below the bar and lays itself out (the chat keeps its own
     thread list on the left; other sections must not casually add a
     second left rail: "ugly stacked sidebars" is the thing to avoid).
-    Under 768px the bar is slim (menu button, workspace name, bell) and
+    Under 768px (*under 1024px since decision 17*) the bar is slim (menu
+    button, workspace name, bell) and
     the menu button opens a drawer listing the sections, Settings and the
     account. Sections stay data-driven in the one `Workspace.Sections`
     list. Aveline v1's look (dense, quiet, dark) is the reference for
@@ -136,3 +137,14 @@ says where the work has since moved on from what a decision describes.
     at a time with a back arrow, as the chat does. The frame is one
     shared Elm piece; a new section uses it rather than inventing a
     layout.
+17. **Two top bars, no third** (the owner, on six sections not fitting
+    the row at tablet widths: "can switch to dropdown as it would be on
+    mobile"; the owner uses a desktop and a phone). The top bar with its
+    row of sections is drawn from 1024px, where a section's rail and its
+    content are side by side and all six sections always fit whatever
+    the workspace and the reader are called. Under 1024px, at every
+    width, it is the phone's slim bar and drawer. There is no "More"
+    menu and no rule choosing which sections fit: a section that would
+    not fit at 1024 is a reason to decide again, not to keep that code.
+    Only the bar changes at 768 to 1023: the frame under it was already
+    one pane at a time there.

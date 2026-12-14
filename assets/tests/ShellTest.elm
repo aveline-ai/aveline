@@ -5,7 +5,7 @@ slim bar and its drawer on a phone, both views over the ONE sections
 list; the workspace's settings, reached from the account; the two-pane
 frame every section shares. Which entries are drawn, per what the build
 ships and the reader's role; the entry an address lights; what an entry
-counts; the fit rule (what goes in More); the drawer's state, message by
+counts; which bar a width draws; the drawer's state, message by
 message; the settings' panels.
 -}
 
@@ -38,13 +38,6 @@ tabsAt shown at =
 keys : List Topbar.Tab -> List String
 keys =
     List.map (.entry >> .key)
-
-
-{-| The six sections, as the fit is checked with.
--}
-six : List Topbar.Tab
-six =
-    tabsAt Sections.all Route.Inbox
 
 
 owner : Session.Place
@@ -187,8 +180,6 @@ suite =
                 \_ ->
                     [ Topbar.counts { unread = 0, live = Nothing } Chat, Topbar.counts { unread = 12, live = Nothing } Chat ]
                         |> Expect.equal [ Nothing, Just "9+" ]
-            , test "an entry is as wide as its word and its padding: nothing reserved for a count" <|
-                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 32 + 25, 64 + 25, 32 + 25, 56 + 25, 32 + 25, 48 + 25 ]
             , test "the top bar's entries say their word alone, with 3 unread and v12 live" <|
                 \_ ->
                     Expect.all
@@ -208,84 +199,49 @@ suite =
                         ]
                         ()
             ]
-        , describe "the fit rule"
-            [ test "this build's six sections need 434: more than 768 has (368), where Team and Skills go in More" <|
+        , describe "which bar is drawn (decision 17)"
+            [ test "from 1024, where a section's two panes are side by side: the top bar, all six sections in its row, no More" <|
                 \_ ->
-                    ( List.sum (List.map (.entry >> Topbar.tabWidth) six) + 4 * 5, Topbar.budget 768, Topbar.fit (Topbar.budget 768) six |> (\f -> ( keys f.shown, keys f.more )) )
-                        |> Expect.equal ( 434, 368, ( [ "inbox", "releases", "docs", "queries" ], [ "team", "skills" ] ) )
-            , test "where More comes and goes under 1024: two in it to 817, Skills alone to 833, none from 834" <|
-                \_ ->
-                    [ 768, 817, 818, 833, 834, 1023 ]
-                        |> List.map (\w -> Topbar.fit (Topbar.budget w) six |> (.more >> keys))
-                        |> Expect.equal [ [ "team", "skills" ], [ "team", "skills" ], [ "skills" ], [ "skills" ], [], [] ]
-            , test "in less room: what fits beside More, the rest in it" <|
-                \_ -> Topbar.fit 300 six |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team", "skills" ] )
-            , test "the row's room is the sum of its entries and the 4px between them, to the pixel" <|
-                \_ -> [ Topbar.fit 434 six, Topbar.fit 433 six ] |> List.map (.more >> List.length) |> Expect.equal [ 0, 1 ]
-            , test "More is a tab like the others: beside it, the entries and it use the room to the pixel" <|
-                \_ ->
-                    -- Chat, Releases, Docs, Queries (296 with their gaps), 4, More (57).
-                    [ Topbar.fit 357 six, Topbar.fit 356 six ] |> List.map (.shown >> List.length) |> Expect.equal [ 4, 3 ]
-            , test "from 1024 the row starts at the rail's edge and still ends before the right end, all six in it" <|
-                \_ ->
-                    List.range Topbar.railFrom 1400
-                        |> List.filter
+                    [ 1024, 1280, 1920 ]
+                        |> List.map
                             (\w ->
-                                let
-                                    f =
-                                        Topbar.fit (Topbar.budget w) six
-
-                                    rowEnd =
-                                        Topbar.rowStart + List.sum (List.map (.entry >> Topbar.tabWidth) f.shown) + 4 * (List.length f.shown - 1)
-                                in
-                                not (List.isEmpty f.more) || rowEnd + 16 > w - 12 - (44 + 120 + 8)
+                                frame { wide | width = w }
+                                    |> Expect.all
+                                        [ Query.find [ class "av-tabsbar" ] >> Query.children [] >> Query.count (Expect.equal 6)
+                                        , Query.find [ class "av-tabsbar" ] >> Query.has [ id "nav-inbox", id "nav-releases", id "nav-docs", id "nav-queries", id "nav-team", id "nav-skills" ]
+                                        , Query.findAll [ id "nav-more" ] >> Query.count (Expect.equal 0)
+                                        , Query.findAll [ id "nav-open" ] >> Query.count (Expect.equal 0)
+                                        ]
                             )
-                        |> Expect.equal []
-            , test "the row's room steps down where the row moves to the rail's edge, and six still fit on both sides" <|
+                        |> (\checks -> Expect.all (List.map always checks) ())
+            , test "under 1024 (a phone, a narrow window): the slim bar and its menu button, no top bar and no row" <|
                 \_ ->
-                    [ Topbar.budget 1023, Topbar.budget 1024 ]
-                        |> List.map (\room -> ( room, List.length (Topbar.fit room six).more ))
-                        |> Expect.equal [ ( 623, 0 ), ( 476, 0 ) ]
-            , test "at every width from 768, the row (and More, when it is drawn) stays within its room" <|
-                \_ ->
-                    List.range 768 1400
-                        |> List.filter
+                    [ 320, 390, 768, 900, 1023 ]
+                        |> List.map
                             (\w ->
-                                let
-                                    f =
-                                        Topbar.fit (Topbar.budget w) six
-
-                                    used =
-                                        List.sum (List.map (.entry >> Topbar.tabWidth) f.shown)
-                                            + 4
-                                            * (List.length f.shown - 1)
-                                            + (if List.isEmpty f.more then
-                                                0
-
-                                               else
-                                                4 + 57
-                                              )
-                                in
-                                used > Topbar.budget w
+                                frame { wide | width = w }
+                                    |> Expect.all
+                                        [ Query.has [ id "nav-open", id "slim-name" ]
+                                        , Query.findAll [ class "av-topbar" ] >> Query.count (Expect.equal 0)
+                                        , Query.findAll [ class "av-tabsbar" ] >> Query.count (Expect.equal 0)
+                                        , Query.findAll [ id "nav-more" ] >> Query.count (Expect.equal 0)
+                                        ]
                             )
-                        |> Expect.equal []
-            , test "More is drawn only when something is in it, and lit when the page is in it" <|
+                        |> (\checks -> Expect.all (List.map always checks) ())
+            , test "at 768 the drawer, open, holds every section, Settings and the account" <|
                 \_ ->
-                    let
-                        lit =
-                            List.map (\t -> { t | active = t.entry.key == "queries" }) six
-
-                        moreBar =
-                            Topbar.view { pageBase = "/w/acme", fit = Topbar.fit 300 lit, moreOpen = True, onMore = (), onPick = always () }
-                                |> Query.fromHtml
-                    in
-                    Expect.all
-                        [ \_ -> frame wide |> Query.findAll [ id "nav-more" ] |> Query.count (Expect.equal 0)
-                        , \_ -> moreBar |> Query.find [ id "nav-more" ] |> Query.has [ class "is-on" ]
-                        , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.has [ id "nav-queries", id "nav-team", id "nav-skills" ]
-                        , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.find [ id "nav-team" ] |> Query.children [] |> Query.count (Expect.equal 1)
-                        ]
-                        ()
+                    frame { wide | width = 768, drawer = True }
+                        |> Query.find [ id "drawer" ]
+                        |> Query.has [ id "nav-inbox", id "nav-releases", id "nav-docs", id "nav-queries", id "nav-team", id "nav-skills", id "nav-settings", id "account-button" ]
+            , test "the row is the list's entries, in order, the address's lit" <|
+                \_ ->
+                    Topbar.view { pageBase = "/w/acme", tabs = tabsAt Sections.all (Route.Skill "x"), onPick = always () }
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.children [] >> Query.count (Expect.equal 6)
+                            , Query.find [ id "nav-skills" ] >> Query.has [ class "is-on", attribute (Html.Attributes.href "/w/acme/skills") ]
+                            , Query.findAll [ class "is-on" ] >> Query.count (Expect.equal 1)
+                            ]
             ]
         , describe "the phone's drawer"
             [ test "open: the switcher, the sections, Settings, the account" <|
