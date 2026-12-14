@@ -17,6 +17,7 @@ defmodule Aveline.RefusalTuplesTest do
     lib/aveline/agents/refusal.ex
     lib/aveline/workspaces/member_refusal.ex
     lib/aveline/workspaces/logo_refusal.ex
+    lib/aveline/skills/refusal.ex
     lib/aveline/chat/json.ex
     lib/aveline_web/envelope.ex
   )

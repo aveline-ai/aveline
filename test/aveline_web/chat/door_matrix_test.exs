@@ -11,7 +11,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   a thread, a message with an image, a card and a form. Every door is
   tried by:
 
-    (and each workspace a logo)
+    (and each workspace a logo and a skill)
 
     * a signed-out browser, an outsider (signed in, no role anywhere), an
       owner of B, a revoked key of A, no key, and B's deployer: all get the
@@ -51,6 +51,9 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/logo", :owner, %{"logo" => :png}},
     {"DELETE", "/logo", :owner, nil},
     {"GET", "/releases", :member, nil},
+    {"GET", "/skills", :member, nil},
+    {"GET", "/skills/:skill", :member, nil},
+    {"POST", "/skills/sync-request", :member, %{}},
     {"GET", "/bell", :member, nil},
     {"POST", "/bell/read", :member, %{"items" => []}},
     {"GET", "/members", :member, nil},
@@ -165,6 +168,9 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/doc-views", :both, %{"name" => "Agent view"}},
     {"POST", "/doc-views/:view", :both, %{"name" => "Renamed"}},
     {"POST", "/doc-views/:view/delete", :both, %{}},
+    # The skills: read first (the sync after it names none, which removes them).
+    {"GET", "/skills", :deployer, nil},
+    {"POST", "/skills/sync", :deployer, %{"commit" => String.duplicate("c", 40), "skills" => []}},
     {"GET", "/connections", :both, nil},
     {"GET", "/queries", :both, nil},
     {"POST", "/queries", :both,
@@ -274,6 +280,18 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
 
     %{"logo" => logo} = person_post(ws, owner, "/logo", %{"logo" => png_upload()}) |> ok!()
 
+    # A skill the deployer synced, named for its workspace (`:skill` in a path).
+    skill = "skill-#{name}"
+    words = "---\ndescription: #{name}'s xyzzy#{name} skill\n---\nOnly #{name} reads this.\n"
+
+    agent_post(ws, key, "/skills/sync", %{
+      "commit" => String.duplicate("a", 40),
+      "skills" => [
+        %{"name" => skill, "sha256" => Base.encode16(:crypto.hash(:sha256, words), case: :lower), "body" => words}
+      ]
+    })
+    |> ok!()
+
     # A builder working for the member, and another member's open request
     # for one (`:agent`, `:request` in a path).
     {builder_key, builder_id} = builder!(ws, member)
@@ -297,6 +315,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         view: view,
         conn: conn,
         query: query,
+        skill: skill,
         member: member.id,
         request: request,
         agent: builder_id
@@ -436,6 +455,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     view: "no-such-view",
     conn: "no-such-conn",
     query: "no-such-query",
+    skill: "no-such-skill",
     member: "00000000-0000-0000-0000-000000000000",
     request: 999_999_999,
     agent: 999_999_999
@@ -520,6 +540,23 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         do: assert(answer(conn) == unknown, "#{verb} #{path}"),
         else: refute(answer(conn) == unknown, "#{verb} #{path}")
     end
+  end
+
+  test "skills never cross workspaces: A's callers list A's alone, and B's are as they were", ctx do
+    %{"skills" => listed} = person_get(ctx.a.ws, ctx.a.member, "/skills") |> ok!()
+    assert Enum.map(listed, & &1["name"]) == [ctx.a.ids.skill]
+    refute inspect(listed) =~ "xyzzyb"
+
+    %{"skills" => held} = agent_get(ctx.a.ws, ctx.a.key, "/skills") |> ok!()
+    assert Enum.map(held, & &1["name"]) == [ctx.a.ids.skill]
+
+    # A's deployer naming none removes A's skills, never B's.
+    agent_post(ctx.a.ws, ctx.a.key, "/skills/sync", %{"commit" => String.duplicate("d", 40), "skills" => []}) |> ok!()
+    assert %{"skills" => []} = person_get(ctx.a.ws, ctx.a.owner, "/skills") |> ok!()
+
+    %{"skill" => skill} = person_get(ctx.b.ws, ctx.b.owner, "/skills/#{ctx.b.ids.skill}") |> ok!()
+    assert skill["text"] =~ "Only b reads this."
+    assert %{"skills" => [_], "pending" => nil} = person_get(ctx.b.ws, ctx.b.owner, "/skills") |> ok!()
   end
 
   describe "docs never cross workspaces" do

@@ -8,6 +8,7 @@ defmodule Aveline.Chat.AgentDoors do
 
       GET  whoami                  either: the agent's name and kind
       GET  inbox?after=&wait=      either, its own lines only (long poll)
+      GET  skills, POST skills/sync  the deployer only (`Aveline.Skills`)
       POST messages                the deployer in any thread; a builder in its own (or a new one)
       PUT  status                  the deployer in any thread; a builder in its own
       POST threads/:id/title       the thread's default name, until a person names it
@@ -112,7 +113,9 @@ defmodule Aveline.Chat.AgentDoors do
 
   @doc """
   `GET inbox?after=&wait=`: `{messages, cursor, latest_id}`. The agent's
-  own lines in this workspace with an id after `after`, oldest first. None
+  own lines in this workspace with an id after `after`, oldest first (the
+  deployer's include a pending request to sync the skills, `kind:
+  skills_sync`: docs/api.md, "Skills"). None
   yet and `wait` > 0 (up to 25 s): it listens for this workspace's next
   wake-up (never another's) and asks once more when it comes or the wait
   ends. The caller unsubscribes after (`Aveline.Chat.Store.Broadcasts.unsubscribe_inbox/1`).
@@ -125,25 +128,40 @@ defmodule Aveline.Chat.AgentDoors do
     if wait_s > 0, do: Store.Broadcasts.subscribe_inbox(scope)
 
     found =
-      case {Store.Messages.inbox(scope, cursor0, inbox_limit(), builder_id(agent)), wait_s} do
+      case {heard(scope, agent, cursor0, now_s), wait_s} do
         {[], w} when w > 0 ->
           Store.Broadcasts.await_inbox(w * 1000)
-          Store.Messages.inbox(scope, cursor0, inbox_limit(), builder_id(agent))
+          heard(scope, agent, cursor0, now_s)
 
         {found, _} ->
           found
       end
 
-    titles = People.titles(scope, found)
-    cursor = Enum.reduce(found, cursor0, &max(&2, &1.id))
+    titles = People.titles(scope, for({:message, message} <- found, do: message))
+    cursor = Aveline.Skills.Rules.cursor(found, cursor0)
 
     {:ok,
      ok([
-       {"messages", Enum.map(found, &Wire.agent_message_json(&1, Map.get(titles, &1.thread_id, "")))},
+       {"messages", Enum.map(found, &line_json(&1, titles))},
        {"cursor", cursor},
        {"latest_id", max(Store.Messages.latest_id(scope), cursor)}
      ])}
   end
+
+  # The agent's lines after the cursor, oldest first: its messages and,
+  # the deployer's alone, a person's pending request that it sync the
+  # workspace's skills (a line of its own kind, in no thread:
+  # `Aveline.Skills.inbox_lines/6`, which also returns, once, a request
+  # whose id the cursor had passed before any read could return it).
+  defp heard(scope, agent, cursor, now_s) do
+    messages = Store.Messages.inbox(scope, cursor, inbox_limit(), builder_id(agent))
+    Aveline.Skills.inbox_lines(scope, agent, messages, cursor, inbox_limit(), DateTime.from_unix!(now_s))
+  end
+
+  defp line_json({:message, message}, titles),
+    do: Wire.agent_message_json(message, Map.get(titles, message.thread_id, ""))
+
+  defp line_json({:skills_sync, request}, _titles), do: Aveline.Skills.Json.inbox_line(request)
 
   # Load: the agent's view of a thread: 404 while it holds only asides,
   # and for any id that is not this workspace's.

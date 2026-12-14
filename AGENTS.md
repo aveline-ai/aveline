@@ -47,7 +47,12 @@ an owner's invite link lives in Settings and opens `/invite/<token>`
 (join, or sign up there); "My agent" lives in Settings' Agents panel
 (an owner adds theirs, a member asks and an owner approves; the key shown
 once with the `aveline login` line); a role change reaches a person's
-open page live, and a removal sends them home. See "Not built yet".
+open page live, and a removal sends them home. Skills (the server half):
+a workspace's skills are its repository's `.claude/skills/*/SKILL.md`,
+sent up by the deployer's key from its checkout (the instance fetches
+nothing), read by every member; a person's Sync is a request in the
+deployer's inbox (docs/api.md and docs/agents.md, "Skills"). See "Not
+built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -253,6 +258,9 @@ mix aveline.sign_in_link you@example.com [--create] --write   # a one-time sign-
 
 Dev mail is at `/dev/mailbox` (and `GET /dev/last-login` for a script);
 `/dev/login-as/<username or email>?to=/path` signs this browser in.
+`/dev/login-as` signs in an account that exists and never creates one
+(404 on a fresh database): make the first with `mix aveline.sign_in_link
+<email> --create --write`, then open the link it prints.
 
 Branches: the trunk is named once, in `bin/lib/trunk`: `v2` for this work.
 Branch off it, open a pull request into it; a pull request enters it only
@@ -292,6 +300,9 @@ lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rul
                                  store/tags, search, views, links (scoped stores), search_slots
 lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules, builder_rules and refusal (pure),
                                  doors, builders (store), my_agent_doors ("My agent"), agent, request
+lib/aveline/skills.ex, skills/   a workspace's skills, sent up by its deployer (docs/api.md, "Skills"): the doors;
+                                 rules, frontmatter, refusal, json (pure); store (scoped); entry, command, plan,
+                                 skill, listed, sync, request (the facts)
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
 lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
 lib/aveline/settings.ex          the instance's settings, read at the edge
@@ -303,7 +314,8 @@ lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connection
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
 lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
-                                 chat_uploads,owners_only}, source_key, controllers/ (api/chat, api/agent)
+                                 chat_uploads,sync_json,owners_only}, source_key, controllers/ (api/chat, api/agent,
+                                 api/skills, ...)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
                                  Username,Dialog,Focus,Logo} (Shell: the plain bar or a workspace's frame; Topbar and
