@@ -34,7 +34,7 @@ boots, and the boot logs one line for it (`config: ...`), as does
 | `QUERY_READ_ALL_HOSTS` | no | none | hosts and CIDRs whose read-only logins may be members of `pg_read_all_data` (Fly Managed Postgres's `reader`); nothing else the guard refuses is accepted there; malformed stops the boot; logged, naming the hosts (docs/queries.md, "Managed Postgres whose read-only logins read everything") |
 | `QUERY_OWN_SERVER` | no | `refuse` | `refuse`: the server Aveline's database is on is never dialled. `other_databases`: other databases on it may be connected (its address still allowed by `QUERY_CONNECTION_ALLOW`), Aveline's own database never; anything else stops the boot; logged (docs/queries.md) |
 | `QUERY_CONNECTION_PORTS` | no | `5432,5433,6432` | ports a connection may use; malformed stops the boot |
-| `FILE_STORE` | no | `database` | where file bytes (the chat's images) live: `database` (the row holds them; Postgres alone) or `s3` (a bucket: "File storage", below). Anything else stops the boot. The boot logs one line saying which (and the bucket's name and host) |
+| `FILE_STORE` | no | `database` | where file bytes (the chat's images, a workspace's logo) live: `database` (the row holds them; Postgres alone) or `s3` (a bucket: "File storage", below). Anything else stops the boot. The boot logs one line saying which (and the bucket's name and host) |
 | `BUCKET_NAME` | with `s3` | | the bucket. `fly storage create` sets it. With `FILE_STORE=s3`, each of these four missing stops the boot, named |
 | `AWS_ENDPOINT_URL_S3` | with `s3` | | the bucket's endpoint, `https://host` and no path (`fly storage create` sets `https://fly.storage.tigris.dev`) |
 | `AWS_ACCESS_KEY_ID` | with `s3` | | the bucket's key pair (`fly storage create` sets both); never logged |
@@ -288,6 +288,11 @@ new migration while the old code still serves.
 `test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
 migration. An upgrade is then step 5 again: `bin/deploy`.
 
+**Postgres 15 or newer.** The workspace logo's migration
+(`20261217000001_workspace_logos.exs`) uses `ON DELETE SET NULL
+(file_id)`, a column list on a foreign key's action, which Postgres 15
+added; on 14 or older that migration fails and the deploy stops there.
+
 ## Rollback
 
     fly releases --app YOUR-APP                         # find the image of the release before
@@ -296,6 +301,12 @@ migration. An upgrade is then step 5 again: `bin/deploy`.
 Expand-only migrations mean the old code runs on the new schema; a
 migration is never rolled back on production (fix forward). `bin/deploy`
 is the normal path; this is the emergency one.
+
+Rolling back to a release from before the workspace logo while a
+workspace has one: the old chat file door (`GET /files/:id`) does not
+know a logo's file from a chat image, so that workspace's own members and
+its deployer key can fetch the logo's bytes by file id there (nobody
+outside the workspace can). Remove the logos first if that matters.
 
 ## Logs
 

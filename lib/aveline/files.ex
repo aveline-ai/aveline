@@ -105,22 +105,52 @@ defmodule Aveline.Files do
   end
 
   @doc """
+  Objects whose rows are gone (a workspace's logo replaced or removed):
+  deleted from the bucket. One that cannot be deleted is an orphan no row
+  names: logged, and the sweep's to list.
+  """
+  @spec forget(Setting.t(), [String.t()]) :: :ok
+  def forget(_setting, []), do: :ok
+
+  def forget(%Setting{bucket: nil}, keys) do
+    Logger.warning("files: #{length(keys)} object(s) left in a bucket that is not configured")
+    :ok
+  end
+
+  def forget(%Setting{bucket: bucket}, keys), do: discard(bucket, Enum.map(keys, &%{object_key: &1}))
+
+  @doc """
   A stored file (`Aveline.Chat.Store.Files.image/3`) with its bytes, read
   from wherever its row says. Raises when the bucket cannot give them
   back as the row records them.
   """
   @spec load(Setting.t(), map()) :: map()
-  def load(_setting, %{store: "database", bytes: bytes} = stored) when is_binary(bytes), do: stored
+  def load(setting, %{id: id} = stored) do
+    case fetch(setting, stored) do
+      {:ok, loaded} ->
+        loaded
 
-  def load(%Setting{bucket: nil}, %{store: "s3", id: id}),
-    do: raise("file #{id} is in the bucket, and no bucket is configured (docs/deploy.md, \"File storage\")")
+      {:error, :no_bucket} ->
+        raise("file #{id} is in the bucket, and no bucket is configured (docs/deploy.md, \"File storage\")")
 
-  def load(%Setting{bucket: bucket}, %{store: "s3", id: id, size: size, object_key: key} = stored) do
+      {:error, reason} ->
+        raise "file #{id} could not be read from the bucket: #{inspect(reason)}"
+    end
+  end
+
+  @doc """
+  `load/2` with the reason as data, for a caller whose file may rightly
+  be gone from the bucket (a workspace's logo, replaced while it was
+  being read): `{:error, :not_found}` when the bucket has no such object.
+  """
+  @spec fetch(Setting.t(), map()) :: {:ok, map()} | {:error, :no_bucket | term()}
+  def fetch(_setting, %{store: "database", bytes: bytes} = stored) when is_binary(bytes), do: {:ok, stored}
+  def fetch(%Setting{bucket: nil}, %{store: "s3"}), do: {:error, :no_bucket}
+
+  def fetch(%Setting{bucket: bucket}, %{store: "s3", size: size, object_key: key} = stored) do
     with {:ok, bytes} <- S3.get({bucket, key}, size),
          {:ok, bytes} <- Rules.check_read(size, stored.sha256, bytes) do
-      %{stored | bytes: bytes}
-    else
-      {:error, reason} -> raise "file #{id} could not be read from the bucket: #{inspect(reason)}"
+      {:ok, %{stored | bytes: bytes}}
     end
   end
 end

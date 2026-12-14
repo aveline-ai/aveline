@@ -3,7 +3,8 @@ defmodule AvelineWeb.SpaController do
   Serves the Elm shell (`AvelineWeb.Shell`). The app owns every URL; the
   server says only what the head needs and who is reading.
 
-      /             home: your workspaces, or signing in
+      /             home: your workspaces, or signing in; a redirect to the
+                    reader's default workspace when they have one
       /new          a new workspace
       /w/<slug>     a workspace (behind the door: `Plugs.WorkspaceDoor`)
       /invite/<t>   an invite link (behind the door: `Plugs.InviteDoor`)
@@ -14,7 +15,21 @@ defmodule AvelineWeb.SpaController do
   alias AvelineWeb.{Shell, Who}
 
   @spec home(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def home(conn, _params), do: render_shell(conn, 200, %{title: "Aveline"})
+  def home(conn, _params) do
+    # A fresh load of `/` by someone with a default workspace they still
+    # hold a role in opens it (a redirect, so no list is ever painted).
+    # Inside the app, going home is no page load: the list shows.
+    case Aveline.Workspaces.Rules.arrival(Aveline.Workspaces.places(conn.assigns[:reader])) do
+      {:open, slug} ->
+        conn
+        |> put_resp_header("cache-control", "private, no-store")
+        |> redirect(to: "/w/" <> slug)
+
+      :list ->
+        render_shell(conn, 200, %{title: "Aveline"})
+    end
+  end
+
   @spec new_workspace(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def new_workspace(conn, _params), do: render_shell(conn, 200, %{title: "New workspace · Aveline"})
 

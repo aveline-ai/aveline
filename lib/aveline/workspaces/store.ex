@@ -7,6 +7,7 @@ defmodule Aveline.Workspaces.Store do
   """
   import Ecto.Query
 
+  alias Aveline.Accounts.User
   alias Aveline.Repo
   alias Aveline.Workspaces.{Membership, NewWorkspace, Place, Rules, Workspace}
 
@@ -21,7 +22,7 @@ defmodule Aveline.Workspaces.Store do
           {:ok, Place.t()} | {:error, :slug_taken | :workspace_cap}
   def create(%NewWorkspace{name: name, slug: slug}, user_id, now) do
     Repo.transaction(fn ->
-      Repo.one!(from(u in Aveline.Accounts.User, where: u.id == ^user_id, select: u.id, lock: "FOR UPDATE"))
+      Repo.one!(from(u in User, where: u.id == ^user_id, select: u.id, lock: "FOR UPDATE"))
       made = Repo.aggregate(from(w in Workspace, where: w.created_by == ^user_id and is_nil(w.deleted_at)), :count)
 
       case Rules.decide_create(made) do
@@ -45,7 +46,7 @@ defmodule Aveline.Workspaces.Store do
             updated_at: now
           })
 
-          %Place{id: row.id, slug: row.slug, name: row.name, role: :owner}
+          %Place{id: row.id, slug: row.slug, name: row.name, role: :owner, logo: nil, default?: false}
 
         {:error, _changeset} ->
           Repo.rollback(:slug_taken)
@@ -59,9 +60,16 @@ defmodule Aveline.Workspaces.Store do
     from(w in Workspace,
       join: m in Membership,
       on: m.workspace_id == w.id,
+      join: u in User,
+      on: u.id == m.user_id,
       where: m.user_id == ^user_id and is_nil(w.deleted_at),
       order_by: [asc: fragment("lower(?)", w.name), asc: w.slug],
-      select: {w.id, w.slug, w.name, m.role}
+      select:
+        {w.id, w.slug, w.name, m.role,
+         fragment(
+           "(SELECT l.file_id FROM workspace_logos l WHERE l.workspace_id = ? ORDER BY l.id DESC LIMIT 1)",
+           w.id
+         ), u.default_workspace_id == w.id}
     )
     |> Repo.all()
     |> Enum.map(&to_place/1)
@@ -83,14 +91,21 @@ defmodule Aveline.Workspaces.Store do
       from(w in Workspace,
         left_join: m in Membership,
         on: m.workspace_id == w.id and m.user_id == ^user_id,
+        left_join: u in User,
+        on: u.id == m.user_id,
         where: w.slug == ^slug and is_nil(w.deleted_at),
-        select: {w.id, w.slug, w.name, m.role}
+        select:
+          {w.id, w.slug, w.name, m.role,
+           fragment(
+             "(SELECT l.file_id FROM workspace_logos l WHERE l.workspace_id = ? ORDER BY l.id DESC LIMIT 1)",
+             w.id
+           ), u.default_workspace_id == w.id}
       )
       |> Repo.one()
 
     case row do
       nil -> :none
-      {_id, _slug, _name, nil} -> {:found, nil}
+      {_id, _slug, _name, nil, _logo, _default} -> {:found, nil}
       found -> {:found, to_place(found)}
     end
   end
@@ -106,8 +121,15 @@ defmodule Aveline.Workspaces.Store do
       from(w in Workspace,
         join: m in Membership,
         on: m.workspace_id == w.id and m.user_id == ^user_id,
+        join: u in User,
+        on: u.id == m.user_id,
         where: w.id == ^workspace_id and is_nil(w.deleted_at),
-        select: {w.id, w.slug, w.name, m.role}
+        select:
+          {w.id, w.slug, w.name, m.role,
+           fragment(
+             "(SELECT l.file_id FROM workspace_logos l WHERE l.workspace_id = ? ORDER BY l.id DESC LIMIT 1)",
+             w.id
+           ), u.default_workspace_id == w.id}
       )
       |> Repo.one()
 
@@ -117,8 +139,20 @@ defmodule Aveline.Workspaces.Store do
     end
   end
 
-  defp to_place({id, slug, name, role}) do
+  @doc """
+  The account's default workspace is `workspace_id` now (nil: none). The
+  door has decided it names a workspace the account holds a role in.
+  """
+  @spec set_default(Ecto.UUID.t(), Ecto.UUID.t() | nil) :: :ok
+  def set_default(user_id, workspace_id) do
+    {_n, _} = Repo.update_all(from(u in User, where: u.id == ^user_id), set: [default_workspace_id: workspace_id])
+    :ok
+  end
+
+  # The logo is the newest change's file (a removal names none); the
+  # default is the account's own column, read only beside its membership.
+  defp to_place({id, slug, name, role, logo, default}) do
     {:ok, role} = Rules.parse_role(role)
-    %Place{id: id, slug: slug, name: name, role: role}
+    %Place{id: id, slug: slug, name: name, role: role, logo: logo, default?: default == true}
   end
 end

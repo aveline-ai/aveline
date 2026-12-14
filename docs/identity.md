@@ -38,7 +38,7 @@ Every page is the shell (`AvelineWeb.Shell`), which carries
 `<meta name="me">`:
 
 ```
-{"signed_in": true,  "username": "arie", "workspaces": [{"id", "slug", "name", "role"}], "signup": "invite"}
+{"signed_in": true,  "username": "arie", "workspaces": [{"id", "slug", "name", "role", "logo", "default"}], "signup": "invite"}
 {"signed_in": false, "username": null,   "workspaces": [],                                "signup": "invite"}
 ```
 

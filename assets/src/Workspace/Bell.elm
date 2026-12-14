@@ -326,6 +326,10 @@ heard value =
                 Ok "doc" ->
                     False
 
+                -- Nor does the workspace's logo.
+                Ok "logo" ->
+                    False
+
                 _ ->
                     True
 

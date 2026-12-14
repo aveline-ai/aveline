@@ -19,15 +19,50 @@
 
 .av-places { display: grid; gap: var(--space-3); margin: 0 0 var(--space-5); padding: 0; list-style: none; }
 @media (min-width: 640px) { .av-places { grid-template-columns: 1fr 1fr; } }
+/* A card: the workspace's tile, its name and address (the link), and one
+   quiet control at its right edge: make it the default, or, on the
+   default, stop. The control is one fixed box (104px) whatever it says,
+   and the link keeps that room clear, so nothing moves when it changes. */
+.av-place-item { position: relative; min-width: 0; }
 .av-place {
-  display: flex; flex-direction: column; gap: var(--space-1); box-sizing: border-box; min-height: 76px; padding: var(--space-4);
+  display: flex; align-items: center; gap: var(--space-3); box-sizing: border-box; min-height: 76px; padding: var(--space-4);
+  padding-right: calc(104px + var(--space-4) + var(--space-2));
   background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--round-xl); text-decoration: none; color: var(--fg);
   transition: border-color var(--motion-fast) var(--motion-ease);
 }
 .av-place:hover { border-color: var(--border-strong); }
 .av-place:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-place-words { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .av-place-name { font-size: var(--fs-xl); font-weight: var(--weight-semibold); color: var(--fg-strong); overflow-wrap: anywhere; }
 .av-place-meta { font-size: var(--fs-body); color: var(--fg-muted); overflow-wrap: anywhere; }
+.av-place-default {
+  position: absolute; top: 50%; right: var(--space-4); transform: translateY(-50%); box-sizing: border-box; width: 104px; height: 30px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--round-md); background: transparent; color: var(--fg-hint); cursor: pointer;
+  font-family: inherit; font-size: var(--fs-sm); font-weight: var(--weight-medium); text-align: center; white-space: nowrap;
+}
+.av-place-default:hover { background: var(--surface-hover); color: var(--fg); }
+.av-place-default:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-place-default.is-on { border-color: var(--border-strong); color: var(--link); }
+.av-place-default:disabled { cursor: default; }
+/* A refusal's line: always laid out. */
+.av-places-error { min-height: 1.4em; margin: calc(-1 * var(--space-3)) 0 var(--space-3); font-size: var(--fs-sm); color: var(--fg-error); }
+
+/* A workspace's tile (`Ui.Logo`): its logo, or Aveline's mark where it has
+   none, wherever a workspace is shown (the switcher and its menu, the
+   phone's slim bar, home's cards, the settings). One fixed square per
+   size, rounded as the mark is, whatever is in it or not yet loaded; an
+   image of any shape is cropped to fill it. */
+.av-logo { flex: none; display: inline-block; box-sizing: border-box; overflow: hidden; line-height: 0; vertical-align: middle; }
+.av-logo.is-20 { width: 20px; height: 20px; border-radius: var(--round-sm); }
+.av-logo.is-32 { width: 32px; height: 32px; border-radius: var(--round-md); }
+.av-logo.is-64 { width: 64px; height: 64px; border-radius: var(--round-xl); }
+.av-logo .av-logo-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.av-slim .av-logo { margin: 0 6px 0 2px; }
+/* The settings' logo panel: the tile, then who set it and the controls;
+   the line keeps its height while it loads. */
+.av-logo-panel { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
+.av-logo-panel-side { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.av-logo-panel-line { min-height: 1.4em; margin: 0; }
 
 .av-blank {
   display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); box-sizing: border-box; padding: var(--space-6) var(--space-5);

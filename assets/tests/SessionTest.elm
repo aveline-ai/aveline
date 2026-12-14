@@ -63,11 +63,45 @@ suite =
                 case D.decodeString Session.decoder flags of
                     Ok session ->
                         session
-                            |> Session.addPlace { id = "2", slug = "zed", name = "Zed", role = Member }
-                            |> Session.addPlace { id = "3", slug = "beta", name = "beta", role = Owner }
+                            |> Session.addPlace { id = "2", slug = "zed", name = "Zed", role = Member, logo = Nothing, default = False }
+                            |> Session.addPlace { id = "3", slug = "beta", name = "beta", role = Owner, logo = Nothing, default = False }
                             |> Session.workspaces
                             |> List.map .slug
                             |> Expect.equal [ "acme", "beta", "zed" ]
+
+                    Err error ->
+                        Expect.fail (D.errorToString error)
+        , test "a workspace's logo and the default ride on each place; an older shell names neither" <|
+            \_ ->
+                [ """{"id":"1","slug":"a","name":"A","role":"owner","logo":41,"default":true}"""
+                , """{"id":"1","slug":"a","name":"A","role":"owner","logo":null,"default":false}"""
+                , """{"id":"1","slug":"a","name":"A","role":"owner"}"""
+                ]
+                    |> List.map (D.decodeString Session.placeDecoder >> Result.map (\p -> ( p.logo, p.default, Session.logoUrl p )))
+                    |> Expect.equal
+                        [ Ok ( Just 41, True, Just "/papi/workspaces/a/logo/41" )
+                        , Ok ( Nothing, False, Nothing )
+                        , Ok ( Nothing, False, Nothing )
+                        ]
+        , test "a logo set or removed moves only that workspace's; the server's places replace the list" <|
+            \_ ->
+                case D.decodeString Session.decoder flags of
+                    Ok session ->
+                        let
+                            two =
+                                Session.addPlace { id = "2", slug = "zed", name = "Zed", role = Member, logo = Just 3, default = False } session
+                        in
+                        Expect.all
+                            [ \s -> Session.withLogo "acme" (Just 9) s |> Session.workspaces |> List.map .logo |> Expect.equal [ Just 9, Just 3 ]
+                            , \s -> Session.withLogo "zed" Nothing s |> Session.workspaces |> List.map .logo |> Expect.equal [ Nothing, Nothing ]
+                            , \s -> Session.withLogo "nope" (Just 9) s |> Session.workspaces |> List.map .logo |> Expect.equal [ Nothing, Just 3 ]
+                            , \s ->
+                                Session.withPlaces [ { id = "2", slug = "zed", name = "Zed", role = Member, logo = Just 3, default = True } ] s
+                                    |> Session.workspaces
+                                    |> List.map (\p -> ( p.slug, p.default ))
+                                    |> Expect.equal [ ( "zed", True ) ]
+                            ]
+                            two
 
                     Err error ->
                         Expect.fail (D.errorToString error)

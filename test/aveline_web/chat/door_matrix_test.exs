@@ -11,6 +11,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   a thread, a message with an image, a card and a form. Every door is
   tried by:
 
+    (and each workspace a logo)
+
     * a signed-out browser, an outsider (signed in, no role anywhere), an
       owner of B, a revoked key of A, no key, and B's deployer: all get the
       unknown answer, byte for byte, as an address that names nothing;
@@ -42,6 +44,12 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/messages/:card/answer", :owner, %{"answer" => "approve"}},
     {"POST", "/messages/:message/react", :member, %{"reaction" => "up"}},
     {"GET", "/files/:file", :member, nil},
+    # The logo: read first (the set after it changes the version, the
+    # remove after that leaves none).
+    {"GET", "/logo", :member, nil},
+    {"GET", "/logo/:logo", :member, nil},
+    {"POST", "/logo", :owner, %{"logo" => :png}},
+    {"DELETE", "/logo", :owner, nil},
     {"GET", "/releases", :member, nil},
     {"GET", "/bell", :member, nil},
     {"POST", "/bell/read", :member, %{"items" => []}},
@@ -264,6 +272,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     })
     |> ok!()
 
+    %{"logo" => logo} = person_post(ws, owner, "/logo", %{"logo" => png_upload()}) |> ok!()
+
     # A builder working for the member, and another member's open request
     # for one (`:agent`, `:request` in a path).
     {builder_key, builder_id} = builder!(ws, member)
@@ -280,6 +290,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         message: message,
         card: card,
         file: file,
+        logo: logo,
         form: form,
         doc: doc,
         tag: tag,
@@ -319,6 +330,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
       {k, :thread} -> {k, ids.thread}
       {k, [:thread]} -> {k, [ids.thread]}
       {k, :conn} -> {k, ids.conn}
+      {k, :png} -> {k, png_upload()}
       pair -> pair
     end)
   end
@@ -417,6 +429,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     message: 999_999_999,
     card: 999_999_999,
     file: 999_999_999,
+    logo: 999_999_999,
     form: 999_999_999,
     doc: "no-such-doc",
     tag: "status:nothing",

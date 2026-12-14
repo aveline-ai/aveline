@@ -32,5 +32,7 @@
 # member's row; promote and demote reaching the member's open thread live
 # (Ship it comes and goes); a member's agent asked, approved, revealed once
 # with the CLI line, its line "<them>'s agent"; the last owner's refusals;
-# More at 768; a removal sending the member home with a line.
+# More at 768; the workspace's logo (uploaded, shown live, a member's and
+# a stranger's limits, removed); a removal sending the member home with a
+# line; the default workspace on home's list and a fresh load of /.
 1 test-team    # 7s (bin/check --browser on port 4784, a fresh database, 2026-12-11)
