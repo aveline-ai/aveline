@@ -1,5 +1,5 @@
 ---
-name: security-review
+name: security-audit
 description: Use when asked to security-review or audit a diff, branch or pull request in this repo, above all one touching sign-in, sessions, cookies, roles, agent keys, a workspace door, uploads, raw SQL, redirects, outbound connections or the socket. Reports only findings traced from attacker input to a harmful sink. Not for building a change, general code review or scanning the whole codebase.
 ---
 

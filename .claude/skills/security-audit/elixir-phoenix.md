@@ -2,7 +2,7 @@
 
 Read the section for what the diff touches. Each point says what the framework
 does for you, so you do not flag it, and what it leaves to the code. This is
-general stack knowledge, a reference file of the `security-review` skill; what
+general stack knowledge, a reference file of the `security-audit` skill; what
 this repo decided on each subject is in `docs/identity.md`, `docs/api.md` and
 `AGENTS.md`, and those win.
 

@@ -1,4 +1,4 @@
-# Vendor notes: security-review
+# Vendor notes: security-audit
 
 Ported 2026-12-14 from the Workshop's skills library: amilner42/workshop
 0.15.0 (commit 3b54a189..., 2026-12-11), `skills/security-review/`
@@ -35,6 +35,10 @@ precaution in case a later edit imports wording. Apache-2.0 attribution
 is not required for ideas; it is carried as a courtesy.
 
 ## What changed in this port
+
+- Renamed from `security-review`: that name is Claude Code's built-in
+  `/security-review` command, and which of the two a session would load
+  was not tested.
 
 `SKILL.md`:
 
@@ -83,6 +87,3 @@ is not required for ideas; it is carried as a courtesy.
 - The per-area lists in section 4 say what to check for. They are not
   an audit: this port did not verify that every existing door satisfies
   each line.
-- The name collides with Claude Code's built-in `/security-review`
-  command. Which one a session loads when both exist was not tested;
-  if the built-in wins, rename this folder.

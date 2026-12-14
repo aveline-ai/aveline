@@ -51,7 +51,7 @@ Ask for findings in this shape:
 - Is every new table scoped to its workspace, with composite keys?
 - What does its `down` do? Can it delete data?
 
-**Security** (with the `security-review` skill):
+**Security** (with the `security-audit` skill):
 
 - Who can do what, per role and per agent kind; walk each door as each
   one, and as another workspace's owner.

@@ -40,7 +40,7 @@ secret in a skill.
 | `postgres-queries` | a query is slow, or is about to run on a table that grows |
 | `diagnosing-bugs` | a bug or a red or flaky test whose cause is not yet known |
 | `verify-before-done` | right before saying done, fixed, passing or ready |
-| `security-review` | asked to security-review a change |
+| `security-audit` | asked to security-review a change |
 | `independent-review` | a built change needs a fresh second reader before merge |
 | `briefing-a-builder` | handing a build to a build agent, and reading its report |
 | `mocks-first` | a request changes how a screen looks, before any build |
