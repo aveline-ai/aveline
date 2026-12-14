@@ -88,8 +88,8 @@
 
 /* ---- A workspace's frame (Ui.Shell, Ui.Topbar, Ui.Drawer; decision 14) ----
    From 768px ONE top bar: the switcher, the sections side by side in one
-   even row (each keeps its count's room, so nothing moves as a count
-   changes), and at the right end the bell and the account. Each section
+   even row (each its word and the same padding, no count and no
+   version, so nothing in the row changes), and at the right end the bell and the account. Each section
    owns everything under it. From 1024px, where a section's rail and its
    content are side by side, the row starts at the rail's edge (below). Under 768px a slim bar (menu, name, bell) and the
    drawer, the phone's menu, floating over the page. Which of the two is
@@ -126,9 +126,11 @@
 }
 .av-top-tab:hover { background: var(--surface-hover); color: var(--fg); }
 .av-top-tab.is-on { background: var(--surface-press); color: var(--fg-strong); }
-/* A count keeps its room (the fit rule's 30px, gap included: Ui.Topbar.tabWidth). */
-.av-top-count { display: inline-block; box-sizing: border-box; width: 24px; text-align: left; font-size: var(--fs-xs); color: var(--fg-hint); font-variant-numeric: tabular-nums; }
-#nav-inbox-count:not(:empty) { color: var(--fg-strong); font-weight: var(--weight-semibold); }
+/* A tab is its word and 12px each side: no count, no version, nothing
+   reserved (the owner: "no numbers in the top bar"; the old rule kept
+   30px of room in Chat and Releases, which read as extra padding). The
+   unread count and the live version stay where they were: the list, the
+   bell, the Releases section, the phone's drawer. */
 /* The row starts at the split line. From 1024px the frame under the bar
    is a rail of `--rail-w` and the content (Ui.TwoPane), so the switcher's
    box ends at the rail's edge whatever the workspace is called, and the

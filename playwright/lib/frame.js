@@ -13,11 +13,15 @@
  *    frame draws in its place (the pane's `::before`). A place with no
  *    rail (the settings, a board) has no line to meet: `whole: true` skips
  *    this half.
- * 2. **One even row in the bar.** The five sections are drawn in one row
- *    (one top, one height), Chat, Releases, Docs, Queries, Team in that
- *    order; the first starts ROW_PAD (8) px right of the rail's right edge
- *    (of where it is, RAIL_W, in a place with no rail), with the same GAP
- *    (4) px between each; the row ends before the bell.
+ * 2. **One even row in the bar** (`rowHolds`, which a walk at another
+ *    wide width may call by itself). The five sections are drawn in one
+ *    row (one top, one height), Chat, Releases, Docs, Queries, Team in that
+ *    order, with the same GAP (4) px between each; each says its word and
+ *    nothing else (the owner: "I dont want any numbers in the top bar": no
+ *    unread count, no version) and is exactly as wide as that word plus
+ *    TAB_PAD (12) px each side, within 1px; the row ends before the bell.
+ *    At 1280 the first starts ROW_PAD (8) px right of the rail's right
+ *    edge (of where it is, RAIL_W, in a place with no rail).
  *
  * `check(ok, what)` is the smoke's own. The page must be 1280 wide (the
  * caller's to see to: the helper throws otherwise, so a walk at another
@@ -29,7 +33,9 @@ const { stableBox } = require("./browser");
 const RAIL_W = 340;
 const ROW_PAD = 8;
 const GAP = 4;
+const TAB_PAD = 12;
 const SECTIONS = ["inbox", "releases", "docs", "queries", "team"];
+const WORDS = ["Chat", "Releases", "Docs", "Queries", "Team"];
 
 const bottom = (b) => Math.round(b.y + b.height);
 
@@ -65,6 +71,15 @@ async function frameHolds(page, check, where, opts = {}) {
     );
   }
 
+  const tabs = await rowHolds(page, check, where);
+  const start = Math.round((tabs[0].x - railRight) * 100) / 100;
+  check(start === ROW_PAD, `${where}: the row starts ${ROW_PAD}px right of the split line (${start}px, the line at ${railRight})`);
+}
+
+// The bar's row by itself, at any width that draws all five (from 768):
+// one row, equal gaps, each tab its word alone and as wide as the word
+// plus the same padding, ending before the bell. Returns the tabs' boxes.
+async function rowHolds(page, check, where) {
   const tabs = [];
   for (const key of SECTIONS) tabs.push(await stableBox(page, `.av-tabsbar > #nav-${key}`));
   check((await page.locator(".av-tabsbar > *").count()) === SECTIONS.length, `${where}: the bar's row is the five sections, nothing else`);
@@ -73,8 +88,18 @@ async function frameHolds(page, check, where, opts = {}) {
     tabs.every((t) => t.y === first.y && t.height === first.height),
     `${where}: the five sections are in one row (tops ${tabs.map((t) => t.y).join(", ")})`,
   );
-  const start = Math.round((first.x - railRight) * 100) / 100;
-  check(start === ROW_PAD, `${where}: the row starts ${ROW_PAD}px right of the split line (${start}px, the line at ${railRight})`);
+  const said = [];
+  const pads = [];
+  for (let i = 0; i < SECTIONS.length; i++) {
+    said.push(await page.locator(`.av-tabsbar > #nav-${SECTIONS[i]}`).innerText());
+    const label = await stableBox(page, `.av-tabsbar > #nav-${SECTIONS[i]} > .av-top-label`);
+    pads.push([label.x - tabs[i].x, tabs[i].x + tabs[i].width - (label.x + label.width)]);
+  }
+  check(said.join("|") === WORDS.join("|"), `${where}: each section says its word and nothing else, no count and no version (${said.join(", ")})`);
+  check(
+    pads.every(([l, r]) => Math.abs(l - TAB_PAD) <= 0.5 && Math.abs(r - TAB_PAD) <= 0.5),
+    `${where}: each section is as wide as its word plus ${TAB_PAD}px each side (${pads.map(([l, r]) => `${Math.round(l * 10) / 10}/${Math.round(r * 10) / 10}`).join(", ")})`,
+  );
   const gaps = tabs.slice(1).map((t, i) => Math.round((t.x - (tabs[i].x + tabs[i].width)) * 100) / 100);
   check(
     gaps.every((g) => g === GAP),
@@ -83,6 +108,7 @@ async function frameHolds(page, check, where, opts = {}) {
   const last = tabs[tabs.length - 1];
   const bell = await stableBox(page, ".av-topbar .av-bell");
   check(last.x + last.width < bell.x, `${where}: the row ends before the bell (${Math.round(last.x + last.width)} < ${Math.round(bell.x)})`);
+  return tabs;
 }
 
-module.exports = { frameHolds, RAIL_W, ROW_PAD, GAP };
+module.exports = { frameHolds, rowHolds, RAIL_W, ROW_PAD, GAP, TAB_PAD };

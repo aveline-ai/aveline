@@ -15,7 +15,7 @@
 // answer, Remove brings the mark back. The owner makes the workspace their
 // default on home's list: a fresh load of / opens it, home inside the app
 // still lists, cleared it lists again. At 768 the top bar's
-// five sections need More. Dark (the one scheme). It throws on the first
+// five sections fit in one row, with no More. Dark (the one scheme). It throws on the first
 // thing that is wrong.
 //
 // The lane's server runs SIGNUP=open (one server for the lane: a setting
@@ -28,7 +28,7 @@
 //
 // Screenshots go to playwright/screenshots/test-team (or $SHOTS).
 const { BASE: base, launch, serverUp } = require("../lib/browser");
-const { frameHolds } = require("../lib/frame");
+const { frameHolds, rowHolds } = require("../lib/frame");
 const fs = require("fs");
 const path = require("path");
 
@@ -356,16 +356,17 @@ async function main() {
     const gone = await owner.page.request.get(`${base}${logoPath}`);
     check(gone.status() === unknown.status && (await gone.text()) === unknown.body, "the removed logo's address names nothing, even for the owner");
 
-    // ---- More at 768: five sections need it.
+    // ---- 768, the narrowest wide bar: the five sections, each its word
+    // alone, fit in one row with no More (they needed it while Chat and
+    // Releases kept room for a count; More itself is held by the Elm
+    // tests, ShellTest "the fit rule"), and the bar does not overflow.
     await owner.page.setViewportSize({ width: 768, height: 800 });
     await owner.page.goto(`${base}/w/${ws.slug}`);
-    await owner.page.waitForSelector("#nav-more");
-    check(await owner.page.locator("#nav-more").isVisible(), "at 768 the bar shows More");
-    await owner.page.click("#nav-more");
-    await owner.page.waitForSelector("#more-menu");
-    check((await owner.page.locator("#more-menu #nav-team").count()) === 1, "Team is in More at 768");
-    await shoot(owner.page, "11-owner-768-more");
-    await owner.page.keyboard.press("Escape");
+    await owner.page.waitForSelector("#nav-team");
+    await rowHolds(owner.page, check, "at 768");
+    check((await owner.page.locator("#nav-more").count()) === 0, "at 768 the five sections need no More");
+    check(await owner.page.evaluate(() => { const b = document.querySelector(".av-topbar"); return b.scrollWidth <= b.clientWidth; }), "at 768 the bar holds its row without overflowing");
+    await shoot(owner.page, "11-owner-768-row");
     await owner.page.setViewportSize({ width: 1280, height: 800 });
 
     // ---- Remove: the member's browser goes home, with a line.

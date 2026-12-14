@@ -9,7 +9,8 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
     14): on a wide screen ONE top bar: the switcher (the mark and the
     workspace's name with a chevron), the sections side by side in one
     even row that from 1024px starts at the line between a section's rail
-    and its content (`Ui.Topbar`: Chat, Releases, and Docs, Queries, Team
+    and its content (`Ui.Topbar`: each its word alone, no count and no
+    version; Chat, Releases, and Docs, Queries, Team
     as they ship; "More" for what does not fit), and at its right end the bell and the
     account (its menu: Settings, Log out, Log out everywhere). Each
     section owns everything under the bar. On a phone a slim bar (the menu
@@ -21,7 +22,7 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
 Which of the two a workspace draws is the shell's reading of the window's
 width (`narrow`, under 768px), so every control is drawn once, under one
 id. Rule of the shell: nothing moves when a control changes. The bars are
-one fixed height (`--bar-h`, `--slim-h`), every count keeps its room, the
+one fixed height (`--bar-h`, `--slim-h`), the drawer's counts keep their room, the
 menus and the drawer float over the page; while the server has not said
 who is reading (`Session.me` is Nothing) the account's place is held,
 unseen.
@@ -182,7 +183,7 @@ wide : Config msg -> WorkspaceFrame msg -> List (Html msg) -> Html msg
 wide config frame content =
     let
         tab e =
-            { entry = e, active = Just e.section == frame.active, count = frame.count e.section }
+            { entry = e, active = Just e.section == frame.active }
 
         tabs =
             List.map tab frame.entries

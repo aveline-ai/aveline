@@ -32,7 +32,7 @@ import Workspace.Settings as Settings
 tabsAt : List Section -> Route.Route -> List Topbar.Tab
 tabsAt shown at =
     Sections.visible shown
-        |> List.map (\e -> { entry = e, active = Just e.section == Sections.activeFor at, count = Topbar.counts { unread = 3, live = Just "v12" } e.section })
+        |> List.map (\e -> { entry = e, active = Just e.section == Sections.activeFor at })
 
 
 keys : List Topbar.Tab -> List String
@@ -179,7 +179,7 @@ suite =
             , test "on the settings no section is lit" <|
                 \_ -> frame { wide | at = Route.Settings } |> Query.findAll [ class "av-top-tab", class "is-on" ] |> Query.count (Expect.equal 0)
             ]
-        , describe "what an entry counts"
+        , describe "what a drawer's row counts, and that the top bar shows no numbers"
             [ test "Chat its unread threads, Releases the live version, nothing else" <|
                 \_ ->
                     List.map (Topbar.counts { unread = 3, live = Just "v12" }) [ Chat, Releases, Docs, Queries ]
@@ -188,16 +188,36 @@ suite =
                 \_ ->
                     [ Topbar.counts { unread = 0, live = Nothing } Chat, Topbar.counts { unread = 12, live = Nothing } Chat ]
                         |> Expect.equal [ Nothing, Just "9+" ]
-            , test "a counting entry reserves its count's width" <|
-                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 28 + 25 + 30, 56 + 25 + 30, 28 + 25, 49 + 25, 28 + 25 ]
-            , test "an empty count keeps its room in the bar" <|
-                \_ -> frame wide |> Query.has [ id "nav-inbox-count", id "nav-releases-count" ]
+            , test "an entry is as wide as its word and its padding: nothing reserved for a count" <|
+                \_ -> List.map (.entry >> Topbar.tabWidth) (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ 32 + 25, 64 + 25, 32 + 25, 56 + 25, 32 + 25 ]
+            , test "the top bar's entries say their word alone, with 3 unread and v12 live" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> frame wide |> Query.findAll [ id "nav-inbox-count" ] |> Query.count (Expect.equal 0)
+                        , \_ -> frame wide |> Query.findAll [ id "nav-releases-count" ] |> Query.count (Expect.equal 0)
+                        , \_ -> frame wide |> Query.find [ id "nav-inbox" ] |> Query.children [] |> Query.count (Expect.equal 1)
+                        , \_ -> frame wide |> Query.find [ id "nav-releases" ] |> Query.has [ text "Releases" ]
+                        , \_ -> frame wide |> Query.find [ id "nav-releases" ] |> Query.hasNot [ text "v12" ]
+                        , \_ -> frame wide |> Query.find [ id "nav-inbox" ] |> Query.hasNot [ text "3" ]
+                        ]
+                        ()
+            , test "the phone's drawer still counts: the unread threads and the live version" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> frame { wide | width = 390, drawer = True } |> Query.find [ id "nav-inbox-count" ] |> Query.has [ text "3" ]
+                        , \_ -> frame { wide | width = 390, drawer = True } |> Query.find [ id "nav-releases-count" ] |> Query.has [ text "v12" ]
+                        ]
+                        ()
             ]
         , describe "the fit rule"
-            [ test "this build's five sections at 768: what fits beside More, the rest in it" <|
-                \_ -> Topbar.fit (Topbar.budget 768) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team" ] )
-            , test "five sections at 820: all, no More" <|
-                \_ -> Topbar.fit (Topbar.budget 820) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs", "queries", "team" ], [] )
+            [ test "this build's five sections need 357 and fit at 768 (368 of room): all, no More" <|
+                \_ ->
+                    ( List.sum (List.map (.entry >> Topbar.tabWidth) five) + 4 * 4, Topbar.budget 768, Topbar.fit (Topbar.budget 768) five |> (\f -> ( keys f.shown, keys f.more )) )
+                        |> Expect.equal ( 357, 368, ( [ "inbox", "releases", "docs", "queries", "team" ], [] ) )
+            , test "in less room: what fits beside More, the rest in it" <|
+                \_ -> Topbar.fit 300 five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team" ] )
+            , test "the row's room is the sum of its entries and the 4px between them, to the pixel" <|
+                \_ -> [ Topbar.fit 357 five, Topbar.fit 356 five ] |> List.map (.more >> List.length) |> Expect.equal [ 0, 2 ]
             , test "from 1024 the row starts at the rail's edge and still ends before the right end, all five in it" <|
                 \_ ->
                     List.range Topbar.railFrom 1400
@@ -248,13 +268,14 @@ suite =
                             List.map (\t -> { t | active = t.entry.key == "queries" }) five
 
                         moreBar =
-                            Topbar.view { pageBase = "/w/acme", fit = Topbar.fit (Topbar.budget 768) lit, moreOpen = True, onMore = (), onPick = always () }
+                            Topbar.view { pageBase = "/w/acme", fit = Topbar.fit 300 lit, moreOpen = True, onMore = (), onPick = always () }
                                 |> Query.fromHtml
                     in
                     Expect.all
                         [ \_ -> frame wide |> Query.findAll [ id "nav-more" ] |> Query.count (Expect.equal 0)
                         , \_ -> moreBar |> Query.find [ id "nav-more" ] |> Query.has [ class "is-on" ]
                         , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.has [ id "nav-queries", id "nav-team" ]
+                        , \_ -> moreBar |> Query.find [ id "more-menu" ] |> Query.find [ id "nav-team" ] |> Query.children [] |> Query.count (Expect.equal 1)
                         ]
                         ()
             ]
