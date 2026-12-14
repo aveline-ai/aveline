@@ -13,14 +13,16 @@ phone (`Ui.Drawer`).
   - `Queries`: saved queries and their runs (charts draw in docs and in
     the chat).
   - `Team`: the workspace's members (`Workspace.Team`).
+  - `Skills`: the skills the project's repository holds, sent up by the
+    workspace's deployer, read only (`Workspace.Skills`).
   - `MyAgent`: "My agent", a builder's own agent. No entry: it is a panel
     of the workspace's settings (`Workspace.Settings`), and its address
     (the bell's agent events link there) shows the settings.
 
 The workspace's settings (`<base>/settings`) are no section: the account
 menu reaches them. A section not shown has no entry and no address: the
-host draws its unknown page there (`allows`). Telegram (not wanted) and
-the library's skills (later) are not here at all.
+host draws its unknown page there (`allows`). Telegram (not wanted) is
+not here at all.
 
 -}
 
@@ -33,6 +35,7 @@ type Section
     | Docs
     | Queries
     | Team
+    | Skills
     | MyAgent
 
 
@@ -58,22 +61,24 @@ entries =
     , { section = Docs, key = "docs", label = "Docs", route = Route.Docs Route.DocList, icon = "document-text" }
     , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar" }
     , { section = Team, key = "team", label = "Team", route = Route.Team, icon = "users" }
+    , { section = Skills, key = "skills", label = "Skills", route = Route.Skills, icon = "sparkles" }
     ]
 
 
-{-| What this build shows: Chat, Releases, Docs, Queries and Team; and
-"My agent", which lives in the settings (its address shows them).
+{-| What this build shows: Chat, Releases, Docs, Queries, Team and
+Skills; and "My agent", which lives in the settings (its address shows
+them).
 -}
 shipped : List Section
 shipped =
-    [ Chat, Releases, Docs, Queries, Team, MyAgent ]
+    [ Chat, Releases, Docs, Queries, Team, Skills, MyAgent ]
 
 
 {-| Every section there is (the tests draw the page with all of them).
 -}
 all : List Section
 all =
-    [ Chat, Releases, Docs, Queries, Team, MyAgent ]
+    [ Chat, Releases, Docs, Queries, Team, Skills, MyAgent ]
 
 
 isShown : List Section -> Section -> Bool
@@ -118,6 +123,12 @@ activeFor route =
         Route.TeamMember _ ->
             Just Team
 
+        Route.Skills ->
+            Just Skills
+
+        Route.Skill _ ->
+            Just Skills
+
         Route.Docs at ->
             if isQuery at then
                 Just Queries
@@ -155,6 +166,12 @@ allows shown route =
 
         Route.TeamMember _ ->
             isShown shown Team
+
+        Route.Skills ->
+            isShown shown Skills
+
+        Route.Skill _ ->
+            isShown shown Skills
 
         Route.Docs at ->
             isShown shown Docs && (not (isQuery at) || isShown shown Queries)

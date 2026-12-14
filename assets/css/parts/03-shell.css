@@ -87,11 +87,12 @@
 @media (prefers-reduced-motion: reduce) { .av-tip, .av-tip.is-open { transition: none; } }
 
 /* ---- A workspace's frame (Ui.Shell, Ui.Topbar, Ui.Drawer; decision 14) ----
-   From 768px ONE top bar: the switcher, the sections side by side in one
+   From 1024px ONE top bar: the switcher, the sections side by side in one
    even row (each its word and the same padding, no count and no
    version, so nothing in the row changes), and at the right end the bell and the account. Each section
-   owns everything under it. From 1024px, where a section's rail and its
-   content are side by side, the row starts at the rail's edge (below). Under 768px a slim bar (menu, name, bell) and the
+   owns everything under it. There a section's rail and its content are
+   side by side, and the row starts at the rail's edge (below). Under
+   1024px (decision 17) a slim bar (menu, name, bell) and the
    drawer, the phone's menu, floating over the page. Which of the two is
    drawn is the shell's call (Elm reads the window's width): no rule here
    hides one of them.
@@ -118,7 +119,7 @@
 .av-topbar .av-switch-btn { max-width: 176px; }
 .av-switch-name { flex: 1 1 auto; min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av-switch-chev { flex: none; display: grid; color: var(--fg-hint); }
-.av-tabsbar { flex: none; display: flex; align-items: center; gap: 4px; margin-left: var(--space-3); }
+.av-tabsbar { flex: none; display: flex; align-items: center; gap: 4px; }
 .av-top-tab {
   flex: none; display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 32px; padding: 0 12px;
   border: 0; border-radius: var(--round-md); background: transparent; cursor: pointer; white-space: nowrap;
@@ -131,20 +132,14 @@
    30px of room in Chat and Releases, which read as extra padding). The
    unread count and the live version stay where they were: the list, the
    bell, the Releases section, the phone's drawer. */
-/* The row starts at the split line. From 1024px the frame under the bar
-   is a rail of `--rail-w` and the content (Ui.TwoPane), so the switcher's
-   box ends at the rail's edge whatever the workspace is called, and the
-   first section starts the bar's one gap (8px) right of it: in every
-   section, the settings and a board included, so the row never moves. The
-   switcher is at most 176px and starts 12px in, so it cannot reach the
-   row; the row's room is `Ui.Topbar.budget`'s. Under 1024px there is one
-   pane and no line: the row follows the switcher. */
-@media (min-width: 1024px) {
-  .av-topbar .av-switch { width: calc(var(--rail-w) - var(--space-3)); }
-  .av-topbar .av-tabsbar { margin-left: 0; }
-}
-.av-top-more { position: relative; flex: none; }
-.av-top-menu { left: 0; right: auto; min-width: 12rem; }
+/* The row starts at the split line. The top bar is drawn from 1024px
+   (Ui.Shell), where the frame under it is a rail of `--rail-w` and the
+   content (Ui.TwoPane), so the switcher's box ends at the rail's edge
+   whatever the workspace is called, and the first section starts the
+   bar's one gap (8px) right of it: in every section, the settings and a
+   board included, so the row never moves. The switcher is at most 176px
+   and starts 12px in, so it cannot reach the row. */
+.av-topbar .av-switch { width: calc(var(--rail-w) - var(--space-3)); }
 .av-top-ends { flex: none; display: inline-flex; align-items: center; }
 .av-top-end { display: grid; place-items: center; text-decoration: none; }
 .av-top-end.is-on { background: var(--surface-press); color: var(--link); }

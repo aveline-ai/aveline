@@ -78,6 +78,7 @@ import Workspace.Releases as R
 import Workspace.Route as Route
 import Workspace.Sections as Sections
 import Workspace.Settings as Settings
+import Workspace.Skills as Skills
 import Workspace.Team as Team
 import Workspace.Text as Text
 import Workspace.Time exposing (clock, month, weekday)
@@ -198,6 +199,9 @@ type alias Model =
 
     -- Team (`Workspace.Team`), while its address is open
     , team : Maybe Team.Model
+
+    -- Skills (`Workspace.Skills`), while its address is open
+    , skills : Maybe Skills.Model
 
     -- The lobby closed under the page: the next 404 means the reader is no
     -- longer in this workspace (removed, or left in another tab)
@@ -409,8 +413,9 @@ threadTitle model id =
 
 
 {-| The settings (`Route.Settings`, and "My agent"'s address, which
-shows them) and Team (`Route.Team`, `Route.TeamMember`) are open while
-the address names them; each is kept while it stays open.
+shows them), Team (`Route.Team`, `Route.TeamMember`) and Skills
+(`Route.Skills`, `Route.Skill`) are open while the address names them;
+each is kept while it stays open.
 -}
 panelFor : Route.Route -> Model -> ( Model, Cmd Msg )
 panelFor at model =
@@ -449,9 +454,31 @@ panelFor at model =
 
                 ( Nothing, _ ) ->
                     ( Nothing, Cmd.none )
+
+        skill =
+            case at of
+                Route.Skill name ->
+                    Just (Just name)
+
+                Route.Skills ->
+                    Just Nothing
+
+                _ ->
+                    Nothing
+
+        ( skills, skillsCmd ) =
+            case ( skill, model.skills ) of
+                ( Just name, Just kept ) ->
+                    Skills.show name kept |> Tuple.mapBoth Just (Cmd.map SkillsMsg)
+
+                ( Just name, Nothing ) ->
+                    Skills.init model.config name |> Tuple.mapBoth Just (Cmd.map SkillsMsg)
+
+                ( Nothing, _ ) ->
+                    ( Nothing, Cmd.none )
     in
-    ( { model | settings = settings, team = team, composing = model.composing && settings == Nothing && team == Nothing }
-    , Cmd.batch [ settingsCmd, teamCmd ]
+    ( { model | settings = settings, team = team, skills = skills, composing = model.composing && settings == Nothing && team == Nothing && skills == Nothing }
+    , Cmd.batch [ settingsCmd, teamCmd, skillsCmd ]
     )
 
 
@@ -473,6 +500,7 @@ initPlain config at =
             , releasesOpen = isReleases at
             , releasePick = pickOf at
             , team = Nothing
+            , skills = Nothing
             , leaving = False
             , settings = Nothing
             , moving = False
@@ -717,9 +745,16 @@ title model =
             o.thread.title
 
         ( False, Nothing ) ->
-            case ( onDocs model, model.docs ) of
-                ( True, Just d ) ->
+            case ( onDocs model, model.docs, model.skills ) of
+                ( True, Just d, _ ) ->
                     Docs.title d
+
+                ( _, _, Just skills ) ->
+                    if onSkills model then
+                        Skills.title skills
+
+                    else
+                        "Chat"
 
                 _ ->
                     "Chat"
@@ -749,6 +784,13 @@ onTeam model =
     model.team /= Nothing && model.selected == Nothing && not model.composing
 
 
+{-| Skills is up: its rail and the skill picked.
+-}
+onSkills : Model -> Bool
+onSkills model =
+    model.skills /= Nothing && model.selected == Nothing && not model.composing
+
+
 {-| The Docs pane fills the pane while its address is open.
 -}
 onDocs : Model -> Bool
@@ -767,6 +809,7 @@ detailOpen model =
         || model.composing
         || onAgent model
         || (onTeam model && (model.team |> Maybe.andThen .picked) /= Nothing)
+        || (onSkills model && (model.skills |> Maybe.map Skills.detailOpen) == Just True)
         || (onReleases model && model.releasePick /= Nothing)
         || (onDocs model && (model.docs |> Maybe.map Docs.detailOpen) == Just True)
 
@@ -828,6 +871,7 @@ type Msg
     | PickRelease String
     | ReleaseBack
     | TeamMsg Team.Msg
+    | SkillsMsg Skills.Msg
     | SettingsMsg Settings.Msg
     | Move String
     | Moved (Result Api.Error { message : Message, thread : Thread })
@@ -1662,6 +1706,18 @@ updatePage msg model =
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
+        SkillsMsg m ->
+            case model.skills of
+                Just skills ->
+                    let
+                        ( next, cmd ) =
+                            Skills.update m skills
+                    in
+                    ( { model | skills = Just next }, Cmd.map SkillsMsg cmd, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
         Move to ->
             case ( model.current, model.moving ) of
                 ( Just o, False ) ->
@@ -2485,6 +2541,21 @@ incoming value model =
                         ( { model | docs = Maybe.map (Docs.docChanged change) model.docs }, Cmd.none, NoOut )
 
                     Err _ ->
+                        ( model, Cmd.none, NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "skills" then
+                -- A sync landed, or someone asked for one (docs/api.md,
+                -- "Skills"): Skills, when open, reads itself again. No
+                -- skill's words travel here, and nothing else moves.
+                case ( model.skills, D.decodeValue (D.field "event" D.string) payload ) of
+                    ( Just skills, Ok event ) ->
+                        let
+                            ( next, cmd ) =
+                                Skills.heard event skills
+                        in
+                        ( { model | skills = Just next }, Cmd.map SkillsMsg cmd, NoOut )
+
+                    _ ->
                         ( model, Cmd.none, NoOut )
 
             else if D.decodeValue (D.field "kind" D.string) payload == Ok "logo" then
@@ -3467,6 +3538,9 @@ railLabel model =
     if onTeam model then
         "Members"
 
+    else if onSkills model then
+        "Skills"
+
     else if onReleases model then
         "Releases"
 
@@ -3488,6 +3562,14 @@ railView model =
         case model.team of
             Just team ->
                 Team.railView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
+
+            Nothing ->
+                []
+
+    else if onSkills model then
+        case model.skills of
+            Just skills ->
+                Skills.railView { now = model.now, pageBase = model.config.pageBase } skills |> List.map (Html.map SkillsMsg)
 
             Nothing ->
                 []
@@ -4045,17 +4127,12 @@ contentView model =
                     Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
 
                 ( ( Nothing, Nothing ), _ ) ->
-                    [ TwoPane.empty
-                        { id = "av-pane-empty"
-                        , title = "Pick a thread, or start one."
-                        , words = "Threads are where you talk with the agent: ask for a change, answer its questions, approve what ships."
-                        , action =
-                            Just
-                                (Html.button [ A.type_ "button", class "av-btn-secondary", id "av-new-empty", E.onClick NewThread ]
-                                    [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
-                                )
-                        }
-                    ]
+                    case model.skills of
+                        Just skills ->
+                            Skills.contentView { now = model.now, pageBase = model.config.pageBase } skills |> List.map (Html.map SkillsMsg)
+
+                        Nothing ->
+                            chatEmpty
 
         ( True, _, _ ) ->
             R.detailView (releasesConfig model)
@@ -4065,6 +4142,23 @@ contentView model =
             , logView model
             , footView model
             ]
+
+
+{-| The Chat with no thread picked: what goes there, and New thread.
+-}
+chatEmpty : List (Html Msg)
+chatEmpty =
+    [ TwoPane.empty
+        { id = "av-pane-empty"
+        , title = "Pick a thread, or start one."
+        , words = "Threads are where you talk with the agent: ask for a change, answer its questions, approve what ships."
+        , action =
+            Just
+                (Html.button [ A.type_ "button", class "av-btn-secondary", id "av-new-empty", E.onClick NewThread ]
+                    [ Icon.icon "plus" Icon.S16, Html.text "New thread" ]
+                )
+        }
+    ]
 
 
 releasesConfig : Model -> R.ViewConfig Msg

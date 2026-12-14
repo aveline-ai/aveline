@@ -83,6 +83,15 @@ when a control changes: fixed heights, reserved widths, an error line
 always laid out, menus and dialogs that float, held places while who is
 reading is not known.
 
+A section whose rail's head holds an action that is not what the section
+is for (Skills is for reading; its Sync only asks) uses the quiet button
+(`av-btn-secondary`), not the primary one. A control that gives way to words (Skills' Sync, while a request waits:
+"Asked 2 min ago by bo: waiting for the deployer") does it inside a box
+whose size the frame already fixes (the rail's head), on the line that
+is always laid out there for what was said; the words are clamped to the
+box, never the box grown to the words. A rail's foot (Skills' last sync)
+is one fixed line under the rows, cut with an ellipsis.
+
 The skeleton is sized once: a number that two parts of the page must
 agree on (the rail's width for the frame and the top bar; the head's
 height for the rail and the content) is one custom property both read,

@@ -36,7 +36,7 @@ const app = Elm.Main.init({
         return null;
       }
     })(),
-    // The window's width: a workspace draws its top bar from 768px, the
+    // The window's width: a workspace draws its top bar from 1024px, the
     // phone's slim bar and drawer under it (Elm follows resizes itself).
     width: window.innerWidth,
   },

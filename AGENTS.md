@@ -51,8 +51,10 @@ open page live, and a removal sends them home. Skills (the server half):
 a workspace's skills are its repository's `.claude/skills/*/SKILL.md`,
 sent up by the deployer's key from its checkout (the instance fetches
 nothing), read by every member; a person's Sync is a request in the
-deployer's inbox (docs/api.md and docs/agents.md, "Skills"). See "Not
-built yet".
+deployer's inbox (docs/api.md and docs/agents.md, "Skills"). Skills (the
+client half): the sixth section of the top bar, read only, on the shared
+frame (`Workspace.Skills`; docs/client.md, "Skills"): the skills by name,
+Sync, the one picked as Markdown. See "Not built yet".
 
 Stack: Elixir/Phoenix (no LiveView), Elm (the whole client), Postgres,
 Tailwind CSS v4. **No Gleam.**
@@ -322,7 +324,8 @@ assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
-                                 Sections (the one list of sections), Route, Api, Bell, Actor (who did it), ...
+                                 Sections (the one list of sections), Route, Api, Bell, Actor (who did it),
+                                 Skills (the repository's skills, read only), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages
 assets/js/                       app.js (the Elm boot, the workspace's install), tips.js,
                                  workspace/ (the socket, the viewer, charts, paste)

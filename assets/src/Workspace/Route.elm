@@ -1,9 +1,10 @@
-module Workspace.Route exposing (DocsAt(..), Route(..), docSlug, fromPath, fromUrl, toPath)
+module Workspace.Route exposing (DocsAt(..), Route(..), docSlug, fromPath, fromUrl, skillName, toPath)
 
 {-| Where in the Workspace: the Inbox (`<base>`), one thread
 (`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
-agent's panel (`<base>/agent`) or the docs (`<base>/docs`; `DocsAt` names
-where in them). The base is the workspace's (`Config.pageBase`,
+agent's panel (`<base>/agent`), the docs (`<base>/docs`; `DocsAt` names
+where in them), the members (`<base>/team`) or the skills
+(`<base>/skills`, one at `<base>/skills/<name>`). The base is the workspace's (`Config.pageBase`,
 `/w/<slug>`). Any other address under the base is no address of the
 page (`Nothing`): the host's unknown page. Which sections are drawn at all
 is `Workspace.Sections`' to say.
@@ -21,6 +22,8 @@ type Route
     | Settings
     | Team
     | TeamMember String
+    | Skills
+    | Skill String
     | Docs DocsAt
 
 
@@ -197,6 +200,12 @@ fromPath base path =
             else
                 Nothing
 
+        Just [ "skills" ] ->
+            Just Skills
+
+        Just [ "skills", name ] ->
+            skillName name |> Maybe.map Skill
+
         Just ("docs" :: rest) ->
             docsAt rest |> Maybe.map Docs
 
@@ -205,6 +214,26 @@ fromPath base path =
 
         _ ->
             Nothing
+
+
+{-| A skill's name, as the server takes one (docs/api.md, "Skills"): its
+folder's name, lowercase letters, digits and hyphens, a letter or a digit
+first, 64 at most. Anything else names no skill: no address.
+-}
+skillName : String -> Maybe String
+skillName name =
+    if
+        String.length name
+            >= 1
+            && String.length name
+            <= 64
+            && not (String.startsWith "-" name)
+            && String.all (\c -> (Char.isLower c && Char.isAlpha c) || Char.isDigit c || c == '-') name
+    then
+        Just name
+
+    else
+        Nothing
 
 
 docsAt : List String -> Maybe DocsAt
@@ -369,6 +398,12 @@ toPath base route =
 
         TeamMember member ->
             root ++ "/team/" ++ member
+
+        Skills ->
+            root ++ "/skills"
+
+        Skill name ->
+            root ++ "/skills/" ++ name
 
         Docs at ->
             root
