@@ -26,7 +26,6 @@ read from it at build or run time.
 | `assets/src/Workspace/DocsPane.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
-| `assets/js/workspace/viewport_debug.js` | temporary: the viewport readout (`?vv=1`) and the keyboard fit's off switch (`?kb=native`), for a phone's screenshot; its head says how to remove it |
 | `assets/js/workspace/workspace_viewer.js`, `workspace_chart.js`, `workspace_camera.js`, `workspace_camera_size.js` | `<av-zoom>` (the viewer's stage), `<av-chart>` (ECharts, on demand), the composer's paste |
 | `assets/css/parts/05-workspace.css` | the sheet (docs/design-system.md) |
 | `priv/static/vendor/echarts.esm.min.js`, `ECHARTS-NOTICE.txt` | Apache ECharts and its notice, served at `/vendor/` |

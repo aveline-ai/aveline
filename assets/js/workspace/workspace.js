@@ -23,7 +23,6 @@
 import { installWorkspacePaste } from "./workspace_camera.js";
 import { installWorkspaceViewer } from "./workspace_viewer.js";
 import { installWorkspaceCharts } from "./workspace_chart.js";
-import { keyboardMode } from "./viewport_debug.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -400,83 +399,38 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   });
 
   // ---- The visual viewport: the keyboard ----
-  // A phone's keyboard shrinks the visual viewport and may pan it inside
-  // the layout one (`offsetTop`) to keep the caret in view; what the
-  // layout viewport, innerHeight and 100dvh do meanwhile differs by browser
-  // and version. So the page does not trust the document: while a touch
-  // screen shows a workspace page and the visual viewport is shorter than
-  // the screen or offset in it, the root wears `av-fit` and the frame is
-  // fixed exactly on the visual viewport (03-shell: top `--av-top`, height
-  // `--av-vh`), the section under the bar sized to match (05-workspace),
-  // and the document has nothing to scroll. The composer sits on the
-  // keyboard and the bar stays at the top of what the reader sees.
-  // Otherwise all three are taken away and the sheets read 100dvh, as on a
-  // desktop: nothing left over from a keyboard, another page or the other
-  // way up sizes anything.
-  // (Temporary, viewport_debug.js: `?kb=native` turns all of this off for
-  // a tab, to compare on a phone.)
+  // iOS (and Chrome on Android) keeps the layout viewport when its keyboard
+  // opens and shrinks only the visual one. While that is so on a workspace
+  // page, `--av-vh` is the visual viewport's height: the page sizes itself
+  // to it and its frame is no taller (05-workspace's `.av-chat`, 03-shell's
+  // `.av-shell`), so the composer sits on the keyboard, the newest message
+  // stays in view and the document has nothing to scroll. Otherwise the
+  // property is taken away and the sheets fall back to 100dvh: a height
+  // left over from another page, a keyboard or the other way up never
+  // sizes anything.
   const vv = window.visualViewport;
-  if (vv && keyboardMode() !== "native") {
+  if (vv) {
     const root = document.documentElement;
-    const touch = navigator.maxTouchPoints > 0;
-    // The tallest the visual viewport has been at this width: the screen
-    // without a keyboard, whatever innerHeight says once one is up.
-    let tallest = 0;
-    let tallestAt = 0;
-    const editing = () => {
-      const el = document.activeElement;
-      return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
-    };
-    const fits = () => {
-      if (!touch || !document.querySelector(".av-chat")) return false;
-      const width = Math.round(vv.width * vv.scale);
-      if (width !== tallestAt) {
-        tallestAt = width;
-        tallest = 0;
-      }
-      // A reader who pinched in to read is left alone; a field that iOS
-      // zoomed to on focus is still a keyboard to sit on.
-      if (Math.abs(vv.scale - 1) > 0.01 && !editing()) return false;
-      tallest = Math.max(tallest, vv.height * vv.scale);
-      const screen = Math.max(tallest, window.innerHeight, root.clientHeight);
-      return vv.offsetTop > 0.5 || screen - vv.height > 1;
-    };
-    const set = (name, value) => {
-      if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
-    };
-    // A document that scrolled anyway (nothing should let it) is put back
-    // at its top. Not while the visual viewport is offset: the frame
-    // follows that, and scrolling against the browser's pan would fight
-    // it. A scrollTo that moves nothing fires no event: no loop.
+    const keyboardUp = () => !!document.querySelector(".av-chat") && window.innerHeight - vv.height > 1;
+    // The page back at its top: the browser scrolls a document (or pans
+    // the visual viewport inside the layout one: `offsetTop`) to keep the
+    // caret in view, which would carry the composer off the keyboard. A
+    // scrollTo that moves nothing fires no event, so this cannot loop.
     const settle = () => {
-      if (root.classList.contains("av-fit") && window.scrollY !== 0 && vv.offsetTop <= 0.5) window.scrollTo(0, 0);
+      if (keyboardUp() && (window.scrollY !== 0 || vv.offsetTop !== 0)) window.scrollTo(0, 0);
     };
     const fit = () => {
       // Pinned is what the reader last was (the scroll's own record, which
       // a glide keeps), not what the pane measures mid-resize.
       const el = pane();
       const pinned = el && (lastAt !== false || nearBottom(el));
-      if (fits()) {
-        // Whole pixels, and never past the visible bottom.
-        const top = Math.max(0, Math.round(vv.offsetTop));
-        set("--av-top", `${top}px`);
-        set("--av-vh", `${Math.floor(vv.offsetTop + vv.height) - top}px`);
-        root.classList.add("av-fit");
-      } else {
-        root.classList.remove("av-fit");
-        root.style.removeProperty("--av-vh");
-        root.style.removeProperty("--av-top");
-      }
+      if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
+      else root.style.removeProperty("--av-vh");
       settle();
       if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) p.scrollTop = p.scrollHeight; });
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);
-    window.addEventListener("resize", fit);
-    // The keyboard comes and goes with the focus; a browser that tells the
-    // visual viewport late, or not at all, is asked again here.
-    document.addEventListener("focusin", fit);
-    document.addEventListener("focusout", fit);
     // The document's own scroll moves the layout viewport and tells the
     // visual one nothing. A pane's scroll does not bubble to the window,
     // so the reader's place in the thread is never touched here.
