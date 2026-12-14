@@ -35,6 +35,7 @@ import Session exposing (Place, Session)
 import Svg
 import Svg.Attributes as SvgAttr
 import Ui.Drawer as Drawer
+import Ui.Logo as Logo
 import Ui.Topbar as Topbar
 import Workspace.Icon as Icon
 import Workspace.Route as WRoute
@@ -221,6 +222,7 @@ narrow config frame content =
                 , onClick (frame.onDrawer True)
                 ]
                 [ burger ]
+            , Logo.view Logo.Small frame.place
             , Html.span [ class "av-slim-name", id "slim-name" ] [ Html.text frame.place.name ]
             , bellSlot config
             ]
@@ -263,7 +265,8 @@ trap msg =
     Html.span [ class "av-trap", attribute "tabindex" "0", onFocus msg, attribute "aria-hidden" "true" ] []
 
 
-{-| The workspace switcher: the mark and the workspace's name with a
+{-| The workspace switcher: the workspace's logo (Aveline's mark where it
+has none) and its name with a
 chevron; the reader's workspaces, New workspace, All workspaces.
 -}
 switcher : Config msg -> WorkspaceFrame msg -> String -> Html msg
@@ -278,7 +281,7 @@ switcher config frame menuClass =
             , attribute "aria-label" ("Workspace: " ++ frame.place.name)
             , onClick (config.onToggle Workspaces)
             ]
-            [ mark
+            [ Logo.view Logo.Small frame.place
             , Html.span [ id "workspace-current", class "av-switch-name" ] [ Html.text frame.place.name ]
             , Html.span [ class "av-switch-chev" ] [ chevron ]
             ]
@@ -318,8 +321,17 @@ placeRow current place =
               else
                 Html.text ""
             ]
+        , Logo.view Logo.Small place
         , Html.span [ class "av-menu-grow av-menu-name" ] [ Html.text place.name ]
-        , Html.span [ class "av-menu-role" ] [ Html.text (Session.roleLabel place.role) ]
+        , Html.span [ class "av-menu-role" ]
+            [ Html.text
+                (if place.default then
+                    "Default · " ++ Session.roleLabel place.role
+
+                 else
+                    Session.roleLabel place.role
+                )
+            ]
         ]
 
 

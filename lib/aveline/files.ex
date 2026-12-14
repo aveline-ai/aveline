@@ -105,6 +105,21 @@ defmodule Aveline.Files do
   end
 
   @doc """
+  Objects whose rows are gone (a workspace's logo replaced or removed):
+  deleted from the bucket. One that cannot be deleted is an orphan no row
+  names: logged, and the sweep's to list.
+  """
+  @spec forget(Setting.t(), [String.t()]) :: :ok
+  def forget(_setting, []), do: :ok
+
+  def forget(%Setting{bucket: nil}, keys) do
+    Logger.warning("files: #{length(keys)} object(s) left in a bucket that is not configured")
+    :ok
+  end
+
+  def forget(%Setting{bucket: bucket}, keys), do: discard(bucket, Enum.map(keys, &%{object_key: &1}))
+
+  @doc """
   A stored file (`Aveline.Chat.Store.Files.image/3`) with its bytes, read
   from wherever its row says. Raises when the bucket cannot give them
   back as the row records them.

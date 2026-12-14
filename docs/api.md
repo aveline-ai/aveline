@@ -13,7 +13,7 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 
 | path | what |
 |---|---|
-| `/` | home: your workspaces, or signing in |
+| `/` | home: your workspaces, or signing in; for a signed-in reader with a default workspace they still hold a role in, a `302` to `/w/<slug>` ("The default workspace", below) |
 | `/new` | a new workspace |
 | `/w/<slug>`, `/w/<slug>/...` | a workspace, behind the door |
 | `/login/<token>` | the page a mailed link opens (reads, never spends) |
@@ -32,15 +32,43 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `POST /papi/auth/logout-everywhere` | | `{csrf}`; every session of the account ends (`401 signed_out` for a stranger) |
 | `GET /papi/me` | | `{csrf, user: null | {email, username, workspaces}}` (`no-store`) |
 | `POST /papi/me/username` | `{username}` | `{user}` |
-| `POST /papi/workspaces` | `{name, slug?}` | `{workspace: {id, slug, name, role: "owner"}}` |
+| `POST /papi/workspaces` | `{name, slug?}` | `{workspace: {id, slug, name, role: "owner", logo: null, default: false}}` |
+| `POST /papi/me/default-workspace` | `{slug}` (`null`: none) | `{workspaces}` |
 
-`workspaces` are `[{id, slug, name, role}]`, role `owner` or `member`, by
-name. A workspace's slug is v1's rule (`[a-z0-9][a-z0-9-]*`, 1 to 60),
+`workspaces` are `[{id, slug, name, role, logo, default}]`, role `owner`
+or `member`, by name; `logo` is the workspace's logo's version or null
+("A workspace's logo", below: a number, never bytes), `default` whether it
+is the reader's default workspace. A workspace's slug is v1's rule (`[a-z0-9][a-z0-9-]*`, 1 to 60),
 derived from the name when none is given, and never changes (a database
 trigger refuses). A taken slug is `409 slug_taken`. An account makes at
 most 20 workspaces (`422 workspace_cap`) and 5 an hour (`429
 rate_limited`). A signed-out caller of
 a door that needs an account is `401 signed_out`.
+
+### The default workspace
+
+A person may name one workspace as their default: the one a fresh load of
+`/` opens (`users.default_workspace_id`; theirs alone, set on home's
+list). `POST /papi/me/default-workspace {slug}` sets it, `{slug: null}`
+clears it; the answer is their workspaces as they hold them now. The
+door is `Aveline.Workspaces.set_default/3` (parse and decide in
+`Aveline.Workspaces.Rules`): forgery-protected like every `/papi` write,
+30 changes a minute an account (`429 rate_limited`), `401 signed_out`
+for nobody. It names only a workspace the reader holds a role in right
+now: any other slug (someone else's workspace, none, a body with no
+slug) is the unknown answer, byte for byte, so the door says nothing
+about which workspaces exist.
+
+Arrival is the server's: `GET /` by a signed-in reader whose default is
+among the workspaces they hold a role in answers `302` to `/w/<slug>`
+(`Aveline.Workspaces.Rules.arrival/1`), so no list is painted first. The
+default is read only beside the membership, so one that went stale (the
+person was removed or left, the workspace was deleted) simply stops
+applying: `/` is the list again, with no error and no word of the
+workspace. Only a page load of `/` moves: going home inside the app (the
+switcher's All workspaces) is no page load, so the list and New workspace
+are always one tap away; a sign-in's Continue goes to its `next`, and to
+the default only when that `next` is `/`. Signed out, `/` is as it was.
 
 ## A workspace's chat (`/papi/workspaces/<slug>/...`, pipeline `:papi_workspace`)
 
@@ -227,6 +255,57 @@ agent events as items of `kind: "agent"`, `subject: "agent:<id>"`, `path:
 subjects. An agent's line names its writer: `author.agent_id`,
 `agent_kind`, `minted_by` and `for` (a builder's person).
 
+### A workspace's logo
+
+A workspace has at most one logo: the small square a page shows beside
+its name (docs/client.md, "A workspace's tile"). People's doors only
+(`Aveline.Workspaces.LogoDoors`; pure rules `Aveline.Workspaces.LogoRules`,
+refusals `Aveline.Workspaces.LogoRefusal`): **no agent door reads or
+writes it**, and the chat's `GET /files/:id` never serves it.
+
+| door | who | body | answer |
+|---|---|---|---|
+| `GET /logo` | any member | | `{logo: version \| null, change: null \| {kind: "set"\|"removed", by: {id, name} \| null, role: "owner", at_ms}}` |
+| `POST /logo` | an owner | multipart, one file `logo` | as `GET /logo` |
+| `DELETE /logo` | an owner | | `{logo: null, change, removed}` (`removed` false: there was none) |
+| `GET /logo/<version>` | any member | | the image |
+
+A member at an owner's door gets the unknown answer; so does everyone
+who may not see the workspace, at every one of them (the workspace door).
+
+**What is accepted.** One file, 6 MB at most (a chat image's cap, judged
+on disk before a byte is read into memory), and a PNG, JPEG or WebP **by
+its bytes** (`Aveline.Chat.Image.sniff/1`, the chat's sniffer, with its
+limits: no side past 12,000 px, 40 megapixels at most): never the file's
+name or the type the browser declared. SVG, GIF, HTML and everything else
+are `422` "A logo is a PNG, JPEG or WebP image."; too big is `422` "A logo
+is 6 MB at most."; no file "Choose an image to upload."; more than one "A
+workspace has one logo: send one image.". The image is stored as sent
+(nothing is resized or re-encoded). A set is an upload as a chat image
+is: it spends the account's minute of uploads (20) and an upload slot
+before its body is read (`429`); the image door has its own minute (120 a
+minute an account), as has remove (30).
+
+**Where it lives.** The bytes are a `files` row no message holds
+(`message_id` null), so they live where FILE_STORE says and the mover,
+the sweep and the doctor see them as any file; `workspace_logos` is the
+log of every change (who, their role at that moment, when), and its newest
+row says what the logo is. A replaced or removed logo's file is deleted
+(its object too); the row stays as the record.
+
+**How it is served.** `GET /logo/<version>` answers only for the version
+that is the logo now (the file's id; another workspace's, a replaced or
+removed one, or anything that is no number is the unknown answer), with
+the stored, sniffed type, `X-Content-Type-Options: nosniff`,
+`Content-Security-Policy: default-src 'none'; sandbox`, and
+`Cache-Control: private, max-age=31536000, immutable`: a version's bytes
+never change, a new logo is a new address, and no shared cache keeps one.
+There is no public address: every fetch passes the session and the
+membership. A page learns a workspace's version from its place (`logo`
+in the shell's `me`, `/papi/me` and the overview's `workspace`), never by
+asking per workspace; a change is told to the workspace's open pages as
+the lobby's `activity` `{kind: "logo", logo: version | null}`.
+
 ### Members
 
 A member at an owners' door, and a `:user_id` that names nobody in this
@@ -306,7 +385,7 @@ never deploys), so a release page's `live` is the newest entry: its
 
 ## What a member can infer
 
-Message, thread, file, card and release ids are **instance-wide
+Message, thread, file (a logo's version is its file's id), card and release ids are **instance-wide
 sequences** (bigserial), not per-workspace counters, and they are not
 changed. A member who sees ids 41 and 57 in their workspace learns that
 other rows were written in between, so that other workspaces exist and are

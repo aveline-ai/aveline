@@ -102,6 +102,8 @@ defmodule AvelineWeb.Router do
     post "/me/agents/revoke", MyAgentController, :revoke_all
 
     post "/workspaces", WorkspaceController, :create
+    # The reader's own default workspace (the one `/` opens for them).
+    post "/me/default-workspace", WorkspaceController, :set_default
   end
 
   scope "/papi/workspaces/:slug", AvelineWeb.Api do
@@ -124,6 +126,12 @@ defmodule AvelineWeb.Router do
     post "/messages/:id/answer", ChatController, :answer
     post "/messages/:id/react", ChatController, :react
     get "/files/:id", ChatController, :file
+    # The workspace's logo (docs/api.md, "A workspace's logo"): any member
+    # reads it; an owner sets (an upload, as a chat image is) and removes it.
+    get "/logo", LogoController, :facts
+    post "/logo", LogoController, :set, private: %{chat_files: true}
+    delete "/logo", LogoController, :remove
+    get "/logo/:version", LogoController, :image
     get "/releases", ChatController, :releases
     get "/bell", ChatController, :bell
     post "/bell/read", ChatController, :bell_read

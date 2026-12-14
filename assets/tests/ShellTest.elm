@@ -50,16 +50,23 @@ five =
 
 owner : Session.Place
 owner =
-    { id = "1", slug = "acme", name = "Acme", role = Session.Owner }
+    { id = "1", slug = "acme", name = "Acme", role = Session.Owner, logo = Nothing, default = False }
 
 
 {-| The whole frame, as the shell draws it.
 -}
 frame : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
 frame f =
+    frameOf owner f
+
+
+{-| The frame of a workspace as given (its logo, whether it is the default).
+-}
+frameOf : Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
+frameOf held f =
     let
         place =
-            { owner | role = f.role }
+            { held | role = f.role }
     in
     Shell.view
         { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ] }, signup = Session.SignupOpen }
@@ -100,7 +107,31 @@ wide =
 suite : Test
 suite =
     describe "a workspace's frame"
-        [ describe "the top bar"
+        [ describe "a workspace's tile"
+            [ test "the switcher shows the workspace's logo, read at its version's address, in a fixed box" <|
+                \_ ->
+                    frameOf { owner | logo = Just 41 } wide
+                        |> Query.find [ id "workspace-button" ]
+                        |> Query.find [ class "av-logo", class "is-20" ]
+                        |> Query.has [ tag "img", attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41"), attribute (Html.Attributes.attribute "data-fallback" "/favicon.svg") ]
+            , test "with no logo, Aveline's mark stands in, in the same box" <|
+                \_ ->
+                    frame wide
+                        |> Query.find [ id "workspace-button" ]
+                        |> Query.find [ class "av-logo", class "is-20" ]
+                        |> Query.has [ tag "img", attribute (Html.Attributes.src "/favicon.svg") ]
+            , test "the phone's slim bar shows it beside the name" <|
+                \_ ->
+                    frameOf { owner | logo = Just 41 } { wide | width = 390 }
+                        |> Query.find [ class "av-slim" ]
+                        |> Query.has [ attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41") ]
+            , test "the switcher's menu shows each workspace's own, and marks the default" <|
+                \_ ->
+                    frameOf { owner | logo = Just 41, default = True } { wide | open = Just Shell.Workspaces }
+                        |> Query.find [ id "workspace-menu" ]
+                        |> Query.has [ attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41"), text "Default · Owner" ]
+            ]
+        , describe "the top bar"
             [ test "this build: Chat, Releases, Docs, Queries and Team, side by side, each its own entry" <|
                 \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team" ]
             , test "every section shipped: My agent has no entry (it is a settings panel)" <|
@@ -269,11 +300,11 @@ suite =
             ]
         , describe "the settings"
             [ test "its panels, in order, from one list" <|
-                \_ -> List.map .title Settings.panels |> Expect.equal [ "Agents", "Members and invites", "Connections", "Account" ]
-            , test "Members and invites is an owner's alone" <|
+                \_ -> List.map .title Settings.panels |> Expect.equal [ "Workspace", "Agents", "Members and invites", "Connections", "Account" ]
+            , test "Workspace (its logo) and Members and invites are an owner's alone" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Settings.visiblePanels True |> List.map .key |> Expect.equal [ "agents", "invites", "connections", "account" ]
+                        [ \_ -> Settings.visiblePanels True |> List.map .key |> Expect.equal [ "workspace", "agents", "invites", "connections", "account" ]
                         , \_ -> Settings.visiblePanels False |> List.map .key |> Expect.equal [ "agents", "connections", "account" ]
                         , \_ ->
                             Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
@@ -281,6 +312,17 @@ suite =
                                 |> Query.fromHtml
                                 |> Query.findAll [ id "settings-invites" ]
                                 |> Query.count (Expect.equal 0)
+                        , \_ ->
+                            Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                                |> Html.div []
+                                |> Query.fromHtml
+                                |> Query.findAll [ id "logo-upload" ]
+                                |> Query.count (Expect.equal 0)
+                        , \_ ->
+                            Settings.view { owner = True, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                                |> Html.div []
+                                |> Query.fromHtml
+                                |> Query.has [ id "settings-workspace", id "logo-upload", id "logo-current" ]
                         ]
                         ()
             , test "the account: Revoke my agent keys beside Log out everywhere, and a sentence that logging out never revokes them" <|

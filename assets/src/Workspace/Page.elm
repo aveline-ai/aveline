@@ -312,6 +312,8 @@ type Out
     | Gone
       -- the reader's role here changed (`role` on their channels)
     | RoleChanged String
+      -- the workspace's logo changed (its version; Nothing: removed)
+    | LogoChanged (Maybe Int)
 
 
 {-| A Workspace address under the host's base (`Config.pageBase`).
@@ -1632,6 +1634,9 @@ updatePage msg model =
 
                         Settings.LogOutEverywhere ->
                             LogOutEverywhere
+
+                        Settings.LogoChanged logo ->
+                            LogoChanged logo
                     )
 
                 Nothing ->
@@ -2478,6 +2483,25 @@ incoming value model =
                 case D.decodeValue (D.map2 (\sl v -> { slug = sl, version = v }) (D.field "slug" D.string) (D.field "version" D.int)) payload of
                     Ok change ->
                         ( { model | docs = Maybe.map (Docs.docChanged change) model.docs }, Cmd.none, NoOut )
+
+                    Err _ ->
+                        ( model, Cmd.none, NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "logo" then
+                -- An owner set or removed the workspace's logo: the bar
+                -- shows it now, and an open settings panel says who.
+                case D.decodeValue (D.field "logo" (D.nullable D.int)) payload of
+                    Ok logo ->
+                        case model.settings of
+                            Just panel ->
+                                let
+                                    ( next, cmd ) =
+                                        Settings.logoChanged panel
+                                in
+                                ( { model | settings = Just next }, Cmd.map SettingsMsg cmd, LogoChanged logo )
+
+                            Nothing ->
+                                ( model, Cmd.none, LogoChanged logo )
 
                     Err _ ->
                         ( model, Cmd.none, NoOut )

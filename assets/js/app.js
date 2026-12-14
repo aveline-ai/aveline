@@ -43,6 +43,20 @@ const app = Elm.Main.init({
 });
 
 
+// A workspace's logo that fails to load (`Ui.Logo`: an <img> naming its
+// fallback) shows Aveline's mark instead, once. Image errors do not
+// bubble, so this listens in the capture phase.
+document.addEventListener(
+  "error",
+  (event) => {
+    const img = event.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.fallback) return;
+    if (img.getAttribute("src") === img.dataset.fallback) return;
+    img.src = img.dataset.fallback;
+  },
+  true,
+);
+
 // A workspace's page and its bell (`Workspace.Page`, `Workspace.Bell`'s
 // ports; docs/client.md): one socket at /socket, opened only while a
 // workspace's page or bell wants it, with the session's CSRF token as its

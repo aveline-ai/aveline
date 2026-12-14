@@ -390,7 +390,10 @@ update msg model =
                     in
                     case out of
                         Home.Go path ->
-                            ( withPage, Nav.pushUrl model.key path )
+                            ( withPage, Nav.pushUrl model.key (arrival withPage.session path) )
+
+                        Home.Places places ->
+                            ( { withPage | session = Session.withPlaces places model.session }, Cmd.map HomeMsg cmd )
 
                         Home.SignedIn user csrf ->
                             ( signedIn (Just ( user, Just csrf )) withPage, Cmd.map HomeMsg cmd )
@@ -471,6 +474,9 @@ update msg model =
                               }
                             , Cmd.batch [ Cmd.map ChatMsg (Cmd.batch [ cmd, Chat.leave ]), Nav.pushUrl model.key "/" ]
                             )
+
+                        Chat.LogoChanged logo ->
+                            ( { withPage | session = Session.withLogo current.slug logo model.session }, Cmd.map ChatMsg cmd )
 
                         Chat.RoleChanged role ->
                             ( { withPage
@@ -558,7 +564,7 @@ update msg model =
                     in
                     case out of
                         Login.Go path ->
-                            ( withPage, Nav.pushUrl model.key path )
+                            ( withPage, Nav.pushUrl model.key (arrival withPage.session path) )
 
                         Login.SignedIn user csrf ->
                             ( signedIn (Just ( user, Just csrf )) withPage, Cmd.map LoginMsg cmd )
@@ -574,6 +580,24 @@ update msg model =
 
         Focused ->
             ( model, Cmd.none )
+
+
+{-| Where a sign-in's Continue goes: its `next`, and when that is only
+home, the reader's default workspace if they have one (a fresh load of
+`/` does the same on the server). Any other `next` wins; going home from
+inside the app is never moved.
+-}
+arrival : Session -> String -> String
+arrival session path =
+    if path == "/" then
+        Session.workspaces session
+            |> List.filter .default
+            |> List.head
+            |> Maybe.map (\place -> Route.workspaceBase place.slug)
+            |> Maybe.withDefault path
+
+    else
+        path
 
 
 originOf : Url -> String

@@ -10,11 +10,14 @@ module Session exposing
     , dropPlace
     , isAccount
     , isGuest
+    , logoUrl
     , placeDecoder
     , roleLabel
     , userDecoder
     , username
     , withCsrf
+    , withLogo
+    , withPlaces
     , withRole
     , withUser
     , workspaces
@@ -63,14 +66,26 @@ type alias Me =
     }
 
 
-{-| A workspace as the reader holds it.
+{-| A workspace as the reader holds it: `logo` is its logo's version (the
+image is read at `logoUrl`; Nothing: the mark stands in), `default`
+whether a fresh load of `/` opens it for this reader.
 -}
 type alias Place =
     { id : String
     , slug : String
     , name : String
     , role : Role
+    , logo : Maybe Int
+    , default : Bool
     }
+
+
+{-| Where a workspace's logo is read (a member's door; the version in the
+address changes with every new logo, so a kept copy is never stale).
+-}
+logoUrl : { a | slug : String, logo : Maybe Int } -> Maybe String
+logoUrl place =
+    Maybe.map (\version -> "/papi/workspaces/" ++ place.slug ++ "/logo/" ++ String.fromInt version) place.logo
 
 
 type Role
@@ -136,11 +151,14 @@ userDecoder =
 
 placeDecoder : Decoder Place
 placeDecoder =
-    D.map4 Place
+    D.map6 Place
         (D.field "id" D.string)
         (D.field "slug" D.string)
         (D.field "name" D.string)
         (D.field "role" roleDecoder)
+        -- An older server names neither: no logo, no default.
+        (D.oneOf [ D.field "logo" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "default" D.bool, D.succeed False ])
 
 
 roleDecoder : Decoder Role
@@ -229,6 +247,39 @@ withRole slug role session =
                 )
                 session.me
     }
+
+
+{-| A workspace's logo changed (set: its new version; removed: Nothing).
+-}
+withLogo : String -> Maybe Int -> Session -> Session
+withLogo slug logo session =
+    { session
+        | me =
+            Maybe.map
+                (\me ->
+                    { me
+                        | workspaces =
+                            List.map
+                                (\p ->
+                                    if p.slug == slug then
+                                        { p | logo = logo }
+
+                                    else
+                                        p
+                                )
+                                me.workspaces
+                    }
+                )
+                session.me
+    }
+
+
+{-| The reader's workspaces as the server just said them (a default set
+or cleared).
+-}
+withPlaces : List Place -> Session -> Session
+withPlaces places session =
+    { session | me = Maybe.map (\me -> { me | workspaces = places }) session.me }
 
 
 {-| The session's CSRF token as the server has it now.

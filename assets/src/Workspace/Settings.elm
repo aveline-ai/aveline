@@ -1,10 +1,12 @@
-module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), forgetShown, init, panels, refreshAgents, update, view, visiblePanels)
+module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), forgetShown, init, logoChanged, panels, refreshAgents, update, view, visiblePanels)
 
 {-| A workspace's settings (`<base>/settings`, reached from the account
 menu): one column of titled panels, in the order of `panels`, the one list
 a later part adds to (Connections, a danger zone) without touching the
 layout. Each panel says whether every member sees it or an owner alone.
 
+  - **Workspace** (owners): its logo (`Workspace.Logo`): upload, remove,
+    who set it and when.
   - **Agents**: the deployer's key (`Workspace.DeployerKey`), an owner's
     (a member reads who manages it); then "My agent" (`Workspace.AgentPanel`):
     the reader's own builder (an owner adds theirs, a member asks and
@@ -32,10 +34,12 @@ import Workspace.Connections as Conns
 import Workspace.DeployerKey as DeployerKey
 import Workspace.Http as Api
 import Workspace.Invites as Invites
+import Workspace.Logo as Logo
 
 
 type Panel
-    = Agents
+    = Workspace
+    | Agents
     | Invites
     | Connections
     | Account
@@ -46,7 +50,8 @@ its title, and whether an owner alone sees it.
 -}
 panels : List { panel : Panel, key : String, title : String, ownersOnly : Bool }
 panels =
-    [ { panel = Agents, key = "agents", title = "Agents", ownersOnly = False }
+    [ { panel = Workspace, key = "workspace", title = "Workspace", ownersOnly = True }
+    , { panel = Agents, key = "agents", title = "Agents", ownersOnly = False }
     , { panel = Invites, key = "invites", title = "Members and invites", ownersOnly = True }
     , { panel = Connections, key = "connections", title = "Connections", ownersOnly = False }
     , { panel = Account, key = "account", title = "Account", ownersOnly = False }
@@ -66,6 +71,7 @@ type alias Model =
     , mine : AgentPanel.Model
     , invites : Invites.Model
     , connections : Conns.Model
+    , logo : Logo.Model
     , revoke : Revoke
     }
 
@@ -85,6 +91,7 @@ type Msg
     | MineMsg AgentPanel.Msg
     | InvitesMsg Invites.Msg
     | ConnectionsMsg Conns.Msg
+    | LogoMsg Logo.Msg
     | PressedLogOutEverywhere
     | AskRevokeKeys
     | CancelRevokeKeys
@@ -98,6 +105,8 @@ account out of every browser (the shell's to do).
 type Out
     = NoOut
     | LogOutEverywhere
+      -- the workspace's logo just changed here (its version; Nothing: removed)
+    | LogoChanged (Maybe Int)
 
 
 init : Config -> ( Model, Cmd Msg )
@@ -111,18 +120,29 @@ init config =
 
         ( invites, invitesCmd ) =
             Invites.init config
+
+        ( logo, logoCmd ) =
+            Logo.init config
     in
-    ( { config = config, deployer = DeployerKey.init config, mine = mine, invites = invites, connections = conns, revoke = NotAsked }
+    ( { config = config, deployer = DeployerKey.init config, mine = mine, invites = invites, connections = conns, logo = logo, revoke = NotAsked }
     , Cmd.batch
         [ Cmd.map ConnectionsMsg connsCmd
         , Cmd.map MineMsg mineCmd
         , if config.reader.role == Workspace.Config.ownerRole then
-            Cmd.map InvitesMsg invitesCmd
+            Cmd.batch [ Cmd.map InvitesMsg invitesCmd, Cmd.map LogoMsg logoCmd ]
 
           else
             Cmd.none
         ]
     )
+
+
+{-| The logo changed somewhere (the lobby said so): the panel reads who
+and when again.
+-}
+logoChanged : Model -> ( Model, Cmd Msg )
+logoChanged model =
+    Logo.heard model.logo |> Tuple.mapBoth (\m -> { model | logo = m }) (Cmd.map LogoMsg)
 
 
 {-| Every key and link shown once, dropped: the reader navigated (to
@@ -173,6 +193,16 @@ update msg model =
             in
             ( { model | connections = next }, Cmd.map ConnectionsMsg cmd, NoOut )
 
+        LogoMsg m ->
+            let
+                ( next, cmd, changed ) =
+                    Logo.update m model.logo
+            in
+            ( { model | logo = next }
+            , Cmd.map LogoMsg cmd
+            , Maybe.map LogoChanged changed |> Maybe.withDefault NoOut
+            )
+
         PressedLogOutEverywhere ->
             ( model, Cmd.none, LogOutEverywhere )
 
@@ -218,6 +248,9 @@ view who model =
 panelView : { owner : Bool, slug : String, username : String, now : Int, zone : Time.Zone } -> Model -> Panel -> List (Html Msg)
 panelView who model panel =
     case panel of
+        Workspace ->
+            Logo.view { now = who.now, slug = who.slug } model.logo |> List.map (Html.map LogoMsg)
+
         Agents ->
             (Html.h4 [ class "av-agent-sub" ] [ Html.text "The deployer" ]
                 :: (DeployerKey.view { owner = who.owner, slug = who.slug } model.deployer |> List.map (Html.map DeployerMsg))

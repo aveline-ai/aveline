@@ -4,6 +4,7 @@ defmodule Aveline.Workspaces do
 
       create  {name, slug?}   a new workspace; its creator is its owner
       places                  the reader's workspaces, with their roles
+      set_default {slug}      the reader's default workspace (null: none)
       enter   slug            the door every /w/<slug> page and
                               /papi/workspaces/<slug> request passes
   """
@@ -24,6 +25,29 @@ defmodule Aveline.Workspaces do
 
   defp rate(:allowed), do: :allowed
   defp rate(:limited), do: {:error, :workspace_rate}
+
+  @doc """
+  `POST /papi/me/default-workspace {slug}`: the reader's default
+  workspace, the one a fresh load of `/` opens (`{slug: null}`: none).
+  Only a workspace they hold a role in right now; any other slug is
+  `:not_found`, as an address that names nothing. Their places after it.
+  """
+  @spec set_default(Reader.t() | nil, term(), DateTime.t()) ::
+          {:ok, [Place.t()]} | {:error, :signed_out | :not_found | :default_rate}
+  def set_default(nil, _params, _now), do: {:error, :signed_out}
+
+  def set_default(%Reader{user_id: user_id}, params, now) do
+    with {:ok, wish} <- Rules.parse_default(params),
+         :allowed <- default_rate(Aveline.Limiter.reserve([Rules.default_bucket(user_id)], DateTime.to_unix(now))),
+         held = Enum.map(Store.places_for(user_id), &{&1.slug, &1.id}),
+         {:ok, workspace_id} <- Rules.decide_default(wish, held) do
+      :ok = Store.set_default(user_id, workspace_id)
+      {:ok, Store.places_for(user_id)}
+    end
+  end
+
+  defp default_rate(:allowed), do: :allowed
+  defp default_rate(:limited), do: {:error, :default_rate}
 
   @spec places(Reader.t() | nil) :: [Place.t()]
   def places(nil), do: []

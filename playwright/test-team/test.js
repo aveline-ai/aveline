@@ -9,7 +9,12 @@
 // Settings, the member reveals the key once (with the CLI's login line)
 // and a line written with it reads as "<them>'s agent", AGENT. The owner
 // removes the member: the member's browser lands home with one line. The
-// last owner cannot demote or leave, said plainly. At 768 the top bar's
+// last owner cannot demote or leave, said plainly. The owner uploads the
+// workspace's logo in Settings: the switcher and the member's open page
+// show it, the member has no control, a stranger's fetch is the unknown
+// answer, Remove brings the mark back. The owner makes the workspace their
+// default on home's list: a fresh load of / opens it, home inside the app
+// still lists, cleared it lists again. At 768 the top bar's
 // five sections need More. Dark (the one scheme). It throws on the first
 // thing that is wrong.
 //
@@ -29,6 +34,9 @@ const path = require("path");
 
 const shots = process.env.SHOTS || path.join(__dirname, "..", "screenshots", "test-team");
 fs.mkdirSync(shots, { recursive: true });
+
+// A 1x1 PNG: the logo the owner uploads.
+const onePixelPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 function check(ok, what) {
   if (!ok) throw new Error(`FAILED: ${what}`);
@@ -293,6 +301,61 @@ async function main() {
     check(true, "nor leave");
     await shoot(owner.page, "10-owner-last-owner");
 
+    // ---- The workspace's logo: an owner uploads it in Settings; the
+    // switcher shows it, the member's open page too (live), and the member
+    // has no control; a stranger's fetch of it is the unknown answer;
+    // Remove brings Aveline's mark back.
+    const tileSrc = (page, box) => page.getAttribute(`${box} .av-logo img`, "src");
+    const drawn = (page, box) => page.evaluate((sel) => { const i = document.querySelector(`${sel} .av-logo img`); return !!i && i.complete && i.naturalWidth > 0; }, box);
+    await member.page.goto(`${base}/w/${ws.slug}`);
+    await member.page.waitForSelector("#av-inbox");
+    check((await tileSrc(member.page, ".av-slim")) === "/favicon.svg", "with no logo the phone's bar shows Aveline's mark");
+    await owner.page.goto(`${base}/w/${ws.slug}/settings`);
+    await owner.page.waitForSelector("#logo-upload:not([disabled])");
+    check((await tileSrc(owner.page, "#workspace-button")) === "/favicon.svg", "and so does the owner's switcher");
+    check((await owner.page.locator("#logo-remove").count()) === 0, "with no logo there is nothing to remove");
+    const [chooser] = await Promise.all([owner.page.waitForEvent("filechooser"), owner.page.click("#logo-upload")]);
+    await chooser.setFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(onePixelPng, "base64") });
+    await owner.page.waitForSelector("#logo-remove");
+    const logo = (await papi(owner, "GET", `/papi/workspaces/${ws.slug}/logo`)).json.logo;
+    const logoPath = `/papi/workspaces/${ws.slug}/logo/${logo}`;
+    await until("the owner's switcher to show the logo", async () => (await tileSrc(owner.page, "#workspace-button")) === logoPath && (await drawn(owner.page, "#workspace-button")));
+    check(true, "an owner uploads a PNG in Settings and the switcher shows it at once");
+    await frameHolds(owner.page, check, "Settings, with the workspace's logo in the switcher", { whole: true });
+    check(/^Set by .+, just now\.$/.test(await owner.page.textContent("#logo-facts")), "Settings says who set it and when");
+    await owner.page.locator("#settings-workspace").scrollIntoViewIfNeeded();
+    await shoot(owner.page, "10a-owner-logo-set");
+    await until("the member's bar to show the logo", async () => (await tileSrc(member.page, ".av-slim")) === logoPath && (await drawn(member.page, ".av-slim")));
+    check(true, "the member's open page shows it too, with no reload");
+    await member.page.goto(`${base}/w/${ws.slug}/settings`);
+    await member.page.waitForSelector("#settings-agents");
+    check((await member.page.locator("#settings-workspace, #logo-upload, #logo-remove").count()) === 0, "a member has no logo control");
+    await csrfOf(member);
+    const nothing = await member.page.request.get(`${base}/papi/nothing-here`);
+    const unknown = { status: nothing.status(), body: await nothing.text() };
+    const memberSet = await member.page.request.fetch(`${base}/papi/workspaces/${ws.slug}/logo`, {
+      method: "POST",
+      headers: { "x-csrf-token": member.csrf },
+      multipart: { logo: { name: "logo.png", mimeType: "image/png", buffer: Buffer.from(onePixelPng, "base64") } },
+    });
+    check(memberSet.status() === unknown.status && (await memberSet.text()) === unknown.body, "a member's own upload gets the unknown answer");
+    const stranger = await contextFor(browser, 1280);
+    await stranger.page.goto(`${base}/dev/login-as/${encodeURIComponent(`stranger-${id}@example.com`)}?to=/`);
+    await stranger.page.waitForSelector("#home");
+    const theirs = await stranger.page.request.get(`${base}${logoPath}`);
+    check(theirs.status() === unknown.status && (await theirs.text()) === unknown.body, "a stranger's fetch of the logo's address gets the unknown answer, byte for byte");
+    const members = await member.page.request.get(`${base}${logoPath}`);
+    check(members.status() === 200 && members.headers()["content-type"] === "image/png" && members.headers()["x-content-type-options"] === "nosniff", "a member's fetch is the image, as a PNG, never sniffed");
+    await stranger.ctx.close();
+    await owner.page.click("#logo-remove");
+    await until("the mark to come back", async () => (await tileSrc(owner.page, "#workspace-button")) === "/favicon.svg" && (await owner.page.locator("#logo-remove").count()) === 0);
+    check(/removed by/.test(await owner.page.textContent("#logo-facts")), "Remove brings Aveline's mark back, and says who removed it");
+    await member.page.goto(`${base}/w/${ws.slug}`);
+    await member.page.waitForSelector("#av-inbox");
+    check((await tileSrc(member.page, ".av-slim")) === "/favicon.svg", "for the member too");
+    const gone = await owner.page.request.get(`${base}${logoPath}`);
+    check(gone.status() === unknown.status && (await gone.text()) === unknown.body, "the removed logo's address names nothing, even for the owner");
+
     // ---- More at 768: five sections need it.
     await owner.page.setViewportSize({ width: 768, height: 800 });
     await owner.page.goto(`${base}/w/${ws.slug}`);
@@ -320,6 +383,38 @@ async function main() {
     await owner.page.waitForSelector(".av-member-row");
     await until("the rail to lose them", async () => (await owner.page.locator(".av-member-row").count()) === 1);
     check(true, "the owner's rail has one member left");
+
+    // ---- The default workspace: set on home's list, a fresh load of /
+    // opens it; going home inside the app still shows the list; cleared,
+    // a fresh load of / is the list again.
+    await owner.page.goto(`${base}/w/${ws.slug}`);
+    await owner.page.waitForSelector("#av-inbox");
+    await owner.page.click("#workspace-button");
+    await owner.page.click("#workspace-all");
+    await owner.page.waitForSelector("#home-workspaces");
+    const mark = `.av-place-item[data-slug="${ws.slug}"]`;
+    check((await owner.page.textContent(`${mark} .av-place-default`)) === "Make default", "home's list offers to make a workspace the default");
+    const before = await owner.page.locator(`${mark} .av-place-default`).boundingBox();
+    await owner.page.click(`${mark} .av-place-default`);
+    await owner.page.waitForSelector(`${mark}.is-default`);
+    const after = await owner.page.locator(`${mark} .av-place-default`).boundingBox();
+    check((await owner.page.textContent(`${mark} .av-place-default`)) === "Default", "the default is marked");
+    check(before.x === after.x && before.y === after.y && before.width === after.width && before.height === after.height, "and its control did not move or change size");
+    await shoot(owner.page, "13-owner-home-default");
+    await owner.page.goto(`${base}/`);
+    await owner.page.waitForSelector("#av-inbox");
+    check(owner.page.url() === `${base}/w/${ws.slug}`, "a fresh load of / opens the default workspace");
+    await owner.page.click("#workspace-button");
+    await owner.page.waitForSelector("#workspace-menu");
+    check(/Default/.test(await owner.page.textContent(`#workspace-menu [data-slug="${ws.slug}"]`)), "the switcher's menu marks the default");
+    await owner.page.click("#workspace-all");
+    await owner.page.waitForSelector("#home-workspaces");
+    check(owner.page.url() === `${base}/` && (await owner.page.locator("#home-new").isVisible()), "going home inside the app still shows the list, and New workspace");
+    await owner.page.click(`${mark} .av-place-default`);
+    await owner.page.waitForSelector(`${mark}:not(.is-default)`);
+    await owner.page.goto(`${base}/`);
+    await owner.page.waitForSelector("#home-workspaces");
+    check(owner.page.url() === `${base}/`, "cleared: a fresh load of / is the list again");
 
     for (const [w, name] of [[owner, "owner"], [member, "member"]]) {
       check(w.errors.length === 0, `no page errors for the ${name} (${w.errors.join("; ")})`);

@@ -12,7 +12,8 @@ defmodule Aveline.Chat.Store.Files do
   @type scope :: Scope.t()
 
   @doc """
-  An image a message of the workspace holds, with where its bytes are:
+  An image a message of the workspace holds (never a file no message
+  holds: the workspace's logo has its own door), with where its bytes are:
   `store` ('database': `bytes` holds them; 's3': `object_key` names them
   in the bucket, read by `Aveline.Files.load/2`). With `agent: true`,
   never one an aside holds.
@@ -29,7 +30,7 @@ defmodule Aveline.Chat.Store.Files do
            scope,
            "SELECT f.id, f.content_type, f.size, f.width, f.height, f.bytes, f.store, f.object_key, f.sha256, " <>
              "(SELECT m.thread_id FROM messages m WHERE m.workspace_id = f.workspace_id AND m.id = f.message_id) " <>
-             "FROM files f WHERE f.workspace_id = $W AND f.id = $1" <> hide,
+             "FROM files f WHERE f.workspace_id = $W AND f.id = $1 AND f.message_id IS NOT NULL" <> hide,
            [id]
          ).rows do
       [[id, type, size, w, h, bytes, store, key, sha256, thread_id]] ->

@@ -18,6 +18,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Route.elm` | the page's addresses under `pageBase` |
 | `assets/src/Workspace/Actor.elm` | who did it: a person or an agent, said plainly (below) |
 | `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
+| `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
 | `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
@@ -129,6 +130,34 @@ closes it; choosing a section, or any move, closes it (`Ui.Chrome`, pure:
 a message in, the state and one effect out). Which of the two frames is
 drawn is Elm's reading of the window's width (the `width` flag and
 `onResize`), so every control is drawn once, under one id.
+
+## A workspace's tile (`Ui.Logo`) and the default workspace
+
+Wherever a workspace is shown it has a small square tile: the switcher
+(20px, beside the name) and each row of its menu, the phone's slim bar
+and the drawer's switcher, home's cards (32px), the settings' panel
+(64px). The tile is the workspace's logo when its place carries one
+(`Session.Place.logo`, a version: the image is read at
+`/papi/workspaces/<slug>/logo/<version>`, `Session.logoUrl`), else
+Aveline's mark (`/favicon.svg`), which is also what an image that fails
+to load becomes (`data-fallback`, a capture-phase `error` listener in
+`app.js`). The box is one fixed square per size with the mark's rounding
+and `object-fit: cover`, so nothing moves while an image loads or when
+there is none. The plain bar's mark (the link home) is Aveline's, always.
+
+A logo set or removed in the settings reaches the uploader's bar at once
+(`Settings.LogoChanged` -> `Page.Out.LogoChanged` ->
+`Session.withLogo`), and every other open page of the workspace through
+the lobby (`activity`, `kind: "logo"`), with no reload; a page of another
+workspace, or home, learns it at its next load.
+
+Home's cards each carry one quiet control, a fixed 104px box: "Make
+default" (`POST /papi/me/default-workspace`), or, on the default,
+"Default" (pressed; the same control clears it). The switcher's menu
+marks the default ("Default · Owner") and sets nothing. The server opens
+the default on a fresh load of `/` (docs/api.md, "The default
+workspace"); the client only follows it after a sign-in whose `next` is
+`/` (`Main.arrival`), and never when the reader goes home inside the app.
 
 ## Every section's frame (`Ui.TwoPane`)
 
@@ -278,6 +307,14 @@ panels in the order of `Settings.panels`, a list a later part adds to
 (a danger zone) without touching the layout; each panel says whether a
 member sees it (`ownersOnly`, `Settings.visiblePanels`):
 
+- **Workspace** (owners; `Workspace.Logo`, `GET logo`): the workspace's
+  logo in a 64px tile (Aveline's mark where there is none), who set or
+  removed it and when, "Upload logo" (`File.Select` offering PNG, JPEG and
+  WebP, so a phone's photo picker opens; `POST logo`, multipart) and, with
+  a logo, "Remove" (`DELETE logo`). A refusal is said in place, on a line
+  that is always laid out; a file of another type or past 6 MB is refused
+  before it is sent (the server decides by the bytes either way). A
+  member sees no panel.
 - **Agents**: the deployer's key (`Workspace.DeployerKey`), an owner's:
   "Make or rotate the deployer's key", a confirm (a new key stops the old
   one at once), then `POST <apiBase>/agents/deployer`: the key, shown once

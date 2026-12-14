@@ -9,6 +9,8 @@ defmodule Aveline.Workspaces.Rules do
     * **The name** is what people read: trimmed, 1 to 80 characters,
       printable.
     * **Limits**: an account makes at most 20 workspaces, 5 an hour.
+    * **A default workspace** is a person's own: one they hold a role in
+      now, or none; `/` opens it on a fresh load (`arrival/1`).
     * **A member enters**; anyone else (signed out, not a member) meets the
       unknown answer (`AvelineWeb.Unknown`), never a refusal that says a
       workspace is there.
@@ -103,6 +105,57 @@ defmodule Aveline.Workspaces.Rules do
   @spec decide_create(non_neg_integer()) :: :create | {:error, :workspace_cap}
   def decide_create(count) when count < @cap, do: :create
   def decide_create(_count), do: {:error, :workspace_cap}
+
+  @typedoc "What a person asks their default workspace to be: this slug's, or none."
+  @type default_wish :: {:set, String.t()} | :clear
+
+  @doc """
+  What `POST /papi/me/default-workspace` was sent, parsed: `{slug: "..."}`
+  names a workspace, `{slug: null}` clears the default. Anything else
+  names nothing (`:not_found`, the unknown answer's reason).
+  """
+  @spec parse_default(term()) :: {:ok, default_wish()} | {:error, :not_found}
+  def parse_default(%{"slug" => nil}), do: {:ok, :clear}
+
+  def parse_default(%{"slug" => slug}) when is_binary(slug),
+    do: if(valid_slug?(slug), do: {:ok, {:set, slug}}, else: {:error, :not_found})
+
+  def parse_default(_params), do: {:error, :not_found}
+
+  @doc """
+  Whose id the default becomes: a workspace the person holds a role in
+  right now (`held`: their places' `{slug, id}`), or none. A slug of a
+  workspace they are not in reads exactly as one that names nothing.
+  """
+  @spec decide_default(default_wish(), [{String.t(), Ecto.UUID.t()}]) ::
+          {:ok, Ecto.UUID.t() | nil} | {:error, :not_found}
+  def decide_default(:clear, _held), do: {:ok, nil}
+
+  def decide_default({:set, slug}, held) do
+    case List.keyfind(held, slug, 0) do
+      {^slug, id} -> {:ok, id}
+      nil -> {:error, :not_found}
+    end
+  end
+
+  @doc "The default-workspace bucket for this account: 30 changes a minute."
+  @spec default_bucket(Ecto.UUID.t()) :: Aveline.Limiter.Bucket.t()
+  def default_bucket(user_id),
+    do: %Aveline.Limiter.Bucket{key: "workspaces:default:" <> user_id, limit: 30, window_s: 60}
+
+  @doc """
+  Where a fresh load of `/` goes: the reader's default workspace while
+  they hold a role in it (`places` are exactly those), else nowhere (the
+  list). A stale default (removed, left, the workspace deleted) is in no
+  place, so it is ignored.
+  """
+  @spec arrival([%{slug: String.t(), default?: boolean()}]) :: {:open, String.t()} | :list
+  def arrival(places) do
+    case Enum.find(places, & &1.default?) do
+      %{slug: slug} -> {:open, slug}
+      nil -> :list
+    end
+  end
 
   @doc "A role as the database writes it, read back."
   @spec parse_role(String.t()) :: {:ok, role()} | {:error, :unknown_role}

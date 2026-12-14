@@ -55,4 +55,50 @@ defmodule Aveline.Workspaces.RulesTest do
     for n <- [20, 21], do: assert(Rules.decide_create(n) == {:error, :workspace_cap})
     assert %{key: "workspaces:create:u1", limit: 5, window_s: 3_600} = Rules.creation_bucket("u1")
   end
+
+  describe "a person's default workspace" do
+    test "a request names a slug, or null to clear; anything else names nothing" do
+      for {params, expected} <- [
+            {%{"slug" => "acme"}, {:ok, {:set, "acme"}}},
+            {%{"slug" => nil}, {:ok, :clear}},
+            {%{"slug" => "Not A Slug"}, {:error, :not_found}},
+            {%{"slug" => ""}, {:error, :not_found}},
+            {%{"slug" => 7}, {:error, :not_found}},
+            {%{"slug" => ["acme"]}, {:error, :not_found}},
+            {%{}, {:error, :not_found}},
+            {%{"id" => "acme"}, {:error, :not_found}},
+            {nil, {:error, :not_found}}
+          ] do
+        assert Rules.parse_default(params) == expected, inspect(params)
+      end
+    end
+
+    test "only a workspace the person holds a role in now; any other slug names nothing" do
+      held = [{"acme", "id-a"}, {"beta", "id-b"}]
+
+      for {wish, expected} <- [
+            {{:set, "acme"}, {:ok, "id-a"}},
+            {{:set, "beta"}, {:ok, "id-b"}},
+            {{:set, "theirs"}, {:error, :not_found}},
+            {:clear, {:ok, nil}}
+          ] do
+        assert Rules.decide_default(wish, held) == expected, inspect(wish)
+      end
+
+      assert Rules.decide_default({:set, "acme"}, []) == {:error, :not_found}
+      assert Rules.decide_default(:clear, []) == {:ok, nil}
+    end
+
+    test "arrival: the default among the places held opens; none, or a default no longer held, is the list" do
+      a = %{slug: "acme", default?: false}
+      b = %{slug: "beta", default?: true}
+      assert Rules.arrival([a, b]) == {:open, "beta"}
+      assert Rules.arrival([a]) == :list
+      assert Rules.arrival([]) == :list
+    end
+
+    test "thirty changes a minute per account" do
+      assert %{key: "workspaces:default:u1", limit: 30, window_s: 60} = Rules.default_bucket("u1")
+    end
+  end
 end

@@ -23,6 +23,7 @@ defmodule AvelineWeb.EnvelopeTest do
     :slug_taken,
     :workspace_cap,
     :workspace_rate,
+    :default_rate,
     :csrf,
     :not_found
   ]

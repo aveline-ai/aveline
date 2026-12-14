@@ -31,7 +31,12 @@ defmodule AvelineWeb.Who do
   defp account(email, username, places),
     do: %{email: email, username: username, workspaces: Enum.map(places, &place/1)}
 
-  @doc "A workspace as the reader holds it."
+  @doc """
+  A workspace as the reader holds it: `logo` is its logo's version (the
+  client reads it at `/papi/workspaces/<slug>/logo/<version>`) or null,
+  never bytes; `default` whether `/` opens it for this reader.
+  """
   @spec place(Place.t()) :: map()
-  def place(%Place{} = p), do: %{id: p.id, slug: p.slug, name: p.name, role: Rules.role_name(p.role)}
+  def place(%Place{} = p),
+    do: %{id: p.id, slug: p.slug, name: p.name, role: Rules.role_name(p.role), logo: p.logo, default: p.default?}
 end

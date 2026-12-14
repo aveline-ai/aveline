@@ -269,10 +269,11 @@ lib/aveline/sign_in.ex           the sign-in doors (start, link, code, logout, r
 lib/aveline/sign_in/             rules (pure), signup_mode (pure), login_tokens and code_strikes (stores), secrets,
                                  context, pending, signed_in, login_token (schema)
 lib/aveline/accounts/            username_rules and session_rules (pure), users and sessions (stores), reader, schemas
-lib/aveline/workspaces.ex        the workspace doors (create, places, enter)
+lib/aveline/workspaces.ex        the workspace doors (create, places, enter, set_default)
 lib/aveline/workspaces/          rules, member_rules and member_refusal (pure), store and members (stores),
                                  member_doors (members, invites, roles), live (role changes to channels),
-                                 place, invite, member, member_event, new_workspace, schemas
+                                 logo_rules and logo_refusal (pure), logos (store), logo_doors (a workspace's logo),
+                                 place, invite, member, member_event, logo_change, new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
 lib/aveline/release.ex           operator tasks (dry runs unless write: true): migrate, doctor, sign_in_link,
@@ -305,7 +306,7 @@ lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, 
                                  chat_uploads}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
-                                 Username,Dialog,Focus} (Shell: the plain bar or a workspace's frame; Topbar and
+                                 Username,Dialog,Focus,Logo} (Shell: the plain bar or a workspace's frame; Topbar and
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,

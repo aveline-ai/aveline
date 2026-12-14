@@ -251,7 +251,7 @@ defaults =
 
 signedIn : Session.Session
 signedIn =
-    { csrf = "c", me = Just { signedIn = True, username = Just "bo", workspaces = [ { id = "1", slug = "acme", name = "Acme", role = Session.Member } ] }, signup = Session.SignupOpen }
+    { csrf = "c", me = Just { signedIn = True, username = Just "bo", workspaces = [ { id = "1", slug = "acme", name = "Acme", role = Session.Member, logo = Nothing, default = False } ] }, signup = Session.SignupOpen }
 
 
 signedOut : Session.Session
