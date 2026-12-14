@@ -23,6 +23,7 @@
 //
 // Screenshots go to playwright/screenshots/test-team (or $SHOTS).
 const { BASE: base, launch, serverUp } = require("../lib/browser");
+const { frameHolds } = require("../lib/frame");
 const fs = require("fs");
 const path = require("path");
 
@@ -130,6 +131,9 @@ async function main() {
     await owner.page.goto(`${base}/w/${ws.slug}/settings`);
     await owner.page.waitForSelector("#settings-invites");
     await owner.page.waitForSelector("#invite-none");
+    // The skeleton (playwright/lib/frame.js): the settings have no rail,
+    // and the bar's row is where it is in every section.
+    await frameHolds(owner.page, check, "Settings", { whole: true });
     await owner.page.click("#invite-create");
     await owner.page.waitForSelector("#invite-link");
     const link = await owner.page.inputValue("#invite-link");
@@ -194,6 +198,7 @@ async function main() {
     const rows = await owner.page.locator(".av-member-row").allInnerTexts();
     check(rows.some((r) => r.includes(memberName) && /MEMBER/.test(r) && r.includes("invited by")), "the rail: the member, their role, who invited them");
     check(rows.some((r) => r.includes("(you)") && /OWNER/.test(r)), "the reader is marked");
+    await frameHolds(owner.page, check, "Team, nobody picked");
     await owner.page.waitForSelector("#av-team-events");
     check(/joined/.test(await owner.page.textContent("#av-team-events")), "the owner reads who joined");
     await shoot(owner.page, "04-owner-team");
@@ -278,6 +283,7 @@ async function main() {
     const ownerId = (await papi(owner, "GET", `/papi/workspaces/${ws.slug}/members`)).json.members.find((m) => m.role === "owner").id;
     await owner.page.goto(`${base}/w/${ws.slug}/team/${ownerId}`);
     await owner.page.waitForSelector("#av-member-demote");
+    await frameHolds(owner.page, check, "Team, a member picked");
     await owner.page.click("#av-member-demote");
     await until("the refusal", async () => /always has an owner/.test((await owner.page.textContent("#av-member-error")) || ""));
     check(true, "the last owner cannot demote themselves, said plainly");

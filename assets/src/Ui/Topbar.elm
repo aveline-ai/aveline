@@ -1,10 +1,19 @@
-module Ui.Topbar exposing (Fit, Tab, budget, counts, fit, tabWidth, view)
+module Ui.Topbar exposing (Fit, Tab, budget, counts, fit, railFrom, rowStart, tabWidth, view)
 
 {-| A workspace's sections in its top bar (the owner's decision 14: one
 top bar on a wide screen, every section a top-level entry): Chat with its
 unread count, Releases with the live version, and Docs, Queries, Team as
-they ship, side by side, the route's lit. A view over the ONE
+they ship, side by side in one even row (every entry the same kind of
+tab, the same 4px between each), the route's lit. A view over the ONE
 `Workspace.Sections` list.
+
+**Where the row starts.** From 1024px (`railFrom`) a section's rail and
+its content are side by side (`Ui.TwoPane`), and the row starts at the
+line between them: 8px right of the rail's edge (`rowStart`, 348), in
+every section, so it never moves. The sheet does it (03-shell: the
+switcher's box is as wide as the rail, `--rail-w`); `budget` counts it.
+Under 1024px there is one pane and no line, and the row follows the
+switcher.
 
 **The fit rule.** The row never wraps and never moves. Each entry's width
 is known before it is drawn (`tabWidth`: its label at the bar's face, its
@@ -64,14 +73,40 @@ hasCount section =
     section == Sections.Chat || section == Sections.Releases
 
 
-{-| The room the sections have in a bar this wide: the width less the
-bar's padding (24), the switcher (its name cut at 120: 176 with the mark
-and the chevron), the right end (the bell 44, the account cut at 120,
-their gap 8) and the gaps around the row (28).
+{-| From this width a section's rail and its content are side by side (the
+sheet's 1024px), and the row starts at the line between them.
+-}
+railFrom : Int
+railFrom =
+    1024
+
+
+{-| Where the row starts from `railFrom`: the rail's width (340, the
+sheet's `--rail-w`) and the bar's one gap (8).
+-}
+rowStart : Int
+rowStart =
+    340 + 8
+
+
+{-| The room the sections have in a bar this wide. Under `railFrom`: the
+width less the bar's padding (24), the switcher (its name cut at 120: 176
+with the mark and the chevron), the right end (the bell 44, the account
+cut at 120, their gap 8) and the gaps around the row (28). From
+`railFrom`: the width less where the row starts (`rowStart`), the same
+right end, the bar's padding after it (12) and the gaps between the row
+and the right end (16). The row starting further right, its room is
+less at 1024 (476) than at 1023 (623): this build's five sections need
+390, so they fit at both, and what does not fit goes in More as at any
+width.
 -}
 budget : Int -> Int
 budget width =
-    width - 24 - 176 - (44 + 120 + 8) - 28
+    if width >= railFrom then
+        width - rowStart - (44 + 120 + 8) - 12 - 16
+
+    else
+        width - 24 - 176 - (44 + 120 + 8) - 28
 
 
 {-| The More button's width.

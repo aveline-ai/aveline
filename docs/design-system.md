@@ -54,7 +54,9 @@ none of the Workshop's old names (`workshop-`, `ws-`, `workshop:`).
 ## The parts
 
 `00-preamble`, `01-tokens`, `02-base` (the document, fonts, the frame's
-sizes: `--bar-h`, `--slim-h`), `03-shell` (the plain bar, its menus, tips,
+sizes: `--bar-h`, `--slim-h`, and a section's frame: `--rail-w`, the
+rail's width, which the top bar's row starts at, and `--head-h`, the one
+height of the rail's head and the content's), `03-shell` (the plain bar, its menus, tips,
 and a workspace's frame: its top bar, the phone's slim bar and drawer), `04-signin` (the dialog, the form, the win:
 ermwut's), `05-workspace` (a workspace's page and the bell: the
 Workshop's sheet at 0.15.0, renamed `ws-`/`workshop-` -> `av-` by one
@@ -80,3 +82,9 @@ Phone first: 390 and 320 portrait and 844x390 landscape, dark. Nothing moves
 when a control changes: fixed heights, reserved widths, an error line
 always laid out, menus and dialogs that float, held places while who is
 reading is not known.
+
+The skeleton is sized once: a number that two parts of the page must
+agree on (the rail's width for the frame and the top bar; the head's
+height for the rail and the content) is one custom property both read,
+never two values that happen to match. The smokes measure it
+(`playwright/lib/frame.js`; docs/testing.md).

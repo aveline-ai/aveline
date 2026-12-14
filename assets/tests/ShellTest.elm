@@ -167,6 +167,26 @@ suite =
                 \_ -> Topbar.fit (Topbar.budget 768) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs" ], [ "queries", "team" ] )
             , test "five sections at 820: all, no More" <|
                 \_ -> Topbar.fit (Topbar.budget 820) five |> (\f -> ( keys f.shown, keys f.more )) |> Expect.equal ( [ "inbox", "releases", "docs", "queries", "team" ], [] )
+            , test "from 1024 the row starts at the rail's edge and still ends before the right end, all five in it" <|
+                \_ ->
+                    List.range Topbar.railFrom 1400
+                        |> List.filter
+                            (\w ->
+                                let
+                                    f =
+                                        Topbar.fit (Topbar.budget w) five
+
+                                    rowEnd =
+                                        Topbar.rowStart + List.sum (List.map (.entry >> Topbar.tabWidth) f.shown) + 4 * (List.length f.shown - 1)
+                                in
+                                not (List.isEmpty f.more) || rowEnd + 16 > w - 12 - (44 + 120 + 8)
+                            )
+                        |> Expect.equal []
+            , test "the row's room steps down where the row moves to the rail's edge, and five still fit on both sides" <|
+                \_ ->
+                    [ Topbar.budget 1023, Topbar.budget 1024 ]
+                        |> List.map (\room -> ( room, List.length (Topbar.fit room five).more ))
+                        |> Expect.equal [ ( 623, 0 ), ( 476, 0 ) ]
             , test "at every width from 768, the row stays within its room" <|
                 \_ ->
                     List.range 768 1400

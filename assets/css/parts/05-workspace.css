@@ -56,7 +56,6 @@
   --av-person-4: var(--person-4, var(--success-soft));
   --av-person-5: var(--person-5, var(--surface-sunken));
   --av-person-fg: var(--fg-on-person, var(--fg));
-  --av-head-h: 60px;
   --av-chips-h: 52px;
   /* The thread's reading measure: the rows, and the head, chips and
      composer aligned with them. The page is the viewport's full width; the
@@ -88,9 +87,10 @@
    head lines up with the reading measure. */
 .av-chat.is-whole .av-pane { grid-column: 1 / -1; }
 @media (min-width: 1024px) {
-  .av-chat { grid-template-columns: 340px minmax(0, 1fr); width: 100%; }
-  /* Ui.TwoPane's one property: the rail on the right. */
-  .av-chat.is-rail-right { grid-template-columns: minmax(0, 1fr) 340px; }
+  .av-chat { grid-template-columns: var(--rail-w) minmax(0, 1fr); width: 100%; }
+  /* Ui.TwoPane's one property: the rail on the right. (No section uses
+     it: the top bar's row starts at a left rail's edge, 03-shell.) */
+  .av-chat.is-rail-right { grid-template-columns: minmax(0, 1fr) var(--rail-w); }
   .av-chat.is-rail-right .av-list { order: 2; border-right: 0; border-left: 1px solid var(--av-line); }
   .av-chat .av-list, .av-chat.is-open .av-list { display: flex; border-right: 1px solid var(--av-line); }
   .av-chat .av-pane { display: flex; }
@@ -101,15 +101,33 @@
   }
 }
 
+/* ---- The frame's heads (Ui.TwoPane): ONE rule for how tall a head is
+   and the line under it. The rail's head (`.av-col-head`) and the
+   content's (`.av-head`) both take it, and neither says a height or a
+   bottom border of its own, so the two lines are one line across the page
+   in every section. A head is never taller: a second row (Docs' search
+   and views, a thread's pinned line and chips) goes under the line. A
+   content with no head (nothing picked, a list still loading, Team's
+   history) draws a blank one beside the rail, so the line still crosses.
+   Under 1024px there is one pane at a time and no line to meet: the rail's
+   head, alone on the screen, is the compact 52px it has always been. ---- */
+.av-col-head, .av-head { flex: none; box-sizing: border-box; height: var(--head-h); border-bottom: 1px solid var(--av-line); }
+@media (max-width: 1023.98px) { .av-list { --head-h: 52px; } }
+@media (min-width: 1024px) {
+  .av-chat:not(.is-whole) > .av-pane:not(:has(> .av-head))::before {
+    content: ""; flex: none; box-sizing: border-box; height: var(--head-h); border-bottom: 1px solid var(--av-line); background: var(--av-panel);
+  }
+}
+
 /* ---- The list ---- */
 .av-list { display: flex; flex-direction: column; background: var(--av-panel); }
 /* (The Workshop's section bar is gone: a workspace's sections are the
    top bar's, `Ui.Topbar`, 03-shell.) */
-/* A column's head: one height in every section, so the list starts at the
-   same line whatever it holds. */
+/* A column's head: its height and line are the frame's (above), so the
+   list starts at the same line whatever it holds. */
 .av-col-head {
-  flex: none; height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 0 12px 0 16px; box-sizing: border-box; border-bottom: 1px solid var(--av-line); min-width: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 12px 0 16px; min-width: 0;
 }
 .av-col-title { font-size: var(--fs-md); font-weight: 700; color: var(--fg-strong); }
 .av-col-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--av-muted); }
@@ -206,8 +224,8 @@
 
 /* ---- The thread's head: back, title, status, archive ---- */
 .av-head {
-  flex: none; height: var(--av-head-h); display: flex; align-items: center; gap: 4px; padding: 0 6px;
-  border-bottom: 1px solid var(--av-line); background: var(--av-panel); box-sizing: border-box;
+  display: flex; align-items: center; gap: 4px; padding: 0 6px;
+  background: var(--av-panel);
 }
 .av-head-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 4px; }
 .av-head-title {

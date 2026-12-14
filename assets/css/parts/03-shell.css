@@ -1,6 +1,6 @@
 /* ========== shell ==========
    The bar, its menus and the tips (`Ui.Shell`, tips.js), and a
-   workspace's frame: the sidebar, the phone's slim bar and drawer. Rule of the
+   workspace's frame: its top bar, the phone's slim bar and drawer. Rule of the
    shell: nothing moves when a control changes. The bar is one fixed
    height; the menus float over the
    page; a held place keeps its box while who is reading is not known. */
@@ -87,10 +87,11 @@
 @media (prefers-reduced-motion: reduce) { .av-tip, .av-tip.is-open { transition: none; } }
 
 /* ---- A workspace's frame (Ui.Shell, Ui.Topbar, Ui.Drawer; decision 14) ----
-   From 768px ONE top bar: the switcher, the sections side by side (each
-   keeps its count's room, so nothing moves as a count changes), and at
-   the right end Connect agent, the bell and the account. Each section owns
-   everything under it. Under 768px a slim bar (menu, name, bell) and the
+   From 768px ONE top bar: the switcher, the sections side by side in one
+   even row (each keeps its count's room, so nothing moves as a count
+   changes), and at the right end the bell and the account. Each section
+   owns everything under it. From 1024px, where a section's rail and its
+   content are side by side, the row starts at the rail's edge (below). Under 768px a slim bar (menu, name, bell) and the
    drawer, the phone's menu, floating over the page. Which of the two is
    drawn is the shell's call (Elm reads the window's width): no rule here
    hides one of them.
@@ -128,6 +129,18 @@
 /* A count keeps its room (the fit rule's 30px, gap included: Ui.Topbar.tabWidth). */
 .av-top-count { display: inline-block; box-sizing: border-box; width: 24px; text-align: left; font-size: var(--fs-xs); color: var(--fg-hint); font-variant-numeric: tabular-nums; }
 #nav-inbox-count:not(:empty) { color: var(--fg-strong); font-weight: var(--weight-semibold); }
+/* The row starts at the split line. From 1024px the frame under the bar
+   is a rail of `--rail-w` and the content (Ui.TwoPane), so the switcher's
+   box ends at the rail's edge whatever the workspace is called, and the
+   first section starts the bar's one gap (8px) right of it: in every
+   section, the settings and a board included, so the row never moves. The
+   switcher is at most 176px and starts 12px in, so it cannot reach the
+   row; the row's room is `Ui.Topbar.budget`'s. Under 1024px there is one
+   pane and no line: the row follows the switcher. */
+@media (min-width: 1024px) {
+  .av-topbar .av-switch { width: calc(var(--rail-w) - var(--space-3)); }
+  .av-topbar .av-tabsbar { margin-left: 0; }
+}
 .av-top-more { position: relative; flex: none; }
 .av-top-menu { left: 0; right: auto; min-width: 12rem; }
 .av-top-ends { flex: none; display: inline-flex; align-items: center; }

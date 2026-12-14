@@ -234,6 +234,18 @@ lane, or a row naming no folder, fails the run). They run in **one lane**:
 `browser.js` (`BASE`, `launch()`, `serverUp()`: polls the home page until
 it answers 200).
 
+**The skeleton** (`playwright/lib/frame.js`, `frameHolds(page, check,
+where)`) is measured at 1280 wide wherever a smoke has a section on
+screen: test-chat (Chat with a thread open and with none picked,
+Releases), test-docs (Docs with none picked and a doc open, Queries the
+same), test-team (Team with nobody and a member picked, the settings).
+Each time: the bottom edge of the rail's head and of the content's head
+are the same y, to the pixel (the content's head is its `.av-head`, or
+the blank one the frame draws where there is none); and the bar's five
+sections are one row (one top, one height) whose first starts 8px right
+of the rail's right edge, with 4px between each, ending before the bell.
+A new section's smoke calls it too.
+
     PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test bin/check --browser
     PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> bin/check --smokes      # the smokes alone
     bin/smokes-for -v                                                    # the smokes your diff touches, and why

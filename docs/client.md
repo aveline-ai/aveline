@@ -95,15 +95,30 @@ right end the bell and the account (the username; on it Settings, Log
 out, Log out everywhere). Each section owns everything under the bar; no
 bar of sections sits under it.
 
+**One even row** (the owner: "start chat / releases etc where docs is and
+they were all the same"). Every section is the same kind of tab, 4px
+between each. From 1024px, where a section's rail and its content are
+side by side, the row starts at the line between them: 8px right of the
+rail's edge (348px), in every section, the settings and a board included,
+so it never moves. The sheet does it with the frame's own width
+(`--rail-w`, 02-base: the switcher's box is as wide as the rail, so a
+workspace's name changes nothing), and `Ui.Topbar.rowStart` is the same
+number for the fit rule. The switcher is at most 176px from 12px in, so
+it cannot reach the row. Under 1024px there is one pane and no line: the
+row follows the switcher. Chat and Releases keep their count's room
+(below), so Chat's tab is wider than its word when nothing is unread.
+
 **The fit rule** (`Ui.Topbar.fit`, tested): every entry's width is known
 before it is drawn (`tabWidth`: 7px a character at the bar's face, 25 of
 padding, 30 for a count's room; measured against the browser by the stub
 walk); the row's room is the bar's width less what its other parts
-reserve (`budget`). Entries are taken in order while they fit; when some
-do not, those that fit beside a "More" button stay and the rest go in
-More's menu, More lit when the page is in it. This build's two sections
-always fit; five (Chat, Releases, Docs, Queries, Team) fit from 820px, and
-at 768 Queries and Team go in More.
+reserve (`budget`: from 1024px, less where the row starts). Entries are
+taken in order while they fit; when some do not, those that fit beside a
+"More" button stay and the rest go in More's menu, More lit when the page
+is in it. Five (Chat, Releases, Docs, Queries, Team) need 390px: they fit
+from 820px, and at 768 Queries and Team go in More. The room steps down
+at 1024px, where the row moves right (623px at 1023, 476px at 1024): five
+fit on both sides, and a row that did not would use More as at any width.
 
 Under 768px a slim bar (the menu button `#nav-open`, the workspace's name,
 the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
@@ -121,10 +136,23 @@ Every section uses the same two-pane frame (the owner: "the same
 structure so the page is familiar"), built once: a **rail** of the
 section's items and the **content** beside it.
 
-- The rail is one width in every section (340px from 1024px), on the
-  left; `side = RailRight` puts it on the right (one property).
+- The rail is one width in every section (`--rail-w`, 340px, from
+  1024px), on the left; `side = RailRight` puts it on the right (one
+  property; no section uses it, and the top bar's row assumes the left).
 - Its head (`TwoPane.head`) holds the section's primary action and its
-  filter, one height everywhere (Chat: Show archived and New thread).
+  filter (Chat: Show archived and New thread).
+- **One line under the heads.** The rail's head (`.av-col-head`) and the
+  content's (`.av-head`: a thread's, a doc's, a release's, a member's)
+  take their height (`--head-h`, 60px) and their bottom border from ONE
+  rule in the sheet (05-workspace, "The frame's heads"); neither says its
+  own, so the two lines are one line across the page. A head is never
+  taller than that: a title and its status line both sit inside it, and a
+  second row (Docs' search and views, a thread's pinned line) goes under
+  the line. A content with no head (nothing picked, Team's history, a list
+  still loading) gets a blank head from the frame, so the line crosses the
+  page there too. Under 1024px, one pane at a time, there is no line to
+  meet, and the rail's head alone on the screen is the compact 52px it
+  was. A new content's head is an `.av-head`; never give a head a height.
 - Its rows are plain links marked `data-rail-row`; ArrowDown and ArrowUp
   move between them (`workspace.js`); the picked one is lit. Picking one
   changes the content alone, so the rail keeps its scroll and nothing in

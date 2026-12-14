@@ -318,7 +318,7 @@ test_support/overlays.ex         the overlay catalogue (every overlay over the p
 test_support/fake_s3.ex          a fake S3 that checks SigV4 and misbehaves on demand (docs/testing.md, "File storage")
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
 playwright/                      the smokes test-signin, test-chat, test-docs, test-team (test-*/test.js, listed in lanes.txt;
-                                 lib/: browser, guard), and workspace/: the workspace page's walk against
+                                 lib/: browser, guard, frame), and workspace/: the workspace page's walk against
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
                                  smoke-dbs, merge, gate, deploy; lib/ (trunk, worktrees)
