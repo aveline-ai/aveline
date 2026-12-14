@@ -136,6 +136,11 @@ defmodule AvelineWeb.Router do
     delete "/logo", LogoController, :remove, private: %{owners_only: true}
     get "/logo/:version", LogoController, :image
     get "/releases", ChatController, :releases
+    # Skills (docs/api.md, "Skills"): any member reads them and may ask the
+    # deployer for a sync; only the deployer's key writes them (below).
+    get "/skills", SkillsController, :list
+    post "/skills/sync-request", SkillsController, :ask
+    get "/skills/:skill", SkillsController, :show
     get "/bell", ChatController, :bell
     post "/bell/read", ChatController, :bell_read
     # Members and the invite link (docs/api.md, "Members"): owners' doors
@@ -252,6 +257,12 @@ defmodule AvelineWeb.Router do
     post "/doc-views", DocsController, :create_view, private: %{agent_kinds: :both}
     post "/doc-views/:doc", DocsController, :update_view, private: %{agent_kinds: :both}
     post "/doc-views/:doc/delete", DocsController, :delete_view, private: %{agent_kinds: :both}
+
+    # Skills (docs/api.md, "Skills"): the deployer alone reads what the
+    # instance holds and syncs it. A sync's body is read no further than a
+    # sync's own length, with an upload slot held (`chat_files: :skills`).
+    get "/skills", SkillsController, :held, private: %{agent_kinds: :deployer}
+    post "/skills/sync", SkillsController, :sync, private: %{chat_files: :skills, agent_kinds: :deployer}
 
     # Connections (names to use) and saved queries: both kinds.
     get "/connections", QueriesController, :connections, private: %{agent_kinds: :both}

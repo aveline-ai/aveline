@@ -10,7 +10,10 @@ defmodule AvelineWeb.Plugs.ChatUploads do
   Anything that is not multipart passes untouched.
 
   With `agent: true` (the agent's pipeline, after the key's door): each
-  agent takes its slots under its own key (`"agent:<id>"`).
+  agent takes its slots under its own key (`"agent:<id>"`). A sync of the
+  workspace's skills (`chat_files: :skills`: JSON, up to 8 MB read into
+  memory and decoded) takes a slot as an upload does, whatever its type
+  says: the deployer's key reads two at a time at most.
   """
 
   @behaviour Plug
@@ -26,11 +29,14 @@ defmodule AvelineWeb.Plugs.ChatUploads do
   @impl true
   def call(conn, opts) do
     cond do
+      skills_sync?(conn, opts) -> hold(conn, "agent:" <> Integer.to_string(Conn.agent(conn).id))
       not multipart?(conn) -> conn
       Keyword.get(opts, :agent, false) -> hold(conn, "agent:" <> Integer.to_string(Conn.agent(conn).id))
       true -> gate(conn)
     end
   end
+
+  defp skills_sync?(conn, opts), do: Keyword.get(opts, :agent, false) and conn.private[:chat_files] == :skills
 
   defp multipart?(conn) do
     conn.method in ["POST", "PUT", "PATCH"] and

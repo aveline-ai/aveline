@@ -80,7 +80,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 
 | door | body | answer |
 |---|---|---|
-| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` |
+| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`skills`: how many skills the workspace holds, "Skills" below) |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
 | `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned}` |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
@@ -321,6 +321,257 @@ in the shell's `me`, `/papi/me` and the overview's `workspace`), never by
 asking per workspace; a change is told to the workspace's open pages as
 the lobby's `activity` `{kind: "logo", logo: version | null}`.
 
+### Skills
+
+A workspace's skills are what the project's own repository holds under
+`.claude/skills/<name>/`: a `SKILL.md` and, beside it, any other files.
+**The instance never talks to the repository's host and holds no
+credential for it.** The workspace's **deployer**, which has the
+repository checked out, sends what its checkout holds (`aveline skills
+sync`), each sync stamped with the commit it was run at; people read the
+skills in the page. A person may ask for a sync in the page: that is a
+request the deployer hears, and the instance fetches nothing. **A skill
+on the page is data, exactly as a doc is**: it never instructs the
+instance or an agent and never approves anything (docs/agents.md,
+"Skills").
+
+This version stores and serves `SKILL.md`'s text; a skill's other files
+are recorded as a manifest (relative path and size, no bytes); only the
+deployer syncs. The doors are `Aveline.Skills`' (pure rules
+`Aveline.Skills.Rules`, the frontmatter `Aveline.Skills.Frontmatter`,
+refusals `Aveline.Skills.Refusal`, the wire `Aveline.Skills.Json`, rows
+`Aveline.Skills.Store`).
+
+**People's doors** (`/papi/workspaces/<slug>/...`, any member; everyone
+else gets the unknown answer at the workspace door; an agent's key is
+nobody here):
+
+| door | who | body | answer |
+|---|---|---|---|
+| `GET /skills` | any member | | `{skills: [listed], last_sync: sync \| null, pending: request \| null}`, the skills by name |
+| `GET /skills/<name>` | any member | | `{skill}`; a name that is no skill's name, or names none in this workspace, is the unknown answer |
+| `POST /skills/sync-request` | any member | none (`{}`) | `{pending: request, asked: true \| false}`; `429 rate_limited` past 10 a minute an account; forgery-protected (`403 csrf`) |
+
+    listed  = {name, description, sha256, bytes, file_count, synced: {id, commit, at_ms}}
+    skill   = {name, sha256, bytes, text, body_line, frontmatter: {name, description},
+               files: [{path, size}], sync}
+    sync    = {id, commit, at_ms, added, changed, removed, unchanged,
+               by: {kind: "agent", name: "Agent", agent_key_id, agent_kind: "deployer",
+                    minted_by: {id, name} | null, for: null},
+               requested: request | null}
+    request = {by: {id, name} | null, role: "owner" | "member", at_ms}
+
+* `name` is the skill's folder's name: lowercase letters, digits and
+  hyphens, a letter or a digit first, 64 characters at most
+  (`^[a-z0-9][a-z0-9-]{0,63}$`).
+* `sha256` is the SHA-256 of `SKILL.md`'s bytes, 64 lowercase hex
+  characters (`shasum -a 256 SKILL.md`); `bytes` its length.
+* `text` is `SKILL.md` exactly as it was sent (its frontmatter, line
+  ends and any byte-order mark included): **text, never HTML**. The page
+  renders its Markdown with the docs' renderer and sanitising.
+  `body_line` is the line (counted from 1; lines end at `\n`, `\r\n` or
+  `\r`, as Elm's `String.lines` splits them) the Markdown starts on: 1,
+  or the line after the frontmatter's closing fence.
+* `frontmatter` and a listed skill's `description` are what the leading
+  `---` block's `name:` and `description:` lines say, read leniently and
+  by hand (no YAML library; a quoted, folded or continued value is its
+  words on one line; control and bidirectional characters dropped; cut
+  at 200 and 1,024 characters): each a string or null. A skill with no
+  frontmatter, or one that says neither, is still a skill (both null).
+  They are words to show, never settings.
+* `files` (one skill) is the manifest of the folder's other files, by
+  path; `file_count` (the list) how many there are. Paths are relative
+  to the skill's folder, parts joined by `/`.
+* `synced` on a listed skill and `sync` on one skill are the sync that
+  **added or last changed that skill**; `last_sync` is the workspace's
+  newest sync, whatever it changed (a sync that changed nothing still
+  moves it).
+* `sync.by` says who wrote it as "Who wrote it" does for an agent: the
+  deployer's key (`agent_key_id`, the agent's row, which a rotation
+  replaces: the record keeps the key that sent it) and who minted that
+  key (`minted_by`, null for an operator's key or a person since gone).
+  `sync.requested` is the request that sync answered, null when nobody
+  had asked.
+* `pending` is the request waiting for the deployer: who asked (`by`,
+  null once the account is gone), their role in the workspace **at the
+  moment they asked**, and when. One pending a workspace at most.
+
+**Asking for a sync.** Any member may ask: it only asks the deployer to
+send again what its own checkout of the trunk holds, and the deployer
+decides (docs/agents.md, "Skills"). While a request is pending, asking
+again (by anyone) changes nothing and answers the same request (`asked:
+false`); once the pending request is ten minutes old, asking makes it
+anew (`asked: true`, the asker and the time are the new ones), so a
+request the deployer never heard can be rung again. The role recorded is
+read at the write, under the workspace row's lock: whoever holds no role
+by then asks nothing and gets the unknown answer. Asking writes no
+message, opens no thread and rings no bell. The next sync, asked for or
+not, clears the pending request and records it as its `requested`.
+
+**The deployer's doors** (`/api/workspaces/<slug>/agent/...`; a builder
+is `403 deployer_only` at both, before its body is read; no key, a wrong,
+revoked or other workspace's key and a browser's session get the unknown
+answer, as at every agent door):
+
+| door | body | answer |
+|---|---|---|
+| `GET skills` | | `{skills: [{name, sha256, files: [{path, size}]}], last_sync: sync \| null, pending: request \| null, caps: {skills, skill_bytes, files, path_bytes, sync_bytes}}`: what the instance holds, by name, with no text, so a checkout is compared in one call |
+| `POST skills/sync` | `{commit, skills: [entry]}` | `{sync, added: [name], changed: [name], removed: [name]}` |
+
+    entry (in full)  = {name, sha256, body, files?: [{path, size}]}
+    entry (as held)  = {name, sha256}
+
+`POST skills/sync` is **one atomic call that makes the workspace's
+skills equal the set it names**:
+
+* `commit` is the full id of the commit the checkout is at: 40 lowercase
+  hex characters, or 64 in a SHA-256 repository.
+* `skills` names **every** skill the checkout holds, each name once. An
+  empty list is a sync too: it removes every skill.
+* An entry **in full** carries `body` (`SKILL.md`'s text; `sha256` must
+  be the SHA-256 of exactly those bytes as UTF-8, else the sync is
+  refused: it catches a file changed in transit) and `files`, the other
+  files' manifest (left out: none). It is **added** when the instance
+  holds no skill of that name, **unchanged** when it holds one with the
+  same `sha256` and the same manifest, **changed** otherwise (a manifest
+  alone changing is a change).
+* An entry **as held** carries the name and `sha256` alone and says "the
+  instance already has exactly this": the server checks that it holds a
+  skill of that name under that `sha256`, and otherwise refuses the
+  whole sync with `409 skills_stale` and the names (`error.skills`), for
+  the caller to send those in full. `files` without `body` is refused:
+  the manifest travels with the text. (So the CLI sends an entry as held
+  only when both the `sha256` and the manifest it read from `GET skills`
+  match its checkout.)
+* A skill the instance holds that is not named is **removed**.
+* A manifest's `path` is relative to the skill's folder with `/` between
+  its parts, 255 bytes at most, UTF-8, and is refused when it is empty,
+  starts with `/`, holds a backslash, a NUL, a control or bidirectional
+  character, has an empty part, a `.` or a `..` part, or is `SKILL.md`
+  itself (the manifest lists the *other* files); each path once; `size`
+  is a whole number of bytes, 0 to 9,007,199,254,740,991. The manifest
+  is kept sorted by path. Keys the server does not know are ignored.
+* A sync that changes nothing still records itself (so `last_sync`
+  moves) and clears the pending request.
+* **Refused means nothing was written**: no skill, no sync row, and a
+  pending request stays pending. Every check runs before the first
+  write, and the writes are one transaction.
+
+Refusals of `POST skills/sync` (each `{"ok":false,"error":{code,
+message}}`; `test/aveline/skills_refusal_test.exs` pins every one, byte
+for byte). In the sentences `<name>` is a skill's accepted name and `<n>`
+an entry's place in `skills`, from 1; no sentence repeats a path or any
+other text the request sent:
+
+| status, code | when | message |
+|---|---|---|
+| `403 deployer_only` | a builder's key | Only the deploying agent may do that. A builder hands its work over (POST handover). |
+| `422 validation_failed` | the body is longer than 8,000,000 bytes (refused unread past that) | A sync is 8 MB at most: send fewer changed skills at once. |
+| `400 bad_request` | the body is not JSON, or its bytes are not UTF-8 | That is not a request. |
+| `415 unsupported_media_type` | a form or multipart body | Send JSON. |
+| `429 upload_busy` | two syncs of this key are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
+| `429 rate_limited` | more than 30 syncs a minute from one key (with `retry_after_s`) | That's a lot at once. Try again in a minute. |
+| `422 validation_failed` | `commit` missing or not a full lowercase sha | A commit is its full id: 40 or 64 lowercase hex characters. |
+| `422` | `skills` missing or not a list | Send skills: the list of every skill the checkout holds. |
+| `422` | more than 200 entries | A workspace holds 200 skills at most. |
+| `422` | an entry that is not an object | Skill `<n>`: send an object with a name and a sha256. |
+| `422` | an entry's name missing or not a name | Skill `<n>`: a name is lowercase letters, digits and hyphens, starting with a letter or a digit, 64 characters at most. |
+| `422` | a name twice | `<name>`: named twice. |
+| `422` | `sha256` missing or not 64 lowercase hex | `<name>`: a sha256 is 64 lowercase hex characters. |
+| `422` | `body` present and not a string | `<name>`: body is SKILL.md's text. |
+| `422` | `body` longer than 262,144 bytes | `<name>`: SKILL.md is 256 KB at most. |
+| `422` | `body` holds a NUL (`\u0000`) | `<name>`: SKILL.md holds a NUL character. |
+| `422` | `body` not valid UTF-8 (a JSON parser refuses this first, as `400`) | `<name>`: SKILL.md is not UTF-8 text. |
+| `422` | `sha256` is not the body's | `<name>`: sha256 is not the sha256 of the body sent. |
+| `422` | `files` without `body` | `<name>`: files come with the body: send the skill in full. |
+| `422` | `files` not a list of objects with `path` and `size` | `<name>`: files is a list of {path, size}. |
+| `422` | more than 200 files | `<name>`: 200 files at most. |
+| `422` | a `size` that is not a whole number in range | `<name>`: a file's size is a whole number of bytes. |
+| `422` | a path twice | `<name>`: a file is listed twice. |
+| `422` | a `path` that is not a string | `<name>`: a file's path is text. |
+| `422` | an empty path | `<name>`: a file's path cannot be empty. |
+| `422` | a path longer than 255 bytes | `<name>`: a file's path is 255 bytes at most. |
+| `422` | a path not valid UTF-8 | `<name>`: a file's path is not UTF-8 text. |
+| `422` | a NUL in a path | `<name>`: a file's path holds a NUL character. |
+| `422` | a backslash in a path | `<name>`: a file's path uses forward slashes, never a backslash. |
+| `422` | a control or bidirectional character in a path | `<name>`: a file's path is plain text: no control characters. |
+| `422` | a path starting with `/` | `<name>`: a file's path is relative to the skill's folder: no leading slash. |
+| `422` | an empty, `.` or `..` part | `<name>`: a file's path has no empty part, no . and no .. in it. |
+| `422` | the path `SKILL.md` | `<name>`: SKILL.md is the skill itself: files lists the others. |
+| `409 skills_stale` | an entry as held that the instance does not hold under that `sha256`; `error.skills` is every such name, sorted | The instance does not hold these skills under the sha256 given: send them in full. |
+
+The first refusal found is the one said, in this order: the commit, the
+list, then each entry in the order sent (its name, its `sha256`, its
+body, its manifest), then a name twice, then (in the transaction) the
+entries as held.
+
+**The caps** (`caps` on `GET agent/skills` carries the first five):
+
+| what | cap |
+|---|---|
+| skills a workspace (`caps.skills`) | 200 |
+| bytes of one `SKILL.md` (`caps.skill_bytes`) | 262,144 (256 KB) |
+| manifest entries a skill (`caps.files`) | 200 |
+| bytes of a manifest path (`caps.path_bytes`) | 255 |
+| bytes of one sync's request body (`caps.sync_bytes`) | 8,000,000, counted on the wire (JSON escapes included) and enforced before the body is buffered: a longer body is not read to its end |
+| syncs in flight | each holds an upload slot while its body is read and decoded (two a key, four a node, shared with image uploads) |
+| syncs a minute a key | 30 |
+| asks a minute an account | 10 |
+
+One sync carries only the skills that changed in full, so the body cap
+bounds a request, not a workspace: a first sync of more than 8 MB of
+skills is sent as several, each naming every skill sent so far (as held)
+and some more (in full), so the set grows and nothing is removed.
+
+**Two syncs at once** of one workspace take turns: each is one
+transaction holding the workspace's row (`FOR NO KEY UPDATE`, as a
+logo's change and a membership change do), and the second is judged
+against what the first left. So the skills are always exactly what one
+sync named, never a mix; the later sync wins; and a later sync naming a
+skill as held that the earlier one changed or removed is refused whole
+(`409 skills_stale`). An ask and a sync take the same row: a request is
+either recorded on the sync that cleared it or pending after it. The key
+is read again at the write: a key rotated while its body arrived writes
+nothing (the unknown answer).
+
+**How a request reaches the deployer.** As one line of its inbox (`GET
+agent/inbox`, `aveline wait`), in a message's shape with no thread and
+no words:
+
+    {"id": 4123, "thread_id": null, "thread_title": "", "kind": "skills_sync",
+     "author": "user", "author_id": "<the asker's id, or null>", "name": "<their username, or null>",
+     "role": "owner" | "member", "text": "", "replies": [], "file_ids": [],
+     "approval": null, "at_ms": 1797277595790, "ref": null, "agent": null}
+
+`role` is the asker's role at the moment they asked (the server's
+record); `text` is always empty: the line carries nothing to run. Its
+`id` is drawn from the messages' id sequence, so it has a place among
+the inbox's lines and the cursor passes over it once (a request made
+anew after ten minutes has a new id and is heard again). Only the
+deployer's inbox carries it: a builder's never does, nor another
+workspace's deployer's; asking wakes this workspace's waiting inbox
+reads and no other's. The line is there only while the request is
+pending: a sync clears it, so a deployer that synced before reading its
+inbox is not told of a request already answered. It is no chat message:
+no thread holds it, no `GET agent/threads` returns it, and people see
+the request only on the Skills page (`pending`).
+
+**Live.** A sync that lands and a request that is made are told to the
+workspace's open pages as the lobby's `activity`: `{kind: "skills",
+event: "synced" | "requested"}`. No skill's words travel on the socket:
+the page reads `GET /skills` again. A refused sync and a repeated ask
+tell nobody. The workspace's overview (`GET /papi/workspaces/<slug>`)
+carries how many skills it holds as `skills` (a number; it was always 0
+before skills existed); the shell's `me` and `/papi/me` carry nothing
+about skills (the section is always shown).
+
+**Where they live.** `skills` (a workspace's skills as the newest sync
+left them: one row a name), `skill_syncs` (the log of every sync: the
+agent key, the commit, when, the four counts, the request it answered)
+and `skill_sync_requests` (the pending request, one a workspace). The
+log is never pruned. A skill's text is in its row (Postgres), never in
+the file store.
+
 ### Members
 
 A member at an owners' door, and a `:user_id` that names nobody in this
@@ -354,7 +605,8 @@ One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
-`activity`, and to the reader's own lobby `read`, `pinned`, `note`; every
+`activity` (among its kinds: `logo`, `doc`, and `skills` when a sync
+lands or is asked for), and to the reader's own lobby `read`, `pinned`, `note`; every
 channel of a person whose role here changed hears `role` `{role}` (or,
 removed, leaves at once: `Aveline.Workspaces.Live`). The
 only event sent up is `typing`. Joining asks a live session, a membership
@@ -374,7 +626,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | door | kinds | answer |
 |---|---|---|
 | `GET whoami` | both | `{agent: {id, name, kind}, works_for, workspace: {id, slug}, key: {id, kind, minted_by}}` |
-| `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s) |
+| `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s); the deployer's lines include a request to sync the skills, `kind: skills_sync` ("Skills") |
 | `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
 | `PUT status` | both | `{status}` |
 | `GET threads?before=`, `GET threads/:id?before=` | both | `{threads, more}`, `{thread, messages, more}` |
@@ -388,6 +640,8 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `POST approvals/:id/withdraw` | deployer | `{approval}` |
 | `POST releases` | deployer | `{release, live}`: an upsert by version |
 | `POST handover` | builder | `{message}`: the deployer is refused, 403 `builder_only` |
+| `GET skills` | deployer | `{skills, last_sync, pending, caps}`: what the instance holds ("Skills") |
+| `POST skills/sync` | deployer | `{sync, added, changed, removed}`: the workspace's skills become the set named, atomically |
 
 No key, a key of another shape, a wrong, revoked or rotated key, and
 another workspace's key all get the unknown answer, byte for byte. A

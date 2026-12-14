@@ -10,7 +10,8 @@ defmodule Aveline.SqlLintTest do
   use ExUnit.Case, async: true
 
   @scoped ~w(agents threads messages files reads aside_tags reactions pins presence releases forms grids
-             invites membership_events workspace_logos agent_prefs agent_requests agent_events agent_event_reads)
+             invites membership_events workspace_logos agent_prefs agent_requests agent_events agent_event_reads
+             skills skill_syncs skill_sync_requests)
   @names Enum.join(@scoped, "|")
   @names_table ~r/\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:#{@names})\b/i
 

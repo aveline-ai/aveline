@@ -14,7 +14,8 @@ defmodule Aveline.Chat.Json do
   An error here carries its sentence, and only a renderer makes one
   (`Aveline.Refusal` and each area's: `Aveline.Chat.Refusal`,
   `Aveline.Queries.Refusal`, `Aveline.Docs.Refusal`,
-  `Aveline.Agents.Refusal`, `Aveline.Workspaces.MemberRefusal`; the
+  `Aveline.Agents.Refusal`, `Aveline.Workspaces.MemberRefusal`,
+  `Aveline.Workspaces.LogoRefusal`, `Aveline.Skills.Refusal`; the
   sign-in and workspace doors use `AvelineWeb.Envelope.explain/1`): every
   other module returns a reason (`test/aveline/refusal_tuples_test.exs`):
 

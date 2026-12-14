@@ -153,7 +153,7 @@ defmodule Aveline.Chat.People do
        {"threads", listed(shown, now_ms, owner?)},
        {"more", more_json(next)},
        {"people", people_json(scope)},
-       skills_count(),
+       skills_count(scope),
        {"workspace", workspace}
      ])}
   end
@@ -181,7 +181,7 @@ defmodule Aveline.Chat.People do
        {"threads", listed(page, now_ms, owner?)},
        {"more", more_json(next_cursor(more?, page))},
        {"people", people_json(scope)},
-       skills_count(),
+       skills_count(scope),
        {"workspace", workspace}
      ])}
   end
@@ -213,7 +213,7 @@ defmodule Aveline.Chat.People do
        {"threads", listed(shown, now_ms, owner?)},
        {"more", more_json(next)},
        {"people", people_json(scope)},
-       skills_count(),
+       skills_count(scope),
        {"workspace", workspace}
      ])}
   end
@@ -277,8 +277,8 @@ defmodule Aveline.Chat.People do
   def may_move?(user_id, role, thread),
     do: role == :owner or (thread.created_by != nil and thread.created_by == user_id)
 
-  # Skills come later (the brief's decision 6): none to show.
-  defp skills_count, do: {"skills", 0}
+  # How many skills the workspace holds (docs/api.md, "Skills").
+  defp skills_count(scope), do: {"skills", Aveline.Skills.Store.count(scope)}
 
   defp listed(rows, now_ms, owner?), do: Enum.map(rows, &Wire.listed_json(&1, now_ms, owner?))
 

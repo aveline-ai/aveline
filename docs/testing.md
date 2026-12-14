@@ -49,6 +49,13 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   chat's pure rules (ported from the Workshop's rules tests).
 - `test/aveline_web/chat/sequence_test.exs`: the whole loop in one
   workspace through the doors.
+- `test/aveline/skills_rules_test.exs`, `skills_frontmatter_test.exs`,
+  `skills_refusal_test.exs`, `skills_migration_test.exs` and
+  `test/aveline_web/skills_test.exs`: the skills (docs/api.md, "Skills"):
+  names, commits, paths and the sync's plan as tables; the frontmatter's
+  lenient reading on odd input; every refusal's bytes; every caller at
+  every door; a refused sync writes nothing; the body's cap on a real
+  request; the request in the deployer's inbox and nobody else's.
 - `test/aveline_web/workshop/*_test.exs`: the Workshop's web, channel and
   store tests, ported onto workspace fixtures (`AvelineWeb.WorkshopCase`);
   each file's moduledoc says what was dropped and why.
