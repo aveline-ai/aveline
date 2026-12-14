@@ -90,8 +90,8 @@ Inside a workspace, from 768px, ONE top bar and no sidebar (the owner:
 "keep screen space for each section"): the mark and the workspace's name
 with a chevron (the switcher: the reader's workspaces, New workspace, All
 workspaces), then the sections side by side from `Workspace.Sections`
-(`Ui.Topbar`: Chat with its unread count, Releases with the live version,
-then Docs, Queries, Team as each ships), the lit one the address's; at the
+(`Ui.Topbar`: Chat, Releases, then Docs, Queries, Team as each ships,
+each its word alone), the lit one the address's; at the
 right end the bell and the account (the username; on it Settings, Log
 out, Log out everywhere). Each section owns everything under the bar; no
 bar of sections sits under it.
@@ -106,20 +106,28 @@ so it never moves. The sheet does it with the frame's own width
 workspace's name changes nothing), and `Ui.Topbar.rowStart` is the same
 number for the fit rule. The switcher is at most 176px from 12px in, so
 it cannot reach the row. Under 1024px there is one pane and no line: the
-row follows the switcher. Chat and Releases keep their count's room
-(below), so Chat's tab is wider than its word when nothing is unread.
+row follows the switcher.
+
+**Every tab is its word** (the owner: "as big as needed to fit them, not
+extra padding"; "I dont want any numbers in the top bar"): the label and
+12px each side, nothing reserved. The top bar and More show no unread
+count and no version, so nothing in the row changes as news arrives. The
+numbers are where they were: unread threads in the thread list and the
+bell, the live version in the Releases section, and both on their rows
+in the phone's drawer (`Ui.Drawer`, fed by `Ui.Topbar.counts`).
 
 **The fit rule** (`Ui.Topbar.fit`, tested): every entry's width is known
-before it is drawn (`tabWidth`: 7px a character at the bar's face, 25 of
-padding, 30 for a count's room; measured against the browser by the stub
-walk); the row's room is the bar's width less what its other parts
-reserve (`budget`: from 1024px, less where the row starts). Entries are
-taken in order while they fit; when some do not, those that fit beside a
-"More" button stay and the rest go in More's menu, More lit when the page
-is in it. Five (Chat, Releases, Docs, Queries, Team) need 390px: they fit
-from 820px, and at 768 Queries and Team go in More. The room steps down
-at 1024px, where the row moves right (623px at 1023, 476px at 1024): five
-fit on both sides, and a row that did not would use More as at any width.
+before it is drawn (`tabWidth`: 8px a character at the bar's face, which
+is never under what the browser draws, and 25 of padding); the row's
+room is the bar's width less what its other parts reserve (`budget`: from
+1024px, less where the row starts). Entries are taken in order while they
+fit; when some do not, those that fit beside a "More" button stay and the
+rest go in More's menu (their words alone, as in the bar), More lit when
+the page is in it. Five (Chat, Releases, Docs, Queries, Team) need 357px
+by the rule (325 drawn) and the room at 768 is 368: they always fit, and
+More is for a sixth section or a longer word. The room steps down at
+1024px, where the row moves right (623px at 1023, 476px at 1024): five
+fit on both sides.
 
 Under 768px a slim bar (the menu button `#nav-open`, the workspace's name,
 the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
@@ -287,8 +295,7 @@ One data-driven list, each entry its section, key (its entry's id
 over it (`Sections.visible shipped`, `Sections.activeFor route`).
 **Chat** (the Workshop's inbox: never called Inbox where a person reads;
 `/w/<slug>` opens it), **Releases**, **Docs**, **Queries** and **Team**
-are shown (five: at 768px Queries and Team go into More; all five fit
-from about 820px). **My agent** has no entry: it is a panel of the
+are shown (five: all fit in the top bar from 768px). **My agent** has no entry: it is a panel of the
 settings, and its address (`<pageBase>/agent`, where the bell's `agent`
 items lead) shows the settings. A section not shown has no entry, no address, and the page
 asks nothing of its server (the `#` picker's docs, views and queries

@@ -243,7 +243,10 @@ Each time: the bottom edge of the rail's head and of the content's head
 are the same y, to the pixel (the content's head is its `.av-head`, or
 the blank one the frame draws where there is none); and the bar's five
 sections are one row (one top, one height) whose first starts 8px right
-of the rail's right edge, with 4px between each, ending before the bell.
+of the rail's right edge, with 4px between each, ending before the bell,
+each saying its word and nothing else (no unread count, no version) and
+as wide as that word plus 12px each side (`rowHolds`, which test-team
+also calls at 768).
 A new section's smoke calls it too.
 
     PORT=4786 AVELINE_DEV_DATABASE=aveline_<you> AVELINE_TEST_DATABASE=aveline_<you>_test bin/check --browser
@@ -322,7 +325,7 @@ member's open thread with no reload, then a demote takes it away; the
 member asks for an agent, the owner approves it in Settings, the member
 reveals the key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor
-leave; at 768 the five sections need More; a removal sends the member's
+leave; at 768 the five sections fit in one row with no More; a removal sends the member's
 browser home with one line. The lane's server runs `SIGNUP=open` (one
 server a lane; a setting per smoke would need a server per smoke), so the
 sign-up proves the flow and the held link, not an invite-only instance

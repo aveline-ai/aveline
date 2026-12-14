@@ -1,9 +1,9 @@
 module Ui.Topbar exposing (Fit, Tab, budget, counts, fit, railFrom, rowStart, tabWidth, view)
 
 {-| A workspace's sections in its top bar (the owner's decision 14: one
-top bar on a wide screen, every section a top-level entry): Chat with its
-unread count, Releases with the live version, and Docs, Queries, Team as
-they ship, side by side in one even row (every entry the same kind of
+top bar on a wide screen, every section a top-level entry): Chat,
+Releases, and Docs, Queries, Team as they ship, side by side in one even
+row (every entry the same kind of
 tab, the same 4px between each), the route's lit. A view over the ONE
 `Workspace.Sections` list.
 
@@ -15,9 +15,17 @@ switcher's box is as wide as the rail, `--rail-w`); `budget` counts it.
 Under 1024px there is one pane and no line, and the row follows the
 switcher.
 
+**Every entry is its word** (the owner: "as big as needed to fit them, not
+extra padding", and "I dont want any numbers in the top bar"): the label
+and the same 12px each side, nothing else and nothing reserved. The unread
+count and the live version are not in the bar or in More: they are where
+they already were (the thread list and the bell; the Releases section;
+the phone's drawer, `Ui.Drawer`, which `counts` is for). So nothing in the
+row changes as news arrives.
+
 **The fit rule.** The row never wraps and never moves. Each entry's width
-is known before it is drawn (`tabWidth`: its label at the bar's face, its
-padding, and the room its count keeps whether it says anything or not);
+is known before it is drawn (`tabWidth`: its label at the bar's face and
+its padding);
 the room the sections have is the bar's width less what its other parts
 reserve (`budget`). Entries are taken in the list's order while they fit;
 when some do not, those that do are taken while they fit beside a "More"
@@ -33,13 +41,11 @@ import Workspace.Route as WRoute
 import Workspace.Sections as Sections exposing (Section)
 
 
-{-| An entry as the bar draws it: its section's entry, lit or not, what it
-counts.
+{-| An entry as the bar draws it: its section's entry, lit or not.
 -}
 type alias Tab =
     { entry : Sections.Entry
     , active : Bool
-    , count : Maybe String
     }
 
 
@@ -51,26 +57,16 @@ type alias Fit =
     }
 
 
-{-| An entry's width in pixels: 7 a character of its label at the bar's
-13px medium face (measured: "Releases" draws 55px), 25 of padding (measured: 24, and a pixel for the face's rounding), and 30
-for a count's room when its section counts something (Chat, Releases).
+{-| An entry's width in pixels, never under what the browser draws: 8 a
+character of its label at the bar's 13px medium face (measured: "Chat"
+27.6px, "Releases" 53.7, "Docs" 29.3, "Queries" 46.1, "Team" 32.5: the
+widest a character is Team's 8.1, which the padding's spare pixel
+covers), and 25 of padding (24, and a pixel for the face's rounding).
+Nothing else: an entry shows its word alone.
 -}
 tabWidth : Sections.Entry -> Int
 tabWidth entry =
-    7
-        * String.length entry.label
-        + 25
-        + (if hasCount entry.section then
-            30
-
-           else
-            0
-          )
-
-
-hasCount : Section -> Bool
-hasCount section =
-    section == Sections.Chat || section == Sections.Releases
+    8 * String.length entry.label + 25
 
 
 {-| From this width a section's rail and its content are side by side (the
@@ -202,16 +198,10 @@ tabView config tab =
             )
         , onClick (config.onPick tab.entry.section)
         ]
-        (Html.span [ class "av-top-label" ] [ Html.text tab.entry.label ]
-            :: (if hasCount tab.entry.section then
-                    -- The count keeps its room whether it says anything or
-                    -- not, so nothing moves as it comes and goes.
-                    [ Html.span [ class "av-top-count", id ("nav-" ++ tab.entry.key ++ "-count") ] [ Html.text (Maybe.withDefault "" tab.count) ] ]
-
-                else
-                    []
-               )
-        )
+        -- The word alone: no unread count, no version (the owner: no
+        -- numbers in the top bar), so the tab is as wide as its word and
+        -- nothing in the row changes as news arrives.
+        [ Html.span [ class "av-top-label" ] [ Html.text tab.entry.label ] ]
 
 
 moreView : Config msg -> Html msg
@@ -245,9 +235,7 @@ moreView config =
                             , classList [ ( "is-current", tab.active ) ]
                             , onClick (config.onPick tab.entry.section)
                             ]
-                            [ Html.span [ class "av-menu-grow" ] [ Html.text tab.entry.label ]
-                            , Html.span [ class "av-menu-role" ] [ Html.text (Maybe.withDefault "" tab.count) ]
-                            ]
+                            [ Html.span [ class "av-menu-grow" ] [ Html.text tab.entry.label ] ]
                     )
                     config.fit.more
                 )
@@ -257,7 +245,8 @@ moreView config =
         ]
 
 
-{-| What a section's entry counts (in the bar and the drawer): the chat its unread threads (9+ past
+{-| What a section's row counts in the phone's drawer (`Ui.Drawer`; the
+top bar and More show no numbers): the chat its unread threads (9+ past
 nine), the releases the live version.
 -}
 counts : { unread : Int, live : Maybe String } -> Section -> Maybe String

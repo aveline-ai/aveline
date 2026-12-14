@@ -388,6 +388,17 @@ async function run(browser, ownerWidth, memberWidth) {
   check(true, "Show archived brings it back");
   await shoot(owner.page, `${tag}-12-pin-archive`);
 
+  // The numbers the top bar does not show are still in the phone's drawer:
+  // the live version on Releases' row (the unread count's room beside Chat).
+  if (await owner.page.locator("#nav-open").isVisible()) {
+    await owner.page.click("#nav-open");
+    await owner.page.waitForSelector("#drawer #nav-releases-count");
+    check((await owner.page.textContent("#drawer #nav-releases-count")) === "v1", "the phone's drawer says the live version beside Releases");
+    check((await owner.page.locator("#drawer #nav-inbox-count").count()) === 1, "and keeps the unread count's place beside Chat");
+    await owner.page.keyboard.press("Escape");
+    await owner.page.waitForSelector("#drawer", { state: "detached" });
+  }
+
   // Another workspace: none of the first's threads, its own topics.
   if (await owner.page.locator("#nav-open").isVisible()) await owner.page.click("#nav-open");
   await owner.page.click("#workspace-button");
