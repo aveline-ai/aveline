@@ -512,6 +512,8 @@ async function skills(browser) {
   // A third sync drops the open skill: the section's own not-found.
   await sync("1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b", [skillEntry("release-notes", NOTES)]);
   await o.waitForSelector("#av-skill-missing");
+  // The list and the skill are two reads: either may answer first.
+  await o.waitForSelector("#av-skill-row-db-migrations", { state: "detached" });
   check((await o.locator("#av-skill-row-db-migrations").count()) === 0 && (await o.locator("#av-skill-row-release-notes").count()) === 1, "a skill removed while open is said gone, its row with it, the rail still there");
   await frameHolds(o, check, "Skills, a skill that is gone");
   await shoot(o, "skills-08-gone");
