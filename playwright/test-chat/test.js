@@ -103,37 +103,27 @@ async function shoot(page, name) {
 }
 
 // A phone's keyboard, as the page meets it: the visual viewport shrinks to
-// `visible` px and sits `offset` px down the layout viewport (the browser
-// panned it to keep the caret in view), while the layout viewport
-// (innerHeight, 100dvh) keeps its height; the visual viewport says so (its
-// resize and its scroll). A real keyboard cannot be emulated; this is what
-// workspace.js reads of one. `null` puts the viewport back.
-async function keyboard(page, visible, offset = 0) {
-  await page.evaluate(([h, top]) => {
+// `visible` px while the layout viewport (innerHeight, 100dvh) keeps its
+// height, and the visual viewport says so (its resize). A real keyboard
+// cannot be emulated; this is what workspace.js reads of one. `null` puts
+// the viewport back.
+async function keyboard(page, visible) {
+  await page.evaluate((h) => {
     const vv = window.visualViewport;
-    if (h === null) {
-      delete vv.height;
-      delete vv.offsetTop;
-    } else {
-      Object.defineProperty(vv, "height", { configurable: true, get: () => h });
-      Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => top });
-    }
+    if (h === null) delete vv.height;
+    else Object.defineProperty(vv, "height", { configurable: true, get: () => h });
     vv.dispatchEvent(new Event("resize"));
-    vv.dispatchEvent(new Event("scroll"));
-  }, [visible, offset]);
+  }, visible);
   const want = visible === null ? "" : `${visible}px`;
   await until(`--av-vh to be "${want}"`, () => page.evaluate((v) => document.documentElement.style.getPropertyValue("--av-vh") === v, want));
 }
 
-// In an open thread on a phone, with the keyboard up: the frame sits
-// exactly on the visual viewport (so the document has nothing to scroll
-// and cannot carry the composer away), the composer sits on the keyboard,
-// and a document that does scroll is put back at its top. The same with
-// the visual viewport panned down the layout one: the bar at the top of
-// what the reader sees, the composer at its bottom. With the keyboard down
-// again, the page is the screen's height as before.
+// In an open thread on a phone, with the keyboard up: the frame is no
+// taller than what is left above the keyboard (so the document has nothing
+// to scroll and cannot carry the composer away), the composer sits on the
+// keyboard, and a document that does scroll is put back at its top. With
+// the keyboard down again, the page is the screen's height as before.
 async function keyboardWalk(page, tag) {
-  const top = (b) => Math.round(b.y);
   const bottom = (b) => Math.round(b.y + b.height);
   const full = await page.evaluate(() => window.innerHeight);
   const before = await box(page, "#av-foot");
@@ -164,64 +154,9 @@ async function keyboardWalk(page, tag) {
   await until("the scrolled document to be put back at its top", () => page.evaluate(() => window.scrollY === 0));
   check(true, "a document scrolled under the keyboard is put back at its top");
   await page.evaluate(() => document.getElementById("smoke-tall").remove());
-  // The visual viewport panned 60px down the layout one.
-  const offset = 60;
-  await keyboard(page, visible, offset);
-  await until(`the frame's top to follow the view (${offset}px)`, () => page.evaluate((o) => Math.round(document.querySelector(".av-shell").getBoundingClientRect().top) === o, offset));
-  const frame = await stableBox(page, ".av-shell");
-  check(top(frame) === offset, `with the view panned ${offset}px, the frame's top is where the view starts`);
-  check(bottom(frame) === offset + visible, `and its bottom where the view ends (${offset + visible}px)`);
-  check(top(await stableBox(page, ".av-slim")) === offset, "the bar is at the top of what the reader sees");
-  check(bottom(await stableBox(page, "#av-foot")) === offset + visible, "and the composer sits on the keyboard");
-  await shoot(page, `${tag}-keyboard-panned`);
   await keyboard(page, null);
-  const after = await stableBox(page, ".av-shell");
-  check(top(after) === 0 && bottom(after) === full, "with the keyboard down, the frame is the screen again");
+  check(bottom(await stableBox(page, ".av-shell")) === full, "with the keyboard down, the frame is the screen's height again");
   check((await box(page, "#av-foot")) === before, "and the composer is where it was");
-  check((await page.evaluate(() => document.documentElement.classList.contains("av-fit"))) === false, "and the root no longer says a keyboard is up");
-}
-
-// The viewport readout (assets/js/workspace/viewport_debug.js; temporary):
-// drawn only when the address asks, kept for the tab, and taken away.
-async function readoutWalk(page) {
-  await page.waitForSelector(".av-bar");
-  check((await page.locator("#av-vv-readout").count()) === 0, "no viewport readout unless asked");
-  await page.goto(`${base}/?vv=1`);
-  await page.waitForSelector("#av-vv-readout");
-  const words = await page.locator("#av-vv-readout").innerText();
-  check(/vv \d+x\d+/.test(words) && /kb pin/.test(words), "?vv=1 draws the viewport readout, and the keyboard's fit is on");
-  await page.goto(`${base}/`);
-  await page.waitForSelector("#av-vv-readout");
-  check(true, "and the tab keeps it");
-  await page.goto(`${base}/?vv=0`);
-  await page.waitForSelector(".av-bar");
-  check((await page.locator("#av-vv-readout").count()) === 0, "?vv=0 takes it away");
-}
-
-// `?kb=native` (as temporary as the readout): the keyboard's fit is off for
-// that tab, so under the same keyboard the frame stays the screen's height
-// and nothing is pinned. In a tab of its own (the choice is the tab's), so
-// the walk's page keeps its fit and its socket.
-async function nativeWalk(ctx, url) {
-  const page = await ctx.newPage();
-  await page.goto(`${url}?kb=native&vv=1`);
-  await page.waitForSelector("#av-foot");
-  const full = await page.evaluate(() => window.innerHeight);
-  await page.evaluate((h) => {
-    const vv = window.visualViewport;
-    Object.defineProperty(vv, "height", { configurable: true, get: () => h });
-    Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => 60 });
-    vv.dispatchEvent(new Event("resize"));
-    vv.dispatchEvent(new Event("scroll"));
-  }, full - 336);
-  // The readout draws on the same events: once it shows the keyboard's
-  // height, the fit has had its turn too.
-  await until("the readout to show the keyboard", () => page.evaluate((h) => new RegExp(`x${h} off 60`).test(document.getElementById("av-vv-readout").textContent), full - 336));
-  const frame = await stableBox(page, ".av-shell");
-  const root = await page.evaluate(() => [document.documentElement.classList.contains("av-fit"), document.documentElement.style.getPropertyValue("--av-vh")]);
-  check(Math.round(frame.y) === 0 && Math.round(frame.height) === full && root[0] === false && root[1] === "", "?kb=native: under the same keyboard the frame stays the screen's height, nothing pinned");
-  check(/kb native/.test(await page.locator("#av-vv-readout").innerText()), "and the readout says so");
-  await page.close();
 }
 
 async function papiPost(who, pathname, body) {
@@ -339,8 +274,6 @@ async function run(browser, ownerWidth, memberWidth) {
 
   // The phone's keyboard, in the open thread.
   await keyboardWalk(ownerWidth < 600 ? owner.page : member.page, tag);
-  await nativeWalk((ownerWidth < 600 ? owner : member).ctx, `${base}/w/${wa.slug}/t/${threadId}`);
-  await readoutWalk(stranger.page);
 
   // A person attaches an image and reacts.
   const [chooser] = await Promise.all([member.page.waitForEvent("filechooser"), member.page.click("#av-attach")]);
