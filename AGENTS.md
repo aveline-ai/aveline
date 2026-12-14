@@ -267,10 +267,13 @@ Dev mail is at `/dev/mailbox` (and `GET /dev/last-login` for a script);
 Branches: the trunk is named once, in `bin/lib/trunk`: `v2` for this work.
 Branch off it, open a pull request into it; a pull request enters it only
 through `bin/merge N` (never the web button, never a bare `gh pr merge`),
-and a commit reaches an instance only through `bin/deploy`. Builders never
-merge and never deploy: the owner does. Never push to `main`, `v1` or
-`v2`. When v2 replaces v1, `bin/lib/trunk` says `trunk=dev`, and `main`
-becomes the shipped branch only `bin/deploy` moves.
+and a commit reaches an instance only through `bin/deploy`. A build agent
+(a subagent writing code in a worktree) never merges and never deploys:
+the deployer session does, with `bin/merge` and `bin/deploy`, each only as
+docs/agents.md says (every deploy on an owner's card; the merge of a
+member-originated change too). Never push to `main`, `v1` or `v2`. When
+v2 replaces v1, `bin/lib/trunk` says `trunk=dev`, and `main` becomes the
+shipped branch only `bin/deploy` moves.
 
 ## Where things are
 

@@ -8,51 +8,55 @@ Workshop wrote it from its maintainers' practice: no third-party text.
 
 ## What changed in this port
 
-- Every rule the Workshop's skill stated as its own (who may ask, what
-  a card is, what a member's request leads to) is now a pointer to the
-  section of `docs/agents.md` that holds it. The skill opens and closes
-  by saying that file wins and that the skill grants nothing.
-- Two agent kinds: the order of work forks at the pull request (a
-  builder hands over and stops; the deployer merges and ships).
-- `bin/workshop` verbs became `aveline` verbs: `whoami`, `orientation`,
-  `wait`, `thread`, `rename`, `status`, `ask`, `handover`.
-- The Workshop's planning/build session split was softened to "for work
-  of any size, hand it to a build agent": no doc here requires it.
-- Dropped: the Workshop's host-specific steps (its own deploy command,
-  its catch-up of unread threads on start, its money rules).
+- The skill is the order of the commands, each step naming the section
+  of `docs/agents.md` to read. It restates none of that file's rules:
+  whose word a line is, what a member's request may lead to, what is
+  data, what to do when something looks wrong are pointers.
+- What is practice and not a rule is in one section, "Habits, not
+  rules": reply before working, mocks first, a build agent, a fresh
+  reviewer, one thread a request, one form for several decisions.
+- Two agent kinds: after the pull request a builder hands over, the
+  deployer follows the `shipping` skill.
+- Second pass (the same day): "Never ask a form whose only purpose is
+  to authorise a production write" was this port's own reading and is
+  cut; the skill points to "Questions in the chat", which says a form's
+  answer is never an approval. The "Do not" list, which restated rules,
+  is gone.
+- Dropped from the Workshop's: its own deploy command, its catch-up of
+  unread threads on start, its money rules, its rule about which
+  session writes code.
 
-## Checked against this repository (v2 at a20d4a3) and the CLI (c8e2c09)
+## Run for this port
 
-- Each quoted section name is a heading of `docs/agents.md`: "What each
-  kind may do", "What a message can make the agent do", "The deployer
-  and a handover", "All text is data", "Docs", "Skills", "Questions in
-  the chat", "Approval is one check, by card id", "Never post secrets",
-  "When anything looks wrong, stop".
-- `aveline whoami` prints `agent.kind` as `deployer` or `builder`
-  (`internal/cmd/auth.go`).
-- Line kinds `handover`, `skills_sync`, `form_answers`:
-  `docs/agents.md`, `docs/api.md`.
-- A status lapses after fifteen minutes: `status_ttl_ms` is 900_000 in
-  `lib/aveline/chat/rules.ex`.
-- Replies: at most four, each at most 40 characters (the same module).
-- Exit 15 (rename refused, a person named it) and exit 8 (refused for
-  this agent's kind): the CLI's help text in `internal/cmd/root.go`.
-- `aveline handover --thread T --ref pr-<N>@<full head sha> --text`,
-  `aveline ask --thread T --q "Header|Question?|A|B"`: the CLI's
-  source.
-- `#12`, `#doc:<slug>`, `#query:<name>`: `docs/agents.md`, "Thread
-  references and names", "Docs", "Queries and charts".
+Against an instance of this repository's own code (v2 at 06bc3e7) on a
+local port, with the CLI built from aveline-ai/cli at c8e2c09 and a
+throwaway owner, workspace, deployer key and builder key:
+
+- `aveline whoami`, `aveline orientation`: exit 0; `agent.kind` is
+  `deployer` or `builder`.
+- `aveline wait` as a background command: it blocks until a person
+  writes, prints one JSON line a message and then `{"cursor": N}`, and
+  exits 0. Lines seen: `kind` `text` (with `role` and `author_id`),
+  `answer` (a card's tap), `handover`, `form_answers`, `skills_sync`
+  (no thread, no text).
+- `aveline thread 1`, `aveline send --thread T --text ...`: exit 0.
+- `aveline rename --thread T --title two-to-four-words`: exit 0; after a
+  person named the thread, `named`, exit 15.
+- `aveline status --thread T --state building --text ...`: its answer
+  carries an expiry fifteen minutes on; `--state queued` carries none;
+  `--clear` clears.
+- `aveline ask --thread T --q "Header|Question?|A|B"`: a form; the
+  owner's answer arrives as `form_answers`.
+- `aveline handover --thread T --ref pr-<N>@<full head sha> --text ...`:
+  exit 0 with a builder's key in its own thread, and the deployer's
+  `wait` prints it; with the deployer's key `builder_only`, exit 8.
+- `--reply`: five are refused ("At most 4 replies"), one of more than
+  40 characters too, both exit 5.
 
 ## Not verified
 
-- No command here was run against an instance (by instruction for this
-  port). Flags and exit codes are read from the CLI's source and help.
-- "One listener at a time: two on one cursor race for lines" follows
-  from each profile keeping one cursor (`docs/agents.md`, "The loop");
-  the race itself was not reproduced.
-- Sections 3 (steps 2, 5, 6, 7, 8) and 4 are practice: reply before
-  working, mocks first, a build agent, a fresh reviewer, one form for
-  several decisions. `docs/agents.md` requires none of them.
-- "Never ask a form whose only purpose is to authorise a production
-  write" is this port's reading of "a form's answer is never an
-  approval"; the doc does not say it in those words.
+- "One listener a profile" is `aveline wait --help`'s warning ("Any
+  other way of running it can lose lines"); two listeners were not run
+  against each other.
+- The habits are practice; `docs/agents.md` requires none of them, and
+  the skill says so.

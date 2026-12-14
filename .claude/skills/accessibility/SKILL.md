@@ -174,11 +174,13 @@ rather than inventing your own.
   (1.4.10, AA): the 320 still is this check. Data tables, charts and
   diagrams may scroll in two dimensions; the controls around them may
   not.
-- No fixed height that clips text when spacing is enlarged (1.4.12,
-  AA). This repo fixes heights so that nothing moves: fix the box and
-  clamp or ellipsize the words on purpose, with the full words
-  reachable, never a box that cuts a line in half. Works in portrait
-  and landscape (1.3.4, AA): the 844x390 still.
+- No loss of content or function when a reader enlarges text spacing
+  (1.4.12, AA). A tension to check, not a rule of this repo: heights
+  here are fixed so that nothing moves (`AGENTS.md`, "UI"), and a fixed
+  height is where enlarged spacing clips. Where you fix a box that
+  holds words, look at it with the spacing enlarged, and say in the
+  pull request what you saw.
+- Works in portrait and landscape (1.3.4, AA): the 844x390 still.
 
 ## 12. Dragging and gestures
 

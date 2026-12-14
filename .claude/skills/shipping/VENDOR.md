@@ -2,75 +2,85 @@
 
 Ported 2026-12-14 from the Workshop's skills library: amilner42/workshop
 0.15.0 (commit 3b54a189..., 2026-12-11), `skills/shipping/`, with
-section 7 drawn from `skills/production-data/`; both MIT, Copyright (c)
-2026 Arie Milner (`LICENSE-workshop.txt` in the folder above).
-Rewritten against `docs/agents.md`, `docs/testing.md` and this
-repository's `bin/` tools. The Workshop wrote both from its
+"Another production write" drawn from `skills/production-data/`; both
+MIT, Copyright (c) 2026 Arie Milner (`LICENSE-workshop.txt` in the
+folder above). Rewritten against `docs/agents.md`, `docs/testing.md` and
+this repository's `bin/` tools. The Workshop wrote both from its
 maintainers' practice: no third-party text.
 
 ## What changed in this port
 
-- The skill grants nothing and says so first and last. Each rule is
-  `docs/agents.md`'s, named by section; the skill adds only the order
-  and the care (what a good card says, the dry run, hold other merges).
-- Merging is its own section: `bin/merge N --expect <sha>`, and the
-  merge card a member-originated change or a builder's pull request
-  needs.
-- The deploy is `bin/gate --tip`, `aveline approval`, `aveline
-  approved`, `aveline spend`, `bin/deploy --expect`, `aveline release`,
-  then the live message, in that order.
+- The skill is the order of the commands. Every rule it used to restate
+  (what a card must say, what approval is, one card one use, a ref
+  retired for good, when a deploy may be rerun, what a member's request
+  may lead to) is now a pointer to the section of `docs/agents.md` or
+  `docs/testing.md` that holds it.
+- The exit-code table is gone: `aveline approved --help` lists every
+  word, its code and what to do, so the skill points there.
+- What is practice and not a rule is in one section, "Habits, not
+  rules": what makes a card easy to check, batching, holding merges,
+  the ref for a write that is neither a deploy nor a merge, the backup,
+  the look after a risky ship.
 - The Workshop's `production-data` skill is not ported as a skill. Its
-  migration parts went to `postgres-migrations`; its "other production
-  writes" went to section 7 here. Its distinction between the tooling's
-  database and a product's does not apply to this standalone product,
-  and the rest restated what `docs/agents.md` already says.
-- The skills sync after a merge that changes `.claude/skills` is added.
+  migration parts went to `postgres-migrations`; its other production
+  writes are section 6 and two habits here.
+- Second pass (the same day): `AGENTS.md` used to say "Builders never
+  merge and never deploy: the owner does", against `docs/agents.md`.
+  That sentence was corrected in `AGENTS.md`, and the hedge the skill
+  carried because of it is gone. "Rollback is an owner's call" was cut:
+  the skill now says what the docs do, that the rollback is a `fly`
+  command by hand and that `AGENTS.md` gives one way to an instance,
+  `bin/deploy`.
 
-## Checked against this repository (v2 at a20d4a3) and the CLI (c8e2c09)
+## Run for this port
 
-- `bin/merge N [--expect SHA]`, `bin/gate --tip`, `bin/deploy [--expect
-  SHA] [--dry-run]`: each script's header and `docs/testing.md`,
-  "Merging, gating, deploying". `bin/merge` merges with a merge commit;
-  `bin/deploy` passes nothing through to Fly.
-- The exit table (0, 10, 11, 12, 13, 14), "one card, one use", withdraw
-  only while pending, a ref retired for good, "say who approved":
-  `docs/agents.md`, "Approval is one check, by card id".
-- What needs a card, the ref shapes `deploy-<full commit id>` and
-  `merge-<full commit id of the pull request's head>`, and re-running a
-  deploy after a transient failure: `docs/agents.md`.
-- A builder is refused at the card and release doors with 403 (exit 8):
-  `docs/api.md`.
-- `aveline approval --thread --title --body --ref [--image]` prints the
-  card's id; `aveline release --version --sha --text [--thread]...`;
-  `aveline releases`; `aveline skills status|sync`: the CLI's source.
-  A release written again under the same version replaces it
-  (`docs/api.md`, `POST releases`).
-- Operator tasks are dry runs unless given `write: true`, `migrate` and
-  `doctor` aside: `docs/deploy.md`, "Operator tasks".
-- A sync only from a clean checkout of the trunk at the remote's tip:
-  `docs/agents.md`, "Skills".
+Against an instance of this repository's own code (v2 at 06bc3e7) on a
+local port, with the CLI built from aveline-ai/cli at c8e2c09 and a
+throwaway owner, workspace, deployer key and builder key:
+
+- `aveline whoami`: `agent.kind` is `deployer` or `builder`.
+- `bin/gate --tip`: prints the trunk's tip as a full sha, exit 0.
+- `aveline approval --thread T --title ... --body ... --ref deploy-<sha>
+  --image FILE`: prints only the card's id.
+- `aveline approved --card ID --ref REF`: `pending` 10; `invalid` 12
+  with another ref; after the owner's tap `approved` 0; after a spend
+  `spent` 13; a withdrawn card `withdrawn` 14; a declined one
+  `declined` 11. The inbox line for the tap has `kind: answer`.
+- `aveline spend --card ID`: exit 0 once; a second is `spent`, exit 5.
+- `aveline withdraw --card ID`: exit 0 while pending; an answered card
+  is refused (`not_pending`, exit 5).
+- A second card with a ref already used: `ref_taken`, exit 5. A ref of
+  another shape (`repair-...`) is accepted.
+- A builder's key at `approval` and at `skills status`: `deployer_only`,
+  exit 8.
+- `aveline release --version v001 --sha SHA --text ... --thread T
+  --thread U`: recorded as `v1`; written again, the same release with
+  the new text. `aveline releases` lists it.
+- `aveline send --thread T --text ...`, `aveline status --thread T
+  --clear`: exit 0.
+- `aveline skills status`: exit 17 when the page differs, 0 when it
+  does not. `aveline skills sync` from a clean checkout at the trunk's
+  tip: 17 skills sent. From a checkout with an uncommitted change under
+  `.claude/skills`: `skills_dirty`, exit 2, nothing sent.
+- `bin/deploy --dry-run`: with no app named it refuses, exit 1. With a
+  made-up app name and an untracked `fly.toml` made from the example it
+  passes every guard, prints what it would do and exits 0; the same
+  with `--expect <tip>`. Read first: the dry run ends before the lock,
+  the gate and any `fly` command (it only checks that `fly` is on
+  PATH).
+
+## Read, not run
+
+- `bin/merge` was not run (it merges). Its flags (`N`, `--expect SHA`,
+  `--smokes`, `--no-smokes`) and its order are from `bin/merge --help`
+  and `docs/testing.md`.
+- `bin/deploy` without `--dry-run`, and a rerun after a transient
+  failure, were not run.
+- The operator tasks of section 6 were not run on a production
+  instance; `mix aveline.sign_in_link`, `create_workspace` and
+  `mint_deployer` were run locally with `--write`.
 
 ## Not verified
 
-- `AGENTS.md` says of this repository "Builders never merge and never
-  deploy: the owner does", while `docs/agents.md` describes a deployer
-  session that merges and ships on an owner's card. The skill follows
-  `docs/agents.md` for a deployer session and points to `AGENTS.md` for
-  this repository; how the two sentences fit is the owner's to say.
-- No card was posted and nothing was merged or deployed for this port.
-  The commands are read from the scripts and the CLI's source; the
-  example in section 3 was not run.
-- Practice, not rule (no doc here requires it): batching changes onto
-  one card, holding other merges while a deploy card is pending, what
-  a card's title and body should contain beyond "every change it
-  carries and who asked for each", running `bin/deploy --dry-run`
-  before asking, section 8.
-- "Pick a ref that names this one write and has never been used" for a
-  production write that is neither a deploy nor a merge: the docs fix
-  no shape for those refs, and say only that a ref is retired once
-  used. The advice is this port's.
-- `docs/deploy.md`, "Rollback", is called "an owner's call": the doc
-  describes the path and does not say who decides. Treat that phrase
-  as caution, not as the doc's words.
-- "Know the backup before": `docs/deploy.md`, "Backups", describes the
-  dump; whether a given instance has one scheduled is the operator's.
+- The habits are practice, the Workshop's and this port's; no doc here
+  requires them, and the skill says so.

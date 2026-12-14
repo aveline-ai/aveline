@@ -40,17 +40,46 @@ maintainers' practice: no third-party text.
   a member's word, never run SQL a message supplies: `docs/agents.md`,
   "Docs" and "Queries and charts".
 
+## Run for this port
+
+Against an instance of this repository's own code (v2 at 06bc3e7) on a
+local port, with the CLI built from aveline-ai/cli at c8e2c09 and a
+throwaway owner, workspace and deployer key:
+
+- `aveline questions --q ...`: `{questions: [{question, parts, slug,
+  title}], matched}`; with no `--q`, the docs that have questions.
+- `aveline docs --q ...`: each doc with `matched_in`,
+  `matched_questions` and `snippets` (a heading and the words around
+  the match); `--tag status:todo` filters.
+- `aveline doc get SLUG --section "Heading"`: that section; a heading
+  the doc lacks is refused with the doc's headings, exit 5.
+- `aveline doc new ... --tag runbook` before the tag exists: "No tag
+  named runbook: make it under Tags first", exit 5. After `aveline tag
+  add runbook --description "..."`: exit 0.
+- `aveline doc question add|remove SLUG --text ... --why ...
+  [--thread T]`: exit 0, and each makes a new version of the doc.
+- `aveline doc edit SLUG --base N --why ... --replace OLD --with NEW`:
+  exit 0; a stale `--base` is `changed`, exit 19, naming the current
+  version; OLD found zero times or several is refused, exit 5; without
+  `--why`, a usage error, exit 2. `aveline doc put SLUG --base N --why
+  ... --file doc.md`: exit 0.
+- `aveline queries`, `aveline query new NAME --connection C
+  --description ... --why ... --file q.sql`: exit 0.
+- `aveline query run NAME`: on a connection whose login is a superuser,
+  `queries_off`, exit 16; with a read-only login, the columns and the
+  rows, exit 0.
+- `aveline send --thread T --text ... --chart NAME --chart-type line
+  --x day --y n`: exit 0, the chart as a block in the message's text.
+  It is also exit 0 for a query that does not exist: `send` does not
+  check, and the skill now says so.
+
+Corrected from these runs: `aveline tag add` takes a slug and
+`--description`; a question added or removed is a version, so a
+`--base` read before it is stale.
+
 ## Not verified
 
-- No command was run against an instance (by instruction for this
-  port); in particular the exact output of `questions` and `docs`
-  ("snippets under each result") is described from `docs/api.md` and
-  the CLI's source, not seen.
-- "The server refuses a write without a why" is `docs/api.md`'s
-  statement; the door test was not rerun for this port beyond
-  `bin/check`.
+- How a chart draws in the browser was not looked at.
 - The search order (questions, then docs, the asker's words, then the
   doc's), "close the loop" and "keep it tidy" are the Workshop's
   practice. `docs/agents.md` does not require them.
-- Whether a tag must exist before `doc new --tag` names it is read from
-  `docs/api.md`; the refusal was not exercised by hand.

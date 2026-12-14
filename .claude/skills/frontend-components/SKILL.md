@@ -15,13 +15,32 @@ Read those first. This skill is the order of work.
 
 ## 1. Inventory: search before you write markup
 
-Search `assets/src/Ui/`, `assets/src/Workspace/` and
-`assets/css/parts/` three ways:
+Where the pieces are, and what holds each in place:
 
-- **By role**: each shared module's `exposing` list; the raw element
-  behind the role (`Html.button`, `Html.input`, `role="dialog"`);
-  synonyms (dialog, sheet, popover, menu; chip, tag, badge; row, card,
-  place).
+- **Shared Elm pieces**: `assets/src/Ui/`, one module a piece, named
+  for its role. A workspace page's own shared pieces sit beside the
+  sections in `assets/src/Workspace/`. `docs/client.md` has a section
+  for each, headed by the module's name, and `AGENTS.md`, "Where things
+  are", lists them.
+- **Classes**: `assets/css/parts/`, in the order and with the prefixes
+  `docs/design-system.md`, "The parts", gives.
+- **Tokens**: `assets/css/parts/01-tokens.css`
+  (`docs/design-system.md`, "Tokens").
+- **Overlays** (every dialog and full-screen layer):
+  `test_support/overlays.ex`.
+
+List them, then read the one that looks closest:
+
+```bash
+grep -h '^module' assets/src/Ui/*.elm assets/src/Workspace/*.elm    # each piece and what it exposes
+grep -oh '\.av-[a-z0-9-]*' assets/css/parts/*.css | sort -u         # every class
+```
+
+Then search three ways:
+
+- **By role**: the raw element behind the role (`Html.button`,
+  `Html.input`, `role="dialog"`), and synonyms (dialog, sheet, popover,
+  menu; chip, tag, badge; row, card, place).
 - **By text**: grep a label you saw on screen that looks like what you
   need; the call site names the piece that drew it.
 - **By token or class**: grep the sheet for the token the design needs
@@ -32,20 +51,6 @@ Write the result down before coding, and put it in the pull request:
 
 | Need | Found | Where | Decision (reuse / variant / compose / new) |
 |---|---|---|---|
-
-What exists today, so you look in the right place:
-
-| Role | The piece |
-|---|---|
-| A section's layout: rail, head, content, empty state | `Ui.TwoPane` (`view`, `head`, `empty`); every section uses it |
-| A dialog | `Ui.Dialog.view`: the one frame, named, with its close |
-| The top bar, the phone's drawer, the menus | `Ui.Topbar`, `Ui.Drawer`, `Ui.Shell`, state in `Ui.Chrome` |
-| A workspace's tile | `Ui.Logo` |
-| Moving focus after a draw | `Ui.Focus.after` |
-| A primary or a quiet button | classes `av-btn-primary`, `av-btn-secondary` in `assets/css/parts/05-workspace.css` |
-| Who did it (a person or an agent, with its chip) | `Workspace.Actor` |
-| Time words, icons, Markdown, a message's words | `Workspace.Time`, `Workspace.Icon`, `Workspace.Markdown`, `Workspace.Text` |
-| A tooltip | the attribute `data-tip` (`assets/js/tips.js`); never `title` |
 
 ## 2. Decide, in this order
 
@@ -98,8 +103,8 @@ piece, not in a page.
 ## 5. Accessibility lives in the piece, so pages cannot forget it
 
 - Native element first: a link navigates, a button acts. The accessible
-  name is part of what the piece takes (`Ui.Dialog`'s `label`; an
-  icon-only control's `aria-label`).
+  name is part of what the piece takes (a dialog's label, an icon-only
+  control's `aria-label`).
 - A visible focus ring on `:focus-visible`, from the `--focus-ring`
   token, never removed.
 - A dialog is named, closes on Escape and on a tap beside it, and gives
