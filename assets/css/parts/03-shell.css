@@ -94,12 +94,26 @@
    drawer, the phone's menu, floating over the page. Which of the two is
    drawn is the shell's call (Elm reads the window's width): no rule here
    hides one of them.
-   The frame is at least the screen, and with a phone's keyboard open at
-   least only what is left above it (`--av-vh`, workspace.js): the bar and
-   the section under it (`.av-chat`) are exactly that tall, so the
-   document has nothing to scroll and the composer stays on the keyboard.
-   A minimum, never a height: a page taller than the screen still grows. */
-.av-shell { display: flex; flex-direction: column; min-height: var(--av-vh, 100dvh); color: var(--fg); }
+   The frame is at least the screen. With a phone's keyboard open (the
+   root's `av-fit`, set by workspace.js with `--av-top` and `--av-vh`) it
+   is fixed exactly on the visual viewport instead: its top where the
+   reader's view starts, its height what is left above the keyboard, and
+   the document empty under it, so nothing can scroll the bar or the
+   composer out of sight. Fixed to the layout viewport, no transform: what
+   floats inside it (the drawer, the bell's panel, the viewer) keeps its
+   own fixed place, the drawer and the panel moved by the same offset.
+   Only on a workspace's section (`:has(.av-chat)`): a class left on the
+   root never holds another page. */
+.av-shell { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; color: var(--fg); }
+html.av-fit:has(.av-chat) { overflow: hidden; }
+html.av-fit .av-shell:has(.av-chat) {
+  position: fixed; top: var(--av-top, 0px); left: 0; right: 0; height: var(--av-vh, 100dvh); min-height: 0;
+}
+html.av-fit .av-shell:has(.av-chat) .av-drawer { top: var(--av-top, 0px); bottom: auto; height: var(--av-vh, 100dvh); }
+html.av-fit .av-shell:has(.av-chat) .av-bell-panel {
+  top: calc(var(--av-top, 0px) + var(--av-bell-top));
+  max-height: min(70dvh, 560px, calc(var(--av-vh, 100dvh) - var(--av-bell-top) - 16px));
+}
 .av-shell.is-wide { --av-offset: var(--bar-h); --av-bell-top: calc(var(--bar-h) + 8px); }
 .av-shell.is-narrow { --av-offset: var(--slim-h); --av-bell-top: calc(var(--slim-h) + 8px); }
 .av-shell > .av-page { flex: 1; min-width: 0; }
@@ -172,3 +186,21 @@
 .av-drawer-menu { left: 0; right: auto; top: calc(100% + 4px); min-width: 200px; }
 .av-drawer-menu.is-up { top: auto; bottom: calc(100% + 4px); }
 .av-trap { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+
+/* ---- TEMPORARY: the viewport readout (viewport_debug.js, `?vv=1`) ----
+   The keyboard's numbers, for a screenshot from a phone. Drawn only when
+   asked; remove with that file. */
+.av-vv-readout {
+  position: fixed; z-index: calc(var(--z-tip) + 1); margin: 0; padding: 4px 6px; pointer-events: none;
+  max-width: calc(100vw - 8px); box-sizing: border-box; overflow: hidden; white-space: pre;
+  font-family: var(--family-pixel); font-size: 9px; line-height: 1.25;
+  color: var(--fg-strong); background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--round-md);
+  opacity: 0.92;
+}
+.av-vv-probe { position: fixed; top: 0; left: 0; width: 0; visibility: hidden; pointer-events: none; }
+.av-vv-probe > div { position: absolute; top: 0; left: 0; width: 0; }
+.av-vv-probe-dvh { height: 100dvh; }
+.av-vv-probe-svh { height: 100svh; }
+.av-vv-probe-lvh { height: 100lvh; }
+.av-vv-probe-top { height: env(safe-area-inset-top, 0px); }
+.av-vv-probe-bottom { height: env(safe-area-inset-bottom, 0px); }
