@@ -272,6 +272,16 @@ writes it**, and the chat's `GET /files/:id` never serves it.
 
 A member at an owner's door gets the unknown answer; so does everyone
 who may not see the workspace, at every one of them (the workspace door).
+A member is turned away from the two owners' doors before anything is
+spent on them (`AvelineWeb.Plugs.OwnersOnly`, after forgery protection):
+no upload counted against their minute, no upload slot, no byte of the
+body read, the same answer however often and whatever the body's type.
+**The role is read again at the write**, in the change's transaction
+under the workspace row's lock (`Aveline.Workspaces.Logos`; membership
+changes take the same row): whoever was removed or demoted while their
+upload arrived sets and removes nothing, gets the unknown answer, and
+the object put for them is deleted. The record's `role` is the one read
+there.
 
 **What is accepted.** One file, 6 MB at most (a chat image's cap, judged
 on disk before a byte is read into memory), and a PNG, JPEG or WebP **by
@@ -281,7 +291,10 @@ name or the type the browser declared. SVG, GIF, HTML and everything else
 are `422` "A logo is a PNG, JPEG or WebP image."; too big is `422` "A logo
 is 6 MB at most."; no file "Choose an image to upload."; more than one "A
 workspace has one logo: send one image.". The image is stored as sent
-(nothing is resized or re-encoded). A set is an upload as a chat image
+(nothing is resized or re-encoded). The whole body is read no further
+than 6.5 MB (the image and its multipart wrapping; the chat's doors read
+25 MB): a longer one is the same "A logo is 6 MB at most." and nothing
+of it is kept. A set is an upload as a chat image
 is: it spends the account's minute of uploads (20) and an upload slot
 before its body is read (`429`); the image door has its own minute (120 a
 minute an account), as has remove (30).
@@ -300,6 +313,8 @@ the stored, sniffed type, `X-Content-Type-Options: nosniff`,
 `Content-Security-Policy: default-src 'none'; sandbox`, and
 `Cache-Control: private, max-age=31536000, immutable`: a version's bytes
 never change, a new logo is a new address, and no shared cache keeps one.
+A read that loses a race with a replace or a remove (the row read, the
+object already deleted from the bucket) is the unknown answer too.
 There is no public address: every fetch passes the session and the
 membership. A page learns a workspace's version from its place (`logo`
 in the shell's `me`, `/papi/me` and the overview's `workspace`), never by

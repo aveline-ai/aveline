@@ -288,6 +288,11 @@ new migration while the old code still serves.
 `test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
 migration. An upgrade is then step 5 again: `bin/deploy`.
 
+**Postgres 15 or newer.** The workspace logo's migration
+(`20261217000001_workspace_logos.exs`) uses `ON DELETE SET NULL
+(file_id)`, a column list on a foreign key's action, which Postgres 15
+added; on 14 or older that migration fails and the deploy stops there.
+
 ## Rollback
 
     fly releases --app YOUR-APP                         # find the image of the release before
@@ -296,6 +301,12 @@ migration. An upgrade is then step 5 again: `bin/deploy`.
 Expand-only migrations mean the old code runs on the new schema; a
 migration is never rolled back on production (fix forward). `bin/deploy`
 is the normal path; this is the emergency one.
+
+Rolling back to a release from before the workspace logo while a
+workspace has one: the old chat file door (`GET /files/:id`) does not
+know a logo's file from a chat image, so that workspace's own members and
+its deployer key can fetch the logo's bytes by file id there (nobody
+outside the workspace can). Remove the logos first if that matters.
 
 ## Logs
 

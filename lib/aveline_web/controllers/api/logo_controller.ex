@@ -5,7 +5,10 @@ defmodule AvelineWeb.Api.LogoController do
   `Aveline.Workspaces.LogoDoors`, answered by `AvelineWeb.Chat.Reply`. A
   set is an upload as a chat image is: its minute and slot spent before
   its body is read (`AvelineWeb.Plugs.ChatUploads`), its size judged on
-  disk before a byte is read into memory.
+  disk before a byte is read into memory. Before either, a member at an
+  owner's door has had the unknown answer
+  (`AvelineWeb.Plugs.OwnersOnly`), and the body is read no further than a
+  logo's own length (`AvelineWeb.Plugs.ChatBody`).
   """
   use AvelineWeb, :controller
 
@@ -24,7 +27,12 @@ defmodule AvelineWeb.Api.LogoController do
   def set(conn, params) do
     files = upload_list(params["logo"])
     sizes = Enum.map(files, &File.stat!(&1.path).size)
-    read = fn -> files |> hd() |> Map.fetch!(:path) |> File.read!() end
+
+    # Called only once the sizes have passed: exactly one file.
+    read = fn ->
+      [%Plug.Upload{path: path}] = files
+      File.read!(path)
+    end
 
     answer(
       conn,

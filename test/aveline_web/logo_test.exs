@@ -48,6 +48,181 @@ defmodule AvelineWeb.LogoTest do
     do:
       Repo.query!("SELECT id FROM files WHERE workspace_id = $1::text::uuid AND message_id IS NULL ORDER BY id", [ws.id]).rows
 
+  # A real multipart body, read by the router's own parser (a params map
+  # with a `Plug.Upload` never passes through it).
+  defp multipart(conn, bytes) do
+    body =
+      "--b\r\ncontent-disposition: form-data; name=\"logo\"; filename=\"logo.png\"\r\n" <>
+        "content-type: image/png\r\n\r\n" <> bytes <> "\r\n--b--\r\n"
+
+    conn |> put_req_header("content-type", "multipart/form-data; boundary=b") |> post_raw(body)
+  end
+
+  defp post_raw(conn, body), do: Phoenix.ConnTest.dispatch(conn, @endpoint, :post, conn.private.logo_path, body)
+  defp at(conn, ws), do: Plug.Conn.put_private(conn, :logo_path, papi(ws) <> "/logo")
+
+  defp temp_files do
+    :ets.lookup(Plug.Upload.Path, self()) |> Enum.map(fn {_, path} -> path end) |> Enum.filter(&File.exists?/1)
+  rescue
+    ArgumentError -> []
+  end
+
+  defp none_held, do: Aveline.Chat.UploadSlots.held() == {0, %{}}
+
+  defp stale_owner(user), do: %Aveline.Chat.Member{user_id: user.id, role: :owner}
+
+  defp demote!(ws, user) do
+    Repo.query!(
+      "UPDATE memberships SET role = 'member' WHERE workspace_id = $1::text::uuid AND user_id = $2::text::uuid",
+      [ws.id, user.id]
+    )
+  end
+
+  describe "the role is read again at the write" do
+    # The door saw an owner when the request began; the body took its time,
+    # and by the write they are an owner no longer. `stale_owner/1` is what
+    # the door read then.
+    setup ctx do
+      second = account("own2")
+      member!(ctx.ws, second, "owner")
+      %{"logo" => v} = set(ctx.ws, second) |> ok!()
+      %{second: second, v: v, setting: Aveline.Settings.files()}
+    end
+
+    for {what, lose} <- [{"removed", :unmember}, {"demoted", :demote}] do
+      test "an owner #{what} while their upload was in flight sets nothing", ctx do
+        lose!(unquote(lose), ctx.ws, ctx.owner)
+        read = fn -> @jpeg end
+
+        assert Aveline.Workspaces.LogoDoors.set_json(
+                 ctx.ws.scope,
+                 stale_owner(ctx.owner),
+                 [byte_size(@jpeg)],
+                 read,
+                 ctx.setting,
+                 DateTime.utc_now()
+               ) == {:error, :owners_only}
+
+        assert Aveline.Workspaces.LogoRefusal.answer({:error, :owners_only}) ==
+                 Aveline.Workspaces.LogoRefusal.answer({:error, :not_found})
+
+        # The logo, its file and its record are what the second owner left.
+        assert logo_rows(ctx.ws) == [["set", ctx.v]]
+        assert file_rows(ctx.ws) == [[ctx.v]]
+        assert %{"logo" => v, "change" => %{"by" => %{"id" => by}}} = person_get(ctx.ws, ctx.second, "/logo") |> ok!()
+        assert {v, by} == {ctx.v, ctx.second.id}
+      end
+
+      test "an owner #{what} while their remove was in flight removes nothing", ctx do
+        lose!(unquote(lose), ctx.ws, ctx.owner)
+
+        assert Aveline.Workspaces.LogoDoors.remove_json(
+                 ctx.ws.scope,
+                 stale_owner(ctx.owner),
+                 ctx.setting,
+                 DateTime.utc_now()
+               ) == {:error, :owners_only}
+
+        assert logo_rows(ctx.ws) == [["set", ctx.v]]
+        assert person_get(ctx.ws, ctx.second, "/logo/#{ctx.v}").resp_body == png()
+      end
+    end
+
+    test "the store itself refuses whoever holds no owner role now, and tells nobody", ctx do
+      AvelineWeb.Endpoint.subscribe("w:" <> ctx.ws.id <> ":lobby")
+      upload = %{content_type: "image/jpeg", width: 48, height: 32, bytes: @jpeg}
+      now = DateTime.utc_now()
+
+      for who <- [ctx.member, ctx.outsider, ctx.other_owner] do
+        assert Aveline.Workspaces.Logos.set(ctx.ws.scope, upload, who.id, now) == {:error, :owners_only}
+        assert Aveline.Workspaces.Logos.remove(ctx.ws.scope, who.id, now) == {:error, :owners_only}
+      end
+
+      demote!(ctx.ws, ctx.owner)
+
+      assert {:error, :owners_only} =
+               Aveline.Workspaces.LogoDoors.remove_json(ctx.ws.scope, stale_owner(ctx.owner), ctx.setting, now)
+
+      refute_receive %Phoenix.Socket.Broadcast{}, 50
+      assert logo_rows(ctx.ws) == [["set", ctx.v]]
+    end
+
+    test "the record's role is the one read at the write, read back as stored", ctx do
+      assert Repo.query!("SELECT DISTINCT actor_role FROM workspace_logos WHERE workspace_id = $1::text::uuid", [
+               ctx.ws.id
+             ]).rows ==
+               [["owner"]]
+
+      assert %Aveline.Workspaces.LogoChange{role: :owner} = Aveline.Workspaces.Logos.latest(ctx.ws.scope)
+
+      # What `latest/1` says is the row's role, not a constant: a row that
+      # said otherwise (the schema's check lifted for this transaction) reads back so.
+      Repo.query!("ALTER TABLE workspace_logos DROP CONSTRAINT workspace_logos_actor_role", [])
+      Repo.query!("UPDATE workspace_logos SET actor_role = 'member' WHERE workspace_id = $1::text::uuid", [ctx.ws.id])
+      assert %Aveline.Workspaces.LogoChange{role: :member} = Aveline.Workspaces.Logos.latest(ctx.ws.scope)
+    end
+  end
+
+  defp lose!(:unmember, ws, user), do: unmember!(ws, user)
+  defp lose!(:demote, ws, user), do: demote!(ws, user)
+
+  describe "a member at the owner's door pays nothing" do
+    test "25 real uploads are 25 unknown answers, none counted, none read; their chat upload still works", ctx do
+      big = png() <> :binary.copy(<<0>>, 1_000_000)
+
+      for n <- 1..25 do
+        conn = signed_in(ctx.member) |> at(ctx.ws) |> multipart(big)
+        assert unknown?(conn), "post #{n}"
+        # Not a byte of the body was read: nothing parsed, nothing spooled.
+        assert %Plug.Conn.Unfetched{} = conn.body_params
+      end
+
+      assert temp_files() == []
+      assert none_held()
+      assert logo_rows(ctx.ws) == []
+
+      # Their own minute of uploads is whole: an image on a thread lands.
+      assert %{"thread" => %{"id" => _}} =
+               post(signed_in(ctx.member), papi(ctx.ws) <> "/threads", %{"text" => "mine", "images" => [png_upload()]})
+               |> ok!()
+    end
+
+    test "whatever the body says it is, at the set and at the remove", ctx do
+      for type <- [
+            "multipart/form-data; boundary=b",
+            "application/x-www-form-urlencoded",
+            "application/json",
+            "text/plain"
+          ],
+          method <- [:post, :delete] do
+        conn =
+          signed_in(ctx.member)
+          |> put_req_header("content-type", type)
+          |> Phoenix.ConnTest.dispatch(@endpoint, method, papi(ctx.ws) <> "/logo", "x=1")
+
+        assert unknown?(conn), "#{method} #{type}"
+      end
+    end
+
+    test "an owner's real multipart body lands; one past a logo's length is refused unread and nothing is kept", ctx do
+      assert %{"logo" => v} = signed_in(ctx.owner) |> at(ctx.ws) |> multipart(png()) |> ok!()
+      assert person_get(ctx.ws, ctx.member, "/logo/#{v}").resp_body == png()
+
+      assert Aveline.Workspaces.LogoRules.max_body_bytes() == 6_500_000
+      over = png() <> :binary.copy(<<0>>, 6_500_000)
+      conn = signed_in(ctx.owner) |> at(ctx.ws) |> multipart(over)
+      assert bytes(conn) == said(422, "validation_failed", "A logo is 6 MB at most.")
+
+      assert temp_files() == []
+      assert none_held()
+      assert logo_rows(ctx.ws) == [["set", v]]
+      assert file_rows(ctx.ws) == [[v]]
+
+      # The chat's own doors keep their own length: 25 MB, a 400 past it.
+      assert AvelineWeb.Plugs.ChatBody.multipart_length() == 25_000_000
+    end
+  end
+
   describe "an owner sets, a member reads, an owner removes" do
     test "the whole round, with who did it and when", ctx do
       assert %{"logo" => nil, "change" => nil} = person_get(ctx.ws, ctx.member, "/logo") |> ok!()
@@ -361,6 +536,48 @@ defmodule AvelineWeb.LogoTest do
 
       remove(ctx.ws, ctx.owner) |> ok!()
       assert FakeS3.objects(ctx.server) == %{}
+    end
+
+    test "a read that finds the object gone (a replace or a remove landed first) is the unknown answer, not a fault",
+         ctx do
+      %{"logo" => v} = set(ctx.ws, ctx.owner) |> ok!()
+      # The row was read, then the change's delete reached the bucket.
+      Agent.update(ctx.server.state, &%{&1 | objects: %{}})
+
+      assert person_get(ctx.ws, ctx.member, "/logo/#{v}") |> unknown?()
+
+      # Any other answer of the bucket's is still the operator's to see.
+      FakeS3.mode(ctx.server, :fail)
+
+      {raised, _log} =
+        with_log(fn ->
+          assert_raise RuntimeError, ~r/could not be read from the bucket/, fn ->
+            person_get(ctx.ws, ctx.member, "/logo/#{v}")
+          end
+        end)
+
+      assert raised
+    end
+
+    test "an owner demoted while their upload was in flight: nothing set, and the object put for them is deleted",
+         ctx do
+      second = account("own2")
+      member!(ctx.ws, second, "owner")
+      %{"logo" => v} = set(ctx.ws, second) |> ok!()
+      [key] = Map.keys(FakeS3.objects(ctx.server))
+      demote!(ctx.ws, ctx.owner)
+
+      assert Aveline.Workspaces.LogoDoors.set_json(
+               ctx.ws.scope,
+               stale_owner(ctx.owner),
+               [byte_size(@jpeg)],
+               fn -> @jpeg end,
+               Aveline.Settings.files(),
+               DateTime.utc_now()
+             ) == {:error, :owners_only}
+
+      assert Map.keys(FakeS3.objects(ctx.server)) == [key]
+      assert file_rows(ctx.ws) == [[v]]
     end
 
     test "a bucket that does not take the logo refuses it with a sentence and keeps nothing", ctx do

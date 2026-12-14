@@ -39,6 +39,14 @@ defmodule Aveline.Workspaces.LogoRules do
   @spec max_bytes() :: pos_integer()
   def max_bytes, do: Rules.max_image_bytes()
 
+  @doc """
+  The most bytes a set's whole request body may be: the one image and
+  its multipart wrapping, a margin and no more. A body past it is not
+  read to its end.
+  """
+  @spec max_body_bytes() :: pos_integer()
+  def max_body_bytes, do: max_bytes() + 500_000
+
   @doc "Every action there is."
   @spec actions() :: [action()]
   def actions, do: [:read, :set, :remove]

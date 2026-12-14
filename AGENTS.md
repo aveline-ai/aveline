@@ -303,7 +303,7 @@ lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connection
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
 lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
-                                 chat_uploads}, source_key, controllers/ (api/chat, api/agent)
+                                 chat_uploads,owners_only}, source_key, controllers/ (api/chat, api/agent)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
                                  Username,Dialog,Focus,Logo} (Shell: the plain bar or a workspace's frame; Topbar and

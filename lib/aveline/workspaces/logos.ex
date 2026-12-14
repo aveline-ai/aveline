@@ -3,9 +3,13 @@ defmodule Aveline.Workspaces.Logos do
   The store of a workspace's logo (`workspace_logos`, and the logo's
   bytes: a `files` row no message holds). Rows only (IO); scope first,
   every statement carries `workspace_id`. It decides nothing but what
-  must be decided under the workspace row's lock
-  (`Aveline.Workspaces.LogoRules.decide_remove/1`, with the newest change
-  read there), so two owners at once leave one logo and one record each.
+  must be decided under the workspace row's lock, with the facts read
+  there: whether the actor may (`LogoRules.may/2`, on the role their
+  membership holds at the write, not the one the door saw when the
+  request began: an upload's body takes its time, and a person removed
+  or demoted meanwhile changes nothing), and whether there is a logo to
+  remove (`LogoRules.decide_remove/1`). So two owners at once leave one
+  logo and one record each, and the record's role is the one read there.
 
   A change is one transaction: the new file (a set), the change's row,
   and every older logo file of the workspace deleted (which nulls the
@@ -28,17 +32,17 @@ defmodule Aveline.Workspaces.Logos do
   def latest(%Scope{} = scope) do
     case query!(
            scope,
-           "SELECT l.kind, l.file_id, l.actor_id::text, u.username, l.inserted_at " <>
+           "SELECT l.kind, l.file_id, l.actor_id::text, u.username, l.actor_role, l.inserted_at " <>
              "FROM workspace_logos l LEFT JOIN users u ON u.id = l.actor_id " <>
              "WHERE l.workspace_id = $W ORDER BY l.id DESC LIMIT 1",
            []
          ).rows do
-      [[kind, file_id, actor_id, name, at]] ->
+      [[kind, file_id, actor_id, name, role, at]] ->
         %LogoChange{
           kind: kind(kind),
           file_id: file_id,
           actor: actor_id && %{id: actor_id, name: name},
-          role: :owner,
+          role: role(role),
           at: utc(at)
         }
 
@@ -81,11 +85,17 @@ defmodule Aveline.Workspaces.Logos do
     end
   end
 
-  @doc "The logo is `upload` now, set by `actor_id` (an owner) at `now`."
-  @spec set(Scope.t(), LogoRules.upload() | map(), Ecto.UUID.t(), DateTime.t()) :: {:ok, changed()}
+  @doc """
+  The logo is `upload` now, set by `actor_id` at `now`:
+  `{:error, :owners_only}`, and nothing written, unless they hold the
+  owner role at this moment.
+  """
+  @spec set(Scope.t(), LogoRules.upload() | map(), Ecto.UUID.t(), DateTime.t()) ::
+          {:ok, changed()} | {:error, :owners_only}
   def set(%Scope{} = scope, upload, actor_id, now) do
     Repo.transaction(fn ->
       lock(scope)
+      role = may!(scope, actor_id, :set)
 
       [[file_id]] =
         query!(
@@ -96,34 +106,55 @@ defmodule Aveline.Workspaces.Logos do
             held(upload) ++ [:crypto.hash(:sha256, upload.bytes), now]
         ).rows
 
-      record(scope, "set", file_id, actor_id, now)
+      record(scope, "set", file_id, actor_id, role, now)
       {latest(scope), drop_files(scope, file_id)}
     end)
   end
 
-  @doc "The logo is removed by `actor_id` (an owner) at `now`; `:unchanged` when there is none."
-  @spec remove(Scope.t(), Ecto.UUID.t(), DateTime.t()) :: {:ok, changed() | :unchanged}
+  @doc """
+  The logo is removed by `actor_id` at `now`; `:unchanged` when there is
+  none. `{:error, :owners_only}` unless they hold the owner role at this
+  moment.
+  """
+  @spec remove(Scope.t(), Ecto.UUID.t(), DateTime.t()) :: {:ok, changed() | :unchanged} | {:error, :owners_only}
   def remove(%Scope{} = scope, actor_id, now) do
     Repo.transaction(fn ->
       lock(scope)
+      role = may!(scope, actor_id, :remove)
 
       case LogoRules.decide_remove(latest(scope)) do
         :unchanged ->
           :unchanged
 
         :remove ->
-          record(scope, "removed", nil, actor_id, now)
+          record(scope, "removed", nil, actor_id, role, now)
           {latest(scope), drop_files(scope, 0)}
       end
     end)
   end
 
-  defp record(scope, kind, file_id, actor_id, now) do
+  # The actor's role in this workspace now (under the lock), or the
+  # transaction rolled back with the rule's refusal: no membership is
+  # nobody, refused as a member is.
+  defp may!(scope, actor_id, action) do
+    sql = "SELECT role FROM memberships WHERE workspace_id = $W AND user_id = $1::text::uuid"
+
+    with [[held]] <- query!(scope, sql, [actor_id]).rows,
+         role = role(held),
+         :ok <- LogoRules.may(role, action) do
+      role
+    else
+      [] -> Repo.rollback(:owners_only)
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp record(scope, kind, file_id, actor_id, role, now) do
     query!(
       scope,
       "INSERT INTO workspace_logos (workspace_id, kind, file_id, actor_id, actor_role, inserted_at) " <>
-        "VALUES ($W, $1, $2, $3::text::uuid, 'owner', $4)",
-      [kind, file_id, actor_id, now]
+        "VALUES ($W, $1, $2, $3::text::uuid, $4, $5)",
+      [kind, file_id, actor_id, Atom.to_string(role), now]
     )
   end
 
@@ -146,11 +177,19 @@ defmodule Aveline.Workspaces.Logos do
   defp held(%{bytes: bytes}), do: [bytes, "database", nil]
 
   # The workspace's row, locked for the transaction: logo changes in one
-  # workspace take turns.
-  defp lock(scope), do: query!(scope, "SELECT id FROM workspaces WHERE id = $W FOR UPDATE", [])
+  # workspace take turns, and so do a logo change and a membership change
+  # (`Aveline.Workspaces.Members` takes this row FOR UPDATE, which this
+  # lock excludes), so the role read here is the role at the write. NO
+  # KEY: the row's key is not changing, so an insert that references the
+  # workspace (a message, a file: FOR KEY SHARE) does not wait while a
+  # logo's bytes are written.
+  defp lock(scope), do: query!(scope, "SELECT id FROM workspaces WHERE id = $W FOR NO KEY UPDATE", [])
 
   defp kind("set"), do: :set
   defp kind("removed"), do: :removed
+
+  defp role("owner"), do: :owner
+  defp role("member"), do: :member
 
   defp utc(%DateTime{} = at), do: at
   defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")

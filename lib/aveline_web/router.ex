@@ -31,6 +31,9 @@ defmodule AvelineWeb.Router do
     plug AvelineWeb.Plugs.WorkspaceDoor, :json
     plug :accepts, ["json"]
     plug :protect_api_from_forgery
+    # A member at an owner's upload door: the unknown answer before
+    # anything is spent on them (routes with `owners_only: true`).
+    plug AvelineWeb.Plugs.OwnersOnly
     # A chat upload's minute and slot are spent before its body is read;
     # the body is read only now, past the door (AvelineWeb.Plugs.Parsers).
     plug AvelineWeb.Plugs.ChatUploads
@@ -129,8 +132,8 @@ defmodule AvelineWeb.Router do
     # The workspace's logo (docs/api.md, "A workspace's logo"): any member
     # reads it; an owner sets (an upload, as a chat image is) and removes it.
     get "/logo", LogoController, :facts
-    post "/logo", LogoController, :set, private: %{chat_files: true}
-    delete "/logo", LogoController, :remove
+    post "/logo", LogoController, :set, private: %{chat_files: :logo, owners_only: true}
+    delete "/logo", LogoController, :remove, private: %{owners_only: true}
     get "/logo/:version", LogoController, :image
     get "/releases", ChatController, :releases
     get "/bell", ChatController, :bell
