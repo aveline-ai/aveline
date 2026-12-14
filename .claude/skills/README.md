@@ -37,7 +37,7 @@ secret in a skill.
 | `visual-hierarchy` | designing or reviewing a screen: what is loud, what gets a box |
 | `accessibility` | building or reviewing markup, focus, contrast, forms, dialogs (WCAG 2.2 AA) |
 | `postgres-migrations` | writing or reviewing a migration |
-| `postgres-queries` | a query is slow, or is about to run on a table that grows |
+| `postgres-queries` | a store's SQL is slow, or a statement or an index is added on a table that grows |
 | `diagnosing-bugs` | a bug or a red or flaky test whose cause is not yet known |
 | `verify-before-done` | right before saying done, fixed, passing or ready |
 | `security-audit` | asked to security-review a change |

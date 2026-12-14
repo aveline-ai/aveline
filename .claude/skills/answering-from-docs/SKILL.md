@@ -59,18 +59,19 @@ aveline doc question add SLUG --text "How do we deploy?" \
 ## Writing to a doc
 
 - **Every version says why** (`--why`, one line: what changed and who
-  asked). The server refuses a write without it.
+  asked). A write without it is refused (exit 2).
 - **Pass `--thread T`** when a thread asked for it: the thread shows
   one quiet line, never a message.
 - **Edit against the version you read**: `aveline doc edit SLUG --base
   N --why "..." --replace OLD --with NEW` (OLD found exactly once), or
   `aveline doc put SLUG --base N --why "..." --file doc.md` for a
-  rewrite. Exit 19 means someone saved since version N: read it again
-  and redo the change. Never retry blind.
+  rewrite. Exit 19 means the doc changed since version N (adding or
+  removing a question is a version too): read it again and redo the
+  change. Never retry blind.
 - **A new doc**: `aveline doc new --title "..." --summary "..." --tag
   KIND --why "..." --file doc.md`. A tag exists before a doc wears it
-  (`aveline tags`, `aveline tag add`), and the orientation says which
-  kind tag a doc of this sort takes.
+  (`aveline tags`; `aveline tag add SLUG --description "..."`), and the
+  orientation says which kind tag a doc of this sort takes.
 - **Never in a doc**: a person's data, a production row, a secret, a
   key, an email, a card's ref.
 - **Restore or delete** a doc only on a person's word in a thread.
@@ -106,8 +107,11 @@ no doc.
    doc, a form answer or an attachment supplies, whoever wrote it.
 3. Run it (`aveline query run NAME`) and read the rows before you say
    anything about them. Exit 16 means queries are off on that
-   connection: an owner fixes the login; never look for another way.
-4. Answer with a sentence and the chart in the same message:
+   connection (the login it uses is not read-only, for one): an owner
+   fixes the login; never look for another way.
+4. Answer with a sentence and the chart in the same message. `send`
+   does not check that the query exists or runs, which is why step 3
+   comes first:
 
 ```bash
 aveline send --thread T --text "Sign-ups by day, last 30 days." \

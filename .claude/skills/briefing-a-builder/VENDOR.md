@@ -37,12 +37,19 @@ from its maintainers' practice: no third-party text.
 - `aveline file ID --out PATH`: the CLI at c8e2c09
   (`internal/cmd/chat.go`).
 
+## Run for this port
+
+- `aveline file ID --out PATH`, against a local instance of this
+  repository's code: it saved the image and printed `{bytes, ok,
+  path}`.
+- `bin/smokes-for -v`, `bin/check --changed` and `bin/check`, in this
+  worktree.
+
 ## Not verified
 
 - The brief's shape and the handling of the report (resume the same
   agent for fixes, a fresh one for review, distrust "all green") are
   practice, the Workshop's and this port's. No doc here requires them.
-- "A builder" in `AGENTS.md` ("Builders never merge and never deploy")
-  reads as the agents that build this repository from a brief, while
-  `docs/agents.md` uses the word for an agent kind. The skill keeps the
-  two apart by saying "build agent"; the docs themselves do not.
+- `AGENTS.md` says "a build agent" for a subagent writing code in a
+  worktree; `docs/agents.md` uses "builder" for an agent kind. The
+  skill keeps to those two words.

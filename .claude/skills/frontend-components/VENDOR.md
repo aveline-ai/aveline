@@ -40,7 +40,10 @@ AI docs.
   none), light and dark (one scheme), the elm-review rules
   (`NoFunctionOutsideOfModules`, `NoDeprecated`: no elm-review here),
   the stylelint rule, the CLS note.
-- Added: the table of the pieces that exist, the rules of
+- Second pass (the same day): the table of the pieces that exist was
+  replaced by where the pieces are and two commands that list them, so
+  the skill names no module that can be renamed under it.
+- Added: the rules of
   `docs/design-system.md` ("a control that gives way to words", the
   skeleton sized once), the checks that exist
   (`design_tokens_test.exs`, the overlays catalogue,
@@ -48,10 +51,10 @@ AI docs.
 
 ## Checked against this repository (v2 at a20d4a3)
 
-- Every module in the pieces table exists under `assets/src/Ui/` or
-  `assets/src/Workspace/`; `Ui.TwoPane` exposes `view`, `head`,
-  `empty`; `Ui.Dialog.view` takes a `label`; `Ui.Focus` exposes
-  `after`.
+- The two listing commands were run: 37 modules under
+  `assets/src/Ui/` and `assets/src/Workspace/`, 606 `av-` classes in
+  `assets/css/parts/`. `docs/client.md` heads a section with each
+  shared piece's module name.
 - `.av-btn-primary`, `.av-btn-secondary` and their `:focus-visible`
   rule with `--focus-ring`: `assets/css/parts/05-workspace.css`.
 - `data-tip` and `assets/js/tips.js`; the token test's six tests by

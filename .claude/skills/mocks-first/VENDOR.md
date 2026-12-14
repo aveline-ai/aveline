@@ -36,10 +36,22 @@ Workshop wrote it from its maintainers' practice: no third-party text.
   card": `docs/agents.md`.
 - The sizes: `AGENTS.md`, "UI".
 
+## Run for this port
+
+Against an instance of this repository's own code (v2 at 06bc3e7) on a
+local port, with the CLI built from aveline-ai/cli at c8e2c09:
+
+- The skill's example, as written (four `--cell`s, two variants by two
+  pages, with `--text` and two `--reply`s): exit 0, one message with
+  four files and the two replies.
+- `aveline send --thread T --text ... --image FILE`: exit 0.
+- Five replies, and a reply of more than 40 characters: refused, exit
+  5.
+
 ## Not verified
 
-- The example command was not run (no instance was contacted for this
-  port, by instruction). Its flags are read from the CLI's source.
+- How the grid draws in the browser was not looked at for this port
+  (the smokes cover it).
 - The anecdote about a chart flattened by one large value is the
   Workshop's.
 - Sections 2 to 5 are practice; no doc here requires mocks before a

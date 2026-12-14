@@ -39,9 +39,10 @@ more). Those corrections are carried here unchanged.
   modal are kept as the thing to check.
 - "Every theme" became one scheme; the repo's stricter contrast for
   words (7 to 1 for body text) is pointed to, not restated.
-- Section 11 adds a note on the tension between fixed heights (so that
-  nothing moves) and 1.4.12 (text spacing): this is this port's
-  judgement, not WCAG's words and not a rule of the repository.
+- Section 11 names a tension between fixed heights (so that nothing
+  moves) and 1.4.12 (text spacing) as something to look at and report.
+  It is this port's observation, stated as a check and not as a rule of
+  WCAG's wording or of this repository.
 - Password `autocomplete` tokens dropped: there are no passwords
   (sign-in is by email).
 
