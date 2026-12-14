@@ -103,6 +103,7 @@ defmodule AvelineWeb.SkillsTest do
                  "skills" => 200,
                  "skill_bytes" => 262_144,
                  "files" => 200,
+                 "total_files" => 5_000,
                  "path_bytes" => 255,
                  "sync_bytes" => 8_000_000
                }
@@ -465,7 +466,7 @@ defmodule AvelineWeb.SkillsTest do
             {%{"commit" => @commit, "skills" => [full("new", "x", [%{"path" => "..\\up", "size" => 1}])]},
              invalid("new: a file's path uses forward slashes, never a backslash.")},
             {%{"commit" => @commit, "skills" => [full("new", "x", [%{"path" => "a\nb", "size" => 1}])]},
-             invalid("new: a file's path is plain text: no control characters.")},
+             invalid("new: a file's path is plain text: no control or invisible characters.")},
             {%{"commit" => @commit, "skills" => [full("new", "x", [%{"path" => "/etc/passwd", "size" => 1}])]},
              invalid("new: a file's path is relative to the skill's folder: no leading slash.")},
             {%{"commit" => @commit, "skills" => [full("new", "x", [%{"path" => "a/../../b", "size" => 1}])]},
@@ -508,6 +509,111 @@ defmodule AvelineWeb.SkillsTest do
       assert sha == digest("h")
     end
 
+    test "a body under another content type, or under none, is no request: 400, never a crash", ctx do
+      ok!(sync(ctx.ws, ctx.key, [full("held", "h")]))
+      was = state(ctx.ws)
+      path = api(ctx.ws) <> "/skills/sync"
+      not_a_request = {400, ~s({"ok":false,"error":{"code":"bad_request","message":"That is not a request."}})}
+      a_sync = ~s({"commit":"#{@commit2}","skills":[]})
+
+      for type <- ["text/plain", "application/octet-stream", "text/json", "application/xml", "nonsense", "*/*"],
+          body <- [a_sync, "", "words"] do
+        assert as_agent(ctx.key) |> raw_post(path, body, type) |> bytes() == not_a_request, inspect({type, body})
+      end
+
+      # No content type at all: the body is not read as JSON, so it is no request.
+      bare = fn body ->
+        as_agent(ctx.key)
+        |> Plug.Adapters.Test.Conn.conn(:post, path, body)
+        |> delete_req_header("content-type")
+        |> @endpoint.call(@endpoint.init([]))
+      end
+
+      assert bare.(a_sync) |> bytes() == not_a_request
+      assert bare.("") |> bytes() == not_a_request
+
+      # A JSON type by another name is JSON, as at every door.
+      assert %{"sync" => %{"unchanged" => 1}} =
+               as_agent(ctx.key)
+               |> raw_post(
+                 path,
+                 Jason.encode!(%{"commit" => @commit2, "skills" => [named("held", "h")]}),
+                 "application/vnd.x+json"
+               )
+               |> ok!()
+
+      # The door still comes first: a builder is told so whatever it sent, a stranger learns nothing.
+      assert as_agent(ctx.builder) |> raw_post(path, a_sync, "text/plain") |> refused() == {403, "deployer_only"}
+      assert as_agent("avk_" <> String.duplicate("0", 40)) |> raw_post(path, a_sync, "text/plain") |> unknown?()
+
+      assert state(ctx.ws).skills == was.skills
+      assert none_held()
+    end
+
+    test "5,000 files in all a workspace's manifests: one more refuses the whole sync, nothing written", ctx do
+      files = fn tag, n -> for i <- 1..n, do: %{"path" => "#{tag}/f#{i}", "size" => i} end
+      first = for s <- 1..25, do: full("s-#{s}", "b#{s}", files.("d", 200))
+      assert %{"sync" => %{"added" => 25}} = sync(ctx.ws, ctx.key, first) |> ok!()
+      was = state(ctx.ws)
+      as_held = for s <- 1..25, do: named("s-#{s}", "b#{s}")
+      too_many = invalid("A workspace's skills list 5,000 files at most in all.")
+
+      # What is held counts, though none of it was sent this time.
+      assert sync(ctx.ws, ctx.key, as_held ++ [full("more", "m", files.("d", 1))], @commit2) |> bytes() == too_many
+      assert state(ctx.ws) == was
+
+      # A skill with no files fits; so does one that takes a removed skill's place.
+      assert %{"sync" => %{"added" => 1, "unchanged" => 25}} =
+               sync(ctx.ws, ctx.key, as_held ++ [full("none", "n")], @commit2) |> ok!()
+
+      assert %{"sync" => %{"added" => 1, "removed" => 2, "unchanged" => 24}} =
+               sync(ctx.ws, ctx.key, tl(as_held) ++ [full("swap", "w", files.("e", 200))], @commit2) |> ok!()
+
+      # The deployer still reads every manifest, and the cap, in one call.
+      assert %{"skills" => held, "caps" => %{"total_files" => 5_000}} = agent_get(ctx.ws, ctx.key, "/skills") |> ok!()
+      assert held |> Enum.map(&length(&1["files"])) |> Enum.sum() == 5_000
+    end
+
+    test "paths a reader could not tell apart are refused, with nothing written", ctx do
+      ok!(sync(ctx.ws, ctx.key, [full("held", "h")]))
+      was = state(ctx.ws)
+      one = fn path -> [full("new", "x", [%{"path" => path, "size" => 1}])] end
+      unseen = invalid("new: a file's path is plain text: no control or invisible characters.")
+      spaces = invalid("new: a file's path has no part that starts or ends with a space.")
+      itself = invalid("new: SKILL.md is the skill itself: files lists the others.")
+
+      for path <- [
+            "a\u061Cb.md",
+            "a\u200Bb.md",
+            "a\u200Cb.md",
+            "a\u200Db.md",
+            "a\u2060b.md",
+            "\uFEFFa.md",
+            "a\u00ADb.md",
+            "a" <> <<0xE0001::utf8>> <> ".md",
+            "a" <> <<0xE007F::utf8>> <> ".md"
+          ] do
+        assert sync(ctx.ws, ctx.key, one.(path)) |> bytes() == unseen, inspect(path)
+      end
+
+      for path <- ["a.md ", " a.md", "dir /a.md", "dir/ a.md"],
+          do: assert(sync(ctx.ws, ctx.key, one.(path)) |> bytes() == spaces, inspect(path))
+
+      for path <- ["skill.md", "Skill.md", "SKILL.MD"],
+          do: assert(sync(ctx.ws, ctx.key, one.(path)) |> bytes() == itself, inspect(path))
+
+      both = [%{"path" => "caf\u00E9.md", "size" => 1}, %{"path" => "cafe\u0301.md", "size" => 1}]
+      assert sync(ctx.ws, ctx.key, [full("new", "x", both)]) |> bytes() == invalid("new: a file is listed twice.")
+      assert state(ctx.ws) == was
+
+      # A path is stored as it was sent, whichever spelling that was.
+      assert %{"sync" => %{"added" => 1}} =
+               sync(ctx.ws, ctx.key, [named("held", "h"), full("new", "x", [hd(tl(both))])]) |> ok!()
+
+      assert %{"skill" => %{"files" => [%{"path" => "cafe\u0301.md", "size" => 1}]}} =
+               person_get(ctx.ws, ctx.member, "/skills/new") |> ok!()
+    end
+
     test "a refusal tells no open page and wakes no agent", ctx do
       AvelineWeb.Endpoint.subscribe("w:" <> ctx.ws.id <> ":lobby")
       Broadcasts.subscribe_inbox(ctx.ws.scope)
@@ -533,8 +639,13 @@ defmodule AvelineWeb.SkillsTest do
       form = as_agent(ctx.key) |> raw_post(path, "commit=#{@commit}", "application/x-www-form-urlencoded")
       assert bytes(form) == {415, ~s({"ok":false,"error":{"code":"unsupported_media_type","message":"Send JSON."}})}
 
-      # A JSON body that is no object names no commit.
-      assert as_agent(ctx.key) |> raw_post(path, "[]") |> bytes() ==
+      # JSON that is no object is no request either: an array, a string, a number, null, no bytes at all.
+      for body <- ["[]", ~s([{"commit":"#{@commit}","skills":[]}]), ~s("commit"), "7", "null", "true", ""] do
+        assert as_agent(ctx.key) |> raw_post(path, body) |> bytes() == not_a_request, inspect(body)
+      end
+
+      # An object that only looks like Plug's wrapping of one is still judged as the object it is.
+      assert as_agent(ctx.key) |> raw_post(path, ~s({"_json":{"commit":"#{@commit}","skills":[]}})) |> bytes() ==
                invalid("A commit is its full id: 40 or 64 lowercase hex characters.")
 
       assert none_held()
@@ -572,7 +683,7 @@ defmodule AvelineWeb.SkillsTest do
       over = Jason.encode!(%{"commit" => @commit2, "skills" => skills ++ more})
       assert byte_size(over) > 8_000_000
 
-      refusal = invalid("A sync is 8 MB at most: send fewer changed skills at once.")
+      refusal = said(422, "sync_too_big", "A sync is 8 MB at most: send fewer changed skills at once.")
       assert as_agent(ctx.key) |> raw_post(path, over) |> bytes() == refusal
 
       # Whatever the body is: the length alone refuses it, before anything decodes it.
@@ -581,6 +692,65 @@ defmodule AvelineWeb.SkillsTest do
 
       assert none_held()
       assert state(ctx.ws) == was
+    end
+
+    test "a SKILL.md at its cap is taken whatever its characters: every byte one JSON must escape", ctx do
+      path = api(ctx.ws) <> "/skills/sync"
+      cap = Rules.max_skill_bytes()
+
+      post = fn skills, commit ->
+        as_agent(ctx.key) |> raw_post(path, Jason.encode!(%{"commit" => commit, "skills" => skills}))
+      end
+
+      # 262,144 newlines, quotes, backslashes, control characters (six bytes each on the wire), and a mix.
+      worst = [
+        {"newlines", String.duplicate("\n", cap)},
+        {"quotes", String.duplicate("\"", cap)},
+        {"backslashes", String.duplicate("\\", cap)},
+        {"controls", String.duplicate(<<1>>, cap)},
+        {"mixed", String.duplicate("a\n", div(cap, 2))}
+      ]
+
+      for {name, text} <- worst do
+        assert byte_size(text) == cap
+        assert %{"sync" => %{"added" => 1}} = post.([full(name, text)], @commit) |> ok!(), name
+
+        assert %{"skill" => %{"text" => ^text, "bytes" => ^cap}} =
+                 person_get(ctx.ws, ctx.member, "/skills/#{name}") |> ok!()
+      end
+
+      # As many of them as one body holds: fifteen of two bytes a byte, five of six.
+      newlines = for i <- 1..15, do: full("n-#{i}", String.duplicate("\n", cap - i))
+      body = Jason.encode!(%{"commit" => @commit2, "skills" => newlines})
+      assert byte_size(body) > 7_800_000 and byte_size(body) < 8_000_000
+      assert %{"sync" => %{"added" => 15, "removed" => 1}} = post.(newlines, @commit2) |> ok!()
+
+      controls = for i <- 1..5, do: full("c-#{i}", String.duplicate(<<1>>, cap - i))
+      body = Jason.encode!(%{"commit" => @commit, "skills" => controls})
+      assert byte_size(body) > 7_800_000 and byte_size(body) < 8_000_000
+      assert %{"sync" => %{"added" => 5, "removed" => 15}} = post.(controls, @commit) |> ok!()
+
+      mixed = for i <- 1..20, do: full("m-#{i}", String.duplicate("a\n", div(cap, 2) - i))
+      assert %{"sync" => %{"added" => 20, "removed" => 5}} = post.(mixed, @commit2) |> ok!()
+      assert none_held()
+    end
+
+    test "JSON within the length and built to be dense is refused by its memory, with nothing kept", ctx do
+      ok!(sync(ctx.ws, ctx.key, [full("held", "h")]))
+      was = state(ctx.ws)
+      path = api(ctx.ws) <> "/skills/sync"
+      dense = ~s({"commit":"#{@commit2}","skills":[) <> String.duplicate("[],", 2_600_000) <> "[]]}"
+      assert byte_size(dense) < 8_000_000
+
+      assert as_agent(ctx.key) |> raw_post(path, dense) |> bytes() ==
+               said(
+                 422,
+                 "sync_too_big",
+                 "A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once."
+               )
+
+      assert state(ctx.ws) == was
+      assert none_held()
     end
 
     test "a sync holds an upload slot while it is read: two at once a key, and the third is told to wait", ctx do
@@ -698,6 +868,90 @@ defmodule AvelineWeb.SkillsTest do
       assert asker == ctx.member.id
       assert %{"messages" => [%{"author_id" => other_asker}]} = inbox(ctx.other, ctx.other_key)
       assert other_asker == ctx.other_owner.id
+    end
+
+    test "a request whose id the cursor had passed is still heard, once, and the cursor never goes back", ctx do
+      thread = person_thread(ctx.ws, ctx.owner, "T")
+      %{"cursor" => start} = inbox(ctx.ws, ctx.key)
+
+      # The ask's transaction draws its id (the INSERT's default) and has not committed yet ...
+      [[drawn]] = Repo.query!("SELECT nextval('messages_id_seq')").rows
+      # ... a message is committed meanwhile, with a later id, and the deployer reads it ...
+      person_post(ctx.ws, ctx.owner, "/threads/#{thread}/messages", %{"text" => "meanwhile"}) |> ok!()
+      assert %{"messages" => [%{"id" => message}], "cursor" => cursor} = inbox(ctx.ws, ctx.key, start)
+      assert message > drawn and cursor == message
+
+      # ... and now the ask commits, with the id it drew: behind the deployer's cursor.
+      Repo.query!(
+        "INSERT INTO skill_sync_requests (id, workspace_id, user_id, role, inserted_at) " <>
+          "VALUES ($1, $2::text::uuid, $3::text::uuid, 'member', $4)",
+        [drawn, ctx.ws.id, ctx.member.id, DateTime.utc_now()]
+      )
+
+      heard_at = fn ->
+        Repo.query!("SELECT heard_at FROM skill_sync_requests WHERE workspace_id = $1::text::uuid", [ctx.ws.id]).rows
+      end
+
+      # Nobody else's read hears it or marks it: a builder's, another workspace's deployer's.
+      assert %{"messages" => []} = inbox(ctx.ws, ctx.builder, cursor)
+      assert %{"messages" => []} = inbox(ctx.other, ctx.other_key, cursor)
+      assert heard_at.() == [[nil]]
+
+      # The deployer's next read returns it, whatever its cursor; the cursor it is answered stays where it was.
+      assert %{"messages" => [%{"kind" => "skills_sync", "id" => ^drawn, "author_id" => asker}], "cursor" => ^cursor} =
+               inbox(ctx.ws, ctx.key, cursor)
+
+      assert asker == ctx.member.id
+      assert [[%NaiveDateTime{}]] = heard_at.()
+
+      # Once: the same cursor asked again is answered nothing (a waiting read would not spin on it) ...
+      assert %{"messages" => [], "cursor" => ^cursor} = inbox(ctx.ws, ctx.key, cursor)
+      waited = agent_get(ctx.ws, ctx.key, "/inbox?after=#{cursor}&wait=1") |> ok!()
+      assert %{"messages" => [], "cursor" => ^cursor} = waited
+      # ... while a reader that starts over from an earlier cursor meets it at its place, as it would a message.
+      assert %{"messages" => [%{"id" => ^drawn}, %{"id" => ^message}], "cursor" => ^cursor} =
+               inbox(ctx.ws, ctx.key, start)
+
+      # It is the pending request all along, and the next sync answers it.
+      assert %{"pending" => %{"by" => %{"id" => ^asker}}, "asked" => false} = ask(ctx.ws, ctx.owner) |> ok!()
+      assert %{"sync" => %{"requested" => %{"by" => %{"id" => ^asker}}}} = sync(ctx.ws, ctx.key, []) |> ok!()
+      assert %{"messages" => []} = inbox(ctx.ws, ctx.key, cursor)
+    end
+
+    test "a passed request and newer messages come in one read, the request first; a waiting read gets it", ctx do
+      thread = person_thread(ctx.ws, ctx.owner, "T")
+      [[drawn]] = Repo.query!("SELECT nextval('messages_id_seq')").rows
+      person_post(ctx.ws, ctx.owner, "/threads/#{thread}/messages", %{"text" => "one"}) |> ok!()
+      %{"cursor" => cursor} = inbox(ctx.ws, ctx.key)
+      assert cursor > drawn
+
+      waiting = Task.async(fn -> agent_get(ctx.ws, ctx.key, "/inbox?after=#{cursor}&wait=20") |> ok!() end)
+      # The reader is waiting (it found nothing) before the request lands.
+      Process.sleep(200)
+
+      Repo.query!(
+        "INSERT INTO skill_sync_requests (id, workspace_id, user_id, role, inserted_at) " <>
+          "VALUES ($1, $2::text::uuid, $3::text::uuid, 'owner', $4)",
+        [drawn, ctx.ws.id, ctx.owner.id, DateTime.utc_now()]
+      )
+
+      Broadcasts.announce(ctx.ws.scope, :inbox)
+
+      assert %{"messages" => [%{"kind" => "skills_sync", "id" => ^drawn}], "cursor" => ^cursor} =
+               Task.await(waiting, 10_000)
+
+      # A request made anew is unheard again, and comes with what is newer, in the order of the ids.
+      Repo.query!("UPDATE skill_sync_requests SET heard_at = NULL WHERE workspace_id = $1::text::uuid", [ctx.ws.id])
+      person_post(ctx.ws, ctx.owner, "/threads/#{thread}/messages", %{"text" => "two"}) |> ok!()
+
+      assert %{
+               "messages" => [%{"id" => ^drawn, "kind" => "skills_sync"}, %{"id" => newer, "text" => "two"}],
+               "cursor" => after_two
+             } =
+               inbox(ctx.ws, ctx.key, cursor)
+
+      assert newer > cursor and after_two == newer
+      assert %{"messages" => []} = inbox(ctx.ws, ctx.key, newer)
     end
 
     test "a waiting deployer is answered at once with the line", ctx do

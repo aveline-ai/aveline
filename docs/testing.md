@@ -50,12 +50,18 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
 - `test/aveline_web/chat/sequence_test.exs`: the whole loop in one
   workspace through the doors.
 - `test/aveline/skills_rules_test.exs`, `skills_frontmatter_test.exs`,
-  `skills_refusal_test.exs`, `skills_migration_test.exs` and
-  `test/aveline_web/skills_test.exs`: the skills (docs/api.md, "Skills"):
+  `skills_refusal_test.exs`, `skills_migration_test.exs`,
+  `test/aveline_web/skills_test.exs` and
+  `test/aveline_web/skills_rotation_test.exs`: the skills (docs/api.md, "Skills"):
   names, commits, paths and the sync's plan as tables; the frontmatter's
   lenient reading on odd input; every refusal's bytes; every caller at
   every door; a refused sync writes nothing; the body's cap on a real
-  request; the request in the deployer's inbox and nobody else's.
+  request; the request in the deployer's inbox and nobody else's, a
+  request the cursor had passed included; a SKILL.md at its cap of
+  every byte JSON escapes; a sync and a key's rotation at one moment,
+  on real connections (unboxed: the sandbox's one transaction never
+  waits on a lock), each held in place by a lock the test holds and
+  checked in `pg_stat_activity`, its rows removed after.
 - `test/aveline_web/workshop/*_test.exs`: the Workshop's web, channel and
   store tests, ported onto workspace fixtures (`AvelineWeb.WorkshopCase`);
   each file's moduledoc says what was dropped and why.

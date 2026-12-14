@@ -110,20 +110,45 @@ defmodule Aveline.Skills.Store do
 
   @doc "The workspace's pending request for a sync, or nil."
   @spec pending(Scope.t()) :: Request.t() | nil
-  def pending(%Scope{} = scope), do: pending_after(scope, 0)
-
-  @doc "The pending request whose id is after `cursor` (the deployer's inbox reads it so), or nil."
-  @spec pending_after(Scope.t(), integer()) :: Request.t() | nil
-  def pending_after(%Scope{} = scope, cursor) when is_integer(cursor) do
+  def pending(%Scope{} = scope) do
     case query!(
            scope,
            "SELECT r.id, r.user_id::text, (SELECT u.username FROM users u WHERE u.id = r.user_id), r.role, " <>
-             "r.inserted_at FROM skill_sync_requests r WHERE r.workspace_id = $W AND r.id > $1",
-           [cursor]
+             "r.inserted_at, r.heard_at FROM skill_sync_requests r WHERE r.workspace_id = $W",
+           []
          ).rows do
-      [[id, user_id, name, role, at]] -> %Request{id: id, user_id: user_id, name: name, role: role(role), at: utc(at)}
-      [] -> nil
+      [[id, user_id, name, role, at, heard_at]] ->
+        %Request{
+          id: id,
+          user_id: user_id,
+          name: name,
+          role: role(role),
+          at: utc(at),
+          heard_at: heard_at && utc(heard_at)
+        }
+
+      [] ->
+        nil
     end
+  end
+
+  @doc """
+  The pending request `id` of this workspace is heard at `now`: a read of
+  the deployer's inbox is about to return its line. The first mark stays
+  (a later read changes nothing), and a request already cleared or made
+  anew (another id) is left alone. It raises if the write fails: the read
+  that called it then answers nothing, so no line is ever returned
+  without its mark.
+  """
+  @spec mark_heard(Scope.t(), pos_integer(), DateTime.t()) :: :ok
+  def mark_heard(%Scope{} = scope, id, %DateTime{} = now) when is_integer(id) do
+    query!(
+      scope,
+      "UPDATE skill_sync_requests SET heard_at = $2 WHERE workspace_id = $W AND id = $1 AND heard_at IS NULL",
+      [id, now]
+    )
+
+    :ok
   end
 
   @doc """
@@ -175,10 +200,13 @@ defmodule Aveline.Skills.Store do
   `{:ok, sync, plan}` with everything written (a sync that changes
   nothing still records itself and clears the pending request), or a
   refusal and nothing written. `{:error, :not_found}` when the key is no
-  longer this workspace's live deployer at the write.
+  longer this workspace's live deployer at the write; and the key's row
+  is held (`FOR SHARE`) until the transaction ends, so a rotation, which
+  updates that row, waits for the sync: no sync is written by a key whose
+  rotation had already committed.
   """
   @spec sync(Scope.t(), pos_integer(), Command.t(), DateTime.t()) ::
-          {:ok, Sync.t(), Plan.t()} | {:error, :not_found | Rules.stale()}
+          {:ok, Sync.t(), Plan.t()} | {:error, :not_found | Rules.stale() | Rules.too_many_files()}
   def sync(%Scope{} = scope, agent_id, %Command{} = command, %DateTime{} = now) when is_integer(agent_id) do
     Repo.transaction(fn ->
       lock(scope)
@@ -203,12 +231,19 @@ defmodule Aveline.Skills.Store do
   end
 
   # The key is this workspace's deployer and not revoked, read at the
-  # write: a key rotated while its body arrived writes nothing.
+  # write: a key rotated while its body arrived writes nothing. FOR
+  # SHARE: the row is held until this transaction ends, so a rotation
+  # (`Aveline.Agents.mint_deployer/3`: an UPDATE of this row) that starts
+  # now waits for it; one that already holds the row is waited for here,
+  # and the row is then read again, revoked. No deadlock: a rotation
+  # takes its advisory lock and then agents' rows, never the workspace's
+  # row, so it holds nothing a sync waits for while it waits for a sync.
   defp live_deployer!(scope, agent_id) do
     live =
       query!(
         scope,
-        "SELECT 1 FROM agents WHERE workspace_id = $W AND id = $1 AND kind = 'deployer' AND revoked_at IS NULL",
+        "SELECT 1 FROM agents WHERE workspace_id = $W AND id = $1 AND kind = 'deployer' AND revoked_at IS NULL " <>
+          "FOR SHARE",
         [agent_id]
       ).num_rows == 1
 
@@ -290,7 +325,9 @@ defmodule Aveline.Skills.Store do
       removed: removed,
       unchanged: unchanged,
       agent: %{id: agent_id, kind: kind, minted_by_id: minted_by, minted_by_name: minted_name},
-      requested: asked_at && %Request{id: nil, user_id: by_id, name: by_name, role: role(role), at: utc(asked_at)}
+      requested:
+        asked_at &&
+          %Request{id: nil, user_id: by_id, name: by_name, role: role(role), at: utc(asked_at), heard_at: nil}
     }
   end
 

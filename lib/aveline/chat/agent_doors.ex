@@ -128,17 +128,17 @@ defmodule Aveline.Chat.AgentDoors do
     if wait_s > 0, do: Store.Broadcasts.subscribe_inbox(scope)
 
     found =
-      case {heard(scope, agent, cursor0), wait_s} do
+      case {heard(scope, agent, cursor0, now_s), wait_s} do
         {[], w} when w > 0 ->
           Store.Broadcasts.await_inbox(w * 1000)
-          heard(scope, agent, cursor0)
+          heard(scope, agent, cursor0, now_s)
 
         {found, _} ->
           found
       end
 
     titles = People.titles(scope, for({:message, message} <- found, do: message))
-    cursor = Enum.reduce(found, cursor0, &max(&2, Aveline.Skills.Rules.line_id(&1)))
+    cursor = Aveline.Skills.Rules.cursor(found, cursor0)
 
     {:ok,
      ok([
@@ -151,10 +151,11 @@ defmodule Aveline.Chat.AgentDoors do
   # The agent's lines after the cursor, oldest first: its messages and,
   # the deployer's alone, a person's pending request that it sync the
   # workspace's skills (a line of its own kind, in no thread:
-  # `Aveline.Skills.inbox_lines/5`).
-  defp heard(scope, agent, cursor) do
+  # `Aveline.Skills.inbox_lines/6`, which also returns, once, a request
+  # whose id the cursor had passed before any read could return it).
+  defp heard(scope, agent, cursor, now_s) do
     messages = Store.Messages.inbox(scope, cursor, inbox_limit(), builder_id(agent))
-    Aveline.Skills.inbox_lines(scope, agent, messages, cursor, inbox_limit())
+    Aveline.Skills.inbox_lines(scope, agent, messages, cursor, inbox_limit(), DateTime.from_unix!(now_s))
   end
 
   defp line_json({:message, message}, titles),

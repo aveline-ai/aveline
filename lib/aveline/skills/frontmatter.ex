@@ -19,7 +19,8 @@ defmodule Aveline.Skills.Frontmatter do
       `+`), or that goes on: the indented lines that follow are its
       words, joined by one space;
     * what is kept is one line of plain text: runs of white space made
-      one space, control and bidirectional characters dropped,
+      one space, control, bidirectional and invisible characters
+      dropped (`Aveline.Skills.Rules.unseen/0`, the set a path may not hold),
       `max_name/0` and `max_description/0` characters at most (cut, not
       refused).
 
@@ -37,8 +38,6 @@ defmodule Aveline.Skills.Frontmatter do
   @max_description 1_024
   # A frontmatter longer than this is not looked for: the fence is near the top or it is not one.
   @max_lines 400
-
-  @controls ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]/u
 
   @doc "The most characters of a frontmatter's name that are kept."
   @spec max_name() :: pos_integer()
@@ -143,7 +142,7 @@ defmodule Aveline.Skills.Frontmatter do
     kept =
       words
       |> String.replace(~r/\s+/u, " ")
-      |> String.replace(@controls, "")
+      |> String.replace(Aveline.Skills.Rules.unseen(), "")
       |> String.trim()
       |> String.slice(0, max)
       |> String.trim()

@@ -29,7 +29,7 @@ defmodule Aveline.Skills do
   (`Aveline.Skills.Refusal`, which the controller renders).
 
   A request reaches the deployer as a line of its inbox (`kind:
-  skills_sync`, `inbox_lines/5`); it writes no message and rings no
+  skills_sync`, `inbox_lines/6`); it writes no message and rings no
   bell. A sync and a request are said on the lobby (`{kind: "skills",
   event: "synced" | "requested"}`) so an open page reads the list again.
   """
@@ -145,12 +145,28 @@ defmodule Aveline.Skills do
   @doc """
   An agent's inbox lines after `cursor`: its `messages` (already read,
   `limit` at most) and, for the deployer alone, the pending request for a
-  sync, in the order of their ids.
+  sync, in the order of their ids. The request is a line while its id is
+  after the cursor or no read has returned it yet
+  (`Aveline.Skills.Rules.delivers?/2`); the read that returns it for the
+  first time marks it heard at `now`, before it answers. Only this door
+  marks, so only this workspace's deployer can: a builder's read and
+  another workspace's never load the request.
   """
-  @spec inbox_lines(Scope.t(), Agent.t(), [map()], integer(), pos_integer()) :: [Rules.line()]
-  def inbox_lines(%Scope{} = scope, %Agent{kind: kind}, messages, cursor, limit) do
-    request = if Rules.hears_requests?(kind), do: Store.pending_after(scope, cursor)
-    Rules.inbox_lines(messages, request, limit)
+  @spec inbox_lines(Scope.t(), Agent.t(), [map()], integer(), pos_integer(), DateTime.t()) :: [Rules.line()]
+  def inbox_lines(%Scope{} = scope, %Agent{kind: kind}, messages, cursor, limit, %DateTime{} = now) do
+    lines = Rules.inbox_lines(messages, deliverable(scope, kind, cursor), limit)
+    for {:skills_sync, %{id: id, heard_at: nil}} <- lines, do: Store.mark_heard(scope, id, now)
+    lines
+  end
+
+  defp deliverable(scope, kind, cursor) do
+    with true <- Rules.hears_requests?(kind),
+         %{} = request <- Store.pending(scope),
+         true <- Rules.delivers?(request, cursor) do
+      request
+    else
+      _ -> nil
+    end
   end
 
   # ---------- Plumbing ----------

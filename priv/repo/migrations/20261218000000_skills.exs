@@ -18,6 +18,11 @@ defmodule Aveline.Repo.Migrations.Skills do
       it (and records it on its own row). Its `id` is drawn from the
       messages' sequence, so the line it is in the deployer's inbox has a
       place among the messages' ids, which the inbox's cursor counts in.
+      `heard_at` is when a read of the deployer's inbox first returned
+      that line (null: none has yet). The id is drawn at the insert, so a
+      message with a later id can be committed, and read, before the
+      request is: until it is heard, the line is returned whatever the
+      reader's cursor.
 
   The order of the locks: only new tables, each locked by nobody else.
   Their foreign keys take a short SHARE ROW EXCLUSIVE lock on the tables
@@ -107,6 +112,7 @@ defmodule Aveline.Repo.Migrations.Skills do
       add :user_id, references(:users, type: :binary_id, on_delete: :nilify_all)
       add :role, :text, null: false
       add :inserted_at, :utc_datetime_usec, null: false
+      add :heard_at, :utc_datetime_usec
     end
 
     # One pending request a workspace.

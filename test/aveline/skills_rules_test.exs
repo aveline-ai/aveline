@@ -40,6 +40,7 @@ defmodule Aveline.SkillsRulesTest do
       assert Rules.max_skills() == 200
       assert Rules.max_skill_bytes() == 256 * 1024
       assert Rules.max_files() == 200
+      assert Rules.max_total_files() == 5_000
       assert Rules.max_path_bytes() == 255
       assert Rules.max_sync_bytes() == 8_000_000
       assert Rules.max_file_size() == 9_007_199_254_740_991
@@ -127,8 +128,10 @@ defmodule Aveline.SkillsRulesTest do
       {"...", :ok},
       {".hidden", :ok},
       {"dir/SKILL.md", :ok},
-      {"skill.md", :ok},
+      {"dir/skill.md", :ok},
+      {"skill.md.txt", :ok},
       {"with space/é.md", :ok},
+      {"a b/c d.txt", :ok},
       {String.duplicate("a", 255), :ok},
       {"", :empty},
       {String.duplicate("a", 256), :too_long},
@@ -141,6 +144,25 @@ defmodule Aveline.SkillsRulesTest do
       {"a\tb", :controls},
       {"a\u202Eb", :controls},
       {"a\u007Fb", :controls},
+      {"a\u0085b", :controls},
+      # Invisible and reordering characters: none is let through.
+      {"a\u00ADb", :controls},
+      {"a\u061Cb", :controls},
+      {"a\u200Bb", :controls},
+      {"a\u200Cb", :controls},
+      {"a\u200Db", :controls},
+      {"a\u200Eb", :controls},
+      {"a\u200Fb", :controls},
+      {"a\u2028b", :controls},
+      {"a\u2029b", :controls},
+      {"a\u202Ab", :controls},
+      {"a\u2060b", :controls},
+      {"a\u2066b", :controls},
+      {"a\u2069b", :controls},
+      {"\uFEFFa", :controls},
+      {"a" <> <<0xE0000::utf8>> <> "b", :controls},
+      {"a" <> <<0xE0041::utf8>> <> "b", :controls},
+      {"a" <> <<0xE007F::utf8>> <> "b", :controls},
       {"/etc/passwd", :absolute},
       {"/", :absolute},
       {"..", :dots},
@@ -151,7 +173,20 @@ defmodule Aveline.SkillsRulesTest do
       {"a/./b", :dots},
       {"a//b", :dots},
       {"a/", :dots},
+      # No part starts or ends with white space.
+      {"a ", :spaces},
+      {" a", :spaces},
+      {"a /b", :spaces},
+      {"a/ b", :spaces},
+      {"a/b.txt ", :spaces},
+      {" ", :spaces},
+      {"a\u00A0/b", :spaces},
+      {"a/\u3000b", :spaces},
+      # SKILL.md itself, however its letters are cased.
       {"SKILL.md", :skill_md},
+      {"skill.md", :skill_md},
+      {"Skill.MD", :skill_md},
+      {"SKILL.MD", :skill_md},
       {nil, :not_text},
       {7, :not_text},
       {["a"], :not_text}
@@ -166,6 +201,18 @@ defmodule Aveline.SkillsRulesTest do
   end
 
   describe "a manifest" do
+    test "one path in two Unicode spellings is the same path twice; each is kept as sent" do
+      composed = "caf\u00E9.md"
+      decomposed = "cafe\u0301.md"
+      refute composed == decomposed
+      file = fn path -> %{"path" => path, "size" => 1} end
+
+      assert Rules.check_files([file.(composed), file.(decomposed)]) == {:error, {:files, :twice}}
+      assert Rules.check_files([file.(decomposed), file.("x/" <> composed)]) |> elem(0) == :ok
+      # Nothing is rewritten: a decomposed path is stored decomposed.
+      assert Rules.check_files([file.(decomposed)]) == {:ok, [%{path: decomposed, size: 1}]}
+    end
+
     test "a list of {path, size}, sorted by path; extra keys are let by" do
       assert Rules.check_files([]) == {:ok, []}
 
@@ -240,7 +287,8 @@ defmodule Aveline.SkillsRulesTest do
     end
 
     test "what is no request at all" do
-      for body <- [nil, "x", 1, [], [%{}]], do: assert(Rules.parse_sync(body) == {:error, :not_a_request})
+      for body <- [nil, "x", 1, [], [%{}], %Plug.Conn.Unfetched{aspect: :body_params}],
+          do: assert(Rules.parse_sync(body) == {:error, :not_a_request})
     end
 
     @big String.duplicate("a", 256 * 1024 + 1)
@@ -384,10 +432,55 @@ defmodule Aveline.SkillsRulesTest do
     end
   end
 
+  describe "the files a workspace's skills list in all" do
+    defp many(n, tag \\ "f"), do: for(i <- 1..n//1, do: %{path: "#{tag}#{i}", size: 1})
+
+    test "5,000 pass and 5,001 do not, counted on the set the sync leaves" do
+      full = for i <- 1..25, do: sent("s#{i}", "b", many(200))
+      assert {:ok, %Plan{added: added}} = Rules.plan(%{}, full)
+      assert length(added) == 25
+
+      over = full ++ [sent("one-more", "b", many(1))]
+      assert Rules.plan(%{}, over) == {:error, {:invalid, :manifests, {:too_many, 5_000}}}
+    end
+
+    test "a skill named by its sha256 counts what is held; a removed one counts nothing" do
+      held = holds(for i <- 1..25, do: {"s#{i}", "b", many(200)})
+      as_held = for i <- 1..25, do: named("s#{i}", "b")
+
+      assert {:ok, %Plan{unchanged: unchanged}} = Rules.plan(held, as_held)
+      assert length(unchanged) == 25
+      # One more file anywhere is one too many: nothing sent is over a skill's own cap.
+      assert Rules.plan(held, as_held ++ [sent("new", "n", many(1))]) ==
+               {:error, {:invalid, :manifests, {:too_many, 5_000}}}
+
+      # Dropping a held skill makes room: what is removed is not counted.
+      assert {:ok, %Plan{added: [_], removed: ["s9"]}} =
+               Rules.plan(held, List.delete(as_held, named("s9", "b")) ++ [sent("new", "n", many(200))])
+
+      # A held skill sent again in full counts the manifest sent, not the one held.
+      assert {:ok, %Plan{changed: [_]}} =
+               Rules.plan(held, List.delete(as_held, named("s9", "b")) ++ [sent("s9", "b", many(200, "g"))])
+    end
+
+    test "a stale name is said before the count" do
+      held = holds(for i <- 1..25, do: {"s#{i}", "b", many(200)})
+      entries = for(i <- 1..25, do: named("s#{i}", "b")) ++ [sent("new", "n", many(1)), named("ghost", "g")]
+      assert Rules.plan(held, entries) == {:error, {:conflict, {:stale, ["ghost"]}}}
+    end
+  end
+
   describe "asking for a sync" do
     @now ~U[2026-12-14 12:00:00Z]
     defp pending(ago_s),
-      do: %Request{id: 1, user_id: "u", name: "ana", role: :member, at: DateTime.add(@now, -ago_s, :second)}
+      do: %Request{
+        id: 1,
+        user_id: "u",
+        name: "ana",
+        role: :member,
+        at: DateTime.add(@now, -ago_s, :second),
+        heard_at: nil
+      }
 
     test "none pending: asked; a fresh one: the same request; an old one: asked again" do
       assert Rules.decide_ask(nil, @now) == :ask
@@ -402,7 +495,28 @@ defmodule Aveline.SkillsRulesTest do
   end
 
   describe "the deployer's inbox" do
-    defp request(id), do: %Request{id: id, user_id: "u", name: "ana", role: :owner, at: @now}
+    defp request(id, heard_at \\ nil),
+      do: %Request{id: id, user_id: "u", name: "ana", role: :owner, at: @now, heard_at: heard_at}
+
+    test "a request is a line while its id is after the cursor, or while no read has returned it" do
+      # Not heard yet: whatever the cursor, even one that has passed its id.
+      for cursor <- [0, 4, 5, 6, 1_000], do: assert(Rules.delivers?(request(5), cursor), "#{cursor}")
+      # Heard: the cursor alone decides, as for a message.
+      assert Rules.delivers?(request(5, @now), 0)
+      assert Rules.delivers?(request(5, @now), 4)
+      refute Rules.delivers?(request(5, @now), 5)
+      refute Rules.delivers?(request(5, @now), 1_000)
+    end
+
+    test "the answer's cursor is the greatest id it carries, and never goes back" do
+      m = fn id -> {:message, %{id: id}} end
+      assert Rules.cursor([], 7) == 7
+      assert Rules.cursor([m.(8), m.(12)], 7) == 12
+      # A request whose id the cursor had passed moves nothing.
+      assert Rules.cursor([{:skills_sync, request(5)}], 7) == 7
+      assert Rules.cursor([{:skills_sync, request(5)}, m.(9)], 7) == 9
+      assert Rules.cursor([{:skills_sync, request(9)}], 7) == 9
+    end
 
     test "the request takes its place among the messages by id; the limit cuts the newest" do
       m = fn id -> %{id: id} end

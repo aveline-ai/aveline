@@ -15,13 +15,17 @@ defmodule Aveline.Skills.Rules do
       each entry is added, changed or unchanged, and every skill not
       named is removed. A skill named by its sha256 alone must be held
       under exactly that sha256, else the sync is refused whole and says
-      which (`{:conflict, {:stale, names}}`);
+      which (`{:conflict, {:stale, names}}`); and the set a sync would
+      leave lists `max_total_files/0` files at most in all its manifests,
+      else it is refused whole too;
     * **a request** (`decide_ask/2`): one pending a workspace; asking
       again while it is fresh changes nothing, and once it is
       `ask_again_after_s/0` old the request is made anew (the deployer
       hears it again);
-    * **the deployer's inbox** (`inbox_lines/3`): the pending request is a
-      line among the messages, in the order of their ids.
+    * **the deployer's inbox** (`inbox_lines/3`, `delivers?/2`): the
+      pending request is a line among the messages, in the order of their
+      ids, while its id is after the cursor or no inbox read has
+      returned it yet.
 
   Every clause is exhaustive over its closed set.
   """
@@ -32,7 +36,17 @@ defmodule Aveline.Skills.Rules do
   @type action :: :read | :ask
 
   @type path_reason ::
-          :not_text | :empty | :too_long | :not_utf8 | :nul | :backslash | :controls | :absolute | :dots | :skill_md
+          :not_text
+          | :empty
+          | :too_long
+          | :not_utf8
+          | :nul
+          | :backslash
+          | :controls
+          | :absolute
+          | :dots
+          | :spaces
+          | :skill_md
 
   @type files_reason :: {:files, :shape | {:too_many, pos_integer()} | :size | :twice} | {:path, path_reason()}
 
@@ -55,6 +69,9 @@ defmodule Aveline.Skills.Rules do
 
   @type stale :: {:conflict, {:stale, [String.t()]}}
 
+  @typedoc "The set a sync would leave lists more files in all than a workspace holds."
+  @type too_many_files :: {:invalid, :manifests, {:too_many, pos_integer()}}
+
   @typedoc "What the instance holds, as a sync is judged against it."
   @type held :: %{String.t() => %{sha256: String.t(), files: [Entry.file()]}}
 
@@ -64,11 +81,28 @@ defmodule Aveline.Skills.Rules do
   @max_skills 200
   @max_skill_bytes 262_144
   @max_files 200
+  @max_total_files 5_000
   @max_path_bytes 255
   @max_file_size 9_007_199_254_740_991
   @max_sync_bytes 8_000_000
 
-  @controls ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u
+  # Characters a reader cannot see or that reorder what they see: the
+  # controls (C0, DEL, C1), the soft hyphen (00AD), the bidirectional
+  # marks, embeddings, overrides and isolates (061C, 200E, 200F,
+  # 202A-202E, 2066-2069), the zero-width space and joiners (200B-200D),
+  # the line and paragraph separators (2028, 2029), the word joiner
+  # (2060), the byte-order mark (FEFF) and the tag characters
+  # (E0000-E007F).
+  @unseen ~r/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{00AD}\x{061C}\x{200B}-\x{200F}\x{2028}-\x{202E}\x{2060}\x{2066}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]/u
+
+  @doc """
+  The characters no path may hold and no frontmatter's words keep:
+  control, bidirectional and invisible ones (the soft hyphen, the
+  zero-width space and joiners, the word joiner, the byte-order mark, the
+  tag characters).
+  """
+  @spec unseen() :: Regex.t()
+  def unseen, do: @unseen
 
   @doc "The most skills a workspace holds."
   @spec max_skills() :: pos_integer()
@@ -81,6 +115,10 @@ defmodule Aveline.Skills.Rules do
   @doc "The most other files a skill's manifest lists."
   @spec max_files() :: pos_integer()
   def max_files, do: @max_files
+
+  @doc "The most files the manifests of all a workspace's skills list together."
+  @spec max_total_files() :: pos_integer()
+  def max_total_files, do: @max_total_files
 
   @doc "The most bytes a manifest's path may be."
   @spec max_path_bytes() :: pos_integer()
@@ -160,9 +198,11 @@ defmodule Aveline.Skills.Rules do
   @doc """
   A manifest's path: relative to the skill's folder, parts joined by `/`.
   Refused: no text, empty, over `max_path_bytes/0`, not UTF-8, a NUL, a
-  backslash, a control or bidirectional character, a leading `/`, a part
-  that is empty, `.` or `..`, and `SKILL.md` itself (the manifest lists
-  the other files).
+  backslash, a control, bidirectional or invisible character
+  (`unseen/0`), a leading `/`, a part that is empty, `.` or `..`, a part
+  that starts or ends with white space, and `SKILL.md` itself in any
+  letter case (the manifest lists the other files; a file system that
+  ignores case holds one file under both spellings).
   """
   @spec check_path(term()) :: {:ok, String.t()} | {:error, path_reason()}
   def check_path(path) when is_binary(path) do
@@ -172,10 +212,11 @@ defmodule Aveline.Skills.Rules do
       not String.valid?(path) -> {:error, :not_utf8}
       :binary.match(path, <<0>>) != :nomatch -> {:error, :nul}
       :binary.match(path, "\\") != :nomatch -> {:error, :backslash}
-      Regex.match?(@controls, path) -> {:error, :controls}
+      Regex.match?(@unseen, path) -> {:error, :controls}
       String.starts_with?(path, "/") -> {:error, :absolute}
       Enum.any?(String.split(path, "/"), &(&1 in ["", ".", ".."])) -> {:error, :dots}
-      path == "SKILL.md" -> {:error, :skill_md}
+      Enum.any?(String.split(path, "/"), &(String.trim(&1) != &1)) -> {:error, :spaces}
+      String.downcase(path) == "skill.md" -> {:error, :skill_md}
       true -> {:ok, path}
     end
   end
@@ -185,6 +226,9 @@ defmodule Aveline.Skills.Rules do
   @doc """
   A skill's manifest: a list of `{path, size}`, `max_files/0` at most,
   each path once, each size a whole number of bytes. Sorted by path.
+  Two paths are one when they are the same text after Unicode's
+  composing normalisation (NFC): one name a file system may hold in two
+  spellings. Each path is kept as it was sent.
   """
   @spec check_files(term()) :: {:ok, [Entry.file()]} | {:error, files_reason()}
   def check_files(files) when is_list(files) and length(files) > @max_files,
@@ -194,7 +238,7 @@ defmodule Aveline.Skills.Rules do
     with {:ok, checked} <- each(files, &check_file/1) do
       sorted = Enum.sort_by(checked, & &1.path)
 
-      if length(Enum.uniq_by(sorted, & &1.path)) == length(sorted),
+      if length(Enum.uniq_by(sorted, &String.normalize(&1.path, :nfc))) == length(sorted),
         do: {:ok, sorted},
         else: {:error, {:files, :twice}}
     end
@@ -240,7 +284,7 @@ defmodule Aveline.Skills.Rules do
   alone, and `files` may not be given. The entries come back by name.
   """
   @spec parse_sync(term()) :: {:ok, Command.t()} | {:error, :not_a_request | invalid()}
-  def parse_sync(%{} = body) do
+  def parse_sync(%{} = body) when not is_struct(body) do
     with {:ok, commit} <- check_commit(body["commit"]),
          {:ok, raw} <- skills_list(body["skills"]),
          {:ok, entries} <- raw |> Enum.with_index(1) |> each(&entry/1),
@@ -307,25 +351,44 @@ defmodule Aveline.Skills.Rules do
   sent in full that is held with the same sha256 and the same manifest is
   unchanged. A skill named by its sha256 alone that the instance does not
   hold under that sha256 refuses the whole sync, naming every such skill.
+  Then the set the sync would leave is counted: its manifests list
+  `max_total_files/0` files at most together (a skill sent in full counts
+  the manifest sent, one named by its sha256 the manifest held, a removed
+  one nothing), else the whole sync is refused.
   """
-  @spec plan(held(), [Entry.t()]) :: {:ok, Plan.t()} | {:error, stale()}
+  @spec plan(held(), [Entry.t()]) :: {:ok, Plan.t()} | {:error, stale() | too_many_files()}
   def plan(held, entries) when is_map(held) and is_list(entries) do
     judged = Enum.map(entries, &{judge(Map.get(held, &1.name), &1), &1})
     named = MapSet.new(entries, & &1.name)
 
     case for({:stale, entry} <- judged, do: entry.name) do
       [] ->
-        {:ok,
-         %Plan{
-           added: for({:added, entry} <- judged, do: entry),
-           changed: for({:changed, entry} <- judged, do: entry),
-           unchanged: for({:unchanged, entry} <- judged, do: entry.name),
-           removed: held |> Map.keys() |> Enum.reject(&MapSet.member?(named, &1)) |> Enum.sort()
-         }}
+        if total_files(held, entries) > @max_total_files do
+          {:error, {:invalid, :manifests, {:too_many, @max_total_files}}}
+        else
+          {:ok,
+           %Plan{
+             added: for({:added, entry} <- judged, do: entry),
+             changed: for({:changed, entry} <- judged, do: entry),
+             unchanged: for({:unchanged, entry} <- judged, do: entry.name),
+             removed: held |> Map.keys() |> Enum.reject(&MapSet.member?(named, &1)) |> Enum.sort()
+           }}
+        end
 
       stale ->
         {:error, {:conflict, {:stale, stale}}}
     end
+  end
+
+  # How many files the set these entries leave lists in all (no entry is
+  # stale: one named by its sha256 is held).
+  defp total_files(held, entries) do
+    entries
+    |> Enum.map(fn
+      %Entry{content: {:sent, _body, files}} -> length(files)
+      %Entry{name: name, content: :held} -> length(Map.fetch!(held, name).files)
+    end)
+    |> Enum.sum()
   end
 
   defp judge(nil, %Entry{content: :held}), do: :stale
@@ -349,8 +412,23 @@ defmodule Aveline.Skills.Rules do
   end
 
   @doc """
+  Whether the pending request is a line of an inbox read after `cursor`:
+  while its id is after the cursor (as a message is), or while no inbox
+  read has returned it yet (`heard_at` nil). The second is for a request
+  whose id the cursor passed before it could be read: its id was drawn
+  before a message's that was committed, and read, first. Once a read
+  has returned it, only the cursor decides, so it is never repeated to a
+  reader whose cursor is past it.
+  """
+  @spec delivers?(Request.t(), integer()) :: boolean()
+  def delivers?(%Request{id: id, heard_at: heard_at}, cursor) when is_integer(cursor),
+    do: id > cursor or is_nil(heard_at)
+
+  @doc """
   The deployer's inbox: its messages and the pending request (nil: none
-  after the cursor), in the order of their ids, `limit` at most.
+  to deliver), in the order of their ids, `limit` at most. A request
+  whose id the cursor has passed sorts first; the answer's cursor never
+  goes back for it (`cursor/2`).
   """
   @spec inbox_lines([map()], Request.t() | nil, pos_integer()) :: [line()]
   def inbox_lines(messages, request, limit) when is_list(messages) do
@@ -361,6 +439,15 @@ defmodule Aveline.Skills.Rules do
 
   defp requested(nil), do: []
   defp requested(%Request{} = request), do: [{:skills_sync, request}]
+
+  @doc """
+  The cursor an inbox answer carries: the greatest id among its lines, and
+  never less than the cursor it was asked with (a request's line whose id
+  that cursor had passed moves nothing).
+  """
+  @spec cursor([line()], integer()) :: integer()
+  def cursor(lines, asked) when is_list(lines) and is_integer(asked),
+    do: Enum.reduce(lines, asked, &max(&2, line_id(&1)))
 
   @doc "A line's id: its place in the inbox, which the cursor counts in."
   @spec line_id(line()) :: pos_integer()

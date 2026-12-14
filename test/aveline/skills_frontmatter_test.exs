@@ -72,7 +72,12 @@ defmodule Aveline.SkillsFrontmatterTest do
     {"---\nname: <script>alert(1)</script>\n---\n", {"<script>alert(1)</script>", nil, 3}},
     # Control and bidirectional characters are dropped.
     {"---\nname: a\u202Eb\u0007c\u200F\n---\n", {"abc", nil, 3}},
-    {"---\nname: \u202E\n---\n", {nil, nil, 3}}
+    {"---\nname: \u202E\n---\n", {nil, nil, 3}},
+    # So are the invisible ones a path may not hold: the soft hyphen, the Arabic letter mark, the
+    # zero-width space and joiners, the word joiner, a byte-order mark and the tag characters.
+    {"---\nname: a\u00ADb\u061Cc\u200Bd\u200Ce\u200Df\u2060g\uFEFFh\n---\n", {"abcdefgh", nil, 3}},
+    {"---\ndescription: safe\u{E0041}\u{E0042}\u{E007F} words\n---\n", {nil, "safe words", 3}},
+    {"---\nname: \u200B\u2060\n---\n", {nil, nil, 3}}
   ]
 
   test "the table" do

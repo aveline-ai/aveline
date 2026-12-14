@@ -18,7 +18,8 @@ defmodule Aveline.Skills.Refusal do
           Refusal.common()
           | Rules.invalid()
           | Rules.stale()
-          | {:invalid, :sync, {:too_big, pos_integer()}}
+          | Rules.too_many_files()
+          | {:invalid, :sync, {:too_big, pos_integer()} | :too_dense}
           | :deployer_only
 
   @doc "The envelope's error for a reason."
@@ -29,7 +30,12 @@ defmodule Aveline.Skills.Refusal do
   def render(:deployer_only), do: Aveline.Chat.Refusal.render(:deployer_only)
 
   def render({:invalid, :sync, {:too_big, bytes}}),
-    do: Refusal.invalid("A sync is #{megabytes(bytes)} MB at most: send fewer changed skills at once.")
+    do: {:invalid, "sync_too_big", "A sync is #{megabytes(bytes)} MB at most: send fewer changed skills at once."}
+
+  def render({:invalid, :sync, :too_dense}),
+    do:
+      {:invalid, "sync_too_big",
+       "A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once."}
 
   def render({:invalid, :commit}),
     do: Refusal.invalid("A commit is its full id: 40 or 64 lowercase hex characters.")
@@ -38,6 +44,9 @@ defmodule Aveline.Skills.Refusal do
     do: Refusal.invalid("Send skills: the list of every skill the checkout holds.")
 
   def render({:invalid, :skills, {:too_many, max}}), do: Refusal.invalid("A workspace holds #{max} skills at most.")
+
+  def render({:invalid, :manifests, {:too_many, max}}),
+    do: Refusal.invalid("A workspace's skills list #{thousands(max)} files at most in all.")
 
   def render({:invalid, {:entry, n}, :shape}),
     do: Refusal.invalid("Skill #{n}: send an object with a name and a sha256.")
@@ -74,12 +83,23 @@ defmodule Aveline.Skills.Refusal do
   defp skill({:path, :not_utf8}), do: "a file's path is not UTF-8 text."
   defp skill({:path, :nul}), do: "a file's path holds a NUL character."
   defp skill({:path, :backslash}), do: "a file's path uses forward slashes, never a backslash."
-  defp skill({:path, :controls}), do: "a file's path is plain text: no control characters."
+  defp skill({:path, :controls}), do: "a file's path is plain text: no control or invisible characters."
   defp skill({:path, :absolute}), do: "a file's path is relative to the skill's folder: no leading slash."
   defp skill({:path, :dots}), do: "a file's path has no empty part, no . and no .. in it."
+  defp skill({:path, :spaces}), do: "a file's path has no part that starts or ends with a space."
   defp skill({:path, :skill_md}), do: "SKILL.md is the skill itself: files lists the others."
 
   defp megabytes(bytes), do: div(bytes, 1_000_000)
+
+  # 5000 as "5,000".
+  defp thousands(n) do
+    n
+    |> Integer.digits()
+    |> Enum.reverse()
+    |> Enum.chunk_every(3)
+    |> Enum.map_join(",", &Enum.join/1)
+    |> String.reverse()
+  end
 
   @doc "A door's answer with its refusal, if any, rendered."
   @spec answer({:ok, String.t()} | {:error, t()}) :: Json.answer()

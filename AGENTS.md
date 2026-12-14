@@ -258,6 +258,9 @@ mix aveline.sign_in_link you@example.com [--create] --write   # a one-time sign-
 
 Dev mail is at `/dev/mailbox` (and `GET /dev/last-login` for a script);
 `/dev/login-as/<username or email>?to=/path` signs this browser in.
+`/dev/login-as` signs in an account that exists and never creates one
+(404 on a fresh database): make the first with `mix aveline.sign_in_link
+<email> --create --write`, then open the link it prints.
 
 Branches: the trunk is named once, in `bin/lib/trunk`: `v2` for this work.
 Branch off it, open a pull request into it; a pull request enters it only
@@ -311,7 +314,7 @@ lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connection
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
 lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
-                                 chat_uploads,owners_only}, source_key, controllers/ (api/chat, api/agent,
+                                 chat_uploads,sync_json,owners_only}, source_key, controllers/ (api/chat, api/agent,
                                  api/skills, ...)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,

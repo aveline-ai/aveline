@@ -25,7 +25,14 @@ defmodule Aveline.SkillsRefusalTest do
        {403,
         ~s({"ok":false,"error":{"code":"deployer_only","message":"Only the deploying agent may do that. ) <>
           ~s(A builder hands its work over \(POST handover\)."}})}},
-      {{:invalid, :sync, {:too_big, 8_000_000}}, invalid("A sync is 8 MB at most: send fewer changed skills at once.")},
+      {{:invalid, :sync, {:too_big, 8_000_000}},
+       {422,
+        ~s({"ok":false,"error":{"code":"sync_too_big","message":"A sync is 8 MB at most: ) <>
+          ~s(send fewer changed skills at once."}})}},
+      {{:invalid, :sync, :too_dense},
+       {422,
+        ~s({"ok":false,"error":{"code":"sync_too_big","message":"A sync's JSON takes more memory to read ) <>
+          ~s(than the server allows: send fewer changed skills at once."}})}},
       {{:invalid, :commit}, invalid("A commit is its full id: 40 or 64 lowercase hex characters.")},
       {{:invalid, :skills, :missing}, invalid("Send skills: the list of every skill the checkout holds.")},
       {{:invalid, :skills, {:too_many, 200}}, invalid("A workspace holds 200 skills at most.")},
@@ -52,13 +59,16 @@ defmodule Aveline.SkillsRefusalTest do
       {{:invalid, {:skill, "pdf"}, {:path, :backslash}},
        invalid("pdf: a file's path uses forward slashes, never a backslash.")},
       {{:invalid, {:skill, "pdf"}, {:path, :controls}},
-       invalid("pdf: a file's path is plain text: no control characters.")},
+       invalid("pdf: a file's path is plain text: no control or invisible characters.")},
       {{:invalid, {:skill, "pdf"}, {:path, :absolute}},
        invalid("pdf: a file's path is relative to the skill's folder: no leading slash.")},
       {{:invalid, {:skill, "pdf"}, {:path, :dots}},
        invalid("pdf: a file's path has no empty part, no . and no .. in it.")},
+      {{:invalid, {:skill, "pdf"}, {:path, :spaces}},
+       invalid("pdf: a file's path has no part that starts or ends with a space.")},
       {{:invalid, {:skill, "pdf"}, {:path, :skill_md}},
        invalid("pdf: SKILL.md is the skill itself: files lists the others.")},
+      {{:invalid, :manifests, {:too_many, 5_000}}, invalid("A workspace's skills list 5,000 files at most in all.")},
       {{:conflict, {:stale, ["a", "b-2"]}},
        {409,
         ~s({"ok":false,"error":{"code":"skills_stale","message":"The instance does not hold these skills ) <>
@@ -81,7 +91,7 @@ defmodule Aveline.SkillsRefusalTest do
     alias Aveline.Skills.Rules
     said = Enum.map(rendered(), &elem(&1, 0))
 
-    paths = ["", String.duplicate("a", 256), <<0xFF>>, "a\0", "a\\b", "a\nb", "/a", "a/..", "SKILL.md", 1]
+    paths = ["", String.duplicate("a", 256), <<0xFF>>, "a\0", "a\\b", "a\nb", "/a", "a/..", "a /b", "skill.md", 1]
 
     for path <- paths,
         {:error, reason} = Rules.check_path(path),

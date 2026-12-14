@@ -90,6 +90,7 @@ defmodule Aveline.Skills.Json do
       {"skills", Rules.max_skills()},
       {"skill_bytes", Rules.max_skill_bytes()},
       {"files", Rules.max_files()},
+      {"total_files", Rules.max_total_files()},
       {"path_bytes", Rules.max_path_bytes()},
       {"sync_bytes", Rules.max_sync_bytes()}
     ])
