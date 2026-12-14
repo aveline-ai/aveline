@@ -28,6 +28,7 @@
 // queries half, and says so. Screenshots go to
 // playwright/screenshots/test-docs (or $SHOTS).
 const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
+const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -161,6 +162,12 @@ async function run(browser, width) {
   await owner.page.waitForSelector("#av-inbox");
   await section(owner.page, "docs");
   await owner.page.waitForSelector("#av-docs .av-doc-row");
+  // The skeleton (playwright/lib/frame.js), at 1280: one line under the
+  // rail's head and the content's, one even row of sections.
+  const skeleton = async (where, opts) => {
+    if (width === 1280) await frameHolds(owner.page, check, where, opts);
+  };
+  await skeleton("Docs, no doc picked");
   if (width >= 600) check((await owner.page.locator("#nav-docs").getAttribute("class")).includes("is-on"), "Docs is lit in the bar");
   check((await owner.page.locator(".av-doc-first").count()) >= 1, "the orientation leads the list, marked");
   await owner.page.click("#av-doc-new");
@@ -198,6 +205,7 @@ async function run(browser, width) {
   await shoot(owner.page, `${tag}-04-history`);
   await owner.page.goto(`${base}/w/${wa.slug}/docs/${slug}`);
   await owner.page.waitForSelector("#av-doc-by");
+  await skeleton("Docs, a doc open");
   await shoot(owner.page, `${tag}-02-doc`);
 
   // A search by another form of a word: the question first, marked.
@@ -237,6 +245,11 @@ async function run(browser, width) {
   await owner.page.goto(`${base}/w/${wb.slug}/docs`);
   await owner.page.waitForSelector("#av-docs .av-doc-row");
   check((await owner.page.locator(`#av-doc-row-${slug}`).count()) === 0, "the second workspace's docs hold none of the first's");
+
+  // Queries' frame, whether or not a scratch database is there to query.
+  await section(owner.page, "queries");
+  await owner.page.waitForSelector("#av-query-new");
+  await skeleton("Queries, no query picked");
 
   // Queries, on a connection to a scratch database.
   if (!scratch.ready) {
@@ -305,6 +318,7 @@ async function run(browser, width) {
     check((await owner.page.textContent("#av-query-by")).includes("PERSON"), "the query's version says a person saved it");
     await owner.page.waitForSelector("#av-query-page table");
     check((await owner.page.locator("#av-query-page table tbody tr").count()) === 3, "a run reads its rows, a table");
+    await skeleton("Queries, a query open");
     await shoot(owner.page, `${tag}-08-query-run`);
 
     // A chart of it, in a doc and in a message (ECharts loads with it).

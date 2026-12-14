@@ -6,13 +6,19 @@ items (Chat's threads, Releases' versions; Docs' doc names, Queries' and
 Skills' in their own PRs) and the content beside it (the thread, the
 release, the doc).
 
-  - The rail is one fixed width in every section (340px from 1024px), on
-    the left (`RailLeft`); `RailRight` puts it on the right: one property
-    of the frame.
+  - The rail is one fixed width in every section (the sheet's `--rail-w`,
+    340px, from 1024px), on the left (`RailLeft`); `RailRight` puts it on
+    the right: one property of the frame (no section uses it, and the top
+    bar's row starts at a left rail's edge).
   - The rail's head (`head`) holds the section's primary action and its
-    filter, one height in every section, so the list starts at the same
-    line (Chat: Show archived and New thread; later Docs: New doc and the
-    search).
+    filter (Chat: Show archived and New thread; Docs: Docs | Tags and New
+    doc).
+  - One line under the heads: the rail's head (`av-col-head`) and the
+    content's (`av-head`) take their height and bottom border from one
+    rule in the sheet (`--head-h`; 05-workspace, "The frame's heads"), so
+    the two lines are one line across the page in every section. A
+    content with no head gets a blank one from the sheet. A content's
+    head is an `av-head`, and no head says a height of its own.
   - Nothing picked, the content says what goes there and offers the
     section's action (`empty`), never an empty column.
   - The rail's rows are plain links marked `data-rail-row`; ArrowDown and

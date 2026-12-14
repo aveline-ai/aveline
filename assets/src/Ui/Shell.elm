@@ -7,9 +7,10 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
     menu, over the page.
   - **In a workspace** (`/w/<slug>/...`, a member's; the owner's decision
     14): on a wide screen ONE top bar: the switcher (the mark and the
-    workspace's name with a chevron), the sections side by side
-    (`Ui.Topbar`: Chat, Releases, and Docs, Queries, Team as they ship;
-    "More" for what does not fit), and at its right end the bell and the
+    workspace's name with a chevron), the sections side by side in one
+    even row that from 1024px starts at the line between a section's rail
+    and its content (`Ui.Topbar`: Chat, Releases, and Docs, Queries, Team
+    as they ship; "More" for what does not fit), and at its right end the bell and the
     account (its menu: Settings, Log out, Log out everywhere). Each
     section owns everything under the bar. On a phone a slim bar (the menu
     button, the workspace's name, the bell) whose menu button opens the

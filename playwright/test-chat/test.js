@@ -24,6 +24,7 @@
 // any database that is not a fresh lane's. Screenshots go to
 // playwright/screenshots/test-chat (or $SHOTS).
 const { BASE: base, launch, serverUp, stableBox } = require("../lib/browser");
+const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -247,6 +248,14 @@ async function run(browser, ownerWidth, memberWidth) {
   await owner.page.click("#av-send");
   await owner.page.waitForURL(/\/t\/\d+$/);
   const threadId = Number(owner.page.url().split("/").pop());
+  // The skeleton (playwright/lib/frame.js), wherever the owner is at 1280:
+  // one line under the rail's head and the content's, one even row of
+  // sections starting at the split line.
+  const skeleton = async (where) => {
+    if (ownerWidth === 1280) await frameHolds(owner.page, check, where);
+  };
+  await owner.page.waitForSelector("#av-log");
+  await skeleton("Chat, a thread open");
   await member.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
   await member.page.waitForSelector("#av-log");
   await until("the owner's socket to join", () => owner.joins.includes(`w:${wa.id}:lobby`) && owner.joins.includes(`w:${wa.id}:t:${threadId}`));
@@ -320,6 +329,7 @@ async function run(browser, ownerWidth, memberWidth) {
   await owner.page.goto(`${base}/w/${wa.slug}/releases?v=v1`);
   await owner.page.waitForSelector("#av-rel-by");
   check(/Recorded by the deployer/.test(await owner.page.textContent("#av-rel-by")), "the release says who recorded it");
+  await skeleton("Releases, a release open");
   await shoot(owner.page, `${tag}-07-release`);
 
   // A form, asked by the agent, answered in the browser.
@@ -363,6 +373,8 @@ async function run(browser, ownerWidth, memberWidth) {
   // Pin and archive.
   await owner.page.goto(`${base}/w/${wa.slug}`);
   await owner.page.waitForSelector(`#av-pin-${other.thread.id}`);
+  if (ownerWidth === 1280) await owner.page.waitForSelector("#av-pane-empty");
+  await skeleton("Chat, no thread picked");
   await owner.page.locator(`#av-pin-${other.thread.id}`).click({ force: true });
   await owner.page.waitForFunction((tid) => document.querySelector(`#av-pin-${tid}`)?.getAttribute("aria-pressed") === "true", other.thread.id);
   check(true, "a pin holds");

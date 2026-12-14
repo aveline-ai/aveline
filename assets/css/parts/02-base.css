@@ -4,6 +4,14 @@
   --bar-h: 56px;
   /* a workspace's frame on a phone (Ui.Shell): the slim bar */
   --slim-h: 48px;
+  /* a section's frame (Ui.TwoPane): the rail's width from 1024px, where
+     the rail and the content are side by side. The frame's grid reads it,
+     and so does the top bar, whose sections start at the rail's edge. */
+  --rail-w: 340px;
+  /* ... and its heads: the rail's and the content's are this tall, so the
+     line under them is one line across the page (05-workspace, "The
+     frame's heads"). */
+  --head-h: 60px;
 }
 
 html, body { touch-action: manipulation; background-color: var(--surface-page); }
