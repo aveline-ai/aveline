@@ -13,9 +13,9 @@
 // message's bubble spans the column (1280, 390, 320), its **words** bold,
 // and the thread's height the same while the chart waits and once drawn.
 // At 1280 and 390, dark. Then the rail's filters (`filters`, below), at
-// both widths, on 61 docs: two tags picked without the list closing, the
-// counts past a page, what is on still in sight with the list scrolled to
-// its end, a tag in the place of another of its scope, a view kept while a
+// both widths, on 61 docs: two tags picked without the list closing, then
+// two of one scope in one chip, how many past a page, what is on still in sight with the list scrolled to
+// its end, a view of two of a scope narrowed to one, a view kept while a
 // doc of it is read (back and forward, and a reload), Save as view, Manage
 // tags and its way back. Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
@@ -585,6 +585,10 @@ async function filters(browser, width) {
   await until("its docs", async () => (await count()) === "40 docs");
   check((await page.textContent(".av-on-any.is-own")) === "status: open or done" && (await page.locator("#av-on button").count()) === 0, "a view of two of a scope says any of them, with nothing to press");
   await page.click("#av-filter");
+  await option("status:open").waitFor();
+  const inView = await page.locator("#av-tagpick .av-tagpick-opt").evaluateAll((els) => els.filter((e) => e.textContent.endsWith(" in this view")).map((e) => `${e.id.replace("av-tag-opt-", "")} ${e.getAttribute("aria-selected")}`).join());
+  check(inView === "status:done false,status:open false" || inView === "status:open false,status:done false", `the list says which two are in the view, neither ticked (${inView})`);
+  await shoot(page, `${tag}-14c-in-this-view`);
   await pick("status:done");
   await page.keyboard.press("Escape");
   check((await count()) === "20 of 40 docs", `one of them picked narrows it (${await count()})`);
@@ -664,6 +668,29 @@ async function filters(browser, width) {
   await page.click("#av-tags-back");
   await until("the view again", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
   check(true, "its way back is the view it was opened from");
+
+  // Sixteen tags at most: the list says so and takes no other. (Straight
+  // into the lane's database: a person's minute has fewer.)
+  psql(
+    database,
+    `INSERT INTO doc_tags (workspace_id, slug, description, color, created_by, updated_kind, updated_by, inserted_at, updated_at)
+     SELECT workspace_id, 'kind:' || i, 'Kind ' || i, 'grey', created_by, updated_kind, updated_by, inserted_at, updated_at
+     FROM doc_tags, generate_series(1, 17) i WHERE workspace_id = '${ws.id}' AND slug = 'decision'`,
+  );
+  await page.goto(docs);
+  await page.waitForSelector("#av-docs-more");
+  await page.click("#av-filter");
+  await option("kind:1").waitFor();
+  for (let i = 1; i <= 16; i++) await pick(`kind:${i}`);
+  check((await page.textContent("#av-tagpick-full")) === "Sixteen tags at most." && (await option("kind:17").getAttribute("aria-disabled")) === "true", "sixteen on: the list says no more fit");
+  await page.fill("#av-tag-find", "kind:17");
+  await page.keyboard.press("Enter");
+  check((await page.locator("#av-filter .av-filter-n").textContent()) === "16" && (await page.locator("#av-docs-error").count()) === 0, "a seventeenth is not taken, by a key either");
+  await page.fill("#av-tag-find", "");
+  await shoot(page, `${tag}-14d-sixteen-on`);
+  await option("kind:16").click();
+  await page.locator('[id="av-on-kind:16"]').waitFor({ state: "detached" });
+  check((await page.textContent("#av-tagpick-full")) === "" && (await option("kind:17").getAttribute("aria-disabled")) === "false", "one taken off makes room");
 
   // A doc's own address, loaded: it names no view, and the rail says so.
   await page.goto(`${docs}/note-2`);

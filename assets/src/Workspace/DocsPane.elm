@@ -254,6 +254,9 @@ type alias Model =
     , viewSlug : Maybe String
     , viewLayout : Maybe Bool
     , viewGone : Bool
+
+    -- The list was refused for what it asks: asked again, it is again.
+    , refused : Bool
     }
 
 
@@ -349,6 +352,7 @@ init ctx at =
             , viewSlug = Nothing
             , viewLayout = Nothing
             , viewGone = False
+            , refused = False
             }
 
         ( shown, cmd ) =
@@ -933,6 +937,7 @@ update ctx msg model =
                             , tally = Nothing
                             , more = Nothing
                             , viewGone = model.viewSlug /= Nothing && Api.errorCode e == "not_found"
+                            , refused = Api.errorCode e == "validation_failed"
                           }
                         , Cmd.none
                         , Nothing
@@ -1027,7 +1032,11 @@ update ctx msg model =
                 ( model, Cmd.none, Nothing )
 
         Filter tag ->
-            filtered ctx (TagFilter.toggle tag model.filter) model
+            if TagFilter.full model.filter && not (List.member tag model.filter) then
+                ( model, Cmd.none, Nothing )
+
+            else
+                filtered ctx (TagFilter.toggle tag model.filter) model
 
         Unfilter tag ->
             filtered ctx (List.filter ((/=) tag) model.filter) model
@@ -1974,6 +1983,7 @@ openMenu ctx model =
             , Menus.filterPanel
                 { on = model.filter
                 , fixed = fixed model
+                , own = viewTags model
                 , pick = Filter
                 , find = FindTag
                 , key = MenuKey
@@ -2340,7 +2350,12 @@ docsColumn ctx model =
 
             else
                 Html.p [ class "av-kn-refused", id "av-docs-error" ]
-                    [ Html.text (e ++ " "), Html.button [ A.type_ "button", class "av-link-btn", id "av-docs-retry", E.onClick Retry ] [ Html.text "Retry" ] ]
+                    (if model.refused then
+                        [ Html.text e ]
+
+                     else
+                        [ Html.text (e ++ " "), Html.button [ A.type_ "button", class "av-link-btn", id "av-docs-retry", E.onClick Retry ] [ Html.text "Retry" ] ]
+                    )
 
         Got items ->
             Html.div

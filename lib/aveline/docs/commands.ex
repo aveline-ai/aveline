@@ -424,9 +424,11 @@ defmodule Aveline.Docs.Commands do
   def tag_filter(raw) when is_binary(raw) do
     tags = raw |> String.split(",", trim: true) |> Enum.map(&String.trim/1) |> Enum.uniq()
 
-    if Enum.all?(tags, &Rules.tag?/1) and length(tags) <= Rules.max_tags(),
-      do: {:ok, tags},
-      else: {:error, {:invalid, :tag_filter, :format}}
+    cond do
+      not Enum.all?(tags, &Rules.tag?/1) -> {:error, {:invalid, :tag_filter, :format}}
+      length(tags) > Rules.max_tags() -> {:error, {:invalid, :tag_filter, :too_many}}
+      true -> {:ok, tags}
+    end
   end
 
   def tag_filter(_), do: {:error, {:invalid, :tag_filter, :format}}

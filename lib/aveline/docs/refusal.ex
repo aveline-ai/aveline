@@ -51,7 +51,7 @@ defmodule Aveline.Docs.Refusal do
           | {:invalid, :sort, :unknown}
           | {:invalid, :layout, :unknown | :board_without_group}
           | {:invalid, :search, :too_long | :not_text | :nul}
-          | {:invalid, :tag_filter, :format}
+          | {:invalid, :tag_filter, :format | :too_many}
           | {:invalid, :cursor, :format}
           | {:invalid, :offset, :format}
           | {:invalid, :column, :no_group | {:not_of, String.t()}}
@@ -162,6 +162,7 @@ defmodule Aveline.Docs.Refusal do
   def render({:invalid, :search, :not_text}), do: invalid("That is not a search.")
   def render({:invalid, :search, :nul}), do: invalid("Plain text only.")
   def render({:invalid, :tag_filter, :format}), do: invalid("A tag filter is tag names, separated by commas.")
+  def render({:invalid, :tag_filter, :too_many}), do: invalid("Sixteen tags at most.")
   def render({:invalid, :cursor, :format}), do: invalid("That is not a cursor.")
   def render({:invalid, :offset, :format}), do: invalid("That is not an offset.")
   def render({:invalid, :column, :no_group}), do: invalid("This view groups by nothing: it has no columns.")

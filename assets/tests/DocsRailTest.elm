@@ -368,7 +368,7 @@ filterMenu =
                     , rail >> Query.find [ id "av-tagpick" ] >> Query.findAll [ class "av-rail-count" ] >> Query.count (Expect.equal 0)
                     , option "decision" >> Query.has [ aria "selected" "false", aria "disabled" "false" ]
                     , option "area:web" >> Event.simulate Event.click >> Event.expect (Filter "area:web")
-                    , option "area:api" >> Query.has [ aria "selected" "true", aria "disabled" "true" ]
+                    , option "area:api" >> Query.has [ aria "selected" "true", aria "disabled" "true", text " in this view" ]
                     , option "area:api" >> Event.simulate Event.click >> Event.expect Idle
                     , step (FindTag "area:api") >> step (MenuKey Press) >> .filter >> Expect.equal []
                     ]
@@ -403,9 +403,29 @@ filterMenu =
                     |> viewsNow [ view "moving" "Moving" [ "status:open", "status:done" ] ]
                     |> step (OpenFilter False)
                     |> Expect.all
-                        [ rail >> Query.find [ id "av-tag-opt-status:open" ] >> Query.has [ aria "selected" "false", aria "disabled" "false" ]
+                        [ rail >> Query.find [ id "av-tag-opt-status:open" ] >> Query.has [ aria "selected" "false", aria "disabled" "false", text " in this view" ]
+                        , rail >> Query.find [ id "av-tag-opt-decision" ] >> Query.hasNot [ text " in this view" ]
+                        , step (Filter "status:open") >> rail >> Query.find [ id "av-tag-opt-status:open" ] >> Query.has [ aria "selected" "true", text " in this view" ]
                         , step (Filter "status:open") >> .filter >> Expect.equal [ "status:open" ]
                         ]
+        , test "sixteen at most: the list says so, takes no other, and lets one go" <|
+            \_ ->
+                let
+                    sixteen =
+                        List.foldl (\n -> step (Filter ("t" ++ String.fromInt n))) (start DocList |> step (Filter "decision") |> step (OpenFilter False)) (List.range 1 15)
+
+                    said =
+                        rail >> Query.find [ id "av-tagpick-full" ]
+                in
+                Expect.all
+                    [ said >> Query.has [ text "Sixteen tags at most." ]
+                    , rail >> Query.find [ id "av-tag-opt-runbook" ] >> Query.has [ aria "disabled" "true" ]
+                    , rail >> Query.find [ id "av-tag-opt-runbook" ] >> Event.simulate Event.click >> Event.expect Idle
+                    , step (FindTag "runbook") >> step (MenuKey Press) >> .filter >> List.length >> Expect.equal 16
+                    , rail >> Query.find [ id "av-tag-opt-decision" ] >> Event.simulate Event.click >> Event.expect (Filter "decision")
+                    , step (Filter "decision") >> Expect.all [ .filter >> List.length >> Expect.equal 15, said >> Query.hasNot [ text "Sixteen tags at most." ] ]
+                    ]
+                    sixteen
         , test "a tag made elsewhere since is there once the list is opened" <|
             \_ ->
                 start DocList
@@ -671,6 +691,11 @@ again =
                     , \_ -> model |> step Retry |> missing "av-docs-error"
                     ]
                     ()
+        , test "a list refused for what it asks says why, with no Retry" <|
+            \_ ->
+                start DocList
+                    |> (\m -> step (GotList m.asked False (Err (Api.ApiError { code = "validation_failed", message = "Sixteen tags at most." }))) m)
+                    |> Expect.all [ rail >> Query.find [ id "av-docs-error" ] >> Query.has [ text "Sixteen tags at most." ], missing "av-docs-retry" ]
         , test "the view shown, picked again when its docs did not come, asks; when they did, it does not" <|
             \_ ->
                 let
