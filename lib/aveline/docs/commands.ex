@@ -121,15 +121,16 @@ defmodule Aveline.Docs.Commands do
   end
 
   defmodule ListQuery do
-    @moduledoc "`GET docs?q=&tag=&before=&prefix=`, parsed: a search or a page of the list."
-    @enforce_keys [:q, :tags, :cursor, :prefix]
+    @moduledoc "`GET docs?q=&tag=&before=&prefix=&counts=`, parsed: a search or a page of the list."
+    @enforce_keys [:q, :tags, :cursor, :prefix, :counts]
     defstruct @enforce_keys
 
     @type t :: %__MODULE__{
             q: String.t() | nil,
             tags: [String.t()],
             cursor: {non_neg_integer(), non_neg_integer()} | nil,
-            prefix: boolean()
+            prefix: boolean(),
+            counts: boolean()
           }
   end
 
@@ -405,13 +406,13 @@ defmodule Aveline.Docs.Commands do
 
   # ---------- Reads ----------
 
-  @doc "Parse `GET docs`'s list or search: `q`, `tag`, `before`, `prefix`."
+  @doc "Parse `GET docs`'s list or search: `q`, `tag`, `before`, `prefix`, `counts`."
   @spec parse_list(map()) :: {:ok, ListQuery.t()} | {:error, Refusal.t()}
   def parse_list(params) do
     with {:ok, q} <- SearchRules.query(params["q"]),
          {:ok, tags} <- tag_filter(params["tag"]),
          {:ok, cursor} <- cursor(params["before"]) do
-      {:ok, %ListQuery{q: q, tags: tags, cursor: cursor, prefix: prefix?(params)}}
+      {:ok, %ListQuery{q: q, tags: tags, cursor: cursor, prefix: prefix?(params), counts: counts?(params)}}
     end
   end
 
@@ -454,6 +455,10 @@ defmodule Aveline.Docs.Commands do
     do: not String.match?(q, ~r/\s$/u)
 
   def prefix?(_), do: false
+
+  @doc "Whether a list is asked for its counts too (`counts=1`; docs/api.md, \"Counts\")."
+  @spec counts?(map()) :: boolean()
+  def counts?(params), do: params["counts"] in ["1", "true"]
 
   @doc "An offset into a view's docs or a question list: 0 to 10,000."
   @spec offset(term()) :: {:ok, non_neg_integer()} | {:error, Refusal.t()}

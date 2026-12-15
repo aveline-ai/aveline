@@ -32,7 +32,7 @@ defmodule Aveline.Docs.Search do
   """
 
   alias Aveline.Chat.{Scope, Store}
-  alias Aveline.Docs.SearchRules
+  alias Aveline.Docs.{SearchRules, Tallies}
   alias Aveline.Repo
 
   @lang "english"
@@ -192,6 +192,13 @@ defmodule Aveline.Docs.Search do
       "@@ websearch_to_tsquery(#{cfg}, #{q_ref}::text)"
   end
 
+  @doc "A view's search (`matches_sql/3`) as a tally reads it."
+  @spec view_match(String.t() | nil) :: Tallies.match()
+  def view_match(nil), do: Tallies.everything()
+
+  def view_match(q),
+    do: %{with: "", join: "", hit: matches_sql(@lang, "$1", "$2"), params: [q, @lang]}
+
   defp search_sql("english"), do: @search_stored
   defp search_sql(_), do: @search_computed
 
@@ -200,7 +207,10 @@ defmodule Aveline.Docs.Search do
   %{matched: "all" | "any", results: [result]}}`, or `{:error, :slow}`
   when the statement timeout ran out. `tags` narrows to docs carrying
   every one. A result is the doc's list fields and `matched_in`,
-  `matched_questions` (parts) and `snippets` (`%{heading, parts}`).
+  `matched_questions` (parts) and `snippets` (`%{heading, parts}`). With
+  `tally: true` the answer has `tally` too (`Aveline.Docs.Tally`): every
+  doc the search matches, past its best #{@results}, and what each tag
+  would leave; one more statement, in the same slot and transaction.
   """
   @spec run(Scope.t(), String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, :busy | :slow}
   def run(%Scope{} = scope, q, tags, opts \\ []) do
@@ -211,14 +221,32 @@ defmodule Aveline.Docs.Search do
     params = fn all? -> [lang, w.all, w.last, w.head, w.any, all?, tags, limit] end
 
     timed(fn ->
-      case Store.run!(scope, sql, params.(true)).rows do
-        [] when w.any != "" or w.last != nil ->
-          %{matched: "any", results: Enum.map(Store.run!(scope, sql, params.(false)).rows, &result/1)}
+      found =
+        case Store.run!(scope, sql, params.(true)).rows do
+          [] when w.any != "" or w.last != nil ->
+            %{matched: "any", results: Enum.map(Store.run!(scope, sql, params.(false)).rows, &result/1)}
 
-        rows ->
-          %{matched: "all", results: Enum.map(rows, &result/1)}
-      end
+          rows ->
+            %{matched: "all", results: Enum.map(rows, &result/1)}
+        end
+
+      if opts[:tally],
+        do: Map.put(found, :tally, Tallies.tally(scope, %{tags: [], edited_days: nil}, match(w, found.matched), tags)),
+        else: found
     end)
+  end
+
+  # The search as a tally reads it: the same words over the same columns,
+  # in the mode the results came from.
+  defp match(w, matched) do
+    %{
+      with: @qs <> ",",
+      join: "LEFT JOIN qs ON true",
+      hit:
+        "(d.search || to_tsvector(qs.cfg, array_to_string(d.questions, ' ')) || " <>
+          "to_tsvector(qs.cfg, translate(array_to_string(d.tags, ' '), ':-', '  '))) @@ qs.mq",
+      params: [@lang, w.all, w.last, w.head, w.any, matched == "all"]
+    }
   end
 
   defp result([
