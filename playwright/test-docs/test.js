@@ -18,7 +18,8 @@
 // its end, a view of two of a scope narrowed to one, a view kept while a
 // doc of it is read (back and forward, and a reload), Save as view, Manage
 // tags and its way back. Then a board's cards moved (`moves`, below), by
-// mouse at 1280 and by finger at 390. Then Skills (`skills`, below): an owner at
+// mouse at 1280 and by finger at 390. Then what the tab asks before it
+// closes for (`guards`, below). Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
 // through its key and the open page shows them live; one opened reads as
 // Markdown (a heading, a code block) without its frontmatter, with its
@@ -1031,6 +1032,63 @@ async function moves(browser, width) {
   await owner.ctx.close();
 }
 
+// What the tab asks before it closes for: a move not answered and words
+// not saved, and neither once the reader went straight on to another
+// workspace (the page they belong to is gone).
+async function guards(browser) {
+  console.log("walk guards");
+  const id = Date.now().toString(36);
+  const owner = await browserFor(browser, 1280, `guard-${id}@example.test`);
+  const { page } = owner;
+  const make = async (name) => {
+    const { workspace } = await papi(owner, "POST", "/papi/workspaces", { name: `${name} ${id}` });
+    owner.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+    return workspace.slug;
+  };
+  const [one, two] = [await make("One"), await make("Two")];
+  const W = `/papi/workspaces/${one}`;
+  for (const v of ["todo", "doing"]) await papi(owner, "POST", `${W}/doc-tags`, { slug: `stage:${v}`, description: v });
+  await papi(owner, "POST", `${W}/docs`, { title: "Ticket", body: "b", why: "Opened.", tags: ["stage:todo"] });
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Stages", tags: [], group_by: "stage", layout: "board" });
+
+  // As the browser asks it: a listener that says no makes it ask.
+  const asks = () => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  const other = async () => {
+    await page.click("#workspace-button");
+    await page.click(`.av-menu-row[data-slug="${two}"]`);
+    await page.waitForURL(`**/w/${two}`);
+    await page.waitForFunction((name) => document.querySelector("#workspace-current")?.textContent === name, `Two ${id}`);
+  };
+  const same = () => page.evaluate(() => window.sameLoad === true);
+
+  let held = null;
+  await page.route("**/docs/*/move", (r) => void (held = r));
+  await page.goto(`${base}/w/${one}/docs?view=stages`);
+  await page.waitForSelector("#av-move-ticket");
+  await page.evaluate(() => (window.sameLoad = true));
+  check(!(await asks()), "nothing to lose, the tab closes unasked");
+  await page.click("#av-move-ticket");
+  await page.locator("#av-board-menu .av-menu-row", { hasText: "stage:doing" }).click();
+  await until("the move asked for", async () => held !== null);
+  check(await asks(), "a move not answered: the tab asks before it closes");
+  await other();
+  await until("the guard to go", async () => !(await asks()));
+  check(await same(), "straight on to another workspace, it asks no more");
+  await held.abort();
+  await page.unroute("**/docs/*/move");
+
+  await page.goto(`${base}/w/${one}/docs/ticket/edit`);
+  await page.waitForSelector("#av-doc-body-input");
+  await page.evaluate(() => (window.sameLoad = true));
+  await page.fill("#av-doc-body-input", "Half typed.");
+  await until("the guard for the words", asks);
+  await other();
+  await until("the guard to go", async () => !(await asks()));
+  check(await same(), "nor for words half typed in the one left");
+  check(owner.errors.length === 0, `no page errors (${owner.errors.join(" | ")})`);
+  await owner.ctx.close();
+}
+
 async function skills(browser) {
   const id = Date.now().toString(36);
   console.log("walk skills");
@@ -1189,6 +1247,7 @@ async function skills(browser) {
     await filters(browser, 390);
     await moves(browser, 1280);
     await moves(browser, 390);
+    await guards(browser);
     await skills(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {

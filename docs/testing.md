@@ -343,7 +343,9 @@ Then a board's cards moved (`moves`, by mouse at 1280, by emulated touch at
 one somebody else was ahead of, quick moves, one card moved on two views'
 boards, a column of more than a page (and a move while it is loading),
 Move to by the keyboard, a view a move leaves, a click still a click, and
-"Drop images" only for files.
+"Drop images" only for files. Then `guards`: the tab asks before it closes
+for a move not answered and for words not saved, and for neither once the
+reader went straight on to another workspace.
 Then Skills (its own walk, `skills`: an owner at 1280, a member at 390, a
 stranger), the skills put there as the CLI would, by `POST
 agent/skills/sync` with the deployer's key the owner minted: the empty

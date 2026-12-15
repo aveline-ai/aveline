@@ -361,6 +361,10 @@ selectedOf at =
             Nothing
 
 
+{-| A workspace's page from its start. What the one before was guarded for
+(words not saved, a move not answered) went with it: from one workspace
+straight to another, `leave` does not run.
+-}
 init : Config -> Route.Route -> ( Model, Cmd Msg )
 init config at =
     let
@@ -373,7 +377,7 @@ init config at =
         ( withDocs, docsCmd ) =
             docsFor at withPanel
     in
-    ( withDocs, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    ( withDocs, Cmd.batch [ workspaceGuard False, cmd, panelCmd, docsCmd ] )
 
 
 {-| The Docs pane (`Route.Docs`) is up while the address names it; the
