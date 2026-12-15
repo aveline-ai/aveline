@@ -38,7 +38,7 @@ defmodule Aveline.Docs do
   alias Aveline.Agents.Agent
   alias Aveline.Chat.{AgentCommands, Facts, Limiter, People, Scope, Wire}
   alias Aveline.Chat.Store, as: ChatStore
-  alias Aveline.Docs.{Commands, Json, Links, Refusal, Search, Store, Tallies, Tally, Version, Views}
+  alias Aveline.Docs.{Commands, Json, Links, Refusal, Search, Store, Tallies, Version, Views}
   alias Aveline.Docs.Rules, as: Docs
   alias Aveline.Docs.Store.Tags
 
@@ -97,8 +97,8 @@ defmodule Aveline.Docs do
 
   @doc """
   `GET docs?q=&tag=&before=`: `{docs, more}`; the orientation first on the
-  first page. With `counts=1`, `count`, `total` and, without a search,
-  `tag_counts` too (`Aveline.Docs.Tally`).
+  first page. With `counts=1`, `count` and `total` too (docs/api.md,
+  "Counts").
   """
   @spec list_json(Scope.t(), who(), term()) :: answer()
   def list_json(scope, who, params) do
@@ -130,7 +130,7 @@ defmodule Aveline.Docs do
 
       tally =
         if list.counts,
-          do: Tallies.tried(fn -> searched_tally(count, Tallies.total(scope, Tallies.everything())) end)
+          do: Tallies.tried(fn -> {count, Tallies.total(scope, Tallies.everything())} end)
 
       {:ok,
        ok(
@@ -144,10 +144,6 @@ defmodule Aveline.Docs do
        )}
     end
   end
-
-  # A search's counts: none by tag, as one more tag can change whether
-  # every word or any word is asked for.
-  defp searched_tally(count, total), do: %Tally{total: total, count: count, tags: nil}
 
   # A caller's minute of searches (people and both kinds of agent): the
   # page's box waits for a pause in the typing before it asks.
@@ -244,7 +240,12 @@ defmodule Aveline.Docs do
         do: List.wrap(Store.orientation(scope)),
         else: []
 
-    tally = if list.counts, do: Tallies.tried(fn -> Tallies.tally(scope, Tallies.everything(), list.tags) end)
+    tally =
+      if list.counts,
+        do:
+          Tallies.tried(fn ->
+            {Store.view_count(scope, %{tags: [list.tags]}), Tallies.total(scope, Tallies.everything())}
+          end)
 
     {:ok,
      ok(
@@ -269,7 +270,7 @@ defmodule Aveline.Docs do
   # its order, paged by offset; `column` (a tag of its scope, or `none`)
   # narrows to one column of its board. `{docs, more, view, count}` (`view`
   # as it is now: what its reader says the docs are of); with
-  # `counts=1`, `total` (the view's own) and, without a search, `tag_counts` too.
+  # `counts=1`, `total` (the view's own) too.
   defp view_list_json(scope, who, params) do
     with {:ok, view} <- find_view(scope, params["view"]),
          {:ok, q} <- Aveline.Docs.SearchRules.query(params["q"]),
@@ -279,7 +280,7 @@ defmodule Aveline.Docs do
          :ok <- if(q, do: may_search(who), else: :ok) do
       o = %{
         q: q,
-        tags: Enum.uniq(view.tags ++ tags),
+        tags: [view.tags, tags],
         edited_days: view.edited_days,
         sort: view.sort,
         column: column
@@ -295,7 +296,7 @@ defmodule Aveline.Docs do
           deadline!.()
 
           if tally?,
-            do: {page, Json.counts(Tallies.tried(fn -> view_tally(scope, view, o) end))},
+            do: {page, Json.counts(Tallies.tried(fn -> {Store.view_count(scope, o), Tallies.total(scope, view)} end))},
             else: {page, [{"count", Store.view_count(scope, o)}]}
         end)
 
@@ -312,9 +313,6 @@ defmodule Aveline.Docs do
       end
     end
   end
-
-  defp view_tally(scope, view, %{q: nil, tags: tags}), do: Tallies.tally(scope, view, tags -- view.tags)
-  defp view_tally(scope, view, o), do: searched_tally(Store.view_count(scope, o), Tallies.total(scope, view))
 
   defp find_view(scope, slug) do
     case Docs.view_slug?(slug) && Views.get(scope, slug) do
@@ -338,7 +336,7 @@ defmodule Aveline.Docs do
          :ok <- if(q, do: may_search(who), else: :ok) do
       base = %{
         q: q,
-        tags: Enum.uniq(view.tags ++ tags),
+        tags: [view.tags, tags],
         edited_days: view.edited_days,
         sort: view.sort
       }
@@ -411,7 +409,7 @@ defmodule Aveline.Docs do
     {:ok,
      ok(
        note(who) ++
-         case Tallies.tried(fn -> Tallies.views(scope) end) do
+         case Tallies.tried(fn -> Tallies.views(scope, all) end) do
            nil ->
              [{"views", Enum.map(all, &Json.listed_view(&1, nil))}]
 

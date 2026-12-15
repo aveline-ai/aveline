@@ -331,9 +331,10 @@ read through a read-only login of its own, `<lane database>_qr`, made and
 dropped by the smoke (a Postgres user that may not create roles skips
 the queries half, and says so); a query saved on it and run; a chart of it in a doc and in a message.
 Then the rail's filters (its own walk, `filters`, at 1280 and 390, on 61
-docs): two tags picked with the list still open, the counts past a page,
-what is on in sight with the list at its end, a tag in the place of
-another of its scope, a view kept while a doc of it is read, back and
+docs): two tags picked with the list still open, then two of one scope in one
+chip, how many past a page,
+what is on in sight with the list at its end, a view of two of a scope
+narrowed to one, a view kept while a doc of it is read, back and
 forward, Save as view, Manage tags and back, the focus and the keys; and
 with the page open, a tag used for the first time picked, the view shown
 changed and then deleted from elsewhere, a new view half typed found again.

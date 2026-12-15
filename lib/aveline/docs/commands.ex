@@ -416,7 +416,7 @@ defmodule Aveline.Docs.Commands do
     end
   end
 
-  @doc "A tag filter (`tag=a,b`): tag names, separated by commas, each once, sixteen at most."
+  @doc "A tag filter (`tag=a,b`): tag names, separated by commas, each once, sixteen at most; what they ask is `Aveline.Docs.TagFilter`'s."
   @spec tag_filter(term()) :: {:ok, [String.t()]} | {:error, Refusal.t()}
   def tag_filter(nil), do: {:ok, []}
   def tag_filter(""), do: {:ok, []}

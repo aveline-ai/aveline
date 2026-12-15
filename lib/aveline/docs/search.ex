@@ -32,7 +32,7 @@ defmodule Aveline.Docs.Search do
   """
 
   alias Aveline.Chat.{Scope, Store}
-  alias Aveline.Docs.SearchRules
+  alias Aveline.Docs.{SearchRules, TagFilter}
   alias Aveline.Repo
 
   @lang "english"
@@ -91,7 +91,7 @@ defmodule Aveline.Docs.Search do
       to_tsvector(qs.cfg, translate(array_to_string(d.tags, ' '), ':-', '  ')) AS vx,
       __DOC_VECTOR__ AS vd
       OFFSET 0) v
-    WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND d.tags @> $7::text[]
+    WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND __TAGS__
       AND (v.vd || v.vq || v.vx) @@ qs.mq
   ),
   top AS (
@@ -106,7 +106,7 @@ defmodule Aveline.Docs.Search do
     CROSS JOIN LATERAL (SELECT ts_filter(h.vd, '{a}') AS vt, ts_filter(h.vd, '{b}') || h.vx AS vs,
       ts_filter(h.vd, '{c}') AS vb OFFSET 0) f
     ORDER BY tier DESC, rank DESC, h.inserted_at DESC, h.id DESC
-    LIMIT $8
+    LIMIT $7
   )
   SELECT t.slug, t.title, t.summary, t.tags, t.version, t.orientation, t.why,
     t.actor_kind, t.actor_role, t.actor_user::text, (SELECT u.username FROM users u WHERE u.id = t.actor_user),
@@ -200,8 +200,8 @@ defmodule Aveline.Docs.Search do
   @doc """
   The docs matching `q`, best first, at most #{@results}: `{:ok,
   %{matched: "all" | "any", count, results: [result]}}`, or `{:error, :slow}`
-  when the statement timeout ran out. `tags` narrows to docs carrying
-  every one. A result is the doc's list fields and `matched_in`,
+  when the statement timeout ran out. `tags` narrows to the docs that
+  answer them (`Aveline.Docs.TagFilter`). A result is the doc's list fields and `matched_in`,
   `matched_questions` (parts) and `snippets` (`%{heading, parts}`);
   `count`, every doc the search matches, past its best #{@results} too.
   """
@@ -210,8 +210,9 @@ defmodule Aveline.Docs.Search do
     w = SearchRules.words(q, opts)
     limit = Keyword.get(opts, :limit, @results)
     lang = @lang
-    sql = search_sql(lang)
-    params = fn all? -> [lang, w.all, w.last, w.head, w.any, all?, tags, limit] end
+    {carry, tag_params} = TagFilter.sql([tags], 8)
+    sql = String.replace(search_sql(lang), "__TAGS__", carry)
+    params = fn all? -> [lang, w.all, w.last, w.head, w.any, all?, limit | tag_params] end
 
     timed(fn ->
       case Store.run!(scope, sql, params.(true)).rows do

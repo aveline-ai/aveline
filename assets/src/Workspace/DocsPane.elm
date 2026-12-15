@@ -225,16 +225,9 @@ type alias Model =
     , filter : List String
     , asked : Int
 
-    -- How many docs there are, and what each tag would leave; whether
-    -- that is of what is on now (`counted`: not while it is asked again);
-    -- whether a change to the filter is still being asked (the rows shown
-    -- are the last ones).
+    -- How many docs there are, as the rows shown were answered; whether a
+    -- change to the filter is still being asked (the rows are the last ones).
     , tally : Maybe Tally
-    , counted : Bool
-
-    -- How many, as the rows shown were answered: a newer `tally` (Filter
-    -- opened) is of docs that are not in them.
-    , shown : Maybe Tally
     , settling : Bool
     , menu : Menu
     , list : Load (List Item)
@@ -266,7 +259,6 @@ type alias Model =
 
 type Msg
     = GotList Int Bool (Result Api.Error Page)
-    | GotCounts Int (Result Api.Error Page)
     | GotTags (Result Api.Error (List Tag))
     | GotDoc ( String, Maybe Int ) (Result Api.Error Doc)
     | GotHistory String (Result Api.Error History)
@@ -336,8 +328,6 @@ init ctx at =
             , filter = []
             , asked = 0
             , tally = Nothing
-            , counted = False
-            , shown = Nothing
             , settling = False
             , menu = Closed
             , list = Waiting
@@ -408,7 +398,6 @@ show ctx at model00 =
                         , answers = []
                         , more = Nothing
                         , tally = Nothing
-                        , shown = Nothing
                     }
 
         ( done, cmd ) =
@@ -435,7 +424,7 @@ refetch ctx model =
                     model.list
 
         next =
-            { model | asked = model.asked + 1, loadingMore = False, counted = False, list = waiting }
+            { model | asked = model.asked + 1, loadingMore = False, list = waiting }
     in
     ( next, fetchList ctx next False )
 
@@ -603,23 +592,6 @@ detailOpen model =
 
 fetchList : Context -> Model -> Bool -> Cmd Msg
 fetchList ctx model more =
-    askList ctx model more (GotList model.asked more)
-
-
-{-| How many docs there are now, the rows left as they are. A search has
-no count a tag to ask for.
--}
-fetchCounts : Context -> Model -> Cmd Msg
-fetchCounts ctx model =
-    if String.trim model.query == "" then
-        askList ctx model False (GotCounts model.asked)
-
-    else
-        Cmd.none
-
-
-askList : Context -> Model -> Bool -> (Result Api.Error Page -> Msg) -> Cmd Msg
-askList ctx model more toMsg =
     let
         q =
             [ if String.trim model.query == "" then
@@ -671,7 +643,7 @@ askList ctx model more toMsg =
             TagFilter.tallyDecoder
             (TagFilter.optional "view" V.viewDecoder)
         )
-        toMsg
+        (GotList model.asked more)
 
 
 {-| How long the search box waits after the last key before it asks, in
@@ -940,13 +912,6 @@ update ctx msg model =
 
                                     else
                                         found.tally
-                                , counted = not more || model.counted
-                                , shown =
-                                    if more then
-                                        model.shown
-
-                                    else
-                                        found.tally
                                 , list =
                                     case ( more, model.list ) of
                                         ( True, Got old ) ->
@@ -966,29 +931,12 @@ update ctx msg model =
                             , loadingMore = False
                             , settling = False
                             , tally = Nothing
-                            , shown = Nothing
                             , more = Nothing
                             , viewGone = model.viewSlug /= Nothing && Api.errorCode e == "not_found"
                           }
                         , Cmd.none
                         , Nothing
                         )
-
-        GotCounts asked result ->
-            if asked /= model.asked then
-                ( model, Cmd.none, Nothing )
-
-            else
-                case result of
-                    Ok found ->
-                        told ctx True found.view model { model | tally = found.tally, counted = True }
-
-                    Err e ->
-                        if model.viewSlug /= Nothing && Api.errorCode e == "not_found" then
-                            again ctx model
-
-                        else
-                            ( model, Cmd.none, Nothing )
 
         GotTags result ->
             ( { model
@@ -1063,7 +1011,7 @@ update ctx msg model =
             let
                 -- How many is of the words before: not said of these.
                 next =
-                    { model | query = words, asked = model.asked + 1, tally = Nothing, shown = Nothing, counted = False }
+                    { model | query = words, asked = model.asked + 1, tally = Nothing }
             in
             if String.trim words == "" then
                 ( next, fetchList ctx next False, Nothing )
@@ -1116,9 +1064,8 @@ update ctx msg model =
             )
 
         OpenFilter byTouch ->
-            -- The tags and their counts are asked again: they may be old,
-            -- and until they come no tag is refused by them.
-            ( { model | menu = FilterOpen { find = "", at = Nothing, pinned = model.filter }, counted = False }
+            -- The tags are asked again: one may have been made elsewhere.
+            ( { model | menu = FilterOpen { find = "", at = Nothing, pinned = model.filter } }
             , Cmd.batch
                 [ ctx.focus
                     (if byTouch then
@@ -1128,7 +1075,6 @@ update ctx msg model =
                         "av-tag-find"
                     )
                 , fetchTags ctx
-                , fetchCounts ctx model
                 ]
             , Nothing
             )
@@ -1209,10 +1155,15 @@ update ctx msg model =
                 ( closed, focus, Nothing )
 
         SaveAsView ->
-            ( { model | views = V.saveAs (viewShown model) model.filter model.views }
-            , ctx.focus "av-view-name"
-            , go ViewNew
-            )
+            case TagFilter.both (viewTags model) model.filter of
+                Just tags ->
+                    ( { model | views = V.saveAs (viewShown model) tags model.views }
+                    , ctx.focus "av-view-name"
+                    , go ViewNew
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
 
         Idle ->
             ( model, Cmd.none, Nothing )
@@ -1260,7 +1211,7 @@ update ctx msg model =
                 (\d ->
                     typed
                         { d
-                            | tags = TagFilter.toggle tag d.tags
+                            | tags = TagFilter.wear tag d.tags
                         }
                 )
 
@@ -1636,7 +1587,7 @@ cleared ctx model =
             { model | query = "" }
 
          else
-            { model | query = "", tally = Nothing, shown = Nothing }
+            { model | query = "", tally = Nothing }
         )
 
 
@@ -1803,11 +1754,11 @@ filterKey ctx key picker model =
         Press ->
             case picker.at |> Maybe.andThen (\i -> List.head (List.drop i rows)) of
                 Just tag ->
-                    if TagFilter.pickable { on = model.filter, fixed = viewTags model, tally = Menus.known model } tag.slug then
-                        update ctx (Filter tag.slug) model
+                    if List.member tag.slug (fixed model) then
+                        ( model, Cmd.none, Nothing )
 
                     else
-                        ( model, Cmd.none, Nothing )
+                        update ctx (Filter tag.slug) model
 
                 Nothing ->
                     ( model, Cmd.none, Nothing )
@@ -1875,6 +1826,16 @@ known model =
 viewTags : Model -> List String
 viewTags model =
     viewShown model |> Maybe.map .tags |> Maybe.withDefault []
+
+
+{-| Those of them that every doc of it carries. One of several it asks for
+is not: picked, it narrows the view to its own docs.
+-}
+fixed : Model -> List String
+fixed model =
+    TagFilter.asked (viewTags model)
+        |> List.filter (\a -> List.length a.tags == 1)
+        |> List.concatMap .tags
 
 
 {-| The view the list shows, as the views say it; none once its list said
@@ -2012,9 +1973,7 @@ openMenu ctx model =
             [ Menus.scrim (CloseMenu True)
             , Menus.filterPanel
                 { on = model.filter
-                , fixed = viewTags model
-                , tally = model.tally
-                , counted = model.counted
+                , fixed = fixed model
                 , pick = Filter
                 , find = FindTag
                 , key = MenuKey
@@ -2167,7 +2126,7 @@ docsTop ctx model =
         -- How many, in words. Every doc's search shows its best rows
         -- alone; a view's pages on.
         count =
-            case model.shown of
+            case model.tally of
                 Just tally ->
                     TagFilter.line
                         { narrowed = searching || model.filter /= []
@@ -2190,7 +2149,7 @@ docsTop ctx model =
         own =
             case viewShown model of
                 Just v ->
-                    List.map (tagChip model) v.tags
+                    List.concatMap (ownView model) (TagFilter.asked v.tags)
                         ++ (case v.editedDays of
                                 Just n ->
                                     [ Html.span [ class "av-on-days" ] [ Html.text (within n) ] ]
@@ -2232,10 +2191,15 @@ docsTop ctx model =
             ]
         , if model.filter /= [] then
             Html.div [ class "av-on", id "av-on" ]
-                [ Html.div [ class "av-on-chips", A.attribute "role" "group", A.attribute "aria-label" "Filtered by" ] (own ++ List.map (onChip model) model.filter)
+                [ Html.div [ class "av-on-chips", A.attribute "role" "group", A.attribute "aria-label" "Filtered by" ] (own ++ List.concatMap (onView model) (TagFilter.asked model.filter))
                 , Html.div [ class "av-on-line" ]
                     [ number
-                    , Html.button [ A.type_ "button", class "av-link-btn", id "av-on-save", E.onClick SaveAsView ] [ Html.text "Save as view" ]
+                    , if TagFilter.both (viewTags model) model.filter == Nothing then
+                        -- No doc, and no view that says why.
+                        Html.text ""
+
+                      else
+                        Html.button [ A.type_ "button", class "av-link-btn", id "av-on-save", E.onClick SaveAsView ] [ Html.text "Save as view" ]
                     , Html.button [ A.type_ "button", class "av-link-btn", id "av-on-clear", E.onClick ClearFilter ] [ Html.text "Clear" ]
                     ]
                 ]
@@ -2273,10 +2237,71 @@ within days =
         "edited within " ++ String.fromInt days ++ " days"
 
 
-{-| A tag that is on: a press takes it off.
+{-| What is on, a chip a thing asked: a tag, which a press takes off, or
+several of one scope, "status: open or done", each taken off by itself.
 -}
-onChip : Model -> String -> Html Msg
-onChip model slug =
+onView : Model -> TagFilter.Asked -> List (Html Msg)
+onView model on =
+    case ( on.scope, on.tags ) of
+        ( Just scope_, _ :: _ :: _ ) ->
+            [ Html.span [ class "av-on-any", A.attribute "role" "group", A.attribute "aria-label" (anyOf scope_ on.tags) ]
+                (anyView scope_ on.tags (\slug -> offBtn model "av-on-one" slug (valueOf slug)))
+            ]
+
+        ( _, tags ) ->
+            List.map (\slug -> offBtn model "av-on-chip" slug slug) tags
+
+
+{-| What the view shown asks for itself, the same words with nothing to
+press.
+-}
+ownView : Model -> TagFilter.Asked -> List (Html msg)
+ownView model on =
+    case ( on.scope, on.tags ) of
+        ( Just scope_, _ :: _ :: _ ) ->
+            [ Html.span [ class "av-on-any is-own" ] (anyView scope_ on.tags (\slug -> tagNamed model slug (valueOf slug))) ]
+
+        ( _, tags ) ->
+            List.map (tagChip model) tags
+
+
+{-| "status: open or done", each value drawn by `value`.
+-}
+anyView : String -> List String -> (String -> Html msg) -> List (Html msg)
+anyView scope_ tags value =
+    let
+        one i slug =
+            if i == 0 then
+                value slug
+
+            else
+                -- "or" never ends a line.
+                Html.span [ class "av-on-or" ] [ Html.span [ class "av-on-word" ] [ Html.text " or " ], value slug ]
+    in
+    Html.span [ class "av-on-word" ] [ Html.text (scope_ ++ ": ") ] :: List.indexedMap one tags
+
+
+anyOf : String -> List String -> String
+anyOf scope_ tags =
+    scope_ ++ ": " ++ String.join " or " (List.map valueOf tags)
+
+
+{-| `open` of `status:open`.
+-}
+valueOf : String -> String
+valueOf slug =
+    case scope slug of
+        Just s ->
+            String.dropLeft (String.length s + 1) slug
+
+        Nothing ->
+            slug
+
+
+{-| A tag that is on, under this name: a press takes it off.
+-}
+offBtn : Model -> String -> String -> String -> Html Msg
+offBtn model look slug name =
     let
         ( color, gone ) =
             case ( knownTag model slug, model.tags ) of
@@ -2291,13 +2316,13 @@ onChip model slug =
     in
     Html.button
         [ A.type_ "button"
-        , class "av-on-chip"
+        , class look
         , classList [ ( "is-gone", gone ) ]
         , id ("av-on-" ++ slug)
         , A.attribute "aria-label" ("Remove " ++ slug)
         , E.onClick (Unfilter slug)
         ]
-        [ dot color, Html.span [ class "av-on-name" ] [ Html.text slug ], Html.span [ class "av-on-x" ] [ Icon.icon "x-mark" Icon.S12 ] ]
+        [ dot color, Html.span [ class "av-on-name" ] [ Html.text name ], Html.span [ class "av-on-x" ] [ Icon.icon "x-mark" Icon.S12 ] ]
 
 
 docsColumn : Context -> Model -> List (Html Msg)
@@ -2435,12 +2460,19 @@ longer known (renamed or deleted since an old version) is muted.
 -}
 tagChip : Model -> String -> Html msg
 tagChip model slug =
+    tagNamed model slug slug
+
+
+{-| The same, under a name of its own (its scope is said beside it).
+-}
+tagNamed : Model -> String -> String -> Html msg
+tagNamed model slug name =
     case knownTag model slug of
         Just tag ->
-            Html.span [ class "av-doc-tag", A.attribute "data-tip" tag.description ] [ dot tag.color, Html.text slug ]
+            Html.span [ class "av-doc-tag", A.attribute "data-tip" tag.description ] [ dot tag.color, Html.text name ]
 
         Nothing ->
-            Html.span [ class "av-doc-tag is-gone", A.attribute "data-tip" "No tag has this name now" ] [ dot "grey", Html.text slug ]
+            Html.span [ class "av-doc-tag is-gone", A.attribute "data-tip" "No tag has this name now" ] [ dot "grey", Html.text name ]
 
 
 knownTag : Model -> String -> Maybe Tag

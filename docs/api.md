@@ -145,8 +145,8 @@ is the unknown answer, as one that names nothing.
 
 | door | body | answer |
 |---|---|---|
-| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total}` and, without `q`, `tag_counts` ("Counts", below); with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
-| `GET docs?view=&column=&offset=&q=&tag=&counts=` | | a view's docs: `{docs, more, view, count}` (`view` as it is now), with `counts=1` (and no `column`) also `total` and, without `q`, `tag_counts` |
+| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total}` ("Counts", below); `tag=`: "Filtering by tags", below; with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
+| `GET docs?view=&column=&offset=&q=&tag=&counts=` | | a view's docs: `{docs, more, view, count}` (`view` as it is now), with `counts=1` (and no `column`) also `total` |
 | `GET docs/:doc?v=&section=` | | `{doc}` (people: with `mentions` and `links`), or `{section}` |
 | `GET docs/:doc/history?before=` | | `{doc: {slug, title, latest, orientation, deleted}, versions, more}` |
 | `POST docs` | `{title, body, summary?, tags?, questions?, why, thread?}` | `{doc}` (`thread`: an agent's quiet line) |
@@ -172,22 +172,26 @@ the Workshop's limits: 60 a minute a caller, two at a time a node
 (`search_busy`), a 2 s statement timeout (`search_slow`), 200 characters,
 no NUL byte (422).
 
+**Filtering by tags.** `tag=` takes tags with commas between them,
+sixteen at most. Tags of one scope (the part before the colon) ask for
+any of them; different scopes, and each tag without one, are all asked:
+`tag=status:open,status:done,decision` is the decisions that are open or
+done. A saved view's `tags` read the same, and may name several of a
+scope (a doc still carries one). `tag=` on a view narrows it: the view's
+own tags are read by the rule, then the added ones, and a doc answers
+both, so `area:web` on a view of `area:metrics` finds nothing. One rule
+(`Aveline.Docs.TagFilter`) for lists, searches, views, boards and counts.
+
 **Counts.** A list asked with `counts=1` says how many docs there are,
 whatever its page shows: `total` before the search and the tags (every
-doc, or the view's), `count` with them (a search's best 20 are not its
-count), and `tag_counts: {<tag>: n}`, how many there would be with that
-tag on too. A tag of a scope that already has one on counts in that one's
-place (a doc carries one a scope); a tag missing from the map would leave
-none. The orientation counts as the doc it is. All of it is one statement
-(`Aveline.Docs.Tallies`) over the rows the list itself reads, this
-workspace's current, undeleted docs, so a count never speaks of a doc its
-reader could not list. A search has no `tag_counts`: it asks for every
-word, or for any word when no doc has them all, by the tags that are on,
-so one more tag can change which and its count would not be its list's.
-A count is an extra: one that fails or takes more than a second is left
-out (`count`, `total` and `tag_counts` all absent), and the docs stand.
-Without `counts` no answer changes; `GET doc-views` always has its counts
-(absent, with `total`, when they could not be had).
+doc, or the view's) and `count` with them (a search's best 20 are not its
+count). The orientation counts as the doc it is. Both are read over the
+rows the list itself reads, this workspace's current, undeleted docs, so
+a count never speaks of a doc its reader could not list. A count is an
+extra: one that fails or takes more than a second is left out (`count`
+and `total` both absent), and the docs stand. Without `counts` no answer
+changes; `GET doc-views` always has its counts (absent, with `total`,
+when they could not be had).
 
 A list narrowed by tags holds the orientation when it carries them, as a
 search and a view always did.

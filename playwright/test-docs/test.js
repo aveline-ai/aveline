@@ -411,7 +411,7 @@ async function filters(browser, width) {
 
   const docs = `${base}/w/${ws.slug}/docs`;
   const title = () => page.locator("#av-views-button").textContent();
-  const chips = () => page.locator(".av-on-chip").evaluateAll((els) => els.map((e) => e.id.replace("av-on-", "")).join(" "));
+  const chips = () => page.locator(".av-on-chip, .av-on-one").evaluateAll((els) => els.map((e) => e.id.replace("av-on-", "")).join(" "));
   const count = () => page.textContent("#av-on-count");
   const focused = () => page.evaluate(() => document.activeElement.id);
   const option = (slug) => page.locator(`[id="av-tag-opt-${slug}"]`);
@@ -441,18 +441,40 @@ async function filters(browser, width) {
   const bar1 = await stableBox(page, ".av-docs-bar");
   const first1 = await stableBox(page, "#av-docs-rows");
   check(bar.y === bar1.y && bar.width === bar1.width && first.y === first1.y, "opening it moves nothing");
-  check((await option("decision").locator(".av-rail-count").textContent()) === "36", "a tag says how many docs it has, past a page");
   await pick("decision");
   await pick("status:open");
   check((await chips()) === "decision status:open" && (await page.locator("#av-tagpick").isVisible()), "two tags picked, the list still open");
   check((await count()) === "12 of 61 docs", `the line says how many of every doc (${await count()})`);
   check((await page.locator("#av-filter .av-filter-n").textContent()) === "2", "Filter says two are on");
-  check((await option("status:done").locator(".av-rail-count").textContent()) === "12", "another status counts with it in that one's place");
-  check((await option("runbook").getAttribute("aria-disabled")) === "true", "a tag that would leave no doc cannot be picked");
-  await shoot(page, `${tag}-12-filter-open`);
   await pick("status:done");
-  check((await chips()) === "decision status:done", "a second status takes the first one's place");
-  check((await option("status:open").getAttribute("aria-selected")) === "false", "and the list says so");
+  const any = page.locator(".av-on-any");
+  check((await any.textContent()) === "status: open or done" && (await chips()) === "decision status:open status:done", "a second status stacks: one chip, any of the two");
+  check((await count()) === "24 of 61 docs", `and it widens the list (${await count()})`);
+  check((await page.locator('#av-tagpick [aria-selected="true"]').count()) === 3, "the list has all three ticked");
+  check((await page.locator("#av-tagpick .av-rail-count").count()) === 0, "and no number");
+  await shoot(page, `${tag}-12-filter-open`);
+  await pick("runbook");
+  await page.locator("#av-docs-none").waitFor();
+  check((await count()) === "0 of 61 docs" && (await page.textContent("#av-docs-none")) === "No doc matches.", "a tag that leaves no doc can be picked, and the list says so");
+  await option("runbook").click();
+  await page.locator('[id="av-on-runbook"]').waitFor({ state: "detached" });
+  await settled();
+  // Each value is its own button, and what a press there hits: 44px of it
+  // under a finger.
+  await page.keyboard.press("Escape");
+  await page.locator("#av-tagpick").waitFor({ state: "detached" });
+  const misses = await any.locator("button").evaluateAll((els, want) =>
+    els.filter((e) => {
+      const r = e.getBoundingClientRect();
+      const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+      return r.width < want || [-want / 2 + 1, 0, want / 2 - 1].some((d) => !e.contains(document.elementFromPoint(x, y + d)));
+    }).length, width < 1024 ? 44 : 24);
+  check(misses === 0, "each of its two has room for a finger");
+  await page.locator('[id="av-on-status:open"]').click();
+  await any.waitFor({ state: "detached" });
+  await settled();
+  check((await chips()) === "decision status:done" && (await count()) === "12 of 61 docs", "one taken off leaves the other, a chip by itself");
+  await page.click("#av-filter");
 
   // By the keyboard: find one, Enter, Escape; the focus goes back.
   await page.fill("#av-tag-find", "data");
@@ -556,6 +578,17 @@ async function filters(browser, width) {
   await until("the new view", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
   check((await chips()) === "", "the new view is on, nothing over it");
 
+  // A view of two of one scope reads the same, plain; one of them picked
+  // narrows it.
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Moving", tags: ["status:open", "status:done"] });
+  await page.goto(`${docs}?view=moving`);
+  await until("its docs", async () => (await count()) === "40 docs");
+  check((await page.textContent(".av-on-any.is-own")) === "status: open or done" && (await page.locator("#av-on button").count()) === 0, "a view of two of a scope says any of them, with nothing to press");
+  await page.click("#av-filter");
+  await pick("status:done");
+  await page.keyboard.press("Escape");
+  check((await count()) === "20 of 40 docs", `one of them picked narrows it (${await count()})`);
+
   // While the page is open: a tag used for the first time, then the view
   // changed, then deleted, each from elsewhere.
   await page.click("#av-views-button");
@@ -563,7 +596,6 @@ async function filters(browser, width) {
   await until("the view", async () => (await title()) === "Web" && (await count()) === "30 docs");
   await papi(owner, "POST", `${W}/docs`, { title: "How to", body: "Words.", tags: ["area:web", "runbook"], why: "First version" });
   await page.click("#av-filter");
-  await until("the new count", async () => (await option("runbook").locator(".av-rail-count").textContent()) === "1");
   await pick("runbook");
   check((await count()) === "1 of 31 docs", `a tag first used since can be picked (${await count()})`);
   await page.click("#av-tagpick-clear");

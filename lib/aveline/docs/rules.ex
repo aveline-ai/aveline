@@ -216,9 +216,23 @@ defmodule Aveline.Docs.Rules do
   kept.
   """
   @spec check_tags(term(), MapSet.t()) :: {:ok, [String.t()]} | {:error, refusal()}
-  def check_tags(nil, _known), do: {:ok, []}
+  def check_tags(tags, known) do
+    with {:ok, tags} <- check_filter(tags, known) do
+      case scopes_twice(tags) do
+        [] -> {:ok, tags}
+        twice -> {:error, {:invalid, :tags, {:scope_twice, twice}}}
+      end
+    end
+  end
 
-  def check_tags(tags, known) when is_list(tags) do
+  @doc """
+  The tags a view asks for, as a doc's are checked but for one thing: it
+  may name several of a scope (any of them, `Aveline.Docs.TagFilter`).
+  """
+  @spec check_filter(term(), MapSet.t()) :: {:ok, [String.t()]} | {:error, refusal()}
+  def check_filter(nil, _known), do: {:ok, []}
+
+  def check_filter(tags, known) when is_list(tags) do
     cond do
       not Enum.all?(tags, &is_binary/1) ->
         {:error, {:invalid, :tags, :not_list}}
@@ -232,15 +246,12 @@ defmodule Aveline.Docs.Rules do
       (unknown = Enum.reject(tags, &MapSet.member?(known, &1))) != [] ->
         {:error, {:invalid, :tags, {:unknown, unknown}}}
 
-      (twice = scopes_twice(tags)) != [] ->
-        {:error, {:invalid, :tags, {:scope_twice, twice}}}
-
       true ->
         {:ok, tags}
     end
   end
 
-  def check_tags(_, _), do: {:error, {:invalid, :tags, :not_list}}
+  def check_filter(_, _), do: {:error, {:invalid, :tags, :not_list}}
 
   defp scopes_twice(tags) do
     tags
@@ -372,7 +383,7 @@ defmodule Aveline.Docs.Rules do
   @spec check_view(map(), MapSet.t(), map()) :: {:ok, map()} | {:error, refusal()}
   def check_view(body, known_tags, base \\ %{}) do
     with {:ok, name} <- view_field(body, base, "name", :name, &check_view_name/1),
-         {:ok, tags} <- view_field(body, base, "tags", :tags, &check_tags(&1, known_tags)),
+         {:ok, tags} <- view_field(body, base, "tags", :tags, &check_filter(&1, known_tags)),
          {:ok, edited} <- view_field(body, base, "edited_days", :edited_days, &check_days/1),
          {:ok, group} <- view_field(body, base, "group_by", :group_by, &check_scope/1),
          {:ok, sort} <- view_field(body, base, "sort", :sort, &one_of(&1, ~w(recent title), :sort)),

@@ -1,10 +1,11 @@
 defmodule AvelineWeb.Workshop.DocsCountsTest do
   @moduledoc """
   A docs list's counts (docs/api.md, "Counts"), held to what the lists
-  themselves show: `count` is how many rows every page together has, and a
-  tag's count how many there would be with that tag picked (in the place of
-  another of its scope). Past a page, with a search, on a view, and never
-  a deleted doc, an old version or another workspace's.
+  themselves show: `count` is how many rows every page together has,
+  `total` how many there are with no tag and no search. And the lists held
+  to what their tags ask (docs/api.md, "Filtering by tags"). Past a page,
+  with a search, on a view, and never a deleted doc, an old version or
+  another workspace's.
   """
   use AvelineWeb.WorkshopCase, async: false
 
@@ -81,13 +82,6 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     Enum.map(answer["docs"], & &1["slug"]) ++ rest
   end
 
-  defp scope_of(tag), do: if(String.contains?(tag, ":"), do: hd(String.split(tag, ":")))
-
-  # The product's rule, said again: a tag picked takes the place of
-  # another of its scope; the others stay.
-  defp with_tag(on, tag),
-    do: Enum.uniq(Enum.reject(on, &(scope_of(&1) && scope_of(&1) == scope_of(tag))) ++ [tag])
-
   defp query(parts, on), do: Enum.join(parts ++ if(on == [], do: [], else: ["tag=" <> Enum.join(on, ",")]), "&")
 
   defp counted(owner, parts, on), do: person_get(owner, "/docs?" <> query(parts ++ ["counts=1"], on)) |> ok!()
@@ -97,15 +91,6 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     where = inspect({parts, on})
     assert answer["count"] == length(walk(owner, query(parts, on))), where
     assert answer["total"] == length(walk(owner, query(Enum.reject(parts, &String.starts_with?(&1, "q=")), []))), where
-
-    # A search has no tag counts (a tag can change whether every word or
-    # any word is asked for); where one is said, it is what its list holds.
-    searched? = Enum.any?(parts, &String.starts_with?(&1, "q="))
-    assert Map.has_key?(answer, "tag_counts") == not searched?, where
-
-    for tag <- @tags, counts = answer["tag_counts"] do
-      assert Map.get(counts, tag, 0) == length(walk(owner, query(parts, with_tag(on, tag)))), "#{tag} on #{where}"
-    end
 
     answer
   end
@@ -131,8 +116,7 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     answer = counted(owner, [], [])
     assert {answer["total"], answer["count"]} == {121, 121}
     assert answer["more"]
-    assert answer["tag_counts"]["decision"] == 72
-    refute Map.has_key?(answer["tag_counts"], "unused")
+    refute Map.has_key?(answer, "tag_counts")
 
     # An agent's list counts the same.
     assert (agent_get("/docs?counts=1&tag=decision") |> ok!())["count"] == 72
@@ -151,14 +135,10 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
           do: holds(owner, ["view=" <> view["slug"]] ++ q, on)
     end
 
-    # Another tag of the view's own scope would leave nothing: no doc has both.
-    assert counted(owner, ["view=web"], [])["tag_counts"] |> Map.keys() |> Enum.filter(&(scope_of(&1) == "area")) ==
-             ["area:web"]
-
     # A view's list without counts=1 still says its count, and no more.
     plain = person_get(owner, "/docs?view=web&tag=decision") |> ok!()
     assert plain["count"] == counted(owner, ["view=web"], ["decision"])["count"]
-    refute Map.has_key?(plain, "total") or Map.has_key?(plain, "tag_counts")
+    refute Map.has_key?(plain, "total")
   end
 
   test "with a search: every doc it matches, past the best twenty it shows" do
@@ -181,8 +161,7 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     assert counted(owner, ["q=the"], [])["count"] == 0
   end
 
-  # Every word or any word is chosen for the tags that are on, so what a
-  # tag would leave is not a part of what is listed, either way.
+  # Every word or any word is chosen for the tags that are on.
   test "a search of several words says only what its own list holds" do
     owner = account("owner")
     for t <- ~w(area:api area:web), do: tag!(owner, t)
@@ -208,7 +187,6 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     once = counted(owner, [], ["area:api"])
     twice = counted(owner, [], ["area:api", "area:api"])
     assert Map.delete(twice, "docs") == Map.delete(once, "docs")
-    assert twice["tag_counts"]["area:web"] == 30
   end
 
   test "a view's docs name the view they are the docs of, as it is now" do
@@ -221,6 +199,127 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     assert %{"slug" => "web", "tags" => ["area:ops"], "edited_days" => nil} = answer["view"]
     assert Enum.all?(answer["docs"], &("area:ops" in &1["tags"]))
     refute Map.has_key?(person_get(owner, "/docs") |> ok!(), "view")
+  end
+
+  # The rule, said again plainly: any of a scope's tags, every scope and
+  # every tag without one.
+  defp answers?(tags, asked) do
+    Enum.all?(asked, fn tag ->
+      case String.split(tag, ":") do
+        [_] -> tag in tags
+        [scope, _] -> Enum.any?(asked, &(String.starts_with?(&1, scope <> ":") and &1 in tags))
+      end
+    end)
+  end
+
+  defp seeded do
+    for i <- 0..119, into: %{} do
+      j = i + 1
+
+      {"doc-#{i}",
+       %{
+         tags:
+           Enum.reject(
+             [
+               Enum.at(["area:api", "area:web", "area:ops", nil], rem(j, 4)),
+               Enum.at(["status:open", "status:done", nil], rem(j, 3))
+             ] ++
+               [if(rem(j, 5) < 3, do: "decision"), if(rem(j, 7) == 0, do: "runbook")],
+             &is_nil/1
+           ),
+         cache: rem(j, 2) == 0,
+         hours: i
+       }}
+    end
+  end
+
+  test "any of a scope's, all of the rest: random tags, on every doc, a search and a view, list and counts" do
+    owner = account("owner")
+    seed(owner)
+    docs = seeded()
+
+    views =
+      for {name, tags, days} <- [
+            {"None", [], nil},
+            {"Two", ["status:open", "status:done"], nil},
+            {"Mixed", ~w(area:api area:web decision), 3}
+          ] do
+        (person_post(owner, "/doc-views", %{"name" => name, "tags" => tags, "edited_days" => days}) |> ok!())["view"]
+      end
+
+    :rand.seed(:exsss, {1, 2, ExUnit.configuration()[:seed]})
+
+    for _ <- 1..60 do
+      on = Enum.take_random(@tags, :rand.uniform(6) - 1)
+      view = Enum.random([nil | views])
+      q? = :rand.uniform(3) == 1
+
+      shown = fn rule ->
+        for {slug, d} <- docs,
+            view == nil or
+              (answers?(d.tags, view["tags"]) and (view["edited_days"] == nil or d.hours < 24 * view["edited_days"])),
+            rule.(d.tags, on),
+            not q? or d.cache,
+            into: MapSet.new(),
+            do: slug
+      end
+
+      expected = shown.(&answers?/2)
+      parts = if(view, do: ["view=" <> view["slug"]], else: []) ++ if(q?, do: ["q=cache"], else: [])
+      where = inspect({parts, on})
+      answer = counted(owner, parts, on)
+      listed = walk(owner, query(parts, on))
+
+      # A search of every doc shows its best twenty.
+      if q? and view == nil,
+        do:
+          assert(
+            MapSet.subset?(MapSet.new(listed), expected) and length(listed) == min(20, MapSet.size(expected)),
+            where
+          ),
+        else: assert(MapSet.new(listed -- ["orientation"]) == expected, where)
+
+      orientation = if on == [] and not q? and (view == nil or view["tags"] == []), do: 1, else: 0
+      assert answer["count"] == MapSet.size(expected) + orientation, where
+
+      # Asked for all at once, as before, two of a scope found nothing:
+      # those answers alone are others now.
+      before = shown.(fn tags, on -> Enum.all?(on, &(&1 in tags)) end)
+      scopes = for t <- on, String.contains?(t, ":"), do: hd(String.split(t, ":"))
+      assert if(scopes == Enum.uniq(scopes), do: before == expected, else: before == MapSet.new()), where
+    end
+  end
+
+  test "a view of two of a scope: its count, its board and what is added on top" do
+    owner = account("owner")
+    seed(owner)
+
+    person_post(owner, "/doc-views", %{
+      "name" => "Moving",
+      "tags" => ["status:open", "status:done"],
+      "group_by" => "status",
+      "layout" => "board"
+    })
+    |> ok!()
+
+    assert [%{"count" => 80, "tags" => ["status:open", "status:done"]}] =
+             (person_get(owner, "/doc-views") |> ok!())["views"]
+
+    columns = fn query ->
+      (person_get(owner, "/docs-board?view=moving" <> query) |> ok!())["columns"] |> Map.new(&{&1["tag"], &1["count"]})
+    end
+
+    assert columns.("") == %{"status:open" => 40, "status:done" => 40, "none" => 0}
+    assert columns.("&tag=status:open") == %{"status:open" => 40, "status:done" => 0, "none" => 0}
+    assert columns.("&tag=area:api,area:web") == %{"status:open" => 20, "status:done" => 20, "none" => 0}
+
+    # Added of its own scope, it narrows; another scope's two, any of them.
+    assert holds(owner, ["view=moving"], ["status:open"])["count"] == 40
+    assert holds(owner, ["view=moving"], ["area:api", "area:web"])["count"] == 40
+    assert holds(owner, ["view=moving"], ["unused"])["count"] == 0
+
+    # An agent's `tag=` reads the same.
+    assert (agent_get("/docs?counts=1&tag=status:open,status:done,decision") |> ok!())["count"] == 48
   end
 
   # What a tally asks of the database fails here, whatever it is: its
@@ -251,7 +350,7 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
         ] do
       answer = person_get(owner, path) |> ok!()
       assert length(answer["docs"]) == n, path
-      refute Enum.any?(~w(count total tag_counts), &Map.has_key?(answer, &1)), path
+      refute Enum.any?(~w(count total), &Map.has_key?(answer, &1)), path
     end
 
     views = person_get(owner, "/doc-views") |> ok!()
@@ -267,7 +366,7 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
 
     for path <- ["/docs", "/docs?tag=decision", "/docs?q=cache"] do
       answer = person_get(owner, path) |> ok!()
-      refute Enum.any?(~w(count total tag_counts), &Map.has_key?(answer, &1)), path
+      refute Enum.any?(~w(count total), &Map.has_key?(answer, &1)), path
     end
   end
 
