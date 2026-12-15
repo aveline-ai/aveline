@@ -743,10 +743,11 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 /* How far down a scrolling image is: a track at the stage's right edge
    that stays put (a sticky line of no height at the top of what
    scrolls), its thumb placed by <av-zoom> (`--av-pos-*`). */
+.av-viewer-stage { --av-pos-at: 0px; --av-pos-size: 0px; }
 .av-viewer-pos { display: none; }
 .av-viewer-stage[data-mode="full"] .av-viewer-pos { display: block; position: sticky; top: 0; z-index: 2; height: 0; pointer-events: none; }
 .av-viewer-pos-thumb {
-  position: absolute; right: 3px; top: calc(8px + var(--av-pos-at, 0px)); width: 4px; height: var(--av-pos-size, 0px);
+  position: absolute; right: 3px; top: calc(8px + var(--av-pos-at)); width: 4px; height: var(--av-pos-size);
   border-radius: var(--round-pill); background: var(--fg-muted); box-shadow: 0 0 0 1px var(--surface-sunken);
 }
 /* The mode's toggle in the bar: one box in both states; where there is
