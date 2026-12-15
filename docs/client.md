@@ -403,6 +403,94 @@ history (`GET members/events`: joined, left, removed, promoted, demoted).
 A lobby `members` activity, and the reader's own `role` event, read it
 again.
 
+## The image viewer (`Workspace.Viewer`, `<av-zoom>`)
+
+Every image of the open thread, one at a time, on the dark ground: a bar
+(the count, who and when, the first words, the mode's toggle, the
+original in a new tab, close), the stage under it, arrows at its sides.
+Elm owns which image is open and its mode; `<av-zoom>`
+(`workspace_viewer.js`, one per image, keyed by its id) owns how it is
+looked at.
+
+**Two modes** (`Viewer.Mode`). *Fit*: the whole image inside the stage,
+never enlarged; a double press or a pinch zooms, a drag pans, a swipe
+moves on (as it always was). *Full width*: the image at its own width or
+the stage's, whichever is less (never enlarged), centred, and the stage
+scrolls down by itself: a full page's screenshot is read at its size
+instead of as a strip.
+
+**The rule** (`Viewer.sizing`, pure, a table in
+`assets/tests/ViewerTest.elm`). The modes *differ* when the image at
+full width is a pixel or more taller than the stage; where they do not,
+there is nothing to choose. An image opens at full width when it is
+**long** (more than two and a half times as tall as it is wide) **and**
+fitted would draw it at **under half** its full width; otherwise it
+opens fitted. The first half is there because no one screen is that
+shape (the tallest phones are 2.44): a phone's screenshot at two or
+three pixels a point is 780 to 1320 wide, would "fit at under half" on
+any desktop, and must not open three screens tall, least of all as a
+mock in a grid. So: 1280 by 800 fits on any screen; 1280 by 3600 is
+full width on a desktop (and fitted on a phone, where it is already 55%
+or more of the width); 780 by 4800 is full width on a desktop (780
+wide) and on a phone (390); 3000 by 600 is fitted; 1170 by 2532 is
+fitted everywhere; 1280 by 3000 is fitted (not long enough: the toggle
+is one press). A size not known (zero) is fitted.
+
+**Nothing jumps.** The server sends every image's width and height with
+it, so the mode needs only the stage's size, which `<av-zoom>` says
+(`viewerstage`, detail `{w, h}`: when first measured and when it
+changes). The page keeps the last size of each of the two stages
+(`Viewer.Stages`: a plain image's, and the shorter one over a review's
+dock) while the viewer is open, so the next image's mode is written
+(`data-mode`) in the frame that draws it; on the first image of an
+opening the image is not shown until the mode is written (one frame;
+`.av-viewer-stage:not([data-mode])`). A phone's keyboard is not a
+change of size: the stage says its height without it, so typing a note
+never changes an image's mode. A window resized decides again.
+
+**The toggle** (`#av-viewer-mode`, in the bar before the original): one
+button, one box, `aria-label` "Full width" with `aria-pressed`, its tip
+"Full width (F)" or "Fit to screen (F)". Where the modes do not differ
+it is dim, `aria-disabled`, out of Tab's walk and says "Already at full
+width" (never `disabled`: a disabled button that holds the focus loses
+the keys). A mode chosen is the open image's alone: it goes when the
+viewer moves to another image (`Page.update`), so every image opens as
+the rule says.
+
+**Scrolling** is the browser's own, inside the stage only
+(`overflow-y: auto`, `touch-action: pan-y`, `overscroll-behavior:
+contain`): the wheel, a trackpad, a finger. The bar, the arrows, a
+grid's map, a review's dock and tray are outside it and stay put; the
+page behind never scrolls. The browser's scrollbar is not drawn (it
+would take width on some systems and show nothing on others); a thin
+thumb at the stage's right edge says how far down the image is
+(`.av-viewer-pos`, placed by `<av-zoom>`). Moving to another image
+starts at its top. In a grid the image stands off the stage's top and
+foot by what floats there over its column (the up arrow; the down
+arrow and the map: measured where they are drawn, plus 8px), so its
+first and last lines can be read clear of them. At full width nothing
+zooms (the original in a new tab does); a touch swipe across still
+moves on; a swipe up or down is the scroll's, never a grid's page.
+
+**Keys** (`Viewer.key`, which hands everything else to `Review.key`
+unchanged):
+
+| Key | What it does |
+|---|---|
+| Left, Right | The previous, the next image (a grid: across its variants), scrolling or not |
+| Up, Down | On a grid: its pages, always (never the scroll). Off a grid, on an image that scrolls: a line up or down; otherwise nothing, as before |
+| PageDown, Space | A screen down, on an image that scrolls (Space on a button or a link is that control's press) |
+| PageUp, Shift+Space | A screen up |
+| Home, End | Its top, its foot |
+| F | Fit or Full width, where the modes differ |
+| Escape, Enter, P, Tab | As they were (below, "Keys") |
+
+None of the viewer's own is taken in a text field, while the tray is
+open, or with Ctrl, Alt or the command key. While the image scrolls the
+stage takes the focus in Tab's walk (after the bar: `role="group"`,
+"The image at full width: it scrolls") and the browser scrolls it by
+those keys itself; they are then not taken a second time.
+
 ## Mock grids, and a review of a grid (`Workspace.Viewer`, `Workspace.Review`)
 
 A message with a `grid` draws its images as a table (variants across,
@@ -487,7 +575,8 @@ image when the grid is on an older page not loaded here; an item whose
 image is gone keeps its names, pick and note and says "The image is
 gone." Notes and comments are drawn as text, never Markdown or HTML.
 
-**Keys** (`Review.key`, one table for the viewer): Escape leaves a text
+**Keys** (`Review.key`, the review's part of the viewer's table: "The
+image viewer", above): Escape leaves a text
 field first (the words stay, the focus goes to the viewer or the tray),
 then closes the tray, then the viewer; Enter in the note leaves it
 (never while an input method is composing: `isComposing`, or key code

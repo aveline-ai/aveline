@@ -18,6 +18,19 @@
 // While one is on the page the root carries `av-viewer-open` (the page
 // behind does not scroll). The image's stored size (`data-w`, `data-h`)
 // lays it out before a byte has loaded, so nothing jumps.
+//
+// Elm also decides the image's mode (`Viewer.sizing`, from the stage's
+// size this element says: `viewerstage`, detail {w, h}) and writes it as
+// `data-mode`. "fit" is everything above. "full" (a long screenshot) is
+// the image at its full width (its own pixels or the stage's width, the
+// lesser), in the flow of this element, which then scrolls down itself:
+// the browser's own scroll (wheel, touch, the keys while it has the
+// focus), so nothing here zooms or pans; a horizontal touch swipe still
+// says `viewerswipe`. The image keeps clear of what floats over the
+// stage's ends (a grid's up and down arrows and its map: `pads`), and a
+// thin thumb at the right edge says how far down it is (`place`: the
+// `--av-pos-*` properties, drawn by 05-workspace.css). Until the mode is
+// written the image is not shown, so it is never seen changing mode.
 const DOUBLE_MS = 320;
 const DOUBLE_PX = 28;
 const MOVE_PX = 6;
@@ -32,6 +45,23 @@ const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const Element_ = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
 
 class WorkspaceZoom extends Element_ {
+  static get observedAttributes() {
+    return ["data-mode"];
+  }
+
+  // A mode written or changed: from the top, fitted.
+  attributeChangedCallback() {
+    if (!this.pointers) return;
+    this.scrollTop = 0;
+    this.s = this.fitS;
+    this.dx = 0;
+    this.layout();
+  }
+
+  get full() {
+    return this.dataset.mode === "full";
+  }
+
   connectedCallback() {
     openCount += 1;
     document.documentElement.classList.add("av-viewer-open");
@@ -50,6 +80,12 @@ class WorkspaceZoom extends Element_ {
     this.onMove = (e) => this.move(e);
     this.onUp = (e) => this.up(e);
     this.onWheel = (e) => this.wheel(e);
+    this.onScroll = () => this.place();
+    // On a grid, Up and Down are its pages' (Elm moves): the scrolling
+    // stage with the focus does not also scroll by them.
+    this.onKey = (e) => {
+      if (this.full && e.target === this && this.classList.contains("in-grid") && (e.key === "ArrowUp" || e.key === "ArrowDown")) e.preventDefault();
+    };
     // A click is the ground's (it closes) only when it neither moved nor
     // zoomed nor landed on the image. The press captures the pointer, so
     // the click's target is this element whatever was under it: the image
@@ -67,7 +103,12 @@ class WorkspaceZoom extends Element_ {
     this.addEventListener("pointercancel", this.onUp);
     this.addEventListener("wheel", this.onWheel, { passive: false });
     this.addEventListener("click", this.onClick, true);
-    this.observer = new ResizeObserver(() => this.layout());
+    this.addEventListener("scroll", this.onScroll, { passive: true });
+    this.addEventListener("keydown", this.onKey);
+    this.observer = new ResizeObserver(() => {
+      this.report();
+      this.layout();
+    });
     this.observer.observe(this);
     this.layout();
   }
@@ -82,6 +123,56 @@ class WorkspaceZoom extends Element_ {
     this.removeEventListener("pointercancel", this.onUp);
     this.removeEventListener("wheel", this.onWheel);
     this.removeEventListener("click", this.onClick, true);
+    this.removeEventListener("scroll", this.onScroll);
+    this.removeEventListener("keydown", this.onKey);
+  }
+
+  // The stage's size, said to Elm when it is first known and when it
+  // changes. A phone's keyboard is not a change: over a review's dock the
+  // viewer is as tall as what the keyboard leaves (`--av-vh`), and the
+  // size said is the stage's without it, so typing a note never changes
+  // an image's mode.
+  report() {
+    const b = this.box();
+    const root = document.documentElement;
+    const vh = parseFloat(root.style.getPropertyValue("--av-vh"));
+    const under = this.closest(".av-viewer.has-review") && vh > 0 ? Math.max(0, window.innerHeight - vh) : 0;
+    const said = `${b.width}x${b.height + under}`;
+    if (said === this.said) return;
+    this.said = said;
+    this.dispatchEvent(new CustomEvent("viewerstage", { detail: { w: b.width, h: b.height + under } }));
+  }
+
+  // At full width: how far the image stands off the stage's top and its
+  // foot, so its first and last lines can be read clear of what floats
+  // there (a grid's up and down arrows and its map, where they are over
+  // the image's column), measured from where they are drawn.
+  pads(width) {
+    const pad = { top: 0, bottom: 0 };
+    const viewer = this.closest(".av-viewer");
+    if (!viewer) return pad;
+    const b = this.getBoundingClientRect();
+    const left = b.left + (b.width - width) / 2;
+    for (const el of viewer.querySelectorAll(".av-viewer-nav.is-up, .av-viewer-nav.is-down, .av-viewer-map")) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.right <= left || r.left >= left + width || r.bottom <= b.top || r.top >= b.bottom) continue;
+      if (r.top + r.height / 2 < b.top + b.height / 2) pad.top = Math.max(pad.top, r.bottom - b.top + 8);
+      else pad.bottom = Math.max(pad.bottom, b.bottom - r.top + 8);
+    }
+    return pad;
+  }
+
+  // The thumb: where it is and how long, of a track the stage's height
+  // less 8px at each end.
+  place() {
+    if (!this.full) return;
+    const track = Math.max(0, this.clientHeight - 16);
+    const whole = Math.max(1, this.scrollHeight);
+    const size = Math.max(24, (track * this.clientHeight) / whole);
+    const room = Math.max(1, whole - this.clientHeight);
+    const at = (Math.max(0, track - size) * Math.min(room, Math.max(0, this.scrollTop))) / room;
+    this.style.setProperty("--av-pos-size", `${Math.min(track, size)}px`);
+    this.style.setProperty("--av-pos-at", `${at}px`);
   }
 
   get img() {
@@ -94,7 +185,7 @@ class WorkspaceZoom extends Element_ {
   }
 
   zoomed() {
-    return this.s > this.fitS * 1.001;
+    return !this.full && this.s > this.fitS * 1.001;
   }
 
   // On every size: fitted stays fitted (centred); zoomed keeps its scale
@@ -106,6 +197,7 @@ class WorkspaceZoom extends Element_ {
     if (!was) this.s = this.fitS;
     this.clamp();
     this.apply(false);
+    this.place();
   }
 
   clamp() {
@@ -119,6 +211,20 @@ class WorkspaceZoom extends Element_ {
   apply(animate) {
     const img = this.img;
     if (!img) return;
+    if (this.full) {
+      const width = Math.min(this.w, this.clientWidth);
+      const pad = this.pads(width);
+      img.style.width = `${width}px`;
+      img.style.height = `${(width * this.h) / this.w}px`;
+      img.style.marginTop = `${pad.top}px`;
+      img.style.marginBottom = `${pad.bottom}px`;
+      img.style.transition = animate && !calm() ? "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
+      img.style.transform = this.dx ? `translate(${this.dx}px, 0)` : "none";
+      delete this.dataset.zoomed;
+      return;
+    }
+    img.style.marginTop = "";
+    img.style.marginBottom = "";
     img.style.width = `${this.w}px`;
     img.style.height = `${this.h}px`;
     img.style.transition = animate && !calm() ? "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)" : "none";
@@ -162,14 +268,20 @@ class WorkspaceZoom extends Element_ {
     // A press on a control floating over the stage is the control's.
     if (e.target.closest && e.target.closest("button, a")) return;
     this.suppress = false;
-    try { this.setPointerCapture(e.pointerId); } catch (_) {}
+    // At full width the browser scrolls (a touch that goes down the
+    // image is taken from here: pointercancel); only a touch is followed,
+    // for a swipe across.
+    if (this.full && e.pointerType === "mouse") return;
+    if (!this.full) {
+      try { this.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     this.pointers.set(e.pointerId, this.local(e));
     if (this.pointers.size === 1) {
       const p = this.local(e);
       this.start = { px: p.x, py: p.y, x: this.x, y: this.y, at: e.timeStamp };
       this.gesture = "press";
       this.moved = false;
-    } else if (this.pointers.size === 2) {
+    } else if (this.pointers.size === 2 && !this.full) {
       const [a, b] = [...this.pointers.values()];
       this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: this.s, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, x: this.x, y: this.y };
       this.gesture = "pinch";
@@ -235,9 +347,12 @@ class WorkspaceZoom extends Element_ {
       this.suppress = true;
       const dx = p.x - this.start.px;
       const dy = p.y - this.start.py;
-      const go = Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.2;
+      // At full width a touch the browser took (it scrolls) is no swipe,
+      // and up or down is the scroll's, never a grid's page.
+      const taken = this.full && e.type === "pointercancel";
+      const go = !taken && Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.2;
       // Up or down: a grid's pages (`viewerswipev`; nothing listens off a grid).
-      const goV = !go && Math.abs(dy) > SWIPE_PX && Math.abs(dy) > Math.abs(dx) * 1.2;
+      const goV = !this.full && !go && Math.abs(dy) > SWIPE_PX && Math.abs(dy) > Math.abs(dx) * 1.2;
       this.dx = 0;
       this.apply(!go);
       if (go) this.dispatchEvent(new CustomEvent("viewerswipe", { detail: dx < 0 ? 1 : -1 }));
@@ -248,7 +363,7 @@ class WorkspaceZoom extends Element_ {
       this.suppress = true;
       return;
     }
-    if (gesture !== "press" || e.type === "pointercancel") return;
+    if (gesture !== "press" || e.type === "pointercancel" || this.full) return;
     // A press that did not move: the second of two close ones toggles the
     // zoom. Only on the image (or anywhere while zoomed): a press on the
     // ground around a fitted image is the ground's (it closes).
@@ -264,6 +379,12 @@ class WorkspaceZoom extends Element_ {
   }
 
   wheel(e) {
+    // At full width the wheel is the browser's scroll; with ctrl or cmd
+    // it is nothing (never the browser's own zoom of the page).
+    if (this.full) {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+      return;
+    }
     e.preventDefault();
     const p = this.local(e);
     if (e.ctrlKey || e.metaKey) {

@@ -8,7 +8,10 @@
 // them, the owner ships, `approved` and `spend`; a release with who
 // recorded it; a form answered in the browser and read by the agent; a
 // mock grid posted by the agent and reviewed by the member (picked, noted,
-// kept across a reload, sent, read by the agent);
+// kept across a reload, sent, read by the agent); a long screenshot in
+// the viewer (full width, scrolling inside the stage, fitted by the
+// toggle, the next image fitted, the page behind still) and as a grid's
+// cell (the dock stays put, the ends clear of the arrows and the map);
 // unread and the bell; pin and archive; another workspace's list and
 // topics; the unknown page for the stranger and for a thread id that
 // names nothing. Dark (the one scheme). It throws on the first thing that
@@ -25,7 +28,7 @@
 // that adds a member until invites (PR 7). The guard has already refused
 // any database that is not a fresh lane's. Screenshots go to
 // playwright/screenshots/test-chat (or $SHOTS).
-const { BASE: base, launch, serverUp, stableBox } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
 const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
@@ -50,6 +53,215 @@ fs.writeFileSync(
   png,
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNkYPjPwMDAxMDAwMDAAAAZBAEBn8aqTQAAAABJRU5ErkJggg==", "base64"),
 );
+
+// A screenshot of a page `width` by `height` (a full page's, when it is
+// taller than a screen): numbered bands, so a still shows how far down
+// the viewer is.
+async function pageShot(browser, width, height) {
+  const ctx = await browser.newContext({ viewport: { width, height: Math.min(height, 800) }, colorScheme: "dark" });
+  const p = await ctx.newPage();
+  const bands = Array.from({ length: Math.ceil(height / 200) }, (_, i) => {
+    const h = Math.min(200, height - i * 200);
+    return `<div style="box-sizing:border-box;height:${h}px;padding:16px 24px;border-top:2px solid #3a4150;background:${i % 2 ? "#1b1f27" : "#232936"}">Section ${i + 1}: ${i * 200}px down a ${width} by ${height} page</div>`;
+  }).join("");
+  await p.setContent(`<body style="margin:0;color:#e8eaf0;font:20px/1.4 sans-serif">${bands}</body>`);
+  const shot = await p.screenshot({ fullPage: true });
+  await ctx.close();
+  return shot;
+}
+
+// The viewer's stage as it is drawn: its box, the image's, how far it is
+// scrolled and how much there is, its mode.
+async function stageNow(page) {
+  await stableBox(page, ".av-viewer-img");
+  return page.evaluate(() => {
+    const stage = document.querySelector("#av-viewer-stage");
+    const r = stage.getBoundingClientRect();
+    const i = stage.querySelector(".av-viewer-img").getBoundingClientRect();
+    return {
+      mode: stage.dataset.mode,
+      left: r.left, top: r.top, width: r.width, height: r.height, bottom: r.bottom,
+      img: { left: i.left, top: i.top, width: i.width, height: i.height, bottom: i.bottom },
+      scrollTop: stage.scrollTop, scrollHeight: stage.scrollHeight, clientHeight: stage.clientHeight,
+    };
+  });
+}
+
+// What must not move behind or over a scrolling image: the document, the
+// thread's log, and the viewer's own controls.
+async function around(page, selectors) {
+  const boxes = [];
+  for (const sel of selectors) boxes.push(`${sel} ${await box(page, sel)}`);
+  const scrolls = await page.evaluate(() => [window.scrollY, document.querySelector("#av-log").scrollTop].join(","));
+  return `${boxes.join(" | ")} | ${scrolls}`;
+}
+
+const scrolledTo = (page, holds, what) =>
+  page.waitForFunction(holds, null, { timeout: 8000 }).catch(() => {
+    throw new Error(`FAILED: waited for ${what}`);
+  });
+
+// A long screenshot in the viewer (docs/client.md, "The image viewer"),
+// as `reader` sees it: `ids` are a full page's shot (`w` by `h`) and an
+// ordinary one, one after the other in the thread.
+async function longShotWalk(reader, tag, [tallId, plainId], [w, h]) {
+  const narrow = reader.viewportSize().width < 600;
+  await reader.waitForSelector(`#av-thumb-${tallId}`, { timeout: 8000 });
+  await reader.click(`#av-thumb-${tallId}`);
+  await reader.waitForSelector('#av-viewer-stage[data-mode="full"]');
+  const still = ["#av-viewer-mode", "#av-viewer-x", "#av-viewer-count", "#av-viewer-next", ".av-viewer-frame"];
+  const before = await around(reader, still);
+  const opened = await stageNow(reader);
+  const fullWidth = Math.min(w, opened.width);
+  // The rule (Viewer.sizing): fitted it would be under half that width.
+  check((w * opened.height) / h < fullWidth / 2, `(fitted, the long shot would be ${Math.round((w * opened.height) / h)}px wide of ${fullWidth})`);
+  check(Math.abs(opened.img.width - fullWidth) <= 1, `a long screenshot opens at its full width (${Math.round(opened.img.width)}px in a ${Math.round(opened.width)}px stage)`);
+  check(Math.abs(opened.img.height - (fullWidth * h) / w) <= 1 && opened.scrollHeight > opened.clientHeight, `and the stage scrolls (${opened.scrollHeight}px in ${opened.clientHeight}px)`);
+  check(opened.scrollTop === 0 && Math.abs(opened.img.top - opened.top) <= 1, "from its top");
+  check((await reader.getAttribute("#av-viewer-mode", "aria-pressed")) === "true" && (await reader.getAttribute("#av-viewer-mode", "aria-disabled")) === "false", "the toggle says full width is on");
+  check((await reader.locator(".av-viewer-pos-thumb").isVisible()), "a thumb says there is more below");
+  await shoot(reader, `${tag}-09d-long-top`);
+  // The wheel scrolls the image, in the stage.
+  await reader.mouse.move(opened.left + opened.width / 2, opened.top + opened.height / 2);
+  await reader.mouse.wheel(0, 500);
+  await scrolledTo(reader, () => document.querySelector("#av-viewer-stage").scrollTop >= 400, "the wheel to scroll the image");
+  check(true, "the wheel scrolls the image");
+  // The keys, with the focus on the dialog: End, Home, PageDown, Space.
+  await reader.keyboard.press("End");
+  await scrolledTo(reader, () => { const s = document.querySelector("#av-viewer-stage"); return Math.abs(s.scrollTop + s.clientHeight - s.scrollHeight) <= 1; }, "End to reach the bottom");
+  const ended = await stageNow(reader);
+  check(Math.abs(ended.img.bottom - ended.bottom) <= 1, "End reaches the image's last line, at the stage's foot");
+  await shoot(reader, `${tag}-09e-long-bottom`);
+  await reader.keyboard.press("Home");
+  await scrolledTo(reader, () => document.querySelector("#av-viewer-stage").scrollTop === 0, "Home to reach the top");
+  await reader.keyboard.press("PageDown");
+  await scrolledTo(reader, () => document.querySelector("#av-viewer-stage").scrollTop > 100, "PageDown to scroll");
+  const paged = (await stageNow(reader)).scrollTop;
+  await reader.keyboard.press("Space");
+  await reader.waitForFunction((was) => document.querySelector("#av-viewer-stage").scrollTop > was, paged, { timeout: 8000 });
+  check(true, "Home, PageDown and Space scroll it from the dialog");
+  // Tab reaches the stage after the bar; there the browser scrolls it.
+  await reader.focus("#av-viewer-x");
+  await reader.keyboard.press("Tab");
+  await reader.waitForFunction(() => document.activeElement?.id === "av-viewer-stage");
+  check((await reader.getAttribute("#av-viewer-stage", "aria-label")) === "The image at full width: it scrolls", "the scrolling stage takes the focus and says what it is");
+  await reader.keyboard.press("Home");
+  await scrolledTo(reader, () => document.querySelector("#av-viewer-stage").scrollTop === 0, "Home on the stage to reach the top");
+  // (The browser glides there: the next key once it has come to rest.)
+  await stableProp(reader, "#av-viewer-stage", "scrollTop");
+  await reader.keyboard.press("PageDown");
+  await scrolledTo(reader, () => document.querySelector("#av-viewer-stage").scrollTop > 100, "PageDown on the stage to scroll");
+  const once = await stableProp(reader, "#av-viewer-stage", "scrollTop");
+  check(once < opened.clientHeight, `a key on the focused stage scrolls once, not twice (${Math.round(once)}px of a ${opened.clientHeight}px screen)`);
+  check((await around(reader, still)) === before, "nothing else moved: the bar, the arrows, the stage's frame, the thread behind");
+  // The toggle fits it; F brings full width back.
+  await reader.click("#av-viewer-mode");
+  await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
+  const fit = await stageNow(reader);
+  check(fit.img.height <= fit.height + 1 && fit.img.top >= fit.top - 1 && fit.scrollTop === 0, `the toggle fits it whole in the stage (${Math.round(fit.img.width)} by ${Math.round(fit.img.height)}px)`);
+  check((await reader.getAttribute("#av-viewer-mode", "aria-pressed")) === "false", "and says so");
+  check((await around(reader, still)) === before, "the toggle moved nothing but the image");
+  await shoot(reader, `${tag}-09f-long-fitted`);
+  // The next image opens as the rule says: fitted, with nothing to choose.
+  await reader.keyboard.press("ArrowRight");
+  await reader.waitForFunction((id) => document.querySelector(".av-viewer-img")?.getAttribute("src")?.endsWith(`/files/${id}`), plainId);
+  await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
+  const plain = await stageNow(reader);
+  check(plain.scrollHeight <= plain.clientHeight && plain.img.height <= plain.height + 1, "the next image, an ordinary one, opens fitted");
+  check((await reader.getAttribute("#av-viewer-mode", "aria-disabled")) === "true" && (await box(reader, "#av-viewer-mode")) === before.split(" | ")[0].replace("#av-viewer-mode ", ""), "its toggle has nothing to choose, in the same box");
+  await reader.keyboard.press("f");
+  await reader.keyboard.press("PageDown");
+  await reader.keyboard.press("ArrowLeft");
+  // Back on the long one: the mode chosen for it is gone, the rule's again, from the top.
+  await reader.waitForFunction((id) => document.querySelector(".av-viewer-img")?.getAttribute("src")?.endsWith(`/files/${id}`), tallId);
+  await reader.waitForSelector('#av-viewer-stage[data-mode="full"]');
+  check((await stageNow(reader)).scrollTop === 0, "back on the long one, it is at full width again, from its top");
+  await reader.keyboard.press("f");
+  await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
+  await reader.keyboard.press("f");
+  await reader.waitForSelector('#av-viewer-stage[data-mode="full"]');
+  check(true, "F fits it and brings full width back");
+  if (narrow) {
+    // A finger: a drag up the image scrolls it (the browser's own scroll).
+    const client = await reader.context().newCDPSession(reader);
+    const x = Math.round(opened.left + opened.width / 2);
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: 600 }] });
+    for (const y of [560, 500, 420, 340, 260]) await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await scrolledTo(reader, () => document.querySelector("#av-viewer-stage").scrollTop > 100, "a touch drag to scroll the image");
+    check(true, "a finger's drag scrolls it");
+    await client.detach();
+  }
+  check((await around(reader, still)) === before, "and still nothing else moved");
+  await reader.keyboard.press("Escape");
+  await reader.waitForSelector(".av-viewer", { state: "detached" });
+}
+
+// A long cell of a grid under review: it scrolls over the dock, which
+// stays put; its ends stand clear of the grid's arrows and map; Up and
+// Down are still the grid's. `ids`: the long cell, and a longish one (780
+// by 2200) that a phone fits.
+async function longCellWalk(reader, tag, [tallId, longishId]) {
+  const narrow = reader.viewportSize().width < 600;
+  await reader.waitForSelector(`#av-thumb-${tallId}`, { timeout: 8000 });
+  await reader.click(`#av-thumb-${tallId}`);
+  await reader.waitForSelector('#av-viewer-stage.in-grid[data-mode="full"]');
+  const still = ["#av-viewer-pick", "#av-viewer-note", "#av-viewer-tray", ".av-viewer-dock", "#av-viewer-map", "#av-viewer-up", "#av-viewer-down", "#av-viewer-mode", ".av-viewer-frame"];
+  const before = await around(reader, still);
+  // Over the image's column: is `sel` clear of it, above or below?
+  const clear = (sel, side) =>
+    reader.evaluate(([s, where]) => {
+      const el = document.querySelector(s).getBoundingClientRect();
+      const img = document.querySelector(".av-viewer-img").getBoundingClientRect();
+      if (el.right <= img.left || el.left >= img.right) return true;
+      return where === "above" ? el.bottom <= img.top + 1 : el.top >= img.bottom - 1;
+    }, [sel, side]);
+  const top = await stageNow(reader);
+  check(top.scrollHeight > top.clientHeight, "a long cell of a grid opens at full width and scrolls");
+  check(await clear("#av-viewer-up", "above"), "at its top, the image's first line is clear of the up arrow");
+  await shoot(reader, `${tag}-09g-long-cell`);
+  await reader.keyboard.press("End");
+  await scrolledTo(reader, () => { const s = document.querySelector("#av-viewer-stage"); return s.scrollTop > 0 && Math.abs(s.scrollTop + s.clientHeight - s.scrollHeight) <= 1; }, "End to reach the cell's bottom");
+  check((await clear("#av-viewer-down", "below")) && (await clear("#av-viewer-map", "below")), "at its foot, the image's last line is clear of the down arrow and the map");
+  const foot = (await stageNow(reader)).scrollTop;
+  await reader.keyboard.press("ArrowDown");
+  await reader.keyboard.press("ArrowUp");
+  await reader.keyboard.press("p");
+  await reader.waitForFunction(() => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === "true");
+  check((await stageNow(reader)).scrollTop === foot, "Up and Down are the grid's (one page here: nothing moves), never the scroll's");
+  check((await around(reader, still)) === before, "the dock (Pick, the note, the tray's button), the map and the arrows stayed put");
+  await reader.keyboard.press("p");
+  await reader.waitForFunction(() => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === "false");
+  await shoot(reader, `${tag}-09h-long-cell-foot`);
+  if (narrow) {
+    // The keyboard, on a phone: the dock sits on it, the long cell still
+    // scrolls, and the fitted cell beside it stays fitted (its stage is
+    // short only while the keyboard is up).
+    const visible = (await reader.evaluate(() => window.innerHeight)) - 336;
+    await reader.focus("#av-viewer-note");
+    await keyboard(reader, visible);
+    const dock = await stableBox(reader, ".av-viewer-dock");
+    check(Math.round(dock.y + dock.height) === visible, "with the keyboard up, the dock sits on it over a long cell");
+    const up = await stageNow(reader);
+    check(up.mode === "full" && up.scrollHeight > up.clientHeight && Math.round(up.bottom) < visible, "and the cell still scrolls above it");
+    await shoot(reader, `${tag}-09i-long-cell-keyboard`);
+    await reader.click("#av-viewer-next");
+    await reader.waitForFunction((id) => document.querySelector(".av-viewer-img")?.getAttribute("src")?.endsWith(`/files/${id}`), longishId);
+    await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
+    await reader.focus("#av-viewer-note");
+    await keyboard(reader, null);
+    await keyboard(reader, visible);
+    const short = await stageNow(reader);
+    check((780 * short.height) / 2200 < Math.min(780, short.width) / 2, `(over the keyboard the stage is ${Math.round(short.height)}px: a fresh look would open this at full width)`);
+    check(short.mode === "fit" && short.img.height <= short.height + 1, "a fitted cell stays fitted while the keyboard is up");
+    await keyboard(reader, null);
+    check((await stageNow(reader)).mode === "fit", "and when it goes");
+    await reader.keyboard.press("Escape");
+    await reader.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
+  }
+  await reader.keyboard.press("Escape");
+  await reader.waitForSelector(".av-viewer", { state: "detached" });
+}
 
 // Polls a condition (no fixed sleep): resolves when it holds, throws after 8 s.
 async function until(what, holds) {
@@ -545,6 +757,32 @@ async function run(browser, ownerWidth, memberWidth) {
   check((await stranger.page.request.get(`${base}/papi/workspaces/${wa.slug}/files/${calmHome}`)).status() === 404, "and a stranger is given none of the mocks");
   const otherGrid = await papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { items: [{ image_id: 999999999, picked: true }] });
   check(otherGrid.status === 422 && /not a cell of this grid/.test(otherGrid.body), "the server refuses an image that is no cell of this grid");
+
+  // Long screenshots (docs/client.md, "The image viewer"): the agent
+  // posts a full page's shot and an ordinary one, then a grid of a long
+  // cell beside a longish one; the member reads them.
+  const posted = async (fields, files) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.set(k, v);
+    files.forEach((file, i) => form.append("images[]", new Blob([file], { type: "image/png" }), `shot-${i}.png`));
+    const res = await fetch(`${base}/api/workspaces/${wa.slug}/agent/messages`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form });
+    if (res.status !== 200) throw new Error(`agent images: ${res.status} ${await res.text()}`);
+    return (await res.json()).message.file_ids;
+  };
+  // A desktop's page for the reader at 1280, a phone's (at 2x) at 390.
+  const long = memberWidth < 600 ? [780, 4800] : [1280, 3600];
+  const shotIds = await posted({ thread_id: String(threadId), text: "The whole page, and the top of it." }, [await pageShot(browser, ...long), await pageShot(browser, 1280, 800)]);
+  check(shotIds.length === 2, `the agent posts a full page's screenshot (${long.join(" by ")}) and an ordinary one`);
+  await longShotWalk(reviewer, tag, shotIds, long);
+  const cellIds = await posted(
+    {
+      thread_id: String(threadId),
+      text: "The page, whole and on a phone.",
+      grid: JSON.stringify({ variants: ["Whole", "Phone"], pages: ["Home"], cells: [{ variant: "Whole", page: "Home", image: 0 }, { variant: "Phone", page: "Home", image: 1 }] }),
+    },
+    [await pageShot(browser, ...long), await pageShot(browser, 780, 2200)],
+  );
+  await longCellWalk(reviewer, tag, cellIds);
 
   // Unread and the bell: the agent writes in another thread.
   const other = await agent("POST", "/messages", { title: "Release notes", text: "Shall I write the notes?" });
