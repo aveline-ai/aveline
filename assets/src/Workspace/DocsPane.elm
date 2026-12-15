@@ -542,11 +542,12 @@ draftKey at =
             Nothing
 
 
-{-| Whether any draft has words not saved (the page's guard).
+{-| Whether any draft has words not saved, or a move on a board no answer
+yet (the page's guard).
 -}
 unsaved : Model -> Bool
 unsaved model =
-    Dict.values model.drafts |> List.any .changed
+    V.moving model.views || (Dict.values model.drafts |> List.any .changed)
 
 
 {-| The editor is open (a doc's or a new one's): it takes the page's
@@ -1522,7 +1523,18 @@ update ctx msg model =
                     else
                         ( next, Cmd.none, Nothing )
             in
-            ( done, Cmd.batch [ Cmd.map ViewsMsg cmd, more ], to )
+            ( done
+            , Cmd.batch
+                [ Cmd.map ViewsMsg cmd
+                , more
+                , if unsaved model == unsaved done then
+                    Cmd.none
+
+                  else
+                    ctx.guard (unsaved done)
+                ]
+            , to
+            )
 
         QueriesMsg m ->
             let

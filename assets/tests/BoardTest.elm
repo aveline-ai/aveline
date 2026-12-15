@@ -113,6 +113,9 @@ placing =
             let
                 once =
                     move "a" "ticket:doing" board Board.desk
+
+                without =
+                    { board | slug = "another", columns = List.map (\c -> { c | docs = List.filter (\d -> d.slug /= "a") c.docs }) board.columns }
             in
             Expect.all
                 [ \_ -> Board.shown rules once board |> layout |> Expect.equal [ "1 b", "2 a,c", "0 ", "1 d" ]
@@ -123,7 +126,11 @@ placing =
                         |> Maybe.map (.docs >> List.map .tags)
                         |> Expect.equal (Just [ [ "ticket:doing", "web" ], [ "ticket:doing" ] ])
                 , \_ -> move "c" "none" board Board.desk |> (\d -> Board.shown rules d board) |> layout |> Expect.equal [ "2 a,b", "0 ", "0 ", "2 c,d" ]
-                , \_ -> Board.shown rules once { board | slug = "another" } |> layout |> Expect.equal (layout board)
+
+                -- Another view's board of the scope shows it too, when it has the card.
+                , \_ -> Board.shown rules once { board | slug = "another" } |> layout |> Expect.equal [ "1 b", "2 a,c", "0 ", "1 d" ]
+                , \_ -> Board.shown rules (move "a" "ticket:doing" board Board.desk) without |> layout |> Expect.equal (layout without)
+                , \_ -> Board.shown { rules | scope = "area" } once { board | slug = "another" } |> layout |> Expect.equal (layout board)
                 ]
                 ()
 
@@ -209,6 +216,32 @@ unanswered =
                     |> Tuple.first
                     |> List.map (.card >> .slug)
                     |> Expect.equal [ "a", "b" ]
+        , test "moved again on another view's board, it goes from where the first leaves it; a move in another scope is its own" <|
+            \_ ->
+                let
+                    first =
+                        sent (move "a" "ticket:doing" board Board.desk)
+
+                    areas =
+                        { board
+                            | slug = "areas"
+                            , columns =
+                                [ { tag = "area:ci", count = 0, docs = [], more = Nothing }
+                                , { tag = "none", count = 1, docs = [ card "a" [ "ticket:todo" ] ], more = Nothing }
+                                ]
+                        }
+
+                    both =
+                        move "a" "ticket:done" { board | slug = "another" } first
+                            |> Board.queue { rules | scope = "area" } False areas "a" "area:ci"
+                in
+                Expect.all
+                    [ \_ ->
+                        List.map (\m -> ( m.from, m.to )) both.moves
+                            |> Expect.equal [ ( "ticket:todo", "ticket:doing" ), ( "ticket:doing", "ticket:done" ), ( "none", "area:ci" ) ]
+                    , \_ -> Board.fail "a" "No." both |> Tuple.second |> .moves |> List.map .to |> Expect.equal [ "area:ci" ]
+                    ]
+                    ()
         , test "nothing is asked for a card not here, a column not here, or the column it is in" <|
             \_ ->
                 each [ ( "gone", "ticket:done" ), ( "a", "ticket:gone" ), ( "a", "ticket:todo" ) ]
@@ -249,12 +282,12 @@ answers =
                     , \_ -> ( byMenu, d.stale ) |> Expect.equal ( False, True )
                     ]
                     ()
-        , test "confirmed with another board up: that one is asked for again" <|
+        , test "confirmed with another board up: it shows the move, and is asked for again" <|
             \_ ->
                 sent (move "a" "ticket:doing" board Board.desk)
                     |> Board.confirm rules (card "a" []) (Just { board | slug = "another" })
                     |> (\( b, d ) -> ( Maybe.map layout b, d.stale ))
-                    |> Expect.equal ( Just (layout board), True )
+                    |> Expect.equal ( Just [ "1 b", "2 a,c", "0 ", "1 d" ], True )
         ]
 
 

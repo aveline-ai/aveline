@@ -13,6 +13,7 @@ module Workspace.Views exposing
     , isBoard
     , learn
     , moved
+    , moving
     , overBoard
     , refresh
     , saveAs
@@ -112,7 +113,9 @@ type alias Model =
     , menu : Maybe MoveMenu
     , focus : ( Int, String )
     , open : Set String
-    , paging : Set String
+
+    -- The columns whose next page is wanted, and whether it is asked for.
+    , paging : Dict String Bool
     , form : Maybe Form
 
     -- Forms half typed, set aside while another is open; and what Save as
@@ -133,14 +136,14 @@ type Msg
     = GotViews (Result Api.Error ( List View, Maybe Int ))
     | GotBoard String (Result Api.Error Board)
     | ShowAll String
-    | GotPage String (Result Api.Error ( List Card, Maybe String ))
+    | GotPage String String Int (Result Api.Error ( List Card, Maybe String ))
     | Hand Board.Sign
     | AskMove String
     | MoveAt String (Result Dom.Error ( Dom.Element, Dom.Viewport ))
     | MoveKey Key
     | MoveTo String
     | CloseMove
-    | CloseSaid
+    | CloseSaid Bool
     | Moved String (Result Api.Error Card)
     | BoardAgain String Int (Result Api.Error Board)
     | Idle
@@ -160,7 +163,7 @@ type Msg
 
 init : Context -> ( Model, Cmd Msg )
 init ctx =
-    ( { views = Waiting, total = Nothing, board = Waiting, desk = Board.desk, menu = Nothing, focus = ( 0, "" ), open = Set.empty, paging = Set.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
+    ( { views = Waiting, total = Nothing, board = Waiting, desk = Board.desk, menu = Nothing, focus = ( 0, "" ), open = Set.empty, paging = Dict.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
 
 
 {-| The views and their counts, asked again.
@@ -300,36 +303,62 @@ show ctx at model =
     case at of
         DocView slug layout ->
             if isBoard model slug layout then
-                ( { model | board = Waiting, desk = leftAlone model.desk, menu = Nothing, open = Set.empty, paging = Set.empty, form = begun model.form, offered = Nothing }, boardOf ctx slug )
+                ( { model | board = Waiting, desk = leftAlone (model.board == Waiting) model.desk, menu = Nothing, open = Set.empty, paging = Dict.empty, form = begun model.form, offered = Nothing }, boardOf ctx slug )
 
             else
-                ( { model | form = begun model.form, offered = Nothing }, Cmd.none )
+                ( away { model | form = begun model.form, offered = Nothing }, Cmd.none )
 
         -- What was typed stays when the views (or the tags) arrive after it.
         ViewNew ->
-            ( turnTo Nothing (Just (formOf Nothing)) model, Cmd.none )
+            ( turnTo Nothing (Just (formOf Nothing)) (away model), Cmd.none )
 
         ViewEdit slug ->
-            ( turnTo (Just slug) (Maybe.map (Just >> formOf) (current model slug)) { model | offered = Nothing }, Cmd.none )
+            ( turnTo (Just slug) (Maybe.map (Just >> formOf) (current model slug)) (away { model | offered = Nothing }), Cmd.none )
 
         _ ->
-            ( { model | form = begun model.form, offered = Nothing }, Cmd.none )
+            ( away { model | form = begun model.form, offered = Nothing }, Cmd.none )
 
 
 {-| The desk of a board just come to: nothing in the hand, and the moves
 still on their way. Those may or may not be in the board about to come, so
-it is asked for again after them.
+it is asked for again after them. The line about a move made on a board
+that was up goes with it; one that failed after that is `unseen`.
 -}
-leftAlone : Desk -> Desk
-leftAlone d =
-    { d | hand = Board.Still, landed = Set.empty, stale = d.moves /= [] }
+leftAlone : Bool -> Desk -> Desk
+leftAlone unseen d =
+    { d
+        | hand = Board.Still
+        , landed = Set.empty
+        , stale = d.moves /= []
+        , turn = d.turn + 1
+        , said =
+            if unseen then
+                d.said
+
+            else
+                Nothing
+    }
+
+
+{-| No board up: it is asked for when there is one again.
+-}
+away : Model -> Model
+away model =
+    { model | board = Waiting, desk = leftAlone (model.board == Waiting) model.desk, menu = Nothing }
+
+
+{-| Whether a move made here is not answered yet.
+-}
+moving : Model -> Bool
+moving model =
+    model.desk.moves /= []
 
 
 {-| Whether the moves made on a board are all answered now, and were not.
 -}
 settled : Model -> Model -> Bool
 settled before now =
-    before.desk.moves /= [] && now.desk.moves == []
+    moving before && not (moving now)
 
 
 {-| What a view says of its board; a view not known (yet) groups by
@@ -404,8 +433,10 @@ follow on slug ( n, last ) =
         ( n, last )
 
 
-{-| The moves whose turn it is, asked of the server; and the board again,
-when it is to be and nothing is going on at it.
+{-| The moves whose turn it is, asked of the server; the pages wanted, once
+every move is answered (each shifts what a page starts at, so a page asked
+again waits for that, and is asked once a burst of moves at most); and the
+board again, when it is to be and nothing is going on at it.
 -}
 send : Context -> Model -> ( Model, Cmd Msg )
 send ctx model =
@@ -439,10 +470,21 @@ send ctx model =
 
             else
                 Nothing
+
+        ( pages, paging ) =
+            case ( moves, model.board ) of
+                ( [], Got b ) ->
+                    ( List.filter (\c -> Dict.get c.tag model.paging == Just False) b.columns |> List.map (pageOf ctx model b.slug)
+                    , Dict.map (\_ _ -> True) model.paging
+                    )
+
+                _ ->
+                    ( [], model.paging )
     in
-    ( { model | desk = { d | moves = moves, stale = d.stale && again == Nothing } }
+    ( { model | desk = { d | moves = moves, stale = d.stale && again == Nothing }, paging = paging }
     , Cmd.batch
         (List.map post now
+            ++ pages
             ++ (case again of
                     Just slug ->
                         [ Api.get ctx.config (boardPath ctx slug) (boardDecoder slug) (BoardAgain slug d.turn) ]
@@ -452,6 +494,14 @@ send ctx model =
                )
         )
     )
+
+
+pageOf : Context -> Model -> String -> Board.Column -> Cmd Msg
+pageOf ctx model slug column =
+    Api.get ctx.config
+        (ctx.config.apiBase ++ "/docs?view=" ++ slug ++ "&column=" ++ String.replace ":" "%3A" column.tag ++ "&offset=" ++ String.fromInt (Board.pageFrom model.desk column))
+        (D.map2 Tuple.pair (D.field "docs" (D.list cardDecoder)) (D.field "more" (D.nullable D.string)))
+        (GotPage slug column.tag model.desk.turn)
 
 
 begun : Maybe Form -> Maybe Form
@@ -727,45 +777,46 @@ update ctx at msg model =
             case model.board of
                 Got b ->
                     let
-                        col =
-                            List.filter (\c -> c.tag == tag) b.columns |> List.head
-
-                        opened =
-                            { model | open = Set.insert tag model.open }
+                        more =
+                            List.any (\c -> c.tag == tag && c.more /= Nothing) b.columns
                     in
-                    case col |> Maybe.andThen (\c -> Maybe.map (always (Board.pageFrom model.desk c)) c.more) of
-                        Just offset ->
-                            if Set.member tag model.paging then
-                                ( opened, Cmd.none, Nothing )
+                    send ctx
+                        { model
+                            | open = Set.insert tag model.open
+                            , paging =
+                                if more && not (Dict.member tag model.paging) then
+                                    Dict.insert tag False model.paging
 
-                            else
-                                ( { opened | paging = Set.insert tag model.paging }
-                                , Api.get ctx.config
-                                    (ctx.config.apiBase ++ "/docs?view=" ++ b.slug ++ "&column=" ++ String.replace ":" "%3A" tag ++ "&offset=" ++ String.fromInt offset)
-                                    (D.map2 Tuple.pair (D.field "docs" (D.list cardDecoder)) (D.field "more" (D.nullable D.string)))
-                                    (GotPage tag)
-                                , Nothing
-                                )
-
-                        Nothing ->
-                            ( opened, Cmd.none, Nothing )
+                                else
+                                    model.paging
+                        }
+                        |> still
 
                 _ ->
                     ( model, Cmd.none, Nothing )
 
-        GotPage tag result ->
-            case ( model.board, result ) of
-                ( Got b, Ok ( cards, more ) ) ->
-                    ( { model
-                        | paging = Set.remove tag model.paging
-                        , board = Got (Board.paged tag ( cards, more ) b)
-                      }
-                    , Cmd.none
-                    , Nothing
-                    )
+        GotPage slug tag turn result ->
+            case ( model.board, Dict.get tag model.paging ) of
+                ( Got b, Just True ) ->
+                    if b.slug /= slug then
+                        ( model, Cmd.none, Nothing )
+
+                    else
+                        case result of
+                            Ok page ->
+                                if turn /= model.desk.turn || model.desk.moves /= [] then
+                                    -- Cards were moved since it was asked for,
+                                    -- so it may start past one not here.
+                                    send ctx { model | paging = Dict.insert tag False model.paging } |> still
+
+                                else
+                                    ( { model | paging = Dict.remove tag model.paging, board = Got (Board.paged tag page b) }, Cmd.none, Nothing )
+
+                            Err _ ->
+                                ( { model | paging = Dict.remove tag model.paging }, Cmd.none, Nothing )
 
                 _ ->
-                    ( { model | paging = Set.remove tag model.paging }, Cmd.none, Nothing )
+                    ( model, Cmd.none, Nothing )
 
         Hand sign ->
             case drawn model of
@@ -899,12 +950,19 @@ update ctx at msg model =
             , Nothing
             )
 
-        CloseSaid ->
+        CloseSaid byKey ->
             let
                 d =
                     model.desk
             in
-            ( { model | desk = { d | said = Nothing } }, Cmd.none, Nothing )
+            -- By a key, the focus was on its Close: to the card, then.
+            ( { model
+                | desk = { d | said = Nothing }
+                , focus = follow byKey (Maybe.map .slug d.said |> Maybe.withDefault "") model.focus
+              }
+            , Cmd.none
+            , Nothing
+            )
 
         Moved slug result ->
             case result of
@@ -928,7 +986,7 @@ update ctx at msg model =
                         ( byMenu, d ) =
                             Board.fail slug (Api.errorMessage e) model.desk
                     in
-                    send ctx { model | desk = d, focus = follow byMenu slug model.focus } |> still
+                    send ctx { model | desk = d, focus = follow (byMenu && model.menu == Nothing) slug model.focus } |> still
 
         BoardAgain slug turn result ->
             let
@@ -949,7 +1007,14 @@ update ctx at msg model =
                         send ctx { model | desk = { d | stale = True } } |> still
 
                     else
-                        ( { model | board = Got (Board.renewed old new), desk = { d | landed = Set.filter (\s -> Board.columnOf s new == Nothing) d.landed } }, Cmd.none, Nothing )
+                        -- Another turn: a page asked for before it may start
+                        -- past a card that is gone from the column now.
+                        send ctx
+                            { model
+                                | board = Got (Board.renewed old new)
+                                , desk = { d | landed = Set.filter (\s -> Board.columnOf s new == Nothing) d.landed, turn = d.turn + 1 }
+                            }
+                            |> still
 
                 _ ->
                     ( model, Cmd.none, Nothing )
@@ -1173,6 +1238,7 @@ boardView ctx model chip wrap =
                         [ class "av-board"
                         , classList [ ( "is-held", inHand /= Nothing ) ]
                         , id "av-board"
+                        , A.tabindex -1
                         , A.attribute "data-focus" (String.fromInt (Tuple.first model.focus) ++ " " ++ Tuple.second model.focus)
                         , E.on "av-hand" (D.map (Hand >> wrap) (D.field "detail" Board.signDecoder))
                         ]
@@ -1305,7 +1371,7 @@ saidView ctx said wrap =
                     []
             )
             :: (if Maybe.map .loud said == Just True then
-                    [ Html.button [ A.type_ "button", class "av-board-said-close", id "av-board-said-close", A.attribute "aria-label" "Close", E.onClick (wrap CloseSaid) ]
+                    [ Html.button [ A.type_ "button", class "av-board-said-close", id "av-board-said-close", A.attribute "aria-label" "Close", E.on "click" (D.map ((==) 0 >> CloseSaid >> wrap) (D.field "detail" D.int)) ]
                         [ Icon.icon "x-mark" Icon.S16 ]
                     ]
 

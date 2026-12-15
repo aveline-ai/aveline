@@ -882,6 +882,87 @@ async function moves(browser, width) {
   await page.unroute("**/docs/*/move");
   check((await cards("todo")) === "first,third" && (await cards("review")) === "second" && (await cards("doing")) === "busy", "and saved, each after the last");
 
+  // The same card again on another view's board, before the first answer.
+  let held = [];
+  let holding = true;
+  const hold = (r) => (holding ? void held.push(r) : r.continue());
+  const holdAll = async (what) => {
+    [held, holding] = [[], true];
+    await page.route(what, hold);
+  };
+  await holdAll("**/docs/*/move");
+  const viaMenu = async (doc, v) => {
+    await page.locator(`#av-move-${doc}`).click();
+    await page.waitForSelector("#av-board-menu");
+    await page.locator("#av-board-menu .av-menu-row", { hasText: `stage:${v}` }).click();
+    await page.waitForSelector("#av-board-menu", { state: "detached" });
+  };
+  const version = Number(now("third").split("|")[0]);
+  await viaMenu("third", "doing");
+  await until("the move asked for", async () => held.length === 1);
+  await page.locator("#av-views-button").click();
+  await page.locator("#av-views-view-open").click();
+  await page.waitForURL("**view=open*");
+  await until("the other board, the move on it", async () => (await cards("doing")) === "third,busy");
+  await viaMenu("third", "review");
+  check(held.length === 1, "the second move waits for the first's answer");
+  holding = false;
+  await held[0].continue();
+  await until("both saved", async () => now("third").startsWith(`${version + 2}|ops stage:review|`));
+  await page.unroute("**/docs/*/move");
+  check((await page.locator(".av-board-said.is-loud").count()) === 0, "one card moved on two views' boards goes on from where it is");
+  await papi(owner, "POST", `${W}/docs/third/move`, { from: "stage:review", to: "stage:todo" });
+  await papi(owner, "POST", `${W}/docs/first/move`, { from: "stage:todo", to: "stage:doing" });
+  await papi(owner, "POST", `${W}/docs/first/move`, { from: "stage:doing", to: "stage:todo" });
+  await quiet();
+  await open("stages");
+  const firstVersion = now("first").split("|")[0];
+
+  // A failed move by the menu, with another card's menu open by then.
+  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.closest("[data-card]")?.dataset.card);
+  await holdAll("**/docs/*/move");
+  await viaMenu("first", "doing");
+  await until("the move asked for", async () => held.length === 1);
+  await page.locator("#av-move-third").click();
+  await until("the menu's focus", async () => (await focused()) === "av-move-to-0");
+  await held[0].abort();
+  await page.waitForSelector("#av-board-said-close");
+  check((await focused()) === "av-move-to-0", "a move that fails leaves another card's open menu its focus");
+  await page.unroute("**/docs/*/move");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-board-menu", { state: "detached" });
+  await page.locator("#av-board-said-close").focus();
+  await page.keyboard.press("Enter");
+  await until("the focus on the card", async () => (await focused()) === "first");
+  check(true, "the line closed by a key, the focus is on its card");
+
+  // A drag the window took away: the next key still presses.
+  await lift("first");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.waitForSelector(".av-board-ghost, .is-gap", { state: "detached" });
+  await page.locator("#av-move-first").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-board-menu");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-board-menu", { state: "detached" });
+  await up();
+  check(now("first").startsWith(`${firstVersion}|`), "a drag the window took away swallows no key after it");
+
+  // Cards moved out of a column while its next page is on its way.
+  const paging = /\/docs\?view=stages&column=/;
+  await holdAll(paging);
+  await column("done").locator(touch ? ".av-board-all" : ".av-board-more").click();
+  await until("the page asked for", async () => held.length === 1);
+  await drag("old-1", "review");
+  await until("it saved", async () => now("old-1").startsWith("2|"));
+  holding = false;
+  await held[0].continue();
+  await until("the rest of the column", async () => (await column("done").locator("[data-card]").count()) === 24);
+  check((await count("done")) === 24 && (await cards("done")).split(",").includes("old-21"), "a card moved while a page is on its way hides none");
+  await page.unroute(paging);
+  await papi(owner, "POST", `${W}/docs/old-1/move`, { from: "stage:review", to: "stage:done" });
+  await open("stages");
+
   // A column of more than a page, one taken out of it.
   if (touch) await column("done").locator(".av-board-all").click();
   else await column("done").locator(".av-board-more").click();
@@ -898,7 +979,6 @@ async function moves(browser, width) {
   check(new Set(all).size === 24 && all.includes("old-21") && all.includes("old-22"), "a column that pages misses none and repeats none after a move");
 
   // Move to, by the keyboard.
-  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.closest("[data-card]")?.dataset.card);
   await page.locator('[data-card="third"] a').focus();
   await page.keyboard.press("Tab");
   check((await focused()) === "av-move-third", "Move to is the next stop after a card");
@@ -937,7 +1017,7 @@ async function moves(browser, width) {
   await page.locator("#av-move-first").click();
   await page.waitForSelector("#av-board-menu");
   await page.locator("#av-board-menu .av-menu-row", { hasText: "none" }).click();
-  await until("the tag taken off", async () => now("first") === "5|ops|Taken out of stage:todo");
+  await until("the tag taken off", async () => now("first") === `${Number(firstVersion) + 1}|ops|Taken out of stage:todo`);
   check((await cards("none")).split(",")[0] === "first", "none takes the tag off");
   await quiet();
 

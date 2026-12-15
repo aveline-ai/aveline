@@ -1740,6 +1740,7 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 }
 /* One in the hand: its place is a gap, the column under it is marked, and
    its copy (`<av-board>`) follows the pointer and names that column. */
+.av-board:focus { outline: none; }
 .av-board.is-held { cursor: grabbing; }
 .av-board.is-held a, .av-board.is-held button { cursor: inherit; }
 .av-board-card.is-gap > * { visibility: hidden; }

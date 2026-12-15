@@ -69,10 +69,11 @@ type alias Rules =
 
 
 {-| A card to another column (a column is its tag, or "none"). `sent`: the
-server has been asked. `byMenu`: the focus goes with it.
+server has been asked. `byMenu`: the focus goes with it. `board` is where
+it was made; another board of its scope shows it too.
 -}
 type alias Move =
-    { board : String, card : Card, from : String, to : String, sent : Bool, byMenu : Bool }
+    { board : String, scope : String, card : Card, from : String, to : String, sent : Bool, byMenu : Bool }
 
 
 {-| What the hand does with a card: nothing, pressed (it may be a click,
@@ -185,13 +186,17 @@ add rules card cards =
 
 
 {-| The move made on a board, its counts with it. Nothing when the card is
-there already, so a board the server said after the move is the same.
+there already, so a board the server said after the move is the same; nor
+on another view's board that does not have the card.
 -}
 place : Rules -> Move -> Board -> Board
 place rules move board =
     let
+        found =
+            columnOf move.card.slug board |> Maybe.map .tag
+
         from =
-            columnOf move.card.slug board |> Maybe.map .tag |> Maybe.withDefault move.from
+            Maybe.withDefault move.from found
 
         card =
             move.card
@@ -209,7 +214,7 @@ place rules move board =
             else
                 c
     in
-    if board.slug /= move.board || from == move.to then
+    if rules.scope /= move.scope || from == move.to || (found == Nothing && board.slug /= move.board) then
         board
 
     else
@@ -341,7 +346,7 @@ queue rules byMenu board slug to d =
 
                     else
                         { d
-                            | moves = queued { board = board.slug, card = card, from = from.tag, to = to, sent = False, byMenu = byMenu } d.moves
+                            | moves = queued { board = board.slug, scope = rules.scope, card = card, from = from.tag, to = to, sent = False, byMenu = byMenu } d.moves
                             , landed = Set.insert slug d.landed
                             , said = Just (moved rules card from.tag to)
                         }
@@ -352,13 +357,13 @@ queue rules byMenu board slug to d =
 
 queued : Move -> List Move -> List Move
 queued move moves =
-    case List.partition (\m -> m.card.slug == move.card.slug && not m.sent) moves of
+    case List.partition (\m -> m.card.slug == move.card.slug && m.scope == move.scope && not m.sent) moves of
         ( waiting :: _, others ) ->
             if waiting.from == move.to then
                 others
 
             else
-                others ++ [ { waiting | to = move.to, byMenu = move.byMenu } ]
+                others ++ [ { waiting | board = move.board, to = move.to, byMenu = move.byMenu } ]
 
         ( [], _ ) ->
             moves ++ [ move ]
@@ -394,7 +399,8 @@ first slug d =
 
 
 {-| The server made a card's move: it is the board's own now, the card as
-the server says it. A board of another view by now is asked for again.
+the server says it. Another view's board by now has it where it shows the
+card, and is asked for again.
 -}
 confirm : Rules -> Card -> Maybe Board -> Desk -> ( Maybe Board, Desk )
 confirm rules card board d =
@@ -425,14 +431,14 @@ confirm rules card board d =
                 ( Just (place rules move b |> (\p -> { p | columns = List.map told p.columns })), next )
 
             else
-                ( board, { next | stale = True } )
+                ( Just (place rules move b), { next | stale = True } )
 
         _ ->
             ( board, next )
 
 
 {-| The server did not make a card's move: it and the card's later ones
-are dropped, so the card is back where it was, the line says why, and the
+of the scope are dropped, so the card is back where it was, the line says why, and the
 board is asked for again. Answers whether the focus goes back with it.
 -}
 fail : String -> String -> Desk -> ( Bool, Desk )
@@ -441,7 +447,7 @@ fail slug why d =
         ( Just move, rest ) ->
             ( move.byMenu
             , { d
-                | moves = List.filter (\m -> m.card.slug /= slug) rest
+                | moves = List.filter (\m -> m.card.slug /= slug || m.scope /= move.scope) rest
                 , landed = Set.remove slug d.landed
                 , said = Just { slug = slug, title = move.card.title, words = "was not moved. " ++ why, loud = True }
                 , stale = True

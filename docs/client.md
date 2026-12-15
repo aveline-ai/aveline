@@ -386,7 +386,12 @@ docs/:doc/move`, docs/api.md, "Moving a doc").
   is left out and its card is back, a line saying why. A card has one move
   at the server at a time; a later one waits, and goes straight to the
   last column asked for. `from` is sent with each, so nobody's move is
-  written over: the line says where the card is instead.
+  written over: the line says where the card is instead. Another view's
+  board of the scope shows a move not answered yet too, and goes on from
+  it. A column's next page asked for before a move is asked for again once
+  the moves are answered, as they shift where it starts. The tab asks
+  before it closes while a move is unanswered. The line goes with its
+  board; a move that fails after that is said on the next one.
 - **Where it lands** is the view's order: newest change first puts it on
   top, by title among the titles. Nothing is ordered by hand.
 - A view that itself asks for tags of the scope loses a doc moved to a

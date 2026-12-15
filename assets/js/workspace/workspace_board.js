@@ -21,7 +21,8 @@
 //
 // `data-focus` ("<number> <card>"): when it changes, the focus goes to that
 // card's link if nothing has it (a card moved to another column is another
-// element, so the one that had it is gone).
+// element, so the one that had it is gone), or to the board when the card
+// is not on it.
 
 const HOLD_MS = 300;
 const HOLD_PX = 8;
@@ -67,8 +68,10 @@ class WorkspaceBoard extends Element_ {
     // Once the whole change is drawn.
     queueMicrotask(() => {
       const on = document.activeElement;
-      if (on && on !== document.body && !on.closest(".av-board-menu")) return;
-      this.card(slug)?.querySelector("a")?.focus();
+      if (on && on !== document.body) return;
+      const link = this.card(slug)?.querySelector("a");
+      if (link) link.focus();
+      else this.focus({ preventScroll: true });
     });
   }
 
@@ -258,9 +261,11 @@ class WorkspaceBoard extends Element_ {
   }
 
   // The click a browser makes of the press that was a drag: not one. It
-  // comes when the button is let go, which after Escape is later.
+  // comes when the button is let go, which after Escape is later, and may
+  // never come: a key's click (its detail is 0) is always one.
   swallow() {
     const stop = (e) => {
+      if (e.detail === 0) return;
       e.preventDefault();
       e.stopPropagation();
       done();
