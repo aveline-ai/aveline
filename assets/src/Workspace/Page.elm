@@ -3943,11 +3943,15 @@ view model =
         , railLabel = railLabel model
         , rail = railView model
         , contentAttrs =
-            [ classList [ ( "is-dragging", model.dragging ) ]
-            , E.preventDefaultOn "dragover" (withFiles (D.succeed ( DragOver True, True )))
-            , E.on "dragleave" (D.succeed (DragOver False))
-            , E.preventDefaultOn "drop" (withFiles (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder))))
-            ]
+            if takesImages model then
+                [ classList [ ( "is-dragging", model.dragging ) ]
+                , E.preventDefaultOn "dragover" (withFiles (D.succeed ( DragOver True, True )))
+                , E.on "dragleave" (D.succeed (DragOver False))
+                , E.preventDefaultOn "drop" (withFiles (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder))))
+                ]
+
+            else
+                []
         , content = contentView model
         , over = [ whoView model, viewerView model ]
         }
@@ -4730,6 +4734,15 @@ releasesConfig model =
     , listHref = pathTo model Route.Releases
     , deployerName = model.config.deployerName
     }
+
+
+{-| Whether what is on screen takes an image: a thread, or a new one being
+written, with nothing over it. A file dropped anywhere else does nothing
+(`workspace.js`, "A dropped file").
+-}
+takesImages : Model -> Bool
+takesImages model =
+    not (onReleases model) && (model.selected /= Nothing || model.composing) && not (viewerShown model)
 
 
 {-| Only a drag that carries files: a link, a doc's card or selected words

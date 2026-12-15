@@ -19,7 +19,8 @@
 // doc of it is read (back and forward, and a reload), Save as view, Manage
 // tags and its way back. Then a board's cards moved (`moves`, below), by
 // mouse at 1280 and by finger at 390. Then what the tab asks before it
-// closes for (`guards`, below). Then Skills (`skills`, below): an owner at
+// closes for (`guards`, below), and where a file can be dropped (`drops`).
+// Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
 // through its key and the open page shows them live; one opened reads as
 // Markdown (a heading, a code block) without its frontmatter, with its
@@ -719,7 +720,7 @@ const NOTES = "---\nname: release-notes\ndescription: Write a release's notes fr
 // that put the card back, a save that fails and one somebody else was
 // ahead of, two quick moves of one card, a click that is still a click, a
 // view a move takes the doc out of, a column of more than a page, and Move
-// to by the keyboard. And the page's "Drop images" only for files.
+// to by the keyboard.
 async function moves(browser, width) {
   console.log(`walk moves ${width}`);
   const touch = width < 600;
@@ -796,20 +797,6 @@ async function moves(browser, width) {
   };
 
   await open("stages");
-  // What the page takes a drag for: files, and nothing else.
-  const dragged = (files) =>
-    page.evaluate((withFile) => {
-      const data = new DataTransfer();
-      if (withFile) data.items.add(new File(["x"], "x.png", { type: "image/png" }));
-      else data.setData("text/uri-list", "https://example.test/");
-      const pane = document.querySelector(".av-pane");
-      pane.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: data }));
-      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelectorAll(".is-dragging").length))));
-    }, files);
-  check((await dragged(false)) === 0, "a link dragged over the page brings no image drop");
-  check((await dragged(true)) === 1, "a file dragged over it does");
-  await page.evaluate(() => document.querySelector(".av-pane").dispatchEvent(new DragEvent("dragleave", { bubbles: true })));
-
   const address = page.url();
   check((await cards("todo")) === "first,second,third" && (await count("todo")) === 3, "the newest change is on top");
   await lift("second");
@@ -1089,6 +1076,62 @@ async function guards(browser) {
   await owner.ctx.close();
 }
 
+// A file dragged over the page, and dropped, as the browser does it (a file
+// of this machine): a thread being written takes it; everywhere else there
+// is no "Drop images", and the page is still there after.
+async function drops(browser) {
+  console.log("walk drops");
+  const id = Date.now().toString(36);
+  const owner = await browserFor(browser, 1280, `drop-${id}@example.test`);
+  const { page } = owner;
+  const { workspace } = await papi(owner, "POST", "/papi/workspaces", { name: `Drops ${id}` });
+  owner.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+  const W = `/papi/workspaces/${workspace.slug}`;
+  await papi(owner, "POST", `${W}/docs`, { title: "Note", body: "b", why: "w" });
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Stages", tags: [], group_by: "stage", layout: "board" });
+  const file = path.join(shots, "dropped.png");
+  fs.writeFileSync(file, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+  const cdp = await owner.ctx.newCDPSession(page);
+  const drag = async (type, [x, y], data) => cdp.send("Input.dispatchDragEvent", { type, x, y, data });
+  const files = { items: [], files: [file], dragOperationsMask: 1 };
+  const link = { items: [{ mimeType: "text/uri-list", data: "https://example.test/" }], files: [], dragOperationsMask: 1 };
+  const overlay = () => page.locator(".av-pane.is-dragging").count();
+  const over = async (data, at) => {
+    await drag("dragEnter", at, data);
+    await drag("dragOver", at, data);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  const middle = [800, 450];
+  // A scripted drop never opens the file, so what is asked is whether the
+  // page refuses the drag: then no browser does.
+  await page.addInitScript(() => window.addEventListener("dragover", (e) => (window.refused = e.defaultPrevented && e.dataTransfer.dropEffect === "none")));
+
+  for (const [where, at] of [["docs?view=stages", "#av-board"], ["docs/note", "#av-doc-edit"], ["docs/note/edit", "#av-doc-body-input"], ["docs/queries", ".av-pane"], ["releases", ".av-pane"], ["team", ".av-pane"], ["skills", ".av-pane"], ["settings", ".av-pane"], ["", ".av-pane"]]) {
+    const url = `${base}/w/${workspace.slug}/${where}`.replace(/\/$/, "");
+    await page.goto(url);
+    await page.waitForSelector(at);
+    await page.evaluate(() => (window.sameLoad = true));
+    await over(files, middle);
+    check((await overlay()) === 0, `a file over ${where || "the empty chat"}: no image drop`);
+    await drag("drop", middle, files);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    check((await page.evaluate(() => window.sameLoad)) === true && page.url() === url, "and dropped there, the page stays");
+    check((await page.evaluate(() => window.refused)) === true, "the browser is told not to open it");
+  }
+  await page.click("#av-new-empty");
+  await page.waitForSelector("#av-input");
+  await over(link, middle);
+  check((await overlay()) === 0, "a link over a new thread: no image drop");
+  await drag("dragCancel", middle, link);
+  await over(files, middle);
+  check((await overlay()) === 1, "a file over a new thread: the image drop");
+  await drag("drop", middle, files);
+  await page.waitForSelector(".av-attachment");
+  check((await overlay()) === 0, "dropped, it is attached");
+  check(owner.errors.length === 0, `no page errors (${owner.errors.join(" | ")})`);
+  await owner.ctx.close();
+}
+
 async function skills(browser) {
   const id = Date.now().toString(36);
   console.log("walk skills");
@@ -1248,6 +1291,7 @@ async function skills(browser) {
     await moves(browser, 1280);
     await moves(browser, 390);
     await guards(browser);
+    await drops(browser);
     await skills(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {

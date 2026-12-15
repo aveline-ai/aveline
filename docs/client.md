@@ -401,7 +401,10 @@ docs/:doc/move`, docs/api.md, "Moving a doc").
   a move that failed, and never while a card is in the hand, a menu is
   open or a move is unanswered.
 
-The page's "Drop images" is for a drag that carries files only.
+A dragged file is taken only where an image can be sent: in a thread, or
+a new one being written, the pane says "Drop images". Everywhere else it
+shows nothing, and a drop does nothing (the browser would open the file
+and leave the page). A doc's editor takes no image, dropped or pasted.
 
 ## The config (`Workspace.Config`)
 

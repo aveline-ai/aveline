@@ -316,20 +316,32 @@ board =
                     , \_ -> sent |> failed |> guarded |> Expect.equal (Just False)
                     ]
                     ()
-        , test "each card has its Move to; the page takes a drag only when it carries files" <|
+        , test "each card has its Move to; a dragged file is taken where a message is written, and nowhere else" <|
             \_ ->
                 let
-                    over types =
-                        withBoard
+                    over types model =
+                        model
                             |> Page.view
                             |> Query.fromHtml
                             |> Query.find [ class "av-pane" ]
                             |> Event.simulate (Event.custom "dragover" (Enc.object [ ( "dataTransfer", Enc.object [ ( "types", Enc.list Enc.string types ) ] ) ]))
+
+                    at_ route =
+                        withBoard |> Page.open route |> Tuple.first
+
+                    refuses model =
+                        over [ "Files" ] model |> Event.toResult |> Expect.err
                 in
                 Expect.all
                     [ \_ -> withBoard |> Page.view |> Query.fromHtml |> Query.find [ id "av-move-doc-1" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Move Doc 1 to") ]
-                    , \_ -> over [ "Files" ] |> Event.expect (DragOver True)
-                    , \_ -> over [ "text/uri-list", "text/html" ] |> Event.toResult |> Expect.err
+                    , \_ -> at_ (Route.Thread 5) |> over [ "Files" ] |> Event.expect (DragOver True)
+                    , \_ -> at_ Route.Inbox |> step NewThread |> over [ "Files" ] |> Event.expect (DragOver True)
+                    , \_ -> at_ (Route.Thread 5) |> over [ "text/uri-list", "text/html" ] |> Event.toResult |> Expect.err
+                    , \_ -> withBoard |> refuses
+                    , \_ -> at_ Route.Inbox |> refuses
+                    , \_ -> at_ (Route.Docs (DocEdit "doc-1")) |> refuses
+                    , \_ -> at_ Route.Releases |> refuses
+                    , \_ -> at_ Route.Settings |> refuses
                     ]
                     ()
         , test "the list layout of the same view shows no board" <|

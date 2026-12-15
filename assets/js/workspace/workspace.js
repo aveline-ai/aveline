@@ -62,6 +62,17 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   const csrf = () => document.querySelector(csrfMeta)?.getAttribute("content") || csrfToken;
   const socketParams = opts.socketParams || (() => ({ _csrf_token: csrf() }));
 
+  // A dropped file: a browser opens it and leaves the page. Where nothing
+  // takes it (only a thread does, and a file field of its own) it is
+  // refused, and the pointer says so.
+  for (const type of ["dragover", "drop"])
+    document.addEventListener(type, (e) => {
+      if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+      if (e.target instanceof Element && e.target.closest("input[type=file]")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    });
+
   // Enter sends on a desktop and is a new line on a touch screen (the
   // button sends there): the composer reads the main pointer from the root.
   const coarse = window.matchMedia ? window.matchMedia("(pointer: coarse)") : null;
