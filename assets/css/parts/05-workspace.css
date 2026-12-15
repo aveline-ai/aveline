@@ -1755,6 +1755,169 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   .av-viewer-nav.is-up { top: calc(56px + env(safe-area-inset-top)); }
 }
 
+/* ---- A review of a mock grid (docs/client.md, "A review of a grid";
+   Workspace.Review). In the viewer, on a grid's cell: a dock under the
+   image (Pick, whose two states take one box; the note on this cell; the
+   tray's button, its count's room kept at zero), the stage ending above
+   it; marks on the mini-map (a dot for picked, a bar along the foot for
+   a note: two shapes, never colour alone); and the tray, laid over the
+   viewer so opening it moves nothing: a sheet from the foot on a phone,
+   a panel at the side from 700px, its height its own whatever it lists.
+   While a phone's keyboard is up the viewer is the visual viewport's
+   height (`--av-vh`), so the dock sits on the keyboard. In the thread:
+   the grid's quiet line (its room always kept) and a sent review. */
+.av-viewer.has-review { bottom: auto; height: var(--av-vh, 100%); --av-dock-h: 60px; }
+.av-viewer.has-review .av-viewer-frame { bottom: calc(var(--av-dock-h) + 8px + env(safe-area-inset-bottom)); }
+.av-viewer.has-review .av-viewer-map, .av-viewer.has-review .av-viewer-nav.is-down { bottom: calc(var(--av-dock-h) + 14px + env(safe-area-inset-bottom)); }
+.av-viewer-dock {
+  position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; box-sizing: border-box;
+  height: calc(var(--av-dock-h) + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 8px;
+  padding: 8px calc(10px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+  background: var(--surface-raised); border-top: 1px solid var(--border); touch-action: manipulation;
+}
+.av-review-pick, .av-review-open {
+  flex: none; box-sizing: border-box; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: var(--round-pill); border: 1px solid var(--border-strong); background: transparent; color: var(--fg);
+  font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.av-review-pick { width: 98px; padding: 0; }
+.av-review-pick:hover, .av-review-open:hover { background: var(--surface-hover); }
+.av-review-pick-mark {
+  flex: none; box-sizing: border-box; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%;
+  border: 2px solid var(--fg-muted); color: var(--fg-on-primary);
+}
+.av-review-pick-mark .av-ico { visibility: hidden; }
+.av-review-pick.is-on { border-color: var(--link); background: var(--info-soft); }
+.av-review-pick.is-on .av-review-pick-mark { border-color: var(--surface-primary); background: var(--surface-primary); }
+.av-review-pick.is-on .av-review-pick-mark .av-ico { visibility: visible; }
+.av-review-pick-word { min-width: 6ch; text-align: left; }
+/* The note: its place in the dock is one size always (the box); the field
+   is one line there. On a narrow screen one line shows about twenty
+   characters, so while it has the focus the field grows upward to two
+   lines, over the image's edge: the image, the Pick and the Review
+   button do not move. */
+.av-review-note-box { flex: 1; min-width: 0; position: relative; height: 44px; }
+.av-review-note {
+  position: absolute; left: 0; right: 0; bottom: 0; width: 100%; margin: 0; box-sizing: border-box; height: 44px; padding: 10px 14px;
+  border-radius: 22px; font: inherit; font-size: 16px; line-height: 22px; resize: none; overflow: hidden; white-space: nowrap;
+  scrollbar-width: none; color: var(--fg); background: var(--av-field); border: 1px solid var(--border-strong); outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.av-review-note::-webkit-scrollbar { display: none; }
+@media (max-width: 599px) {
+  .av-review-note:focus {
+    height: 66px; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto;
+    background: var(--surface-raised); box-shadow: var(--elev-raised);
+  }
+}
+.av-review-note::placeholder, .av-review-comment::placeholder { color: var(--av-hint); }
+.av-review-open { padding: 0 8px 0 12px; }
+.av-review-count {
+  box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 6px; display: grid; place-items: center; border-radius: var(--round-pill);
+  background: var(--surface-primary); color: var(--fg-on-primary); font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
+}
+.av-review-count.is-zero { background: var(--surface-disabled); color: var(--fg-muted); }
+.av-review-pick:focus-visible, .av-review-open:focus-visible, .av-review-note:focus-visible, .av-review-comment:focus-visible,
+.av-review-row-go:focus-visible, .av-review-row-clear:focus-visible, .av-review-line:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px;
+}
+@media (max-width: 359px) {
+  .av-viewer-dock { gap: 6px; padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); }
+  .av-review-pick { width: 92px; }
+  .av-review-open-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .av-review-open { padding: 0 8px; }
+  .av-review-note { padding: 10px 12px; }
+}
+
+/* The mini-map's marks: room for them only under a review. */
+.av-viewer.has-review .av-viewer-map-cell { position: relative; width: 20px; height: 16px; }
+.av-viewer-map-pick, .av-viewer-map-note { display: none; position: absolute; pointer-events: none; }
+/* As large as a 20 by 16 cell holds: the pick's dot 8px over the note's
+   bar, 3px across the cell's foot; a dot alone sits in the middle. */
+.av-viewer-map-cell.is-picked .av-viewer-map-pick {
+  display: block; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--link);
+}
+.av-viewer-map-cell.is-picked.has-note .av-viewer-map-pick { top: 6px; }
+.av-viewer-map-cell.has-note .av-viewer-map-note { display: block; left: 2px; right: 2px; bottom: 2px; height: 3px; border-radius: 1.5px; background: var(--accent); }
+.av-viewer-map-cell.is-on.is-picked .av-viewer-map-pick { background: var(--surface-primary); }
+.av-viewer-map-cell.is-on.has-note .av-viewer-map-note { background: var(--fg-on-accent); }
+
+/* The tray. */
+.av-review-tray {
+  position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: min(82%, 560px);
+  display: flex; flex-direction: column; gap: 8px; outline: none;
+  padding: 6px calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  background: var(--surface-raised); border-top: 1px solid var(--border-strong); border-radius: var(--round-xl) var(--round-xl) 0 0;
+  box-shadow: var(--elev-sheet); touch-action: manipulation;
+}
+@media (min-width: 700px) {
+  .av-review-tray {
+    left: auto; top: calc(56px + env(safe-area-inset-top)); width: 360px; height: auto;
+    border-top: 0; border-left: 1px solid var(--border-strong); border-radius: 0; padding-top: 8px;
+  }
+}
+.av-review-tray-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.av-review-tray-title { flex: none; margin: 0; font-size: var(--fs-md); font-weight: 700; }
+.av-review-tray-tally { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-xs); color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-review-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.av-review-tray .av-review-rows { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.av-review-tray .av-review-rows.is-empty { display: grid; place-items: center; padding: 0 16px; text-align: center; font-size: var(--fs-sm); color: var(--fg-muted); }
+.av-review-row { display: flex; align-items: stretch; gap: 2px; min-width: 0; }
+.av-review-row-go {
+  flex: 1; min-width: 0; box-sizing: border-box; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px;
+  border: 0; border-radius: var(--round-md); background: transparent; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer;
+}
+button.av-review-row-go:hover, a.av-review-row-go:hover { background: var(--surface-hover); }
+.av-review-row-go.is-gone { cursor: default; }
+.av-review-thumb { flex: none; box-sizing: border-box; width: 60px; height: 40px; border-radius: var(--round-sm); overflow: hidden; border: 1px solid var(--av-line); background: var(--av-field); }
+.av-review-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.av-review-thumb.is-gone { border: 1px dashed var(--border-strong); background: transparent; }
+.av-review-row-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.av-review-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.av-review-row-name { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong); }
+.av-review-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px 0 4px; border-radius: var(--round-pill);
+  background: var(--info-soft); color: var(--link); font-size: var(--fs-xs); font-weight: 700;
+}
+.av-review-row-note { font-size: var(--fs-sm); color: var(--fg); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+.av-review-row-gone { font-size: var(--fs-xs); color: var(--fg-muted); }
+.av-review-row-clear {
+  flex: none; width: 44px; min-height: 44px; display: grid; place-items: center; border: 0; border-radius: var(--round-md);
+  background: transparent; color: var(--fg-muted); cursor: pointer;
+}
+.av-review-row-clear:hover { background: var(--surface-hover); color: var(--fg); }
+.av-review-comment-label { flex: none; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); }
+.av-review-comment {
+  flex: none; box-sizing: border-box; width: 100%; height: 64px; resize: none; padding: 10px 12px; border-radius: var(--round-lg);
+  font: inherit; font-size: 16px; line-height: 1.35; color: var(--fg); background: var(--av-field); border: 1px solid var(--border-strong); outline: none;
+  user-select: text; -webkit-user-select: text; touch-action: pan-y;
+}
+.av-review-error { flex: none; margin: 0; min-height: 1.3em; font-size: var(--fs-xs); color: var(--fg-error); }
+.av-review-foot { flex: none; display: flex; justify-content: space-between; gap: 8px; }
+.av-review-foot .av-btn-primary, .av-review-foot .av-btn-secondary { height: 44px; min-width: 104px; }
+.av-review-foot .av-btn-primary { min-width: 132px; }
+.av-review-foot button:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .av-review-tray { gap: 4px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .av-review-comment { height: 44px; padding: 8px 12px; }
+  .av-review-comment-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .av-review-error { min-height: 1.1em; }
+}
+
+/* In the thread: the grid's line, and a sent review. */
+.av-review-line {
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; min-height: 32px; margin: 6px 0 0 -8px; padding: 0 8px;
+  border: 0; border-radius: var(--round-md); background: transparent; color: var(--av-muted); font: inherit; font-size: var(--fs-xs);
+  text-align: left; cursor: pointer;
+}
+.av-review-line:hover { background: var(--av-active); color: var(--fg); }
+.av-review-line.is-draft { color: var(--link); font-weight: 700; }
+.av-review-line-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-review-msg { display: flex; flex-direction: column; gap: 6px; min-width: min(280px, 100%); }
+.av-review-msg-head { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); }
+.av-review-msg-comment { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.av-review-msg .av-review-rows { margin: 0 -6px; }
+
 /* Aveline's frame (03-shell): the page fills the visual viewport under
    the top bar (the slim bar on a phone: `--av-offset`); the bell's count
    is ringed in the bar's ground and its panel floats under the bar. While who is reading is not

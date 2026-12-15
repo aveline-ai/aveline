@@ -2,7 +2,7 @@ defmodule Aveline.Chat.Refusal do
   @moduledoc """
   Pure: data in, data out. Every refusal of the chat's doors (threads,
   messages, images, reads, reactions, pins, the bell, cards, forms, grids,
-  releases and the agents' chat doors), as data, and the one place each
+  a grid's reviews, releases and the agents' chat doors), as data, and the one place each
   is said: `render/1` maps a reason to the envelope's error (status, code,
   the person's sentence; docs/api.md). The rules, the doors and the
   stores return reasons; nothing else in the area holds a sentence for a
@@ -53,6 +53,16 @@ defmodule Aveline.Chat.Refusal do
           | :uncovered
           | :cells_shape
 
+  @type review_reason ::
+          :shape
+          | :empty
+          | {:count, pos_integer()}
+          | :too_long
+          | {:item, pos_integer(), :shape | :not_a_cell | :twice | :unmarked}
+          | {:item, pos_integer(), :note, line()}
+          | {:comment, :not_words | :nul | :controls | {:too_long, pos_integer()}}
+          | :draft_id
+
   @type release_reason ::
           :shape
           | :version
@@ -90,13 +100,14 @@ defmodule Aveline.Chat.Refusal do
           | {:invalid, :form, form_reason()}
           | {:invalid, :answers, answers_reason()}
           | {:invalid, :grid, grid_reason()}
+          | {:invalid, :review, review_reason()}
           | {:invalid, :release, release_reason()}
           | {:over_budget, :day | :store}
           | {:card, card_reason()}
           | :deployer_only
           | :builder_only
           | :not_your_thread
-          | {:conflict, :named | :answers_closed | :form_closed}
+          | {:conflict, :named | :answers_closed | :form_closed | :draft_sent}
           | {:conflict, {:forms_open, pos_integer()}}
           | {:forms_limited, pos_integer()}
           | :upload_busy
@@ -143,6 +154,7 @@ defmodule Aveline.Chat.Refusal do
   def render({:invalid, :form, reason}), do: invalid(form(reason))
   def render({:invalid, :answers, reason}), do: invalid(answers(reason))
   def render({:invalid, :grid, reason}), do: invalid(grid(reason))
+  def render({:invalid, :review, reason}), do: invalid(review(reason))
   def render({:invalid, :release, reason}), do: invalid(release(reason))
 
   def render({:over_budget, :day}), do: budget("That's a lot for one day. Try again tomorrow.")
@@ -171,6 +183,9 @@ defmodule Aveline.Chat.Refusal do
 
   def render({:conflict, :answers_closed}),
     do: {:conflict, "closed", "These questions are answered or withdrawn already."}
+
+  def render({:conflict, :draft_sent}),
+    do: {:conflict, "draft_sent", "That draft was already sent: send this as a new review."}
 
   def render({:conflict, :form_closed}), do: {:conflict, "closed", "That form is answered or withdrawn already."}
 
@@ -236,6 +251,35 @@ defmodule Aveline.Chat.Refusal do
   defp grid(:cell_shape), do: "A cell is {variant, page, image}."
   defp grid(:uncovered), do: "Every image stands in one cell of the grid."
   defp grid(:cells_shape), do: "A grid's cells are a list."
+
+  # ---------- A grid's reviews ----------
+
+  defp review(:shape), do: "A review is {items: [{image_id, picked?, note?}], comment?}."
+  defp review(:empty), do: "Pick a mock, write a note or write a comment first."
+  defp review({:count, n}), do: "A review marks #{n} mocks at most."
+
+  defp review(:too_long),
+    do: "A review is 8,000 characters (32,000 bytes) in all at most: shorten a note or the comment."
+
+  defp review(:draft_id), do: "A draft id is 8 to 64 letters, digits, - or _."
+
+  defp review({:item, n, :shape}), do: "Item #{n} is {image_id, picked?, note?}."
+  defp review({:item, n, :not_a_cell}), do: "Item #{n}: that image is not a cell of this grid."
+  defp review({:item, n, :twice}), do: "Item #{n}: that cell is already in the review."
+  defp review({:item, n, :unmarked}), do: "Item #{n}: pick it or write a note."
+  defp review({:item, n, :note, l}), do: line("Item #{n}'s note", l)
+  defp review({:comment, :not_words}), do: "A comment is words."
+  defp review({:comment, :nul}), do: "Plain text only."
+
+  defp review({:comment, :controls}),
+    do: "A comment is plain text: no tabs or control characters (a line ends with a line feed)."
+
+  defp review({:comment, {:too_long, max}}), do: "A comment is #{thousands(max)} characters at most."
+
+  defp thousands(n) when n >= 1000,
+    do: "#{div(n, 1000)},#{n |> rem(1000) |> Integer.to_string() |> String.pad_leading(3, "0")}"
+
+  defp thousands(n), do: Integer.to_string(n)
 
   # ---------- Releases ----------
 

@@ -14,6 +14,7 @@ defmodule Aveline.Chat.People do
       POST   /threads/:id/unarchive
       POST   /threads/:id/read       {message_id}
       POST   /threads/:id/forms/:form_id/answer {answers}
+      POST   /threads/:id/grids/:message_id/review {items, comment}
       POST   /messages/:id/answer    {answer: approve|decline}, an owner only
       POST   /messages/:id/react     {reaction}
       GET    /files/:id              an image
@@ -45,6 +46,9 @@ defmodule Aveline.Chat.People do
   alias Aveline.Chat.Bell.Rules, as: BellRules
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Forms.Store, as: Forms
+  alias Aveline.Chat.Reviews.Review
+  alias Aveline.Chat.Reviews.Rules, as: ReviewRules
+  alias Aveline.Chat.Reviews.Store, as: Reviews
   alias Aveline.Chat.{Commands, Facts, Limiter, Member, Refusal, Rules, Scope, Store, Uploads, Wire}
 
   @typedoc "A door's answer: the JSON, or a refusal as data."
@@ -388,6 +392,79 @@ defmodule Aveline.Chat.People do
   defp answered({:error, :closed}), do: {:error, {:conflict, :answers_closed}}
   defp answered({:error, :not_found}), do: {:error, :not_found}
   defp answered({:error, {:over_budget, _} = over}), do: {:error, over}
+
+  @doc """
+  `POST /threads/:id/grids/:message_id/review {items, comment}`: a
+  person's review of a mock grid (`Aveline.Chat.Reviews.Rules`): the
+  cells they picked, a note on any, one comment. Any member, as posting a
+  message is: it spends the account's minute and hour of posts and its
+  day's budget, and is one text message of theirs in the grid's thread
+  (its words a plain copy), so the thread's agent hears it with this
+  person's role and id. It is never an approval. A message that is not a
+  grid of this thread (another thread's, another workspace's, none) is
+  not there. An archived thread takes it as it takes a message. A
+  `draft_id` this person already sent a review from writes nothing: the
+  same review again is answered with its message, any other is refused
+  (409 `draft_sent`). `{message}`.
+  """
+  @spec review_grid_json(Scope.t(), Member.t(), term(), term(), term()) :: answer()
+  def review_grid_json(scope, %Member{user_id: user_id}, raw_thread, raw_message, body) do
+    with {:ok, thread} <- find_thread(scope, raw_thread),
+         {:ok, message_id} <- Commands.parse_id(raw_message),
+         target = Review.target(Store.Messages.message(scope, message_id)),
+         {:ok, grid} <- ReviewRules.grid(target, thread.id),
+         :ok <- allow(buckets(user_id)),
+         {:ok, review} <- ReviewRules.check(body, message_id, grid) do
+      draft = %{
+        thread_id: thread.id,
+        user_id: user_id,
+        kind: "text",
+        body: ReviewRules.words(review),
+        replies: [],
+        card: nil,
+        answer_of: nil,
+        uploads: [],
+        tags: []
+      }
+
+      post = fn -> Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, 0)) end
+
+      # A draft sent before (a retry, a second tab): the very same review
+      # is answered with the message that stands, and nothing is posted,
+      # announced or spent again; anything else under that id is refused.
+      case Reviews.sent(scope, user_id, review.draft_id) do
+        nil ->
+          case Reviews.record(scope, user_id, review, post) do
+            {:ok, said} ->
+              said = Store.Messages.message(scope, said.id) || said
+              Store.Reads.mark_read(scope, user_id, thread.id, said.id)
+              announce_message(scope, thread, said, nil)
+              Store.Broadcasts.announce(scope, :inbox)
+              {:ok, ok([{"message", Wire.message_json(said, nil)}])}
+
+            {:error, :repeat} ->
+              review_repeat(scope, thread.id, review, Reviews.sent(scope, user_id, review.draft_id))
+
+            {:error, _} = refused ->
+              refused
+          end
+
+        message_id ->
+          review_repeat(scope, thread.id, review, message_id)
+      end
+    end
+  end
+
+  # The draft's id has a review already: the rules say whether this
+  # request is that review (then its message is the answer) or another
+  # (refused: nothing is dropped in silence).
+  defp review_repeat(scope, thread_id, review, message_id) do
+    said = message_id && Store.Messages.message(scope, message_id)
+
+    with :ok <- ReviewRules.repeat(review, thread_id, said) do
+      {:ok, ok([{"message", Wire.message_json(said, nil)}])}
+    end
+  end
 
   @doc """
   `POST /threads` (`thread` nil: a new thread, titled `title` or from the

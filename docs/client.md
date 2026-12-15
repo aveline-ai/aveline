@@ -24,7 +24,7 @@ read from it at build or run time.
 | `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
-| `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; words as text; time words; icons; the role type |
+| `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
 | `assets/src/Workspace/DocsPane.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
@@ -402,6 +402,106 @@ someone else an owner first." With nobody picked an owner reads the
 history (`GET members/events`: joined, left, removed, promoted, demoted).
 A lobby `members` activity, and the reader's own `role` event, read it
 again.
+
+## Mock grids, and a review of a grid (`Workspace.Viewer`, `Workspace.Review`)
+
+A message with a `grid` draws its images as a table (variants across,
+pages down, a missing cell empty: `Page.gridView`); a thumbnail opens
+the viewer on its cell, where the bar says where it is, the arrows move
+across variants and down pages, and a mini-map shows every cell.
+
+**A review of a grid.** On a grid's cell, for a signed-in member, the
+viewer carries a dock under the image: **Pick** (a toggle,
+`aria-pressed`; its two states take one box), **the note** on this cell
+(one line, 500 characters; under 600px the field grows upward to two
+lines while it has the focus, over the image's edge, so the image, Pick
+and the tray's button never move: its place in the dock is one size)
+and the **tray's button** with the number of
+cells marked (its room kept at zero). Moving between cells keeps what
+was entered. The mini-map marks a picked cell with a dot (8px) and a
+noted cell with a bar along its foot (3px), as large as its 20 by 16
+cells hold (two shapes, and each cell's name says
+"picked" and "has a note"). The tray is laid over the viewer (a sheet
+from the foot on a phone, a panel at the side from 700px; the image
+never moves, and the tray's height is its own): each marked cell as a
+row (thumbnail, "Variant · Page", the Picked chip, the note; the row
+goes to its cell, its cross clears it), one optional comment (2,000
+characters), **Discard** and **Send review** (disabled with nothing
+marked and no comment). An image that is no grid's cell has the viewer
+it always had.
+
+The draft is `Page`'s `reviewDrafts` (by the grid's message) and pure
+(`Review.update`). It is kept in this browser until it is sent or
+discarded, per account and per grid message, beside the forms' drafts
+(`workspaceStash`, `localStorage` key `av-review-<account>-<message>`,
+`Review.encodeDraft`): at most 24 cells, 500 characters a note, 2,000
+the comment, and never over 40,000 characters stored (a longer value is
+not written). `Review.decodeDraft` reads it back when the thread loads
+(and an older page of it): anything that is not a draft is none, a mark
+that is not one is left out, and the same bounds are applied on the way
+in. A tab in the comment is made a space (the server takes none). The
+note and the comment are cut by whole characters
+(`Review.cut`: code points, never half a surrogate pair; the server
+counts what a person counts, which is never more). **Signing out
+leaves a draft in this browser**, as it leaves a form's: both are kept
+under the account's id, so another account on this browser never reads
+them, and the same person signing in again finds theirs. Under the
+grid in the thread one quiet line always keeps its room:
+"Open a mock to pick it or leave a note", or "Review in progress: 2
+picked, 1 note", which reopens the viewer's tray.
+
+**A draft's id.** A draft carries a random id (`Draft.id`, 128 bits as
+hex, minted by `workspace.js` and handed over as `fresh` with every
+answer about a review's kept draft and every forgetting of one). The
+draft takes it as it starts, keeps it in the browser's copy and sends
+it as `draft_id`, so a retry after a lost answer, or a second tab that
+read the same kept draft, posts nothing twice (docs/api.md, "Sent twice
+is sent once"). The id is spent when the review is sent; the draft
+after a send or a discard takes the next. Where the browser gives none
+(no `crypto`), a draft has no id and is sent without one.
+
+**A draft is cleared only by a `200`**, which the server gives only for
+this very review. If the id already has a review that is not this one
+(`409 draft_sent`: a send whose answer was lost, then an edit), the
+draft stays exactly as it is (`Review.resent`), takes a fresh id, and
+the tray's line says "An earlier version of this review was already
+sent. Send review sends this one as a new review."
+
+**Two tabs.** `workspace.js` passes on the window's `storage` event for
+a review's key (`stash_changed`). With the viewer shut on that grid the
+tab follows the browser's copy: a draft sent or discarded in the other
+tab is dropped here, one edited there is shown here. With the viewer
+open on that grid, what is being written here is never replaced: an
+edit elsewhere is ignored, and if the kept copy is gone (sent or
+discarded elsewhere) the draft stays, takes a fresh id and the tray
+says "This review was sent or discarded in another tab. Send review
+sends what is here as a new review." (`Review.goneElsewhere`).
+
+Send posts `POST threads/:id/grids/:message_id/review` (docs/api.md, "A
+review of a grid"); the answer's message joins the thread, the draft is
+forgotten and the viewer closes. A refusal is said in the tray and the
+draft stays. A sent review is drawn for everyone by `Review.message`:
+the comment, then each item as a row; a row opens the viewer on that
+cell of the grid (the focus comes back to the row), or is a link to the
+image when the grid is on an older page not loaded here; an item whose
+image is gone keeps its names, pick and note and says "The image is
+gone." Notes and comments are drawn as text, never Markdown or HTML.
+
+**Keys** (`Review.key`, one table for the viewer): Escape leaves a text
+field first (the words stay, the focus goes to the viewer or the tray),
+then closes the tray, then the viewer; Enter in the note leaves it
+(never while an input method is composing: `isComposing`, or key code
+229, and then no key in a field is the viewer's); the
+arrows move across the grid only while no text field has the focus and
+the tray is shut (in a field they move the caret); **P** toggles the
+open cell's pick under the same condition, never with Ctrl, Alt or the
+command key (on a grid under review the arrows do nothing with one of
+those held either; on any other image, and for a reader who may not
+review, the arrows move with or without them, as they always did). Tab
+stays inside the viewer: its own controls, then the
+dock's; while the tray is open, the tray's alone. While a phone's
+keyboard is up the viewer is the visual viewport's height (`--av-vh`),
+so the dock sits on the keyboard.
 
 ## Skills (`Workspace.Skills`)
 

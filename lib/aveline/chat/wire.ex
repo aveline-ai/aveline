@@ -313,6 +313,58 @@ defmodule Aveline.Chat.Wire do
   end
 
   @doc """
+  A person's review of a mock grid as people's client draws it
+  (docs/api.md, "A review of a grid"): `{grid_message_id, comment, items:
+  [{variant, page, variant_name, page_name, image, picked, note}]}`; null
+  for a message that carries none. `grid_message_id` is null once the
+  grid's message is gone, and an item's `image` (`{id, url, type, size,
+  width, height}`) once its file is: the names and the note stay.
+  """
+  @spec review_json(map() | nil) :: Jason.OrderedObject.t() | nil
+  def review_json(nil), do: nil
+
+  def review_json(review) do
+    object([
+      {"grid_message_id", review.grid_message_id},
+      {"comment", review.comment},
+      {"items",
+       Enum.map(review.items, fn item ->
+         object([
+           {"variant", item.variant},
+           {"page", item.page},
+           {"variant_name", item.variant_name},
+           {"page_name", item.page_name},
+           {"image", item.image && image_json(item.image)},
+           {"picked", item.picked},
+           {"note", item.note}
+         ])
+       end)}
+    ])
+  end
+
+  # A review for the agent: the structure beside the line's plain `text`
+  # (docs/api.md, "A review of a grid"): each item's cell by index and by
+  # name, its file's id (null once the file is gone), picked, the note.
+  defp agent_review_json(review) do
+    object([
+      {"grid_message_id", review.grid_message_id},
+      {"items",
+       Enum.map(review.items, fn item ->
+         object([
+           {"variant", item.variant},
+           {"page", item.page},
+           {"variant_name", item.variant_name},
+           {"page_name", item.page_name},
+           {"file_id", item.file_id},
+           {"picked", item.picked},
+           {"note", item.note}
+         ])
+       end)},
+      {"comment", review.comment}
+    ])
+  end
+
+  @doc """
   A form as people's client draws it: `{id, intro, questions: [{header,
   question, multi, options: [{label, description, recommended}]}], state,
   answers: [{choices, other, skipped}] | null, answered_at_ms, answered_by:
@@ -417,7 +469,10 @@ defmodule Aveline.Chat.Wire do
       # Its images as a grid (docs/workshop.md, "Mock grids"): the
       # variants, the pages and which image stands in each cell.
       {"grid", grid_json(Map.get(message, :grid))},
-      {"handover_ref", Map.get(message, :handover_ref)}
+      {"handover_ref", Map.get(message, :handover_ref)},
+      # A person's review of a grid, carried by this message (docs/api.md,
+      # "A review of a grid"): which cells, picked or noted, and a comment.
+      {"review", review_json(Map.get(message, :review))}
     ])
   end
 
@@ -493,7 +548,10 @@ defmodule Aveline.Chat.Wire do
   card's verified outcome; `ref` a handover's ref (else null) and `agent`
   which agent wrote it (`{id, name, kind}`; null for a person's). Never an
   aside (the store's agent reads leave them out), and nothing of tags or
-  reactions.
+  reactions. A person's review of a grid adds `review` (`{grid_message_id,
+  items: [{variant, page, variant_name, page_name, file_id, picked, note}],
+  comment}`) to its line, whose `text` says the same in plain words; no
+  other line has the field.
 
   `card_facts: false` (a builder's reads): no approval object at all; a
   card is a plain line whose text is its title and its body.
@@ -551,9 +609,14 @@ defmodule Aveline.Chat.Wire do
         {"at_ms", message.inserted_ms},
         {"ref", Map.get(message, :handover_ref)},
         {"agent", writer_json(message)}
-      ] ++ if(form, do: [{"form", form}], else: [])
+      ] ++ if(form, do: [{"form", form}], else: []) ++ review_field(Map.get(message, :review))
     )
   end
+
+  # Only a review's line carries `review` (as only a form's carries
+  # `form`): every other line is as it was, byte for byte.
+  defp review_field(nil), do: []
+  defp review_field(review), do: [{"review", agent_review_json(review)}]
 
   # A form for the agent: each question with what was chosen (an answers
   # line), or its state (the agent's own ask).

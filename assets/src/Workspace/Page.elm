@@ -74,6 +74,7 @@ import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
+import Workspace.Review as Review
 import Workspace.Route as Route
 import Workspace.Sections as Sections
 import Workspace.Settings as Settings
@@ -287,6 +288,20 @@ type alias Model =
 
     -- The forms being answered here (by form id): their step and picks.
     , formDrafts : Dict.Dict Int Form.Draft
+
+    -- The reader's reviews of mock grids being written here (by the
+    -- grid's message, `Workspace.Review`), whether the viewer's tray is
+    -- open, and the control that opened the viewer when it was not the
+    -- image's own thumbnail (the focus goes back to it).
+    , reviewDrafts : Dict.Dict Int Review.Draft
+
+    -- A random id for the next draft of each grid's review, minted by
+    -- this browser (`workspace.js`, with every answer about a kept
+    -- draft): a draft takes it as it starts, and it is spent once that
+    -- draft is sent
+    , reviewIds : Dict.Dict Int String
+    , reviewTray : Bool
+    , viewerFrom : Maybe String
     , docsOpen : Bool
 
     -- The release picked in the Releases list (its version); none: the
@@ -555,6 +570,10 @@ initPlain config at =
             , docs = Nothing
             , chat = Q.init
             , formDrafts = Dict.empty
+            , reviewDrafts = Dict.empty
+            , reviewIds = Dict.empty
+            , reviewTray = False
+            , viewerFrom = Nothing
             , docsOpen = False
             }
     in
@@ -660,6 +679,8 @@ openPlain at model =
                     , arrived = Set.empty
                     , renaming = Nothing
                     , viewer = Nothing
+                    , reviewTray = False
+                    , viewerFrom = Nothing
                     , typing = []
                     , reacting = Nothing
                     , who = Nothing
@@ -874,6 +895,14 @@ type Msg
     | ChatMsg Q.Msg
     | FormMsg Int Int Form.Msg
     | FormSent Int (Result Api.Error Message)
+      -- A review of a mock grid (`Workspace.Review`), by the grid's message.
+    | ReviewMsg Int Review.Msg
+    | ReviewTray Bool
+    | ReviewGo Int
+    | ReviewOpen Int Bool
+    | ReviewItem String Int
+    | ReviewSent Int (Result Api.Error Message)
+    | ViewerKey Review.Key
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -892,7 +921,7 @@ update msg model =
     case next.viewer of
         Just imageId ->
             if Viewer.indexOf imageId (shownImages next) == Nothing then
-                ( { next | viewer = Nothing }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
+                ( { next | viewer = Nothing, reviewTray = False, viewerFrom = Nothing }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
 
             else
                 ( next, cmd, out )
@@ -1039,7 +1068,7 @@ updatePage msg model =
             case model.current of
                 Just o ->
                     ( { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents } }
-                    , workspaceScroll "release"
+                    , Cmd.batch (workspaceScroll "release" :: List.map workspaceUnstash (draftKeys model page.messages))
                     , NoOut
                     )
 
@@ -1390,7 +1419,7 @@ updatePage msg model =
             else
                 -- A failure is asked again on every opening (a minute's
                 -- limit passes; a network comes back).
-                ( { model | viewer = Just imageId, viewerFailed = Set.empty }
+                ( { model | viewer = Just imageId, viewerFailed = Set.empty, reviewTray = False, viewerFrom = Nothing }
                 , Cmd.batch [ workspaceViewer "open", workspaceFocus Viewer.dialogId ]
                 , NoOut
                 )
@@ -1499,6 +1528,232 @@ updatePage msg model =
 
         ViewerFocus elementId ->
             ( model, workspaceFocus elementId, NoOut )
+
+        ViewerKey pressed ->
+            case pressed of
+                Review.TogglePick ->
+                    case viewerCell model of
+                        Just ( g, imageId ) ->
+                            update (ReviewMsg g.messageId (Review.Pick imageId)) model
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                Review.Move dx dy ->
+                    update (ViewerMove dx dy Nothing) model
+
+                Review.LeaveField ->
+                    ( model
+                    , workspaceFocus
+                        (if model.reviewTray then
+                            Review.trayId
+
+                         else
+                            Viewer.dialogId
+                        )
+                    , NoOut
+                    )
+
+                Review.CloseTray ->
+                    update (ReviewTray False) model
+
+                Review.CloseViewer ->
+                    update Escape model
+
+                Review.NoKey ->
+                    ( model, Cmd.none, NoOut )
+
+        ReviewMsg gridId Review.Send ->
+            let
+                draft =
+                    reviewDraft gridId model
+            in
+            case ( model.current, reviewGrid gridId model ) of
+                ( Just o, Just g ) ->
+                    let
+                        marks =
+                            Review.rows g draft
+                    in
+                    if Review.canSend marks draft then
+                        ( { model | reviewDrafts = Dict.insert gridId { draft | sending = True, error = Nothing } model.reviewDrafts }
+                        , Api.post model.config
+                            (model.config.apiBase ++ "/threads/" ++ String.fromInt o.thread.id ++ "/grids/" ++ String.fromInt gridId ++ "/review")
+                            (Review.encodeBody marks draft)
+                            (D.field "message" W.messageDecoder)
+                            (ReviewSent gridId)
+                        , NoOut
+                        )
+
+                    else
+                        ( model, Cmd.none, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        ReviewMsg gridId rmsg ->
+            let
+                next =
+                    Review.update rmsg (reviewDraft gridId model)
+                        |> (\d ->
+                                if Review.isBlank d then
+                                    d
+
+                                else
+                                    Review.withId (Dict.get gridId model.reviewIds |> Maybe.withDefault "") d
+                           )
+
+                -- Discarded with the tray open: the tray has nothing to
+                -- show, and the focus goes back to its button.
+                discarded =
+                    rmsg == Review.Discard
+            in
+            ( { model
+                | reviewDrafts =
+                    if Review.isBlank next && Dict.isEmpty next.marks && next.comment == "" then
+                        Dict.remove gridId model.reviewDrafts
+
+                    else
+                        Dict.insert gridId next model.reviewDrafts
+                , reviewTray = model.reviewTray && not discarded
+              }
+            , Cmd.batch
+                [ stashReview model.me gridId next
+
+                -- A draft begun with no id at hand (its grid came live,
+                -- after the thread's load asked): this browser is asked,
+                -- and its answer gives the draft one.
+                , if next.id == "" && not (Review.isBlank next) && model.me /= "" then
+                    workspaceUnstash (Review.stashKey model.me gridId)
+
+                  else
+                    Cmd.none
+                , if discarded && model.reviewTray then
+                    workspaceFocus "av-viewer-tray"
+
+                  else
+                    case rmsg of
+                        -- The row cleared took the focus with it.
+                        Review.Clear _ ->
+                            workspaceFocus Review.trayId
+
+                        _ ->
+                            Cmd.none
+                ]
+            , NoOut
+            )
+
+        ReviewTray shown ->
+            ( { model | reviewTray = shown && viewerCell model /= Nothing }
+            , workspaceFocus
+                (if shown then
+                    Review.trayId
+
+                 else
+                    "av-viewer-tray"
+                )
+            , NoOut
+            )
+
+        -- From the tray, to a cell: the tray shuts so the cell is seen.
+        ReviewGo imageId ->
+            ( { model | viewer = Just imageId, reviewTray = False }, workspaceFocus Viewer.dialogId, NoOut )
+
+        -- The grid's line in the thread: the viewer on the first cell
+        -- marked (else the grid's first), the tray open on a draft.
+        ReviewOpen gridId withTray ->
+            case reviewGrid gridId model of
+                Just g ->
+                    let
+                        first =
+                            case Review.rows g (reviewDraft gridId model) of
+                                r :: _ ->
+                                    Just r.imageId
+
+                                [] ->
+                                    g.cells |> List.sortBy (\c -> ( c.page, c.variant )) |> List.head |> Maybe.map .imageId
+                    in
+                    case first of
+                        Just imageId ->
+                            if Viewer.indexOf imageId (shownImages model) == Nothing then
+                                ( model, Cmd.none, NoOut )
+
+                            else
+                                ( { model
+                                    | viewer = Just imageId
+                                    , viewerFailed = Set.empty
+                                    , reviewTray = withTray
+                                    , viewerFrom = Just ("av-review-line-" ++ String.fromInt gridId)
+                                  }
+                                , Cmd.batch
+                                    [ workspaceViewer "open"
+                                    , workspaceFocus
+                                        (if withTray then
+                                            Review.trayId
+
+                                         else
+                                            Viewer.dialogId
+                                        )
+                                    ]
+                                , NoOut
+                                )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A sent review's row: the viewer on that cell of the grid; the
+        -- focus comes back to the row.
+        ReviewItem from imageId ->
+            if Viewer.indexOf imageId (shownImages model) == Nothing then
+                ( model, Cmd.none, NoOut )
+
+            else
+                ( { model | viewer = Just imageId, viewerFailed = Set.empty, reviewTray = False, viewerFrom = Just from }
+                , Cmd.batch [ workspaceViewer "open", workspaceFocus Viewer.dialogId ]
+                , NoOut
+                )
+
+        -- Sent: the draft is forgotten here and in this browser, the
+        -- viewer closes, and the review is the thread's newest message.
+        ReviewSent gridId (Ok message) ->
+            let
+                ( closed, closing, _ ) =
+                    -- The draft's id is spent with it: the next draft's is
+                    -- the one this browser answers the forgetting with.
+                    closeViewer True { model | reviewDrafts = Dict.remove gridId model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
+            in
+            ( addMessage message closed |> (\m -> { m | below = 0 })
+            , Cmd.batch [ closing, workspaceStash { key = Review.stashKey model.me gridId, value = "" }, workspaceScroll "smooth" ]
+            , NoOut
+            )
+
+        -- The draft's id already has a review that is not this one: the
+        -- draft stays as it is, takes a fresh id (this browser is
+        -- asked), and the tray says so. Nothing is cleared.
+        ReviewSent gridId (Err (Api.ApiError refusal)) ->
+            if refusal.code == "draft_sent" then
+                let
+                    kept =
+                        Review.resent (reviewDraft gridId model)
+                in
+                ( { model | reviewDrafts = Dict.insert gridId kept model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
+                , Cmd.batch [ stashReview model.me gridId kept, workspaceUnstash (Review.stashKey model.me gridId) ]
+                , NoOut
+                )
+
+            else
+                ( { model | reviewDrafts = Dict.update gridId (Maybe.map (\d -> { d | sending = False, error = Just refusal.message })) model.reviewDrafts }
+                , Cmd.none
+                , NoOut
+                )
+
+        ReviewSent gridId (Err err) ->
+            ( { model | reviewDrafts = Dict.update gridId (Maybe.map (\d -> { d | sending = False, error = Just (Api.errorMessage err) })) model.reviewDrafts }
+            , Cmd.none
+            , NoOut
+            )
 
         Escape ->
             if viewerShown model then
@@ -1856,7 +2111,7 @@ shownImages model =
                                             g.cells
                                                 |> List.filter (\c -> c.imageId == img.id)
                                                 |> List.head
-                                                |> Maybe.map (\c -> { variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page })
+                                                |> Maybe.map (\c -> { messageId = m.id, variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page })
                                         )
 
                             -- A grid's images in reading order: page by page, each page's variants.
@@ -1877,6 +2132,73 @@ shownImages model =
             []
 
 
+{-| The reader's draft of a review of the grid on message `gridId`.
+-}
+reviewDraft : Int -> Model -> Review.Draft
+reviewDraft gridId model =
+    Dict.get gridId model.reviewDrafts |> Maybe.withDefault Review.empty
+
+
+{-| The grid on message `gridId` of the open thread, if it is on the page.
+-}
+reviewGrid : Int -> Model -> Maybe W.Grid
+reviewGrid gridId model =
+    model.current
+        |> Maybe.map .messages
+        |> Maybe.withDefault []
+        |> List.filter (\m -> m.id == gridId)
+        |> List.head
+        |> Maybe.andThen .grid
+
+
+{-| Whether the reader may review here: anyone the page knows the
+account of (a review is a member's message).
+-}
+reviewing : Model -> Bool
+reviewing model =
+    model.me /= ""
+
+
+{-| The grid cell the viewer is on, where the reader may review it: its
+grid and its image.
+-}
+viewerCell : Model -> Maybe ( Viewer.GridAt, Int )
+viewerCell model =
+    if reviewing model then
+        model.viewer
+            |> Maybe.andThen
+                (\imageId ->
+                    shownImages model
+                        |> List.filter (\s -> s.image.id == imageId)
+                        |> List.head
+                        |> Maybe.andThen .grid
+                        |> Maybe.map (\g -> ( g, imageId ))
+                )
+
+    else
+        Nothing
+
+
+{-| A draft kept in this browser as it is now: forgotten once it holds
+nothing.
+-}
+stashReview : String -> Int -> Review.Draft -> Cmd Msg
+stashReview me gridId draft =
+    if me == "" then
+        Cmd.none
+
+    else
+        workspaceStash
+            { key = Review.stashKey me gridId
+            , value =
+                if Review.isBlank draft then
+                    ""
+
+                else
+                    Review.encodeDraft draft
+            }
+
+
 {-| The viewer is on screen: an image open that the thread holds. Its
 keys listen only then.
 -}
@@ -1890,21 +2212,23 @@ viewerShown model =
             False
 
 
-{-| The viewer closes: the focus goes back to the open image's thumbnail,
-and (unless the browser's Back already did) its history entry goes.
+{-| The viewer closes: the focus goes back to the open image's thumbnail
+(or to the control that opened it: a review's row or line), and (unless
+the browser's Back already did) its history entry goes. A review's tray
+closes with it; its draft stays.
 -}
 closeViewer : Bool -> Model -> ( Model, Cmd Msg, Out )
 closeViewer goBack model =
     case model.viewer of
         Just imageId ->
-            ( { model | viewer = Nothing }
+            ( { model | viewer = Nothing, reviewTray = False, viewerFrom = Nothing }
             , Cmd.batch
                 [ if goBack then
                     workspaceViewer "close"
 
                   else
                     Cmd.none
-                , workspaceFocus ("av-thumb-" ++ String.fromInt imageId)
+                , workspaceFocus (model.viewerFrom |> Maybe.withDefault ("av-thumb-" ++ String.fromInt imageId))
                 ]
             , NoOut
             )
@@ -2303,6 +2627,30 @@ replaceMessage message model =
     }
 
 
+{-| A form's draft this browser kept, read back: taken unless one is
+already here.
+-}
+stashedForm : String -> String -> Model -> ( Model, Cmd Msg, Out )
+stashedForm key kept model =
+    case
+        if String.startsWith ("av-form-" ++ model.me ++ "-") key then
+            String.toInt (String.dropLeft (String.length ("av-form-" ++ model.me ++ "-")) key)
+
+        else
+            Nothing
+    of
+        Just formId ->
+            case ( Dict.get formId model.formDrafts, Form.decodeDraft kept ) of
+                ( Nothing, Just draft ) ->
+                    ( { model | formDrafts = Dict.insert formId draft model.formDrafts }, Cmd.none, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+
 incoming : D.Value -> Model -> ( Model, Cmd Msg, Out )
 incoming value model =
     case D.decodeValue (D.map2 Tuple.pair (D.field "type" D.string) (D.field "payload" D.value)) value of
@@ -2317,27 +2665,117 @@ incoming value model =
                 _ ->
                     ( model, Cmd.none, NoOut )
 
-        -- A form half-answered in this browser before, asked back.
-        Ok ( "stash", payload ) ->
+        -- A grid's review kept in this browser changed in another tab
+        -- (the window's `storage` event). With the viewer shut on that
+        -- grid, this tab follows: the draft as it is kept now, or none
+        -- (sent or discarded there). With it open, what is being written
+        -- here is never replaced: only if the kept copy is gone does the
+        -- draft take a fresh id and say so (`Review.goneElsewhere`).
+        Ok ( "stash_changed", payload ) ->
             case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
-                Ok ( key, Just kept ) ->
-                    case
-                        if String.startsWith ("av-form-" ++ model.me ++ "-") key then
-                            String.toInt (String.dropLeft (String.length ("av-form-" ++ model.me ++ "-")) key)
+                Ok ( key, kept ) ->
+                    case Review.stashGrid model.me key of
+                        Just gridId ->
+                            let
+                                onScreen =
+                                    viewerCell model |> Maybe.map (\( g, _ ) -> g.messageId == gridId) |> Maybe.withDefault False
 
-                        else
-                            Nothing
-                    of
-                        Just formId ->
-                            case ( Dict.get formId model.formDrafts, Form.decodeDraft kept ) of
-                                ( Nothing, Just draft ) ->
-                                    ( { model | formDrafts = Dict.insert formId draft model.formDrafts }, Cmd.none, NoOut )
+                                here =
+                                    Dict.get gridId model.reviewDrafts
+                            in
+                            if not onScreen then
+                                ( { model
+                                    | reviewDrafts =
+                                        case kept |> Maybe.andThen Review.decodeDraft of
+                                            Just draft ->
+                                                Dict.insert gridId draft model.reviewDrafts
 
-                                _ ->
-                                    ( model, Cmd.none, NoOut )
+                                            Nothing ->
+                                                Dict.remove gridId model.reviewDrafts
+                                    , reviewIds = Dict.remove gridId model.reviewIds
+                                  }
+                                , Cmd.none
+                                , NoOut
+                                )
+
+                            else
+                                case ( kept, here ) of
+                                    ( Nothing, Just draft ) ->
+                                        if draft.sending || Review.isBlank draft then
+                                            ( model, Cmd.none, NoOut )
+
+                                        else
+                                            let
+                                                named =
+                                                    Review.goneElsewhere draft
+                                            in
+                                            ( { model | reviewDrafts = Dict.insert gridId named model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
+                                            , Cmd.batch [ stashReview model.me gridId named, workspaceUnstash (Review.stashKey model.me gridId) ]
+                                            , NoOut
+                                            )
+
+                                    _ ->
+                                        ( model, Cmd.none, NoOut )
 
                         Nothing ->
                             ( model, Cmd.none, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A form half-answered, or a grid's review half-written, in this
+        -- browser before, asked back.
+        Ok ( "stash", payload ) ->
+            case
+                D.decodeValue
+                    (D.map3 (\key kept fresh -> { key = key, value = kept, fresh = fresh })
+                        (D.field "key" D.string)
+                        (D.field "value" (D.nullable D.string))
+                        (D.oneOf [ D.field "fresh" D.string, D.succeed "" ])
+                    )
+                    payload
+            of
+                Ok stashed ->
+                    case Review.stashGrid model.me stashed.key of
+                        Just gridId ->
+                            let
+                                -- With every answer about a grid's kept
+                                -- draft, an id for its next one.
+                                withFresh =
+                                    if Review.validId stashed.fresh then
+                                        { model | reviewIds = Dict.insert gridId stashed.fresh model.reviewIds }
+
+                                    else
+                                        model
+                            in
+                            case ( Dict.get gridId model.reviewDrafts, stashed.value |> Maybe.andThen Review.decodeDraft ) of
+                                -- A draft already here (written since the
+                                -- page asked) is the newer one; one still
+                                -- without an id takes this answer's.
+                                ( Just here, _ ) ->
+                                    if here.id == "" && Review.validId stashed.fresh then
+                                        let
+                                            named =
+                                                Review.withId stashed.fresh here
+                                        in
+                                        ( { withFresh | reviewDrafts = Dict.insert gridId named model.reviewDrafts }, stashReview model.me gridId named, NoOut )
+
+                                    else
+                                        ( withFresh, Cmd.none, NoOut )
+
+                                ( Nothing, Just draft ) ->
+                                    ( { withFresh | reviewDrafts = Dict.insert gridId (Review.withId stashed.fresh draft) model.reviewDrafts }, Cmd.none, NoOut )
+
+                                ( Nothing, Nothing ) ->
+                                    ( withFresh, Cmd.none, NoOut )
+
+                        Nothing ->
+                            case stashed.value of
+                                Just kept ->
+                                    stashedForm stashed.key kept model
+
+                                Nothing ->
+                                    ( model, Cmd.none, NoOut )
 
                 _ ->
                     ( model, Cmd.none, NoOut )
@@ -3298,30 +3736,26 @@ subscriptions model =
         , if viewerShown model then
             -- The viewer's keys: Escape closes, the arrows move (and stop
             -- at the ends); the arrow that had the focus says so.
+            -- On a grid under review (`Review.key`): P picks, the arrows
+            -- are a text field's own while one has the focus, and Escape
+            -- leaves a field, then the tray, then the viewer.
             Browser.Events.onKeyDown
-                (D.map2 Tuple.pair
-                    (D.field "key" D.string)
-                    (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
+                (Review.pressedDecoder
                     |> D.andThen
-                        (\( k, target ) ->
-                            case k of
-                                "Escape" ->
+                        (\pressed ->
+                            case Review.key { reviewing = viewerCell model /= Nothing, tray = model.reviewTray } pressed of
+                                Review.NoKey ->
+                                    D.fail "other"
+
+                                Review.CloseViewer ->
                                     D.succeed Escape
 
-                                "ArrowLeft" ->
-                                    D.succeed (ViewerMove -1 0 (Just target))
+                                -- The arrow that had the focus says so.
+                                Review.Move dx dy ->
+                                    D.succeed (ViewerMove dx dy (Just pressed.id))
 
-                                "ArrowRight" ->
-                                    D.succeed (ViewerMove 1 0 (Just target))
-
-                                "ArrowUp" ->
-                                    D.succeed (ViewerMove 0 -1 (Just target))
-
-                                "ArrowDown" ->
-                                    D.succeed (ViewerMove 0 1 (Just target))
-
-                                _ ->
-                                    D.fail "other"
+                                other ->
+                                    D.succeed (ViewerKey other)
                         )
                 )
 
@@ -4604,6 +5038,9 @@ messageView model m =
                             if m.answersTo /= Nothing then
                                 [ Html.p [ class "av-text av-form-answer-note" ] [ Html.text "Answered the questions above." ] ]
 
+                            else if m.review /= Nothing then
+                                reviewView model m
+
                             else if String.isEmpty m.body then
                                 []
 
@@ -4612,7 +5049,7 @@ messageView model m =
                    )
                 ++ (case m.grid of
                         Just g ->
-                            gridView g m.images
+                            gridView g m.images ++ reviewLine model m.id g
 
                         Nothing ->
                             imagesView 240 m.images
@@ -4624,7 +5061,8 @@ messageView model m =
 
 
 {-| The keys of the drafts to ask this browser for: each open form in
-`messages` that has no draft here yet, under the reader's account
+`messages` that has no draft here yet, and each grid with no review
+being written here, under the reader's account
 (`model.me`, which must be the account as the thread's page says it).
 -}
 draftKeys : Model -> List Message -> List String
@@ -4635,15 +5073,22 @@ draftKeys model messages =
     else
         List.filterMap
             (\m ->
-                case m.form of
-                    Just f ->
+                case ( m.form, m.grid ) of
+                    ( Just f, _ ) ->
                         if f.state == "open" && not (Dict.member f.id model.formDrafts) then
                             Just (Form.stashKey model.me f.id)
 
                         else
                             Nothing
 
-                    Nothing ->
+                    ( Nothing, Just _ ) ->
+                        if Dict.member m.id model.reviewDrafts then
+                            Nothing
+
+                        else
+                            Just (Review.stashKey model.me m.id)
+
+                    ( Nothing, Nothing ) ->
                         Nothing
             )
             messages
@@ -4999,6 +5444,63 @@ reactButton model m =
             , E.onClick (OpenReactions m.id)
             ]
             [ Icon.icon "face-smile" Icon.S16 ]
+
+
+{-| A sent review in the thread (`Review.message`): a row opens the
+viewer on its cell when the grid is on the page; an older grid not
+loaded here leaves the row a link to the image.
+-}
+reviewView : Model -> Message -> List (Html Msg)
+reviewView model m =
+    case m.review of
+        Just review ->
+            let
+                shown =
+                    shownImages model
+
+                itemId n =
+                    "av-review-item-" ++ String.fromInt m.id ++ "-" ++ String.fromInt n
+
+                idOf imageId =
+                    review.items
+                        |> List.indexedMap Tuple.pair
+                        |> List.filter (\( _, i ) -> Maybe.map .id i.image == Just imageId)
+                        |> List.head
+                        |> Maybe.map (Tuple.first >> itemId)
+                        |> Maybe.withDefault ""
+            in
+            [ Review.message
+                { open =
+                    \imageId ->
+                        if Viewer.indexOf imageId shown /= Nothing then
+                            Just (ReviewItem (idOf imageId) imageId)
+
+                        else
+                            Nothing
+                , itemId = itemId
+                }
+                review
+            ]
+
+        Nothing ->
+            []
+
+
+{-| Under a grid, the reader's review of it (`Review.line`): in progress
+with what it holds so far, or the way in. Its room is always kept, so a
+draft read back from this browser moves nothing.
+-}
+reviewLine : Model -> Int -> W.Grid -> List (Html Msg)
+reviewLine model gridId g =
+    if reviewing model then
+        let
+            draft =
+                reviewDraft gridId model
+        in
+        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } gridId (Review.progress (Review.rows g draft) draft) ]
+
+    else
+        []
 
 
 {-| A message's images as a table (docs/client.md, "Mock grids"): the
@@ -5791,6 +6293,18 @@ viewerView model =
                         , tab = ViewerFocus
                         , move = ViewerMove
                         , jump = ViewerJump
+                        , review =
+                            if reviewing model then
+                                Just
+                                    { draft = \gridId -> reviewDraft gridId model
+                                    , tray = model.reviewTray
+                                    , toMsg = ReviewMsg
+                                    , openTray = ReviewTray
+                                    , go = ReviewGo
+                                    }
+
+                            else
+                                Nothing
                         }
 
                 Nothing ->

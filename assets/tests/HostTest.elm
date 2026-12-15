@@ -108,6 +108,7 @@ suite =
                             , form = Nothing
                             , answersTo = Nothing
                             , grid = Nothing
+                            , review = Nothing
                             }
 
                         thread =

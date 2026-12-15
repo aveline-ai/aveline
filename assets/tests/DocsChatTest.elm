@@ -31,7 +31,7 @@ agent =
 
 message : Int -> String -> List W.Link -> Message
 message n body links =
-    { id = n, threadId = 7, kind = "text", author = agent, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = links, form = Nothing, answersTo = Nothing, grid = Nothing }
+    { id = n, threadId = 7, kind = "text", author = agent, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = links, form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
 
 
 thread : W.Thread

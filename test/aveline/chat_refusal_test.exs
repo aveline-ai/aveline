@@ -1,7 +1,7 @@
 defmodule Aveline.ChatRefusalTest do
   @moduledoc """
   Every refusal of the chat's doors (threads, messages, files, reads,
-  reactions, pins, the bell, cards, forms, grids, releases and the
+  reactions, pins, the bell, cards, forms, grids, a grid's reviews, releases and the
   agents' chat doors), as data, and its rendered answer, byte for byte:
   the wire the doors spoke before their refusals became data, pinned.
   A new reason gets a row here.
@@ -11,6 +11,7 @@ defmodule Aveline.ChatRefusalTest do
   alias Aveline.Chat.{Json, Refusal}
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Grids.Rules, as: GridRules
+  alias Aveline.Chat.Reviews.Rules, as: ReviewRules
   alias Aveline.Releases.Rules, as: ReleaseRules
 
   @rendered [
@@ -215,6 +216,42 @@ defmodule Aveline.ChatRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Every image stands in one cell of the grid.\"}}"},
     {{:invalid, :grid, :cells_shape}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A grid's cells are a list.\"}}"},
+    {{:invalid, :review, :shape}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review is {items: [{image_id, picked?, note?}], comment?}.\"}}"},
+    {{:invalid, :review, :empty}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Pick a mock, write a note or write a comment first.\"}}"},
+    {{:invalid, :review, {:count, 24}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review marks 24 mocks at most.\"}}"},
+    {{:invalid, :review, :too_long}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review is 8,000 characters (32,000 bytes) in all at most: shorten a note or the comment.\"}}"},
+    {{:invalid, :review, :draft_id}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A draft id is 8 to 64 letters, digits, - or _.\"}}"},
+    {{:invalid, :review, {:item, 2, :shape}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2 is {image_id, picked?, note?}.\"}}"},
+    {{:invalid, :review, {:item, 2, :not_a_cell}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2: that image is not a cell of this grid.\"}}"},
+    {{:invalid, :review, {:item, 2, :twice}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2: that cell is already in the review.\"}}"},
+    {{:invalid, :review, {:item, 2, :unmarked}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2: pick it or write a note.\"}}"},
+    {{:invalid, :review, {:item, 2, :note, :not_words}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2's note is words.\"}}"},
+    {{:invalid, :review, {:item, 2, :note, :multiline}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2's note is one line.\"}}"},
+    {{:invalid, :review, {:item, 2, :note, :nul}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Plain text only.\"}}"},
+    {{:invalid, :review, {:item, 2, :note, :controls}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2's note is plain text on one line: no tabs or control characters.\"}}"},
+    {{:invalid, :review, {:item, 2, :note, {:too_long, 500}}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2's note is 500 characters at most.\"}}"},
+    {{:invalid, :review, {:comment, :not_words}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A comment is words.\"}}"},
+    {{:invalid, :review, {:comment, :nul}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Plain text only.\"}}"},
+    {{:invalid, :review, {:comment, :controls}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A comment is plain text: no tabs or control characters (a line ends with a line feed).\"}}"},
+    {{:invalid, :review, {:comment, {:too_long, 2000}}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A comment is 2,000 characters at most.\"}}"},
     {{:invalid, :release, :shape}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A release is {version, sha, text, thread_ids?, shipped_at?}.\"}}"},
     {{:invalid, :release, :version}, 422,
@@ -266,6 +303,8 @@ defmodule Aveline.ChatRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"closed\",\"message\":\"These questions are answered or withdrawn already.\"}}"},
     {{:conflict, :form_closed}, 409,
      "{\"ok\":false,\"error\":{\"code\":\"closed\",\"message\":\"That form is answered or withdrawn already.\"}}"},
+    {{:conflict, :draft_sent}, 409,
+     "{\"ok\":false,\"error\":{\"code\":\"draft_sent\",\"message\":\"That draft was already sent: send this as a new review.\"}}"},
     {{:conflict, {:forms_open, 3}}, 409,
      "{\"ok\":false,\"error\":{\"code\":\"forms_open\",\"message\":\"This thread has 3 open forms: wait for an answer, or withdraw one.\"}}"},
     {{:forms_limited, 20}, 429,
@@ -298,6 +337,7 @@ defmodule Aveline.ChatRefusalTest do
     lib/aveline_web/controllers/api/agent_controller.ex lib/aveline_web/plugs/agent_door.ex
     lib/aveline_web/plugs/chat_uploads.ex lib/aveline/chat/forms/form.ex lib/aveline/chat/grids/grid.ex
     lib/aveline/chat/live_rules.ex lib/aveline_web/channels/workspace_channel.ex
+    lib/aveline/chat/reviews/review.ex lib/aveline/chat/reviews/rules.ex lib/aveline/chat/reviews/store.ex
   ) ++ Path.wildcard("lib/aveline/chat/store/*.ex")
 
   test "the area's lib holds no refusal sentence but its renderer's" do
@@ -312,7 +352,7 @@ defmodule Aveline.ChatRefusalTest do
   # The forms', grids' and releases' rules give each reason for the input
   # the snapshot was generated from: the reason is the rules' answer.
   test "the rules answer each input with its reason" do
-    for {:invalid, area, _} = reason <- reasons(), area in [:form, :answers, :grid] do
+    for {:invalid, area, _} = reason <- reasons(), area in [:form, :answers, :grid, :review] do
       assert input_answer(reason) == {:error, reason}, inspect(reason)
     end
 
@@ -324,6 +364,7 @@ defmodule Aveline.ChatRefusalTest do
   defp input_answer({:invalid, :form, _} = r), do: FormRules.check(form_input(r))
   defp input_answer({:invalid, :answers, _} = r), do: FormRules.check_answers(form(), answers_input(r))
   defp input_answer({:invalid, :grid, _} = r), do: grid_answer(r)
+  defp input_answer({:invalid, :review, _} = r), do: ReviewRules.check(review_input(r), 40, review_grid())
 
   # ---------- Forms ----------
 
@@ -446,6 +487,43 @@ defmodule Aveline.ChatRefusalTest do
   defp names_key(:variant), do: "variants"
   defp names_key(:page), do: "pages"
 
+  # ---------- A grid's reviews ----------
+
+  # Six variants by four pages, every cell: the files 100 to 123.
+  defp review_grid do
+    %{
+      variants: for(v <- 0..5, do: "V#{v}"),
+      pages: for(p <- 0..3, do: "P#{p}"),
+      cells: for(v <- 0..5, p <- 0..3, do: %{variant: v, page: p, file_id: 100 + v * 4 + p})
+    }
+  end
+
+  defp picks(ids), do: %{"items" => for(id <- ids, do: %{"image_id" => id, "picked" => true})}
+  defp second(item), do: %{"items" => [%{"image_id" => 100, "picked" => true}, item]}
+
+  defp review_input({:invalid, :review, :shape}), do: "nope"
+  defp review_input({:invalid, :review, :empty}), do: %{"items" => []}
+  defp review_input({:invalid, :review, {:count, 24}}), do: picks(Enum.to_list(100..123) ++ [100])
+
+  defp review_input({:invalid, :review, :too_long}),
+    do: %{"items" => for(id <- 100..123, do: %{"image_id" => id, "note" => String.duplicate("x", 500)})}
+
+  defp review_input({:invalid, :review, :draft_id}), do: Map.put(picks([100]), "draft_id", "no")
+  defp review_input({:invalid, :review, {:item, 2, :shape}}), do: second(%{"picked" => true})
+  defp review_input({:invalid, :review, {:item, 2, :not_a_cell}}), do: second(%{"image_id" => 99, "picked" => true})
+  defp review_input({:invalid, :review, {:item, 2, :twice}}), do: second(%{"image_id" => 100, "note" => "again"})
+  defp review_input({:invalid, :review, {:item, 2, :unmarked}}), do: second(%{"image_id" => 101})
+
+  defp review_input({:invalid, :review, {:item, 2, :note, l}}),
+    do: second(%{"image_id" => 101, "note" => line_input(l, 500)})
+
+  defp review_input({:invalid, :review, {:comment, :not_words}}), do: %{"comment" => 3}
+  defp review_input({:invalid, :review, {:comment, :nul}}), do: %{"comment" => "a\0b"}
+  defp review_input({:invalid, :review, {:comment, :controls}}), do: %{"comment" => "a\u2028b"}
+
+  defp review_input({:invalid, :review, {:comment, {:too_long, max}}}),
+    do: %{"comment" => String.duplicate("x", max + 1)}
+
   # ---------- Releases ----------
 
   @now 1_800_000_000_000
@@ -537,6 +615,22 @@ defmodule Aveline.ChatRefusalTest do
         {:invalid, :grid, :cell_shape},
         {:invalid, :grid, :uncovered},
         {:invalid, :grid, :cells_shape},
+        {:invalid, :review, :shape},
+        {:invalid, :review, :empty},
+        {:invalid, :review, {:count, 24}},
+        {:invalid, :review, :too_long},
+        {:invalid, :review, :draft_id},
+        {:invalid, :review, {:item, 2, :shape}},
+        {:invalid, :review, {:item, 2, :not_a_cell}},
+        {:invalid, :review, {:item, 2, :twice}},
+        {:invalid, :review, {:item, 2, :unmarked}}
+      ] ++
+      for(l <- (@lines -- [:empty]) ++ [{:too_long, 500}], do: {:invalid, :review, {:item, 2, :note, l}}) ++
+      [
+        {:invalid, :review, {:comment, :not_words}},
+        {:invalid, :review, {:comment, :nul}},
+        {:invalid, :review, {:comment, :controls}},
+        {:invalid, :review, {:comment, {:too_long, 2000}}},
         {:invalid, :release, :shape},
         {:invalid, :release, :version},
         {:invalid, :release, :sha},
@@ -563,6 +657,7 @@ defmodule Aveline.ChatRefusalTest do
         {:conflict, :named},
         {:conflict, :answers_closed},
         {:conflict, :form_closed},
+        {:conflict, :draft_sent},
         {:conflict, {:forms_open, 3}},
         {:forms_limited, 20},
         :upload_busy,

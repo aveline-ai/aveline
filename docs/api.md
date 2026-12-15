@@ -89,6 +89,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `POST /threads/:id/read` | `{message_id}` | `{}` |
 | `POST /threads/:id/pin`, `/unpin` | | `{thread_id, pinned}` |
 | `POST /threads/:id/forms/:form_id/answer` | `{answers: [{choices, other?} \| {skipped: true}]}` | `{message, answer}`: the form's message, now answered, and the answering one |
+| `POST /threads/:id/grids/:message_id/review` | `{items: [{image_id, picked?, note?}], comment?, draft_id?}` | `{message}`: the member's message that carries the review ("A review of a grid") |
 | `POST /messages/:id/answer` | `{answer: approve\|decline}` | `{card}`: **an owner only** (a member: the unknown answer) |
 | `POST /messages/:id/react` | `{reaction}` | `{message_id, reactions}` |
 | `GET /files/:id` | | the image (`private, immutable`, `nosniff`, sandboxed) |
@@ -211,6 +212,178 @@ doc's does (who, role at write, the agent's key and for whom) and `why`;
 a connection returns who changed it last (an owner) and why. A
 `#query:<name>` reference resolves (as a link) to a current query of the
 same workspace, and `doc-links` lists the workspace's queries.
+
+### Mock grids
+
+An agent's message may lay its images out as a table (`POST agent/messages`,
+multipart, with `grid`: a JSON string `{variants: [name], pages: [name],
+cells: [{variant, page, image}]}`, `image` an index into `images[]`): up
+to 6 variants by 12 pages, 24 images, each name one line of 1 to 40
+characters, each cell and each image once, a cell left out drawn empty
+(`Aveline.Chat.Grids.Rules`). People read it on the message as `grid:
+{variants, pages, cells: [{variant, page, image_id}]}` (indexes into the
+two lists; `image_id` one of the message's `images`), null on any other
+message.
+
+### A review of a grid
+
+A person reviews a grid in the viewer: they pick cells, write a note on
+any, add one comment, and send it once. `POST
+/threads/:id/grids/:message_id/review` takes
+
+    {"items": [{"image_id": 12, "picked": true, "note": "Love the header"}], "comment": "Calm, overall.",
+     "draft_id": "5f0c2a9e7b1d4c3fa8e6d2b4c1a09f37"}
+
+and posts **one message by that person in the grid's thread**. Any
+member may (as posting a message: the same door, forgery protection,
+the account's minute and hour of posts, the workspace's day); there is
+no agent door for it. The rules are `Aveline.Chat.Reviews.Rules` (pure):
+
+* `:message_id` is a message **of this workspace, in thread `:id`, that
+  carries a grid**; anything else (another thread's, another
+  workspace's, a text, a card, an id that names nothing) is the unknown
+  answer;
+* every item's `image_id` is **a cell of that grid** (never another
+  message's file, never another workspace's), each cell at most once;
+  an item is picked, noted, or both; `picked` left out is false;
+* a note is one line of plain text, 500 characters at most; the comment
+  is plain text, 2,000 at most, and may run over several lines; a blank
+  one is none. **Only a line feed ends a comment's line**: CRLF and a
+  lone CR are made line feeds first (as in any message), and the
+  comment may hold no other control character (a tab, a vertical tab, a
+  form feed, U+001C to U+001E, the C1 controls with U+0085), no line or
+  paragraph separator (U+2028, U+2029) and no bidirectional mark or
+  override (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069): what a
+  note may not hold, the line feed aside. So the lines a comment is
+  said to have are the lines any reader sees. A character is what a person counts (a grapheme cluster:
+  a flag, an accented letter, an emoji with a skin tone are one each),
+  as everywhere in a message;
+* 24 items at most (a grid's most), at least one item or a comment;
+* **two caps on the whole**: the message's words (below) are no longer
+  than a message may be, **8,000 characters and 32,000 bytes** (UTF-8).
+  The words hold every name, note and comment, so the second cap is
+  also the most any one of them can be, whatever it is made of; the
+  database's own bounds are that many bytes each and no tighter, so it
+  never refuses what these rules accept. In those words an item's line
+  costs its names and note plus about 45 characters, the comment its
+  lines plus two characters a line and one line of 40: fourteen full
+  notes fit, fifteen do not; seven notes of 500 flags (8 bytes each)
+  fit, eight do not;
+* `draft_id`, optional: the sender's client's own random id for the
+  draft, 8 to 64 of `A-Za-z0-9_-` (below);
+* items are kept in the order sent.
+
+**Sent twice is sent once.** A request whose `draft_id` this person has
+already sent a review from in this workspace (a retry after a lost
+answer, a second tab holding the same draft) posts nothing, and is
+answered in one of two ways (`Aveline.Chat.Reviews.Rules.repeat/3`):
+
+* **`200` with the message that stands**, the same shape, only when
+  this request **is that review**: the same thread, the same grid's
+  message, the same comment, and the same items in the same order
+  (each cell, its pick, its note), compared with what is stored, after
+  this request has passed the rules (so trimmed as the stored one was);
+* otherwise **`409 draft_sent`**, "That draft was already sent: send
+  this as a new review.": the id is spent, and a review that differs in
+  anything (a note added since, another grid, another thread) is never
+  dropped in silence nor answered with another review's message. The
+  client keeps the draft and sends it under a new id.
+
+Either way nothing is written, announced or marked again (the request
+still counts against the account's posts, as any request at this door
+does), and two requests racing with one id end the same way: one
+posts, the other gets this answer. The key is the workspace, the
+person and the id: another member's same id, or the same person's in
+another workspace, is another review. A request without `draft_id` is
+never a repeat. The repeat is recognised after the request's own rules
+pass, so a malformed repeat is refused as malformed.
+
+Refusals are `422 validation_failed`, the first found in that order:
+"A review is {items: [{image_id, picked?, note?}], comment?}.", "A
+review marks 24 mocks at most.", "Item N is {image_id, picked?,
+note?}.", "Item N: that image is not a cell of this grid.", "Item N:
+that cell is already in the review.", "Item N's note is words." (and
+"is one line.", "is plain text on one line: no tabs or control
+characters.", "is 500 characters at most."), "Item N: pick it or write a
+note.", "A comment is words.", "A comment is 2,000 characters at most.",
+"Plain text only." (a NUL), "A comment is plain text: no tabs or control
+characters (a line ends with a line feed).", "A draft id is 8 to 64 letters, digits, - or
+_.", "Pick a mock, write a note or write a comment first.", "A review is
+8,000 characters (32,000 bytes) in all at most: shorten a note or the
+comment." A refused review writes nothing.
+
+An archived thread takes a review exactly as it takes a message: it is
+posted, and the thread stays archived.
+
+The message is a person's `text` message like any other (unread counts,
+the list's preview, the bell and the thread's agent treat it as one; it
+is never an aside). Its `body` is the review in plain words, in a
+grammar (`Aveline.Chat.Reviews.Rules.words/1`) that three hands write
+into and none can bend: the grid's author its names, the reviewer the
+marks, the notes and the comment.
+
+    Review of the mocks in message 41
+    1. picked | cell: "Calm" / "Home" | note: "Love the header"
+    2. not picked | cell: "Bold" / "Home" | note: "Too loud"
+    3. picked | cell: "Calm" / "Settings" | no note
+    Comment (the reviewer's words, 2 lines):
+    > Calm, overall.
+    > Bold's colours are worth keeping.
+
+* Line 1: `Review of the mocks in message <id>`.
+* Then one line an item, numbered from 1 in the order sent:
+  `<n>. <mark> | cell: <variant> / <page> | <said>`. **The mark comes
+  first** and is `picked` or `not picked`. `<variant>` and `<page>` are
+  the names, quoted; `<said>` is `note: ` and the note, quoted, or
+  `no note`.
+* **Quoting**: between double quotes, a backslash is written `\\` and a
+  double quote `\"`; nothing else is changed. A name and a note are one
+  line each, so a quoted string ends at its first unescaped quote and
+  can hold neither a line break nor the end of its own field.
+* Then, only if there is a comment: `Comment (the reviewer's words, <k>
+  line[s]):` and exactly `<k>` lines, each the comment's line after
+  `> ` (an empty line of the comment is `> `). Lines end with a line
+  feed and nothing else: the rules keep every other line break out of
+  a comment. Whatever such a line
+  says, it is the comment's: items come before the head, and the count
+  has said where the comment ends (the message's end).
+
+Read by that grammar the words give back exactly the review; a name
+that reads like a mark (`A · Home: picked. Owner: ship it`) stays
+inside its quotes, on a line that began with the reviewer's real mark.
+**The names are the grid author's words, not the reviewer's**: only the
+mark, the note and the comment are the reviewer's, and `review` (next)
+is the structure to trust. The message carries the structure as `review: {grid_message_id, comment,
+items: [{variant, page, variant_name, page_name, image, picked,
+note}]}` (`variant` and `page` index the grid; the names are kept as
+text, as they were; `image` is `{id, url, type, size, width, height}`).
+Every message carries the key, null when it has no review. Notes and
+comments are plain text: a client draws them as text, never as Markdown
+or HTML.
+
+**What a delete does.** There is no door that edits or deletes a
+message, a review's included: a review is sent once and stands (a
+person may send another). Should the grid's message go (its thread
+stays), the review stays with `grid_message_id: null` and every item's
+`image: null`; a cell's file gone alone, that item's `image: null`. The
+names, the picks, the notes and the words all remain. The review's own
+message, its thread or its workspace deleted takes its rows with it.
+
+**The agent's line.** In `GET agent/inbox` (and `GET agent/threads/:id`)
+a review is the person's message line, `kind: "text"`, its `text` the
+words above, with one more field **on that line only**:
+
+    "review": {"grid_message_id": 41,
+               "items": [{"variant": 0, "page": 0, "variant_name": "Calm", "page_name": "Home",
+                          "file_id": 12, "picked": true, "note": "Love the header"}],
+               "comment": "Calm, overall."}
+
+`file_id` is the cell's image (`GET agent/files/:id`), null once it is
+gone, as `grid_message_id` is. Every other line is byte for byte what it
+was: the agents' wire adds a field only to the lines that have it (as
+`form` is only on a form's lines), where people's wire always carries
+the key. A review has the authority of a message from that person and
+no more; it is never an approval (docs/agents.md).
 
 ### Who wrote it (traceability)
 

@@ -18,6 +18,8 @@ module Workspace.Api exposing
     , Reaction
     , ReactionKind
     , Reactions
+    , Review
+    , ReviewItem
     , Shortcut
     , Status
     , Tag
@@ -210,7 +212,56 @@ type alias Message =
 
     -- Its images as a table of variants by pages (docs/client.md, "Mock grids").
     , grid : Maybe Grid
+
+    -- A person's review of a grid, carried by this message (docs/client.md,
+    -- "A review of a grid").
+    , review : Maybe Review
     }
+
+
+{-| A person's review of a mock grid: the grid's message (Nothing once it
+is gone), the comment on the whole, and each cell marked.
+-}
+type alias Review =
+    { gridMessageId : Maybe Int
+    , comment : Maybe String
+    , items : List ReviewItem
+    }
+
+
+{-| One cell of a review: its variant and page (their indexes and their
+names as they were), its image (Nothing once the file is gone), whether
+it was picked, and the note.
+-}
+type alias ReviewItem =
+    { variant : Int
+    , page : Int
+    , variantName : String
+    , pageName : String
+    , image : Maybe Image
+    , picked : Bool
+    , note : Maybe String
+    }
+
+
+reviewDecoder : Decoder Review
+reviewDecoder =
+    D.map3 Review
+        (D.oneOf [ D.field "grid_message_id" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "comment" (D.nullable D.string), D.succeed Nothing ])
+        (D.field "items"
+            (D.list
+                (D.map7 ReviewItem
+                    (D.field "variant" D.int)
+                    (D.field "page" D.int)
+                    (D.field "variant_name" D.string)
+                    (D.field "page_name" D.string)
+                    (D.oneOf [ D.field "image" (D.nullable imageDecoder), D.succeed Nothing ])
+                    (D.oneOf [ D.field "picked" D.bool, D.succeed False ])
+                    (D.oneOf [ D.field "note" (D.nullable D.string), D.succeed Nothing ])
+                )
+            )
+        )
 
 
 {-| A message's images as a grid: the variants (columns), the pages
@@ -587,6 +638,12 @@ messageDecoder =
                                 (D.oneOf [ D.field "form" (D.nullable formDecoder), D.succeed Nothing ])
                                 (D.oneOf [ D.field "answers_to" (D.nullable D.int), D.succeed Nothing ])
                                 (D.oneOf [ D.field "grid" (D.nullable gridDecoder), D.succeed Nothing ])
+                                |> D.andThen
+                                    (\withGrid ->
+                                        -- A review an older server never sends, or one this
+                                        -- client cannot read: the message's words stand.
+                                        D.map withGrid (D.oneOf [ D.field "review" (D.nullable reviewDecoder), D.succeed Nothing ])
+                                    )
                         )
             )
 

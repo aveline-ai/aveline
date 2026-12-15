@@ -124,6 +124,8 @@ defmodule AvelineWeb.Router do
     post "/threads/:id/unarchive", ChatController, :unarchive
     post "/threads/:id/read", ChatController, :read
     post "/threads/:id/forms/:form_id/answer", ChatController, :answer_form
+    # A person's review of a mock grid (docs/api.md, "A review of a grid").
+    post "/threads/:id/grids/:message_id/review", ChatController, :review_grid
     post "/threads/:id/pin", ChatController, :pin
     post "/threads/:id/unpin", ChatController, :unpin
     post "/messages/:id/answer", ChatController, :answer

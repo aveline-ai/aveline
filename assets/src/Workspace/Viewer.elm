@@ -1,12 +1,14 @@
 module Workspace.Viewer exposing
     ( Config
     , GridAt
+    , Reviewing
     , Shown
     , controls
     , dialogId
     , gridTarget
     , indexOf
     , neighbour
+    , tabIds
     , tabTarget
     , view
     )
@@ -24,6 +26,12 @@ The zoom and the pan, the pinch, the wheel and the swipe are the
 back as a `viewerswipe` event. Only the open image and its two neighbours
 load.
 
+On a grid's cell a person may review (`Config`'s `review`), the viewer
+also carries the review's dock (Pick, the note, the tray's button), its
+marks on the mini-map and, when it is open, the tray
+(`Workspace.Review`). An image that is no grid's cell is as it always
+was.
+
 -}
 
 import Html exposing (Html)
@@ -34,6 +42,7 @@ import Json.Decode as D
 import Set exposing (Set)
 import Workspace.Api exposing (Image)
 import Workspace.Icon as Icon
+import Workspace.Review as Review
 
 
 {-| One image of the thread with its caption: who posted it and when
@@ -48,10 +57,12 @@ type alias Shown =
 
 
 {-| Where an image stands in its message's grid (docs/client.md, "Mock
-grids"): the grid's names and cells, and this image's variant and page.
+grids"): the grid's message, its names and cells, and this image's
+variant and page.
 -}
 type alias GridAt =
-    { variants : List String
+    { messageId : Int
+    , variants : List String
     , pages : List String
     , cells : List { variant : Int, page : Int, imageId : Int }
     , variant : Int
@@ -108,6 +119,24 @@ type alias Config msg =
     -- A grid's moves (across variants, across pages) and a jump to a cell.
     , move : Int -> Int -> Maybe String -> msg
     , jump : Int -> msg
+
+    -- The reader's review of the open grid (`Workspace.Review`), where
+    -- they may write one: Nothing leaves the viewer as it is without.
+    , review : Maybe (Reviewing msg)
+    }
+
+
+{-| A review being written in the viewer: the draft of the grid the open
+cell belongs to (`draft`, by the grid's message), whether the tray is
+open, and the messages its controls send (`go`: to a cell, from the
+tray).
+-}
+type alias Reviewing msg =
+    { draft : Int -> Review.Draft
+    , tray : Bool
+    , toMsg : Int -> Review.Msg -> msg
+    , openTray : Bool -> msg
+    , go : Int -> msg
     }
 
 
@@ -151,6 +180,25 @@ controls at count =
             else
                 []
            )
+
+
+{-| The controls Tab walks: the viewer's own and, on a grid under review,
+the dock's after them; while the tray is open, the tray's alone.
+-}
+tabIds : { at : Int, count : Int, reviewing : Bool, tray : Maybe (List String) } -> List String
+tabIds state =
+    case state.tray of
+        Just ids ->
+            ids
+
+        Nothing ->
+            controls state.at state.count
+                ++ (if state.reviewing then
+                        Review.dockIds
+
+                    else
+                        []
+                   )
 
 
 {-| Tab inside the viewer: the next control (Shift: the one before),
@@ -211,8 +259,39 @@ view config =
                 loaded =
                     Set.member img.id config.loaded
 
+                -- The review of this cell's grid, with the cells it marks.
+                reviewing =
+                    case ( current.grid, config.review ) of
+                        ( Just g, Just r ) ->
+                            let
+                                draft =
+                                    r.draft g.messageId
+                            in
+                            Just { grid = g, with = r, draft = draft, marks = Review.rows g draft }
+
+                        _ ->
+                            Nothing
+
+                trayOpen =
+                    reviewing |> Maybe.map (\r -> r.with.tray) |> Maybe.withDefault False
+
                 ids =
-                    controls config.at count
+                    tabIds
+                        { at = config.at
+                        , count = count
+                        , reviewing = reviewing /= Nothing
+                        , tray =
+                            case reviewing of
+                                Just r ->
+                                    if r.with.tray then
+                                        Just (Review.trayIds r.marks r.draft)
+
+                                    else
+                                        Nothing
+
+                                Nothing ->
+                                    Nothing
+                        }
 
                 -- A press on the ground (the scrim, the stage around the
                 -- image) closes; the image, the bar and the buttons do not.
@@ -260,6 +339,7 @@ view config =
             in
             Html.div
                 [ class "av-viewer"
+                , classList [ ( "has-review", reviewing /= Nothing ), ( "is-tray", trayOpen ) ]
                 , id dialogId
                 , A.attribute "role" "dialog"
                 , A.attribute "aria-modal" "true"
@@ -361,13 +441,40 @@ view config =
                     ]
                 , case current.grid of
                     Just g ->
-                        gridControls config g
+                        gridControls config g (reviewing |> Maybe.map .draft)
 
                     Nothing ->
                         Html.div [ class "av-viewer-arrows" ]
                             [ arrow -1 "prev" "Previous image" "chevron-left" (config.at > 0)
                             , arrow 1 "next" "Next image" "chevron-right" (config.at < count - 1)
                             ]
+                , case reviewing of
+                    Just r ->
+                        Review.dock
+                            { toMsg = r.with.toMsg r.grid.messageId, openTray = r.with.openTray, trayOpen = r.with.tray }
+                            { imageId = img.id, name = nameAt r.grid.variants r.grid.variant ++ " · " ++ nameAt r.grid.pages r.grid.page }
+                            r.marks
+                            r.draft
+
+                    Nothing ->
+                        Html.text ""
+                , case reviewing of
+                    Just r ->
+                        if r.with.tray then
+                            Review.tray
+                                { toMsg = r.with.toMsg r.grid.messageId
+                                , openTray = r.with.openTray
+                                , go = r.with.go
+                                , thumb = \imageId -> config.shown |> List.filter (\s -> s.image.id == imageId) |> List.head |> Maybe.map (\s -> s.image.url)
+                                }
+                                r.marks
+                                r.draft
+
+                        else
+                            Html.text ""
+
+                    Nothing ->
+                        Html.text ""
                 , Keyed.node "div" [ class "av-viewer-preload", A.attribute "aria-hidden" "true" ] (preload -1 ++ preload 1)
                 ]
 
@@ -380,10 +487,30 @@ nameAt names i =
 {-| A grid's controls: across the variants (left, right), across the
 pages (up, down), each only while it leads somewhere, and the mini-map:
 every cell, the current one marked, a missing one empty; a tap jumps.
+Under a review each cell also shows what the draft holds on it: a dot in
+its middle for picked, a bar along its foot for a note (two shapes, and
+the cell's name says both).
 -}
-gridControls : Config msg -> GridAt -> Html msg
-gridControls config g =
+gridControls : Config msg -> GridAt -> Maybe Review.Draft -> Html msg
+gridControls config g draft =
     let
+        markAt imageId =
+            draft |> Maybe.map (Review.markOf imageId) |> Maybe.withDefault { picked = False, note = "" }
+
+        said mark =
+            (if mark.picked then
+                ", picked"
+
+             else
+                ""
+            )
+                ++ (if String.trim mark.note /= "" then
+                        ", has a note"
+
+                    else
+                        ""
+                   )
+
         nav dx dy key label icon =
             Html.button
                 [ A.type_ "button"
@@ -417,15 +544,24 @@ gridControls config g =
                         (\v _ ->
                             case cellAt v p of
                                 Just c ->
+                                    let
+                                        mark =
+                                            markAt c.imageId
+
+                                        noted =
+                                            String.trim mark.note /= ""
+                                    in
                                     Html.button
                                         [ A.type_ "button"
                                         , class "av-viewer-map-cell"
-                                        , classList [ ( "is-on", v == g.variant && p == g.page ) ]
-                                        , A.attribute "aria-label" (nameAt g.variants v ++ ", " ++ nameAt g.pages p)
-                                        , A.attribute "data-tip" (nameAt g.variants v ++ " · " ++ nameAt g.pages p)
+                                        , classList [ ( "is-on", v == g.variant && p == g.page ), ( "is-picked", mark.picked ), ( "has-note", noted ) ]
+                                        , A.attribute "aria-label" (nameAt g.variants v ++ ", " ++ nameAt g.pages p ++ said mark)
+                                        , A.attribute "data-tip" (nameAt g.variants v ++ " · " ++ nameAt g.pages p ++ said mark)
                                         , E.onClick (config.jump c.imageId)
                                         ]
-                                        []
+                                        [ Html.span [ class "av-viewer-map-pick", A.attribute "aria-hidden" "true" ] []
+                                        , Html.span [ class "av-viewer-map-note", A.attribute "aria-hidden" "true" ] []
+                                        ]
 
                                 Nothing ->
                                     Html.span [ class "av-viewer-map-cell is-missing", A.attribute "aria-hidden" "true" ] []

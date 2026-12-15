@@ -174,7 +174,7 @@ suite =
                 \_ ->
                     let
                         m =
-                            { id = 9, threadId = 7, kind = "move", author = Person { id = "sam", name = "Sam", role = Just "owner" }, body = "Moved to the main agent by Sam", replies = [], card = Nothing, images = [], at = 9000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing }
+                            { id = 9, threadId = 7, kind = "move", author = Person { id = "sam", name = "Sam", role = Just "owner" }, body = "Moved to the main agent by Sam", replies = [], card = Nothing, images = [], at = 9000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
                     in
                     Page.rows Time.utc 100000 "bo" [ m ]
                         |> List.filterMap

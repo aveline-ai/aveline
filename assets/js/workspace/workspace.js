@@ -363,19 +363,48 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // forgotten once sent, asked back when its thread opens. A browser that
   // keeps nothing (private mode, storage off) just answers nothing.
   // The key names the account and the form: `av-form-<account>-<form>`.
-  const stashOk = (key) => typeof key === "string" && /^av-form-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
+  // A grid's review being written is kept the same way, per account and
+  // grid message (`av-review-<account>-<message>`): at most 40,000
+  // characters (24 notes of 500 and a comment of 2,000 fit several times
+  // over); a longer one is not cut (it would no longer parse) but left
+  // unwritten, the copy before it staying.
+  // With every answer about a review's key goes `fresh`: a random id
+  // (128 bits, hex) for the next draft of that grid's review, which the
+  // draft keeps and sends, so a review sent twice is one message
+  // (docs/api.md, "A review of a grid"). A review's draft forgotten (sent
+  // or discarded) is answered too, with the id of the one after it.
+  const freshId = () => {
+    try {
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch (_) {
+      return "";
+    }
+  };
+  const stashOk = (key) => typeof key === "string" && /^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
-      if (value) localStorage.setItem(key, String(value).slice(0, 20000));
-      else localStorage.removeItem(key);
+      if (!value) localStorage.removeItem(key);
+      else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
+    if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
+  });
+  // A review's draft written or forgotten in another tab of this browser
+  // (`storage` fires only in the tabs that did not make the change): the
+  // page is told, so a draft sent or discarded there is not sent again
+  // from here (docs/client.md, "Two tabs").
+  window.addEventListener("storage", (e) => {
+    let own = false;
+    try { own = e.storageArea === localStorage; } catch (_) {}
+    if (!own || !stashOk(e.key) || !e.key.startsWith("av-review-")) return;
+    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue } });
   });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
     let value = null;
     try { value = localStorage.getItem(key); } catch (_) {}
-    send({ type: "stash", payload: { key, value } });
+    send({ type: "stash", payload: key.startsWith("av-review-") ? { key, value, fresh: freshId() } : { key, value } });
   });
 
   app.ports.workspaceFocus?.subscribe((id) => {

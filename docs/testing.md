@@ -292,8 +292,11 @@ in the page (the settings' Agents panel) and the agent driven over its own API w
 it (`fetch`): its message live in both browsers, a person's image and
 reaction, a card the member cannot ship (no button; the server's 404 to
 a tap) and the owner ships, `approved` and `spend`, a release with who
-recorded it, a form answered in the browser and read by the agent,
-unread and the bell, pin and archive, a phone's keyboard in the open
+recorded it, a form answered in the browser and read by the agent, a
+mock grid the agent posts and the member reviews (a pick, a note, the
+draft kept across a reload, sent, live on both pages, a row opening its
+cell, the agent's inbox line with its words and its structure, a
+stranger refused), unread and the bell, pin and archive, a phone's keyboard in the open
 thread (the visual viewport made shorter than the layout one, since a
 real keyboard cannot be emulated: the frame ends on it, the document has
 nothing to scroll, the composer sits on it, a scrolled document is put
