@@ -231,6 +231,10 @@ type alias Model =
     -- are the last ones).
     , tally : Maybe Tally
     , counted : Bool
+
+    -- How many, as the rows shown were answered: a newer `tally` (Filter
+    -- opened) is of docs that are not in them.
+    , shown : Maybe Tally
     , settling : Bool
     , menu : Menu
     , list : Load (List Item)
@@ -280,6 +284,7 @@ type Msg
     | SaveAsView
     | Idle
     | More
+    | Retry
     | ReadNewer
     | DraftTitle String
     | DraftBody String
@@ -332,6 +337,7 @@ init ctx at =
             , asked = 0
             , tally = Nothing
             , counted = False
+            , shown = Nothing
             , settling = False
             , menu = Closed
             , list = Waiting
@@ -402,6 +408,7 @@ show ctx at model00 =
                         , answers = []
                         , more = Nothing
                         , tally = Nothing
+                        , shown = Nothing
                     }
 
         ( done, cmd ) =
@@ -411,13 +418,24 @@ show ctx at model00 =
 
 
 {-| The list asked again from its top, for what filters it now; an answer
-to an older ask is dropped.
+to an older ask is dropped. One that failed waits again.
 -}
 refetch : Context -> Model -> ( Model, Cmd Msg )
 refetch ctx model =
     let
+        waiting =
+            case model.list of
+                Failed _ ->
+                    Waiting
+
+                Waiting ->
+                    Waiting
+
+                Got _ ->
+                    model.list
+
         next =
-            { model | asked = model.asked + 1, loadingMore = False, counted = False }
+            { model | asked = model.asked + 1, loadingMore = False, counted = False, list = waiting }
     in
     ( next, fetchList ctx next False )
 
@@ -923,6 +941,12 @@ update ctx msg model =
                                     else
                                         found.tally
                                 , counted = not more || model.counted
+                                , shown =
+                                    if more then
+                                        model.shown
+
+                                    else
+                                        found.tally
                                 , list =
                                     case ( more, model.list ) of
                                         ( True, Got old ) ->
@@ -942,6 +966,7 @@ update ctx msg model =
                             , loadingMore = False
                             , settling = False
                             , tally = Nothing
+                            , shown = Nothing
                             , more = Nothing
                             , viewGone = model.viewSlug /= Nothing && Api.errorCode e == "not_found"
                           }
@@ -1038,7 +1063,7 @@ update ctx msg model =
             let
                 -- How many is of the words before: not said of these.
                 next =
-                    { model | query = words, asked = model.asked + 1, tally = Nothing, counted = False }
+                    { model | query = words, asked = model.asked + 1, tally = Nothing, shown = Nothing, counted = False }
             in
             if String.trim words == "" then
                 ( next, fetchList ctx next False, Nothing )
@@ -1171,10 +1196,14 @@ update ctx msg model =
                             "av-views-button"
                         )
             in
-            -- The one shown already: its own docs again, nothing on top.
+            -- The one shown already: its own docs again, nothing on top,
+            -- and asked again when they did not come.
             -- (Any other is its address's, `show`.)
             if choice.current && (model.filter /= [] || model.query /= "") then
                 cleared ctx closed |> alongside focus
+
+            else if choice.current && failed model then
+                again ctx closed |> alongside focus
 
             else
                 ( closed, focus, Nothing )
@@ -1194,6 +1223,9 @@ update ctx msg model =
 
             else
                 ( { model | loadingMore = True }, fetchList ctx model True, Nothing )
+
+        Retry ->
+            again ctx model |> alongside (ctx.focus "av-filter")
 
         ReadNewer ->
             case model.docKey of
@@ -1600,15 +1632,27 @@ cleared : Context -> Model -> ( Model, Cmd Msg, Maybe String )
 cleared ctx model =
     filtered ctx
         []
-        { model
-            | query = ""
-            , tally =
-                if String.trim model.query == "" then
-                    model.tally
+        (if String.trim model.query == "" then
+            { model | query = "" }
 
-                else
-                    Nothing
-        }
+         else
+            { model | query = "", tally = Nothing, shown = Nothing }
+        )
+
+
+{-| Whether the list did not come.
+-}
+failed : Model -> Bool
+failed model =
+    case model.list of
+        Failed _ ->
+            True
+
+        Waiting ->
+            False
+
+        Got _ ->
+            False
 
 
 {-| The list asked again, the rows shown dimmed until it answers.
@@ -2123,7 +2167,7 @@ docsTop ctx model =
         -- How many, in words. Every doc's search shows its best rows
         -- alone; a view's pages on.
         count =
-            case model.tally of
+            case model.shown of
                 Just tally ->
                     TagFilter.line
                         { narrowed = searching || model.filter /= []
@@ -2270,7 +2314,8 @@ docsColumn ctx model =
                     ]
 
             else
-                Html.p [ class "av-kn-refused", id "av-docs-error" ] [ Html.text e ]
+                Html.p [ class "av-kn-refused", id "av-docs-error" ]
+                    [ Html.text (e ++ " "), Html.button [ A.type_ "button", class "av-link-btn", id "av-docs-retry", E.onClick Retry ] [ Html.text "Retry" ] ]
 
         Got items ->
             Html.div
