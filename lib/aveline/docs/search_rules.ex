@@ -129,15 +129,19 @@ defmodule Aveline.Docs.SearchRules do
 
   @doc """
   A search as a door reads it: nil for none, the trimmed words, or a
-  refusal past 200 characters (`Aveline.Docs.Refusal`).
+  refusal past 200 characters or with a NUL byte in them (`Aveline.Docs.Refusal`).
   """
-  @spec query(term()) :: {:ok, String.t() | nil} | {:error, {:invalid, :search, :too_long | :not_text}}
+  @spec query(term()) :: {:ok, String.t() | nil} | {:error, {:invalid, :search, :too_long | :not_text | :nul}}
   def query(nil), do: {:ok, nil}
 
   def query(q) when is_binary(q) do
-    case String.trim(q) do
-      "" -> {:ok, nil}
-      q -> if String.length(q) <= 200, do: {:ok, q}, else: {:error, {:invalid, :search, :too_long}}
+    trimmed = String.trim(q)
+
+    cond do
+      String.contains?(q, <<0>>) -> {:error, {:invalid, :search, :nul}}
+      trimmed == "" -> {:ok, nil}
+      String.length(trimmed) > 200 -> {:error, {:invalid, :search, :too_long}}
+      true -> {:ok, trimmed}
     end
   end
 

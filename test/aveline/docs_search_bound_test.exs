@@ -13,4 +13,15 @@ defmodule Aveline.DocsSearchBoundTest do
     assert Aveline.Docs.SearchSlots.held() == 0
     assert {:ok, 1} = Aveline.Docs.Search.bounded(fn -> 1 end)
   end
+
+  @tag :slow
+  test "a tally past its own timeout is no tally, and what was read before it stands" do
+    assert Aveline.Docs.Search.bounded(fn ->
+             before = Repo.query!("SELECT 1", []).rows
+             {before, Aveline.Docs.Tallies.tried(fn -> Repo.query!("SELECT pg_sleep(3)", []) end)}
+           end) == {:ok, {[[1]], nil}}
+
+    assert Aveline.Docs.Tallies.tried(fn -> Repo.query!("SELECT pg_sleep(3)", []) end) == nil
+    assert Aveline.Docs.Tallies.tried(fn -> 7 end) == 7
+  end
 end

@@ -186,16 +186,19 @@ defmodule Aveline.Docs.Json do
     ])
   end
 
-  @doc "A saved view as the list of them shows it: with how many docs it shows."
-  @spec listed_view(View.t(), non_neg_integer()) :: json()
+  @doc "A saved view as the list of them shows it: with how many docs it shows, when they were counted."
+  @spec listed_view(View.t(), non_neg_integer() | nil) :: json()
+  def listed_view(v, nil), do: view(v)
+
   def listed_view(v, count) do
     %Jason.OrderedObject{values: values} = view(v)
     object(values ++ [{"count", count}])
   end
 
-  @doc "A list's counts, as fields of its answer; none when it was not asked for them."
+  @doc "A list's counts, as fields of its answer; none when it was not asked for them, or they could not be had."
   @spec counts(Tally.t() | nil) :: [{String.t(), term()}]
   def counts(nil), do: []
+  def counts(%Tally{tags: nil} = t), do: [{"count", t.count}, {"total", t.total}]
   def counts(%Tally{} = t), do: [{"count", t.count}, {"total", t.total}, {"tag_counts", t.tags}]
 
   @doc "A doc's write, as the lobby hears it: an open page says a newer version exists."

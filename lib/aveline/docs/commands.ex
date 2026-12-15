@@ -416,13 +416,13 @@ defmodule Aveline.Docs.Commands do
     end
   end
 
-  @doc "A tag filter (`tag=a,b`): tag names, separated by commas, sixteen at most."
+  @doc "A tag filter (`tag=a,b`): tag names, separated by commas, each once, sixteen at most."
   @spec tag_filter(term()) :: {:ok, [String.t()]} | {:error, Refusal.t()}
   def tag_filter(nil), do: {:ok, []}
   def tag_filter(""), do: {:ok, []}
 
   def tag_filter(raw) when is_binary(raw) do
-    tags = raw |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+    tags = raw |> String.split(",", trim: true) |> Enum.map(&String.trim/1) |> Enum.uniq()
 
     if Enum.all?(tags, &Rules.tag?/1) and length(tags) <= Rules.max_tags(),
       do: {:ok, tags},

@@ -98,9 +98,13 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     assert answer["count"] == length(walk(owner, query(parts, on))), where
     assert answer["total"] == length(walk(owner, query(Enum.reject(parts, &String.starts_with?(&1, "q=")), []))), where
 
-    for tag <- @tags do
-      assert Map.get(answer["tag_counts"], tag, 0) == length(walk(owner, query(parts, with_tag(on, tag)))),
-             "#{tag} on #{where}"
+    # A search has no tag counts (a tag can change whether every word or
+    # any word is asked for); where one is said, it is what its list holds.
+    searched? = Enum.any?(parts, &String.starts_with?(&1, "q="))
+    assert Map.has_key?(answer, "tag_counts") == not searched?, where
+
+    for tag <- @tags, counts = answer["tag_counts"] do
+      assert Map.get(counts, tag, 0) == length(walk(owner, query(parts, with_tag(on, tag)))), "#{tag} on #{where}"
     end
 
     answer
@@ -167,17 +171,95 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     assert answer["matched"] == "all"
 
     on = counted(owner, ["q=cache"], ["area:api", "decision"])
-    both = fn area, i -> rem(i, 2) == 0 and rem(i, 4) == area and rem(i, 5) < 3 end
-    assert on["count"] == Enum.count(1..120, &both.(0, &1))
-    assert on["tag_counts"]["area:ops"] == Enum.count(1..120, &both.(2, &1))
-    assert on["tag_counts"]["area:api"] == on["count"]
+    assert on["count"] == Enum.count(1..120, &(rem(&1, 4) == 0 and rem(&1, 5) < 3))
+    assert on["total"] == 121
 
     # Any word, when no doc has every one; a word still being typed; none at all.
     any = counted(owner, ["q=cache%20zebra"], [])
     assert {any["matched"], any["count"]} == {"any", 60}
     assert counted(owner, ["q=cac", "prefix=1"], [])["count"] == 60
-    assert %{"count" => 0, "tag_counts" => tags} = counted(owner, ["q=the"], [])
-    assert tags == %{}
+    assert counted(owner, ["q=the"], [])["count"] == 0
+  end
+
+  # Every word or any word is chosen for the tags that are on, so what a
+  # tag would leave is not a part of what is listed, either way.
+  test "a search of several words says only what its own list holds" do
+    owner = account("owner")
+    for t <- ~w(area:api area:web), do: tag!(owner, t)
+
+    docs!(workspace_id(), deployer_id(), [
+      {"One", ["area:api"], body: "kettle lantern"},
+      {"Two", ["area:web"], body: "kettle"},
+      {"Three", ["area:web"], body: "lantern"}
+    ])
+
+    # Every word finds one; under area:web no doc has both, so any word: two.
+    assert %{"matched" => "all", "count" => 1} = counted(owner, ["q=kettle%20lantern"], [])
+    assert %{"matched" => "any", "count" => 2} = counted(owner, ["q=kettle%20lantern"], ["area:web"])
+
+    for q <- ["kettle%20lantern", "kettle", "kettle%20zebra"],
+        on <- [[], ["area:api"], ["area:web"]],
+        do: holds(owner, ["q=" <> q], on)
+  end
+
+  test "a tag named twice is on once" do
+    owner = account("owner")
+    seed(owner)
+    once = counted(owner, [], ["area:api"])
+    twice = counted(owner, [], ["area:api", "area:api"])
+    assert Map.delete(twice, "docs") == Map.delete(once, "docs")
+    assert twice["tag_counts"]["area:web"] == 30
+  end
+
+  test "a view's docs name the view they are the docs of, as it is now" do
+    owner = account("owner")
+    seed(owner)
+    person_post(owner, "/doc-views", %{"name" => "Web", "tags" => ["area:web"]}) |> ok!()
+    person_post(owner, "/doc-views/web", %{"tags" => ["area:ops"]}) |> ok!()
+
+    answer = person_get(owner, "/docs?view=web") |> ok!()
+    assert %{"slug" => "web", "tags" => ["area:ops"], "edited_days" => nil} = answer["view"]
+    assert Enum.all?(answer["docs"], &("area:ops" in &1["tags"]))
+    refute Map.has_key?(person_get(owner, "/docs") |> ok!(), "view")
+  end
+
+  # What a tally asks of the database fails here, whatever it is: its
+  # savepoint's statement is heard, and the transaction broken behind it.
+  test "a tally that fails leaves the docs and the views standing, without counts" do
+    owner = account("owner")
+    seed(owner)
+    person_post(owner, "/doc-views", %{"name" => "Web", "tags" => ["area:web"]}) |> ok!()
+    me = self()
+
+    :telemetry.attach(
+      "break-tallies",
+      [:aveline, :repo, :query],
+      fn _, _, %{query: sql}, _ ->
+        if self() == me and String.starts_with?(sql, "SAVEPOINT tally"), do: Repo.query("SELECT 1/0", [])
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("break-tallies") end)
+
+    for {path, n} <- [
+          {"/docs?counts=1", 51},
+          {"/docs?counts=1&tag=decision", 50},
+          {"/docs?counts=1&q=cache", 20},
+          {"/docs?counts=1&view=web", 30},
+          {"/docs?counts=1&view=web&q=queue", 30}
+        ] do
+      answer = person_get(owner, path) |> ok!()
+      assert length(answer["docs"]) == n, path
+      refute Enum.any?(~w(count total tag_counts), &Map.has_key?(answer, &1)), path
+    end
+
+    views = person_get(owner, "/doc-views") |> ok!()
+    assert [%{"slug" => "web"} = web] = views["views"]
+    refute Map.has_key?(web, "count") or Map.has_key?(views, "total")
+
+    :telemetry.detach("break-tallies")
+    assert (person_get(owner, "/docs?counts=1") |> ok!())["count"] == 121
   end
 
   test "no count unless asked" do

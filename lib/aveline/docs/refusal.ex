@@ -50,7 +50,7 @@ defmodule Aveline.Docs.Refusal do
           | {:invalid, :group_by, :format}
           | {:invalid, :sort, :unknown}
           | {:invalid, :layout, :unknown | :board_without_group}
-          | {:invalid, :search, :too_long | :not_text}
+          | {:invalid, :search, :too_long | :not_text | :nul}
           | {:invalid, :tag_filter, :format}
           | {:invalid, :cursor, :format}
           | {:invalid, :offset, :format}
@@ -160,6 +160,7 @@ defmodule Aveline.Docs.Refusal do
 
   def render({:invalid, :search, :too_long}), do: invalid("200 characters at most.")
   def render({:invalid, :search, :not_text}), do: invalid("That is not a search.")
+  def render({:invalid, :search, :nul}), do: invalid("Plain text only.")
   def render({:invalid, :tag_filter, :format}), do: invalid("A tag filter is tag names, separated by commas.")
   def render({:invalid, :cursor, :format}), do: invalid("That is not a cursor.")
   def render({:invalid, :offset, :format}), do: invalid("That is not an offset.")

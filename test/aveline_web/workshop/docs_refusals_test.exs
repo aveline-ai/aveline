@@ -116,6 +116,8 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"200 characters at most.\"}}"},
     {{:invalid, :search, :not_text}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"That is not a search.\"}}"},
+    {{:invalid, :search, :nul}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Plain text only.\"}}"},
     {{:invalid, :tag_filter, :format}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A tag filter is tag names, separated by commas.\"}}"},
     {{:invalid, :cursor, :format}, 422,
@@ -304,6 +306,7 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
       {{:conflict, :not_deleted}, fn -> a("/docs/deploys/undelete", %{"why" => "w"}) end},
       {{:invalid, :search, :too_long}, fn -> g("/docs?q=" <> long.(201)) end},
       {{:invalid, :search, :not_text}, fn -> g("/docs?q[]=a") end},
+      {{:invalid, :search, :nul}, fn -> g("/docs?q=a%00b") end},
       {{:invalid, :tag_filter, :format}, fn -> g("/docs?tag=Bad") end},
       {{:invalid, :cursor, :format}, fn -> g("/docs?before=x") end},
       {{:invalid, :offset, :format}, fn -> g("/docs?view=plain&offset=x") end},
@@ -378,5 +381,33 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
       end
 
     assert length(Enum.uniq(seen)) == length(seen)
+  end
+
+  # Postgres holds no NUL byte: each is refused before a statement.
+  test "a NUL byte in what a read is asked for is refused, whatever the parameter" do
+    arrange()
+
+    for {path, status} <- [
+          {"/docs?q=a%00b", 422},
+          {"/docs?q=%00&counts=1", 422},
+          {"/docs?tag=a%00b", 422},
+          {"/docs?tag=ops,%00", 422},
+          {"/docs?before=1_%00", 422},
+          {"/docs?view=a%00b", 404},
+          {"/docs?view=board&q=a%00b", 422},
+          {"/docs?view=board&tag=a%00b", 422},
+          {"/docs?view=board&column=status:%00", 422},
+          {"/docs?view=board&offset=%00", 422},
+          {"/docs-board?view=a%00b", 404},
+          {"/docs-board?view=board&q=a%00b", 422},
+          {"/docs-board?view=board&tag=a%00b", 422},
+          {"/doc-questions?q=a%00b", 422},
+          {"/doc-questions?offset=%00", 422},
+          {"/docs/a%00b", 404},
+          {"/docs/deploys?v=%00", 404},
+          {"/docs/deploys?section=a%00b", 422}
+        ] do
+      assert {path, elem(g(path), 0)} == {path, status}
+    end
   end
 end

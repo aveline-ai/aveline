@@ -5,55 +5,84 @@ defmodule Aveline.Docs.Tallies do
   workspace, the orientation among them, exactly the rows the lists read
   (`Aveline.Docs.Store`), so a count never speaks of a doc its reader
   could not list. One statement each, whatever the number of tags or
-  views. `Aveline.Docs.Tally` is the answer.
+  views, and none a list waits long for or fails by (`tried/1`).
+  `Aveline.Docs.Tally` is the answer.
   """
+
+  require Logger
 
   alias Aveline.Chat.{Scope, Store}
   alias Aveline.Docs.Tally
-
-  @typedoc """
-  A search as a tally reads it: what goes before the docs (`with`, ending
-  in a comma, or empty), joined to them (`join`), the condition on `d`
-  (`hit`) and their parameters, `$1` on.
-  """
-  @type match :: %{with: String.t(), join: String.t(), hit: String.t(), params: list()}
+  alias Aveline.Repo
 
   @typedoc "What a list starts from: the tags a view asks for and its window (none of either: every doc)."
   @type base :: %{tags: [String.t()], edited_days: pos_integer() | nil}
 
   @now "(now() AT TIME ZONE 'UTC')"
+  @timeout_ms 1000
 
-  @doc "No search: every doc is a hit."
-  @spec everything() :: match()
-  def everything, do: %{with: "", join: "", hit: "true", params: []}
+  # The docs of a base: $1 its tags, $2 its window.
+  @base "d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND d.tags @> $1::text[] " <>
+          "AND ($2::int IS NULL OR d.inserted_at > #{@now} - make_interval(days => $2::int))"
+
+  @doc "Every doc: what a list starts from when it is not a view's."
+  @spec everything() :: base()
+  def everything, do: %{tags: [], edited_days: nil}
 
   @doc """
-  The tally of the docs of `base`, narrowed by `match` and by `on` (every
-  one of these tags). Each doc is read once, with the tags of `on` it
-  lacks: none, and it is in the list and counts for each of its tags; one
-  alone, and it counts for its own tag of that one's scope (the list with
-  the one in the other's place).
+  What `fun` counts, or nil: a count is an extra, so one that fails or
+  runs past #{@timeout_ms} ms leaves the docs read with it standing. In a
+  savepoint, so it can be tried inside the caller's transaction too.
   """
-  @spec tally(Scope.t(), base(), match(), [String.t()]) :: Tally.t()
-  def tally(scope, %{tags: tags, edited_days: days}, match, on) do
-    n = length(match.params)
+  @spec tried((-> value)) :: value | nil when value: term()
+  def tried(fun) do
+    {:ok, value} =
+      Repo.transaction(fn ->
+        Repo.query!("SAVEPOINT tally", [])
 
+        try do
+          Repo.query!("SET LOCAL statement_timeout = #{@timeout_ms}", [])
+          fun.()
+        rescue
+          e in Postgrex.Error ->
+            Logger.warning("docs tally left out: " <> Exception.message(e))
+            Repo.query!("ROLLBACK TO SAVEPOINT tally", [])
+            nil
+        end
+      end)
+
+    value
+  end
+
+  @doc """
+  The tally of the docs of `base` narrowed by `on` (every one of these
+  tags). Each doc is read once, with the tags of `on` it lacks: none, and
+  it is in the list and counts for each of its tags; one alone, and it
+  counts for its own tag of that one's scope (the list with the one in the
+  other's place).
+  """
+  @spec tally(Scope.t(), base(), [String.t()]) :: Tally.t()
+  def tally(scope, %{tags: tags, edited_days: days}, on) do
     Store.run!(
       scope,
-      "WITH #{match.with} base AS MATERIALIZED (" <>
-        "SELECT d.tags, coalesce(#{match.hit}, false) AS hit, " <>
-        "ARRAY(SELECT o FROM unnest($#{n + 3}::text[]) o WHERE o <> ALL (d.tags)) AS lacks " <>
-        "FROM docs d #{match.join} " <>
-        "WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND d.tags @> $#{n + 1}::text[] " <>
-        "AND ($#{n + 2}::int IS NULL OR d.inserted_at > #{@now} - make_interval(days => $#{n + 2}::int))) " <>
-        "SELECT NULL, count(*), count(*) FILTER (WHERE hit AND cardinality(lacks) = 0) FROM base " <>
+      "WITH base AS MATERIALIZED (" <>
+        "SELECT d.tags, ARRAY(SELECT o FROM unnest($3::text[]) o WHERE o <> ALL (d.tags)) AS lacks " <>
+        "FROM docs d WHERE #{@base}) " <>
+        "SELECT NULL, count(*), count(*) FILTER (WHERE cardinality(lacks) = 0) FROM base " <>
         "UNION ALL " <>
         "SELECT x, count(*), NULL FROM base, unnest(tags) x " <>
-        "WHERE hit AND (cardinality(lacks) = 0 OR (cardinality(lacks) = 1 AND strpos(x, ':') > 0 " <>
-        "AND strpos(lacks[1], split_part(x, ':', 1) || ':') = 1)) GROUP BY x",
-      match.params ++ [tags, days, on]
+        "WHERE cardinality(lacks) = 0 OR (cardinality(lacks) = 1 AND strpos(x, ':') > 0 " <>
+        "AND strpos(lacks[1], split_part(x, ':', 1) || ':') = 1) GROUP BY x",
+      [tags, days, on]
     ).rows
     |> Tally.of_rows()
+  end
+
+  @doc "How many docs `base` has: the total of a search, whose own count its search knows."
+  @spec total(Scope.t(), base()) :: non_neg_integer()
+  def total(scope, %{tags: tags, edited_days: days}) do
+    [[n]] = Store.run!(scope, "SELECT count(*) FROM docs d WHERE #{@base}", [tags, days]).rows
+    n
   end
 
   @doc "How many docs there are, and how many each saved view shows: `{total, %{view's slug => n}}`."

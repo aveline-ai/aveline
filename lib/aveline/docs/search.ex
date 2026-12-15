@@ -32,7 +32,7 @@ defmodule Aveline.Docs.Search do
   """
 
   alias Aveline.Chat.{Scope, Store}
-  alias Aveline.Docs.{SearchRules, Tallies}
+  alias Aveline.Docs.SearchRules
   alias Aveline.Repo
 
   @lang "english"
@@ -100,6 +100,7 @@ defmodule Aveline.Docs.Search do
            WHEN f.vb @@ qs.mq THEN 1 ELSE 0 END AS tier,
       ts_rank_cd('{0.1, 0.2, 0.4, 1.0}',
         setweight(h.vq, 'A') || setweight(f.vt, 'B') || setweight(f.vs, 'C') || setweight(f.vb, 'D'), qs.mq) AS rank,
+      count(*) OVER () AS matching,
       h.vq @@ qs.aq AS in_q, f.vt @@ qs.aq AS in_t, f.vs @@ qs.aq AS in_s, f.vb @@ qs.aq AS in_b
     FROM hits h CROSS JOIN qs
     CROSS JOIN LATERAL (SELECT ts_filter(h.vd, '{a}') AS vt, ts_filter(h.vd, '{b}') || h.vx AS vs,
@@ -150,7 +151,8 @@ defmodule Aveline.Docs.Search do
         WHERE to_tsvector(qs.cfg, p.text) @@ qs.aq
         ORDER BY rank DESC, p.n
         LIMIT 2
-      ) s), '[]'::jsonb) ELSE '[]'::jsonb END
+      ) s), '[]'::jsonb) ELSE '[]'::jsonb END,
+    t.matching
   FROM top t CROSS JOIN qs
   ORDER BY t.tier DESC, t.rank DESC, t.inserted_at DESC, t.id DESC
   """
@@ -192,25 +194,16 @@ defmodule Aveline.Docs.Search do
       "@@ websearch_to_tsquery(#{cfg}, #{q_ref}::text)"
   end
 
-  @doc "A view's search (`matches_sql/3`) as a tally reads it."
-  @spec view_match(String.t() | nil) :: Tallies.match()
-  def view_match(nil), do: Tallies.everything()
-
-  def view_match(q),
-    do: %{with: "", join: "", hit: matches_sql(@lang, "$1", "$2"), params: [q, @lang]}
-
   defp search_sql("english"), do: @search_stored
   defp search_sql(_), do: @search_computed
 
   @doc """
   The docs matching `q`, best first, at most #{@results}: `{:ok,
-  %{matched: "all" | "any", results: [result]}}`, or `{:error, :slow}`
+  %{matched: "all" | "any", count, results: [result]}}`, or `{:error, :slow}`
   when the statement timeout ran out. `tags` narrows to docs carrying
   every one. A result is the doc's list fields and `matched_in`,
-  `matched_questions` (parts) and `snippets` (`%{heading, parts}`). With
-  `tally: true` the answer has `tally` too (`Aveline.Docs.Tally`): every
-  doc the search matches, past its best #{@results}, and what each tag
-  would leave; one more statement, in the same slot and transaction.
+  `matched_questions` (parts) and `snippets` (`%{heading, parts}`);
+  `count`, every doc the search matches, past its best #{@results} too.
   """
   @spec run(Scope.t(), String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, :busy | :slow}
   def run(%Scope{} = scope, q, tags, opts \\ []) do
@@ -221,32 +214,17 @@ defmodule Aveline.Docs.Search do
     params = fn all? -> [lang, w.all, w.last, w.head, w.any, all?, tags, limit] end
 
     timed(fn ->
-      found =
-        case Store.run!(scope, sql, params.(true)).rows do
-          [] when w.any != "" or w.last != nil ->
-            %{matched: "any", results: Enum.map(Store.run!(scope, sql, params.(false)).rows, &result/1)}
-
-          rows ->
-            %{matched: "all", results: Enum.map(rows, &result/1)}
-        end
-
-      if opts[:tally],
-        do: Map.put(found, :tally, Tallies.tally(scope, %{tags: [], edited_days: nil}, match(w, found.matched), tags)),
-        else: found
+      case Store.run!(scope, sql, params.(true)).rows do
+        [] when w.any != "" or w.last != nil -> found("any", Store.run!(scope, sql, params.(false)).rows)
+        rows -> found("all", rows)
+      end
     end)
   end
 
-  # The search as a tally reads it: the same words over the same columns,
-  # in the mode the results came from.
-  defp match(w, matched) do
-    %{
-      with: @qs <> ",",
-      join: "LEFT JOIN qs ON true",
-      hit:
-        "(d.search || to_tsvector(qs.cfg, array_to_string(d.questions, ' ')) || " <>
-          "to_tsvector(qs.cfg, translate(array_to_string(d.tags, ' '), ':-', '  '))) @@ qs.mq",
-      params: [@lang, w.all, w.last, w.head, w.any, matched == "all"]
-    }
+  # Each row says last how many there are in all.
+  defp found(matched, rows) do
+    count = if rows == [], do: 0, else: rows |> hd() |> List.last()
+    %{matched: matched, count: count, results: Enum.map(rows, &result/1)}
   end
 
   defp result([
@@ -270,7 +248,8 @@ defmodule Aveline.Docs.Search do
          in_s,
          in_b,
          questions,
-         snippets
+         snippets,
+         _count
        ]) do
     %{
       slug: slug,

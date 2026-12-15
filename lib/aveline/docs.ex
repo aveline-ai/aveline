@@ -38,7 +38,7 @@ defmodule Aveline.Docs do
   alias Aveline.Agents.Agent
   alias Aveline.Chat.{AgentCommands, Facts, Limiter, People, Scope, Wire}
   alias Aveline.Chat.Store, as: ChatStore
-  alias Aveline.Docs.{Commands, Json, Links, Refusal, Search, Store, Tallies, Version, Views}
+  alias Aveline.Docs.{Commands, Json, Links, Refusal, Search, Store, Tallies, Tally, Version, Views}
   alias Aveline.Docs.Rules, as: Docs
   alias Aveline.Docs.Store.Tags
 
@@ -97,8 +97,8 @@ defmodule Aveline.Docs do
 
   @doc """
   `GET docs?q=&tag=&before=`: `{docs, more}`; the orientation first on the
-  first page. With `counts=1`, `count`, `total` and `tag_counts` too
-  (`Aveline.Docs.Tally`).
+  first page. With `counts=1`, `count`, `total` and, without a search,
+  `tag_counts` too (`Aveline.Docs.Tally`).
   """
   @spec list_json(Scope.t(), who(), term()) :: answer()
   def list_json(scope, who, params) do
@@ -124,9 +124,13 @@ defmodule Aveline.Docs do
   # docs whose questions match, each with its best question) kept for
   # clients before 0.14.2; `matched` says whether every word or any word.
   defp search_json(scope, who, list) do
-    with {:ok, %{matched: matched, results: results} = found} <-
-           searched(Search.run(scope, list.q, list.tags, prefix: list.prefix, tally: list.counts)) do
+    with {:ok, %{matched: matched, count: count, results: results}} <-
+           searched(Search.run(scope, list.q, list.tags, prefix: list.prefix)) do
       results = if list.cursor, do: [], else: results
+
+      tally =
+        if list.counts,
+          do: Tallies.tried(fn -> searched_tally(count, Tallies.total(scope, Tallies.everything())) end)
 
       {:ok,
        ok(
@@ -136,10 +140,14 @@ defmodule Aveline.Docs do
              {"more", nil},
              {"answers", Json.answers(results)},
              {"matched", matched}
-           ] ++ Json.counts(found[:tally])
+           ] ++ Json.counts(tally)
        )}
     end
   end
+
+  # A search's counts: none by tag, as one more tag can change whether
+  # every word or any word is asked for.
+  defp searched_tally(count, total), do: %Tally{total: total, count: count, tags: nil}
 
   # A caller's minute of searches (people and both kinds of agent): the
   # page's box waits for a pause in the typing before it asks.
@@ -236,7 +244,7 @@ defmodule Aveline.Docs do
         do: List.wrap(Store.orientation(scope)),
         else: []
 
-    tally = if list.counts, do: Tallies.tally(scope, %{tags: [], edited_days: nil}, Tallies.everything(), list.tags)
+    tally = if list.counts, do: Tallies.tried(fn -> Tallies.tally(scope, Tallies.everything(), list.tags) end)
 
     {:ok,
      ok(
@@ -259,8 +267,9 @@ defmodule Aveline.Docs do
 
   # `GET docs?view=&column=&offset=&q=&tag=`: the docs a saved view shows,
   # its order, paged by offset; `column` (a tag of its scope, or `none`)
-  # narrows to one column of its board. `{docs, more, count}`; with
-  # `counts=1`, `total` (the view's own) and `tag_counts` too.
+  # narrows to one column of its board. `{docs, more, view, count}` (`view`
+  # as it is now: what its reader says the docs are of); with
+  # `counts=1`, `total` (the view's own) and, without a search, `tag_counts` too.
   defp view_list_json(scope, who, params) do
     with {:ok, view} <- find_view(scope, params["view"]),
          {:ok, q} <- Aveline.Docs.SearchRules.query(params["q"]),
@@ -286,7 +295,7 @@ defmodule Aveline.Docs do
           deadline!.()
 
           if tally?,
-            do: {page, Json.counts(Tallies.tally(scope, view, Search.view_match(q), tags -- view.tags))},
+            do: {page, Json.counts(Tallies.tried(fn -> view_tally(scope, view, o) end))},
             else: {page, [{"count", Store.view_count(scope, o)}]}
         end)
 
@@ -296,12 +305,16 @@ defmodule Aveline.Docs do
            note(who) ++
              [
                {"docs", page |> Enum.take(Docs.page()) |> Enum.map(&Json.item/1)},
-               {"more", if(length(page) > Docs.page(), do: Integer.to_string(offset + Docs.page()))}
+               {"more", if(length(page) > Docs.page(), do: Integer.to_string(offset + Docs.page()))},
+               {"view", Json.view(view)}
              ] ++ counts
          )}
       end
     end
   end
+
+  defp view_tally(scope, view, %{q: nil, tags: tags}), do: Tallies.tally(scope, view, tags -- view.tags)
+  defp view_tally(scope, view, o), do: searched_tally(Store.view_count(scope, o), Tallies.total(scope, view))
 
   defp find_view(scope, slug) do
     case Docs.view_slug?(slug) && Views.get(scope, slug) do
@@ -386,13 +399,26 @@ defmodule Aveline.Docs do
      )}
   end
 
-  @doc "`GET doc-views`: `{views, total}`, in the order they were made, each with its `count`; `total`, every doc."
+  @doc """
+  `GET doc-views`: `{views, total}`, in the order they were made, each with
+  its `count`; `total`, every doc (both left out when they could not be had).
+  """
   @spec views_json(Scope.t(), who()) :: answer()
   def views_json(scope, who) do
     Store.ensure_orientation(scope)
-    {total, counts} = Tallies.views(scope)
-    views = for v <- Views.all(scope), do: Json.listed_view(v, Map.get(counts, v.slug, 0))
-    {:ok, ok(note(who) ++ [{"views", views}, {"total", total}])}
+    all = Views.all(scope)
+
+    {:ok,
+     ok(
+       note(who) ++
+         case Tallies.tried(fn -> Tallies.views(scope) end) do
+           nil ->
+             [{"views", Enum.map(all, &Json.listed_view(&1, nil))}]
+
+           {total, counts} ->
+             [{"views", Enum.map(all, &Json.listed_view(&1, Map.get(counts, &1.slug, 0)))}, {"total", total}]
+         end
+     )}
   end
 
   @doc "`POST doc-views {name, tags?, edited_days?, group_by?, sort?, layout?}`: a new view. `{view}`."
