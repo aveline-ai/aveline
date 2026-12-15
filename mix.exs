@@ -43,7 +43,8 @@ defmodule Aveline.MixProject do
       {:phoenix_ecto, "~> 4.6"},
       {:phoenix_html, "~> 4.2"},
       {:ecto_sql, "~> 3.12"},
-      {:postgrex, ">= 0.0.0"},
+      # 0.23.0 is retired: stay on the 0.22 line for now.
+      {:postgrex, "~> 0.22.4"},
       # Encryption at rest for the secrets a workspace must use, not just
       # verify (a connection's password, PR 6).
       {:cloak_ecto, "~> 1.3"},
