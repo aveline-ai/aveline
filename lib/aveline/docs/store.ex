@@ -151,21 +151,25 @@ defmodule Aveline.Docs.Store do
   answering each list of `tags` (the view's own, and what is added on top;
   `Aveline.Docs.TagFilter`); edited within `edited_days`; in one column
   of a board (`{:tag, slug}`, `{:none, scope}` or nil); matching `q`;
-  `sort` `"recent"` or `"title"`; `limit` from `offset`.
+  `sort` `"recent"` (the newest change first), `"oldest"` (its exact
+  reverse) or `"title"`; `limit` from `offset`.
   """
   @spec view_list(Scope.t(), map()) :: [Version.t()]
   def view_list(scope, %{} = o) do
     {where, params} = view_where(o)
-    order = if o.sort == "title", do: "lower(d.title), d.id", else: "d.inserted_at DESC, d.id DESC"
     n = length(params)
 
     rows(
       scope,
-      "SELECT #{@cols} FROM docs d WHERE d.workspace_id = $W AND #{where} ORDER BY #{order} " <>
+      "SELECT #{@cols} FROM docs d WHERE d.workspace_id = $W AND #{where} ORDER BY #{order(o.sort)} " <>
         "LIMIT $#{n + 1} OFFSET $#{n + 2}",
       params ++ [o.limit, o.offset]
     )
   end
+
+  defp order("title"), do: "lower(d.title), d.id"
+  defp order("oldest"), do: "d.inserted_at, d.id"
+  defp order(_recent), do: "d.inserted_at DESC, d.id DESC"
 
   @doc "How many docs `view_list/2` would show in all."
   @spec view_count(Scope.t(), map()) :: non_neg_integer()

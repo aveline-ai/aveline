@@ -386,7 +386,7 @@ defmodule Aveline.Docs.Rules do
          {:ok, tags} <- view_field(body, base, "tags", :tags, &check_filter(&1, known_tags)),
          {:ok, edited} <- view_field(body, base, "edited_days", :edited_days, &check_days/1),
          {:ok, group} <- view_field(body, base, "group_by", :group_by, &check_scope/1),
-         {:ok, sort} <- view_field(body, base, "sort", :sort, &one_of(&1, ~w(recent title), :sort)),
+         {:ok, sort} <- view_field(body, base, "sort", :sort, &one_of(&1, ~w(recent oldest title), :sort)),
          {:ok, layout} <- view_field(body, base, "layout", :layout, &one_of(&1, ~w(list board), :layout)) do
       if layout == "board" and group == nil,
         do: {:error, {:invalid, :layout, :board_without_group}},

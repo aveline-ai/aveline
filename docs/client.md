@@ -336,8 +336,8 @@ again, asks it again too.
   one scope are one chip, "status: open or done", each value taken off by
   itself. So chips side by side are all asked. Then "5 of 30 docs", Save
   as view and Clear (the tags and the search). The number came with the
-  rows under it. A view's own tags and "edited within 30 days" stay in
-  sight before them, plain, as nothing here takes them off; with nothing
+  rows under it. A view's own tags, "edited within 30 days" and its
+  order stay in sight before them, plain, as nothing here takes them off; with nothing
   added, they, how many docs, and List | Board when it groups. A search of every doc shows
   its best 20, so with a tag on it says "Best 20 of 36 docs"; from a key
   typed until its answer there is no number.
@@ -351,6 +351,10 @@ again, asks it again too.
   over it: the form says "You had started this view." and offers to start
   from what filters the docs now. A save answered after another form is
   opened is for its own form: the one open keeps its words.
+- **A view's order** (Newest first, Oldest first or Title, in its form) is
+  said with what is on ("oldest first", "by title") and on its board
+  ("Grouped by ticket, oldest first"). Newest first is every list's own,
+  so it is not said.
 - A menu closes on a press outside (a clear layer over everything),
   Escape, the focus leaving it, or another address, and the focus goes
   back to its button. Each hangs over the list, so opening one moves
@@ -392,8 +396,11 @@ docs/:doc/move`, docs/api.md, "Moving a doc").
   the moves are answered, as they shift where it starts. The tab asks
   before it closes while a move is unanswered. The line goes with its
   board; a move that fails after that is said on the next one.
-- **Where it lands** is the view's order: newest change first puts it on
-  top, by title among the titles. Nothing is ordered by hand.
+- **Where it lands** is the view's order: newest first puts it on top,
+  oldest first at the bottom, title among the titles. Nothing is ordered by
+  hand. In a column with more to load, the bottom is the last card shown,
+  over More: it goes to its own place, after them all, once they are
+  loaded, and is not among the first 20 when the board is opened afresh.
 - A view that itself asks for tags of the scope loses a doc moved to a
   column it does not ask for: that column says "not in this view" in the
   menu and in the hand, and the line says the doc left.

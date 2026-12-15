@@ -2100,14 +2100,20 @@ phone).
 boardPage : Context -> Model -> String -> List (Html Msg)
 boardPage ctx model slug =
     let
+        view =
+            V.current model.views slug
+
         group =
-            V.current model.views slug |> Maybe.andThen .groupBy |> Maybe.withDefault ""
+            view |> Maybe.andThen .groupBy |> Maybe.withDefault ""
+
+        order =
+            view |> Maybe.andThen V.orderOf |> Maybe.map ((++) ", ") |> Maybe.withDefault ""
     in
     [ Html.div [ class "av-board-bar" ]
         (viewsButton model :: layoutSwitch True ctx model :: newDoc ctx :: openMenu ctx model)
     , Html.div [ class "av-log av-detail-log av-board-page", id "av-board-page" ]
         [ Html.p [ class "av-board-line" ]
-            [ Html.span [] [ Html.text ("Grouped by " ++ group) ]
+            [ Html.span [] [ Html.text ("Grouped by " ++ group ++ order) ]
             , Html.span [ class "av-board-line-switch" ] [ layoutSwitch False ctx model ]
             ]
         , Html.div [] (V.boardView (vctx ctx) model.views (tagChip model) ViewsMsg)
@@ -2221,6 +2227,13 @@ docsTop ctx model =
                         ++ (case v.editedDays of
                                 Just n ->
                                     [ Html.span [ class "av-on-days" ] [ Html.text (within n) ] ]
+
+                                Nothing ->
+                                    []
+                           )
+                        ++ (case V.orderOf v of
+                                Just order ->
+                                    [ Html.span [ class "av-on-days" ] [ Html.text order ] ]
 
                                 Nothing ->
                                     []

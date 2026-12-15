@@ -97,6 +97,11 @@ defmodule Aveline.DocsRulesTest do
     assert {:error, _} = Docs.check_view(%{"name" => "W", "tags" => ["nope"]}, known)
     assert {:error, _} = Docs.check_view(%{"name" => String.duplicate("n", 61)}, known)
     assert {:ok, %{name: "Kept"}} = Docs.check_view(%{"sort" => "title"}, known, %{name: "Kept"})
+
+    for sort <- ~w(recent oldest title),
+        do: assert({:ok, %{sort: ^sort}} = Docs.check_view(%{"name" => "W", "sort" => sort}, known))
+
+    assert {:error, {:invalid, :sort, :unknown}} = Docs.check_view(%{"name" => "W", "sort" => "newest"}, known)
     assert Docs.view_slug_of("My Board!") == "my-board"
     assert Docs.view_slug_of("!!") == "view"
   end

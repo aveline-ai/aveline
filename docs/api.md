@@ -183,6 +183,13 @@ own tags are read by the rule, then the added ones, and a doc answers
 both, so `area:web` on a view of `area:metrics` finds nothing. One rule
 (`Aveline.Docs.TagFilter`) for lists, searches, views, boards and counts.
 
+**A view's order.** `sort` is `recent` (the newest change first; a view
+made without one), `oldest` (the one unchanged longest first: `recent`
+backwards, ties too) or `title`. It is the order of the view's list, of
+each column of its board, and of their pages. A change is a new version of
+the doc, so under `oldest` a doc that is edited or moved goes last. The
+docs list without a view is always the newest first.
+
 **Moving a doc.** A card moved on a board: the doc's tag of one scope,
 `from`, becomes `to`, both of that scope; null is none, so `to: null`
 takes it off and `from: null` puts one on. The server decides on the doc's

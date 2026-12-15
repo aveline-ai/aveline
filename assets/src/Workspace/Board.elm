@@ -62,7 +62,7 @@ type alias Board =
 
 
 {-| What the board's view says of it: the scope it groups by, its order
-("recent" or "title"), and the tags it asks for.
+("recent", "oldest" or "title"), and the tags it asks for.
 -}
 type alias Rules =
     { scope : String, sort : String, own : List String }
@@ -166,8 +166,9 @@ columnOf slug board =
 
 
 {-| A column's cards with one more where the view's order puts it: newest
-change first, on top; by title, among the titles (after the last card
-here, when it belongs further down than has been asked for).
+change first, on top; oldest first, at the bottom; by title, among the
+titles. At the bottom is after the last card here: with more of the column
+to ask for it belongs further down, and goes there once they are.
 -}
 add : Rules -> Card -> List Card -> List Card
 add rules card cards =
@@ -178,6 +179,9 @@ add rules card cards =
         ( before, after ) =
             if rules.sort == "title" then
                 List.partition (\c -> key c < key card) cards
+
+            else if rules.sort == "oldest" then
+                ( cards, [] )
 
             else
                 ( [], cards )

@@ -183,6 +183,64 @@ defmodule AvelineWeb.Workshop.ViewsTest do
     assert {404, _} = person_get(owner, "/docs-board?view=work-board") |> refused()
   end
 
+  test "oldest is recent backwards, ties too, in a list and a column, page by page; all docs stay newest first" do
+    owner = account("owner")
+    seed(owner)
+
+    # More than a page of the list.
+    Repo.query!(
+      "INSERT INTO docs (id, workspace_id, base_id, version, slug, title, body, tags, why, actor_kind, inserted_at) " <>
+        "SELECT nextval('docs_id_seq'), d.workspace_id, currval('docs_id_seq'), 1, 'old-' || g, 'Old ' || g, 'b', " <>
+        "'{area:ci,status:done}', 'w', 'library', d.inserted_at FROM docs d, generate_series(1, 40) g WHERE d.slug = 'loose'",
+      []
+    )
+
+    # Changed in four moments: ties in each.
+    Repo.query!(
+      "UPDATE docs SET inserted_at = date_trunc('day', inserted_at) - make_interval(days => (id % 4)::int)",
+      []
+    )
+
+    read = fn path -> person_get(owner, path) |> ok!() end
+
+    pages = fn path ->
+      Stream.unfold("0", fn
+        nil -> nil
+        from -> (page = read.("#{path}&offset=#{from}")) && {Enum.map(page["docs"], & &1["slug"]), page["more"]}
+      end)
+      |> Enum.to_list()
+    end
+
+    view = %{"name" => "Work", "tags" => ["area:ci"], "group_by" => "status", "layout" => "board"}
+    before = read.("/docs")["docs"]
+    person_post(owner, "/doc-views", view) |> ok!()
+    recent = pages.("/docs?view=work")
+    todo = pages.("/docs?view=work&column=status:todo")
+    assert person_post(owner, "/doc-views/work", %{"sort" => "oldest"}) |> ok!() |> get_in(["view", "sort"]) == "oldest"
+
+    assert [_, _ | _] = oldest = pages.("/docs?view=work")
+    assert Enum.concat(oldest) == recent |> Enum.concat() |> Enum.reverse()
+    assert length(Enum.concat(oldest)) == 65
+
+    # A board's column, then its next page.
+    all = todo |> Enum.concat() |> Enum.reverse()
+    {first, rest} = Enum.split(all, 20)
+    assert pages.("/docs?view=work&column=status:todo") == [all]
+    assert read.("/docs?view=work&column=status:todo&offset=20")["docs"] |> Enum.map(& &1["slug"]) == rest
+    column = read.("/docs-board?view=work")["columns"] |> Enum.find(&(&1["tag"] == "status:todo"))
+    assert {Enum.map(column["docs"], & &1["slug"]), column["more"]} == {first, "20"}
+
+    # A change puts a doc last.
+    assert person_post(owner, "/docs/#{hd(first)}/move", %{"from" => "status:todo", "to" => "status:done"}) |> ok!()
+    done = read.("/docs-board?view=work")["columns"] |> Enum.find(&(&1["tag"] == "status:done"))
+    assert done["count"] == 42 and done["more"] == "20"
+    assert pages.("/docs?view=work&column=status:done") |> Enum.concat() |> List.last() == hd(first)
+
+    moved = hd(first)
+    assert [_, ^moved | _] = read.("/docs")["docs"] |> Enum.map(& &1["slug"])
+    assert Enum.map(before, & &1["slug"]) |> hd() == "orientation"
+  end
+
   test "a view's rules: a board needs a scope; tags must exist; edited within 1 to 365 days" do
     owner = account("owner")
     tag!(owner, "status:todo")
