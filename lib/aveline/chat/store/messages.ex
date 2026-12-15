@@ -198,6 +198,7 @@ defmodule Aveline.Chat.Store.Messages do
 
     forms = Aveline.Chat.Forms.Store.of_messages(scope, ids)
     grids = Aveline.Chat.Grids.Store.of_messages(scope, ids)
+    reviews = Aveline.Chat.Reviews.Store.of_messages(scope, ids)
     asked = Map.new(forms, &{&1.message_id, &1})
     answered = for f <- forms, f.answer_message_id, into: %{}, do: {f.answer_message_id, f}
     linked = Map.new(raw, fn m -> {m.id, links_in(m)} end)
@@ -216,6 +217,7 @@ defmodule Aveline.Chat.Store.Messages do
       |> Map.put(:links, Aveline.Docs.Links.of(Map.fetch!(linked, m.id), linked_titles))
       |> Map.put(:form, Map.get(asked, m.id))
       |> Map.put(:grid, Map.get(grids, m.id))
+      |> Map.put(:review, Map.get(reviews, m.id))
       |> Map.put(:answers_form, Map.get(answered, m.id))
     end)
   end

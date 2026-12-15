@@ -28,7 +28,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   # {verb, path under the slug, who: :people | :agent, guard, body}.
   # guard: :member (any member), :owner (an owner only), :both (either
   # kind of agent), :deployer, :builder. Ids in a path are written
-  # :thread, :message, :card, :file, :form, and filled in per caller.
+  # :thread, :message, :card, :file, :form, :grid, and filled in per caller.
   @people [
     {"GET", "/", :member, nil},
     {"POST", "/threads", :member, %{"text" => "hi"}},
@@ -39,6 +39,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/threads/:thread/unarchive", :member, %{}},
     {"POST", "/threads/:thread/read", :member, %{"message_id" => 1}},
     {"POST", "/threads/:thread/forms/:form/answer", :member, %{"answers" => [%{"choices" => ["Yes"]}]}},
+    {"POST", "/threads/:thread/grids/:grid/review", :member, %{"comment" => "The first one."}},
     {"POST", "/threads/:thread/pin", :member, %{}},
     {"POST", "/threads/:thread/unpin", :member, %{}},
     {"POST", "/messages/:card/answer", :owner, %{"answer" => "approve"}},
@@ -257,6 +258,21 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
 
     agent_post(ws, key, "/messages", %{"thread_id" => thread, "text" => "See #doc:#{doc}."}) |> ok!()
 
+    # A mock grid of one cell (`:grid` in a path: its message).
+    %{"message" => %{"id" => grid}} =
+      agent_post(ws, key, "/messages", %{
+        "thread_id" => to_string(thread),
+        "text" => "One look.",
+        "images" => [png_upload()],
+        "grid" =>
+          Jason.encode!(%{
+            "variants" => ["Calm"],
+            "pages" => ["Home"],
+            "cells" => [%{"variant" => "Calm", "page" => "Home", "image" => 0}]
+          })
+      })
+      |> ok!()
+
     conn = "db-#{name}"
 
     person_post(ws, owner, "/connections", %{
@@ -310,6 +326,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         file: file,
         logo: logo,
         form: form,
+        grid: grid,
         doc: doc,
         tag: tag,
         view: view,
@@ -450,6 +467,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     file: 999_999_999,
     logo: 999_999_999,
     form: 999_999_999,
+    grid: 999_999_999,
     doc: "no-such-doc",
     tag: "status:nothing",
     view: "no-such-view",
