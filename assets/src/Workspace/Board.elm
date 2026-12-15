@@ -10,6 +10,7 @@ module Workspace.Board exposing
     , Said
     , Sign(..)
     , add
+    , asFar
     , columnOf
     , confirm
     , desk
@@ -22,7 +23,6 @@ module Workspace.Board exposing
     , paged
     , place
     , queue
-    , renewed
     , sendable
     , shown
     , signDecoder
@@ -532,37 +532,33 @@ paged tag ( cards, more ) board =
     { board | columns = List.map each board.columns }
 
 
-{-| The board the server says now, in place of the one here. A column that
-had more pages keeps those, less what is elsewhere now, unless they no
-longer add up.
+{-| How many rows of a column are asked for when the board is asked again,
+where it is more than the first page: as many as are here, so the server's
+answer takes the board's place as it is. A column here whole is asked to
+the end of its last page, so one more doc in it does not put another
+behind More.
 -}
-renewed : Board -> Board -> Board
-renewed old new =
+asFar : Board -> List ( String, Int )
+asFar board =
     let
-        known =
-            List.concatMap (.docs >> List.map .slug) new.columns |> Set.fromList
+        start =
+            20
 
-        each c =
+        page =
+            50
+
+        of_ c =
             let
-                kept =
-                    List.filter (\o -> o.tag == c.tag) old.columns
-                        |> List.concatMap .docs
-                        |> List.drop (List.length c.docs)
-                        |> List.filter (\d -> not (Set.member d.slug known))
-
-                docs =
-                    c.docs ++ kept
+                n =
+                    List.length c.docs
             in
-            if c.more == Nothing || List.length docs > c.count then
-                c
-
-            else if List.length docs == c.count then
-                { c | docs = docs, more = Nothing }
+            if c.more == Nothing then
+                start + page * ceiling (toFloat (n - start) / page)
 
             else
-                { c | docs = docs }
+                n
     in
-    { new | columns = List.map each new.columns }
+    board.columns |> List.map (\c -> ( c.tag, of_ c )) |> List.filter (\( _, n ) -> n > start)
 
 
 

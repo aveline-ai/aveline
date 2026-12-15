@@ -1195,6 +1195,49 @@ async function live(browser, width) {
   check(await page.evaluate(() => document.querySelector("#av-board") === window.kept[1]), "the board stayed up through all of it");
   await shoot(page, `${width}-35-board-live`);
 
+  // A column shown past its first page: what is added on top, and what is
+  // deleted further down, leave it whole.
+  const done = async () => [await count("done"), (await cards("done")).split(",")];
+  await post("/docs", { title: "Done too", body: "b", why: "w", tags: ["stage:done"] });
+  await until("one more in the long column", async () => (await done())[1].length === 26);
+  check((await done())[1][0] === "done-too" && (await done())[1].includes("old-25") && (await column("done").locator(".av-board-more").count()) === 0, "one added to a column of more than a page: every card is there");
+  await post("/docs/old-23/delete", { why: "w" });
+  await until("it gone", async () => (await done())[0] === 25);
+  check((await done())[1].length === 25 && !(await done())[1].includes("old-23"), "one deleted past its first page is gone, the rest there");
+
+  // The server fails a while: the board is asked for again by itself, and a
+  // first one that failed too.
+  let down = true;
+  await page.route("**/docs-board?*", (r) => (down ? r.abort() : r.continue()));
+  const tried = reads;
+  await post("/docs/old-1/move", { from: "stage:done", to: "stage:todo" });
+  await until("a read that fails", async () => reads > tried);
+  down = false;
+  await until("the board after a failure", async () => (await cards("todo")).split(",").includes("old-1"));
+  check(true, "a read that failed is made again by itself");
+  down = true;
+  await page.goto(address);
+  await page.waitForSelector(".av-kn-refused");
+  down = false;
+  await page.waitForSelector(".av-board-card");
+  check(true, "a first board that failed too");
+  await page.unroute("**/docs-board?*");
+  await post("/docs/old-1/move", { from: "stage:todo", to: "stage:done" });
+
+  // The view grouped by another scope while a doc of it is read.
+  await post("/doc-tags", { slug: "area:web", description: "web" });
+  await page.locator('[data-card="three"] a').click();
+  await page.waitForSelector("#av-doc-edit");
+  const told = page.waitForResponse((r) => r.url().includes("/doc-views"));
+  await post("/doc-views/stages", { group_by: "area" });
+  await page.goBack();
+  await told;
+  await page.waitForSelector('[data-column="area:web"]');
+  await until("its own words", async () => (await page.locator(".av-board-line").innerText()).includes("Grouped by area"));
+  check(true, "a view regrouped while a doc was read is the new one on the way back");
+  await post("/doc-views/stages", { group_by: "stage" });
+  await until("the old grouping again", async () => (await page.locator('[data-column="stage:doing"] [data-card]').count()) > 0);
+
   // An agent's twenty docs.
   await settled();
   const before = reads;
@@ -1252,6 +1295,31 @@ async function live(browser, width) {
   cut = false;
   await until("the board to catch up", async () => (await cards("todo")) === "" && (await cards("doing")).split(",").includes("one"));
   check(true, "back, it catches up by itself");
+
+  // A tab opened behind another reads nothing more until it is looked at.
+  const behind = await other.ctx.newPage();
+  await behind.addInitScript(() => {
+    window.looked = false;
+    Object.defineProperty(Document.prototype, "hidden", { get: () => !window.looked });
+    Object.defineProperty(Document.prototype, "visibilityState", { get: () => (window.looked ? "visible" : "hidden") });
+  });
+  let behindReads = 0;
+  behind.on("request", (r) => r.url().includes("/docs-board") && (behindReads += 1));
+  const joined = new Promise((done) => behind.on("websocket", (ws) => ws.on("framereceived", (f) => String(f.payload).includes(":lobby") && String(f.payload).includes("ok") && done())));
+  await behind.goto(address);
+  await behind.waitForSelector(".av-board-card");
+  await joined;
+  await post("/docs/one/move", { from: "stage:doing", to: "stage:done" });
+  await until("the board in front", async () => (await cards("done")).split(",").includes("one"));
+  await behind.waitForRequest((r) => r.url().includes("/docs-board"), { timeout: 1500 }).catch(() => {});
+  check(behindReads === 1, "a tab opened behind another reads its board once, and not again while nobody looks");
+  await behind.evaluate(() => {
+    window.looked = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await behind.waitForSelector('[data-column="stage:done"] [data-card="one"]');
+  check(true, "looked at, it catches up");
+  await behind.close();
 
   // The list behind it is as new as the board was.
   await page.goto(address);

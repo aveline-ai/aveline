@@ -255,6 +255,9 @@ type alias Model =
     , now : Int
     , zone : Time.Zone
     , dragging : Bool
+
+    -- Whether the tab shows.
+    , visible : Bool
     , notice : Maybe String
 
     -- Where the bar's camera took its picture ("Page: /games/123456 ·
@@ -421,6 +424,7 @@ docsContext model =
     , now = model.now
     , focus = workspaceFocus
     , guard = workspaceGuard
+    , seen = model.visible && onDocs model
     }
 
 
@@ -569,6 +573,7 @@ initPlain config at =
             , now = 0
             , zone = Time.utc
             , dragging = False
+            , visible = True
             , notice = Nothing
             , context = Nothing
             , people = []
@@ -629,7 +634,8 @@ open at model =
         ( withDocs, docsCmd ) =
             docsFor at opened
     in
-    ( withDocs, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    -- A file dragged over the last one is over no thread now.
+    ( { withDocs | dragging = False }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -2106,9 +2112,7 @@ updatePage msg model =
             ( { model | chat = next }, Cmd.map ChatMsg cmd, NoOut )
 
         Looked visibility ->
-            model.docs
-                |> Maybe.map (Docs.looked (docsContext model) (visibility == Browser.Events.Visible))
-                |> docsTold model
+            looked (visibility == Browser.Events.Visible) model
 
         DocsMsg m ->
             case model.docs of
@@ -3152,7 +3156,11 @@ incoming value model =
         -- The lobby joined, or joined again after a drop (a laptop woken):
         -- whatever was said meanwhile was said to nobody.
         Ok ( "lobby", _ ) ->
-            docsHeard Follow.Other model
+            docsHeard Follow.Joined model
+
+        -- As the page begins: a tab may be opened behind another.
+        Ok ( "visible", payload ) ->
+            looked (D.decodeValue D.bool payload /= Ok False) model
 
         Ok ( "joined", _ ) ->
             -- After a drop: anything missed while away. Also on the first
@@ -3478,8 +3486,17 @@ typingWords names =
             "Several people are typing"
 
 
-{-| A lobby line about a thread: a status, or a message anywhere.
+{-| Whether anybody sees the page now.
 -}
+looked : Bool -> Model -> ( Model, Cmd Msg, Out )
+looked visible model =
+    let
+        next =
+            { model | visible = visible }
+    in
+    Maybe.map (Docs.looked (docsContext next)) next.docs |> docsTold next
+
+
 docsHeard : Follow.Heard -> Model -> ( Model, Cmd Msg, Out )
 docsHeard what model =
     Maybe.map (Docs.heard (docsContext model) what) model.docs |> docsTold model
@@ -3495,6 +3512,8 @@ docsTold model told =
             ( model, Cmd.none, NoOut )
 
 
+{-| A lobby line about a thread: a status, or a message anywhere.
+-}
 activityLine : D.Value -> Model -> ( Model, Cmd Msg, Out )
 activityLine payload model =
     case ( D.decodeValue W.activityDecoder payload, D.decodeValue W.statusEventDecoder payload ) of

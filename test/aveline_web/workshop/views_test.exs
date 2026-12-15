@@ -183,6 +183,70 @@ defmodule AvelineWeb.Workshop.ViewsTest do
     assert {404, _} = person_get(owner, "/docs-board?view=work-board") |> refused()
   end
 
+  defp many!(n, tags) do
+    Repo.query!(
+      "INSERT INTO docs (id, workspace_id, base_id, version, slug, title, body, tags, why, actor_kind, inserted_at) " <>
+        "SELECT nextval('docs_id_seq'), d.workspace_id, currval('docs_id_seq'), 1, 'm' || currval('docs_id_seq'), " <>
+        "'M ' || md5(g::text), 'b', $2, 'w', 'library', d.inserted_at - make_interval(hours => g) " <>
+        "FROM docs d, generate_series(1, $1) g WHERE d.orientation AND NOT d.superseded",
+      [n, tags]
+    )
+  end
+
+  test "a board is read as far as asked: each column from its top, whatever was written since, and no further than may be" do
+    owner = account("owner")
+    for t <- ~w(status:todo status:doing), do: tag!(owner, t)
+    read = fn path -> person_get(owner, path) |> ok!() end
+    read.("/docs")
+    many!(130, ["status:todo"])
+    many!(30, ["status:doing"])
+    person_post(owner, "/doc-views", %{"name" => "Work", "group_by" => "status", "layout" => "board"}) |> ok!()
+
+    column = fn rows, tag ->
+      c = read.("/docs-board?view=work#{rows}")["columns"] |> Enum.find(&(&1["tag"] == tag))
+      {Enum.map(c["docs"], & &1["slug"]), c["more"], c["count"]}
+    end
+
+    whole = fn tag ->
+      for offset <- [0, 50, 100, 150],
+          d <- read.("/docs?view=work&column=#{tag}&offset=#{offset}")["docs"],
+          do: d["slug"]
+    end
+
+    # One above what is shown, one under it and one in it: made, gone, and
+    # written again; by each order.
+    writes = [
+      "UPDATE docs SET inserted_at = inserted_at + interval '9 days', title = 'A' WHERE slug = $1",
+      "UPDATE docs SET inserted_at = inserted_at - interval '99 days', title = 'z' WHERE slug = $1",
+      "UPDATE docs SET tags = '{status:doing}' WHERE slug = $1",
+      "UPDATE docs SET deleted_at = inserted_at WHERE slug = $1"
+    ]
+
+    for sort <- ~w(recent title), write <- writes, at <- [3, 45, 90] do
+      Repo.query!("UPDATE doc_views SET sort = $1", [sort])
+      Repo.query!(write, [Enum.at(whole.("status:todo"), at)])
+      all = whole.("status:todo")
+      assert column.("&rows=status:todo:70", "status:todo") == {Enum.take(all, 70), "70", length(all)}
+      assert {first, "20", _} = column.("&rows=status:todo:70", "status:doing")
+      assert length(first) == 20
+    end
+
+    all = whole.("status:todo")
+    assert column.("&rows=status:todo:#{length(all)}", "status:todo") == {all, nil, length(all)}
+    assert column.("&rows=status:todo:#{length(all) - 1}", "status:todo") |> elem(1) == "#{length(all) - 1}"
+    assert column.("&rows=status:todo:5,gone:70", "status:todo") |> elem(1) == "20"
+    many!(200, ["status:todo"])
+    assert {shown, "220", _} = column.("&rows=status:todo:9999", "status:todo")
+    assert length(shown) == 220
+
+    # And all the columns no further than 1,000 past their first pages.
+    for i <- 1..6, do: tag!(owner, "big:t#{i}") && many!(230, ["big:t#{i}"])
+    person_post(owner, "/doc-views/work", %{"group_by" => "big"}) |> ok!()
+    rows = Enum.map_join(1..6, ",", &"big:t#{&1}:220")
+    lengths = read.("/docs-board?view=work&rows=#{rows}")["columns"] |> Enum.map(&length(&1["docs"]))
+    assert lengths == [220, 220, 220, 220, 220, 20, 20]
+  end
+
   test "a view's rules: a board needs a scope; tags must exist; edited within 1 to 365 days" do
     owner = account("owner")
     tag!(owner, "status:todo")

@@ -405,17 +405,29 @@ a second: a doc made, edited, moved, retagged, deleted or restored, a tag,
 or the view itself. Nobody is told; the cards glide.
 
 - **The signal** is the lobby's `activity`, `doc` or `docs` (docs/api.md,
-  "Live"). Nothing it says is drawn: the board is read again.
+  "Live"). Nothing it says is drawn: the board is read again, each column
+  as far as it is shown (`rows=`, `Board.asFar`), and the answer takes the
+  board's place. Nothing is kept from before, so no card is missing, gone
+  or there twice. A column here whole is asked to the end of its last
+  page, so one more doc does not put another behind More. Past 220 docs a
+  column goes back to 220 and More (and past 1,000 over the first pages,
+  all columns together).
 - **How often.** What is heard is gathered for 250 to 750 ms (by the
   reader's name, so a workspace's pages do not ask in one moment), then the
   board is read once, then not again for 3 s; what was heard meanwhile is
   one more read. So twenty docs in a burst are one or two reads, and a
   board is read 20 times a minute at most, however much is written. One
-  read at a time; a tab nobody sees reads nothing until it is looked at.
+  read at a time; a tab nobody sees, or one with another section open,
+  reads nothing until the board is looked at.
   A read is a list query a column and a count: 4 columns of a workspace
-  of 2,000 docs take under 10 ms of the server, the most there can be (50
-  columns, 20 cards each) 50 to 75. A tag or a view written reads the tags
-  and the views too.
+  of 2,000 docs take under 10 ms of the server, the most first pages there
+  can be (50 columns, 20 cards each) 50 to 75; three columns shown to 220 docs each add
+  5 ms or so.
+  A tag or a view written reads the tags and the views too.
+- **A read that fails** is made again, the board here staying: 3 s after,
+  then 6, 12, 24, 48 and 60 s after each other, each up to a quarter
+  longer by who reads. A board whose first read failed, and the views,
+  the same. The lobby joined again ends the waiting.
 - **Never under the hand.** While a card is pressed or held, its menu is
   open or a move is unanswered, nothing is asked for, and an answer already
   on its way is not drawn: it is asked for after.
@@ -429,6 +441,8 @@ or the view itself. Nobody is told; the cards glide.
   woken) counts as something heard, as what was said meanwhile was said to
   nobody. A laptop's dead socket is noticed by its heartbeat, every 30 s,
   or sooner when the tab is looked at.
+- **With no board up** what is heard is remembered: the next address reads
+  the views again, so a view changed while a doc was read is drawn as it is.
 - **The docs list does not follow**: it is in sight beside what is read,
   and its rows would move under the pointer, with the pages loaded by More
   to lose. It is asked again when it comes back from behind a board that
