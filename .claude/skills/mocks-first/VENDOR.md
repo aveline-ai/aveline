@@ -36,6 +36,33 @@ Workshop wrote it from its maintainers' practice: no third-party text.
   card": `docs/agents.md`.
 - The sizes: `AGENTS.md`, "UI".
 
+## Updated 2026-12-14: a person's review of a grid
+
+Written before a person could review a grid in the viewer; brought up
+to it. Section 2 now says when images are a grid (two or more looks of
+one thing, or one look at two or more sizes or screens; "a single image
+or two go as `--image`" became "one image, or images that are not looks
+of one thing"), that the message tells the person what they can do
+(the example's `--text` does: its words changed, and "Three ways"
+became "Two ways", which is what it shows; its flags are as they were
+run), and what comes back. Checked against
+this repository (v2 at d6b3698), by reading, not by a run:
+
+- A review's words (`Review of the mocks in message <id>`, then
+  `<n>. picked|not picked | cell: "<variant>" / "<page>" | note:
+  "<note>"` or `no note`, then the comment's lines):
+  `Aveline.Chat.Reviews.Rules.words/1` and `item_line/2`
+  (`lib/aveline/chat/reviews/rules.ex`).
+- The agent's line: the message's own kind (`text`), with `review:
+  {grid_message_id, items: [{variant, page, variant_name, page_name,
+  file_id, picked, note}], comment}` on that line only:
+  `Aveline.Chat.Wire.agent_message_json/3` (`lib/aveline/chat/wire.ex`).
+- 6 variants, 12 pages, 24 images, names of 1 to 40 characters:
+  `lib/aveline/chat/grids/rules.ex`, as above.
+- "It has the authority of a message from that person and no more, and
+  a pick is never an approval": `docs/agents.md`, "Questions in the
+  chat".
+
 ## Run for this port
 
 Against an instance of this repository's own code (v2 at 06bc3e7) on a
@@ -50,6 +77,8 @@ local port, with the CLI built from aveline-ai/cli at c8e2c09:
 
 ## Not verified
 
+- The review update was not run: no grid was posted and no review sent
+  for it (the repository's tests and smokes cover both).
 - How the grid draws in the browser was not looked at for this port
   (the smokes cover it).
 - The anecdote about a chart flattened by one large value is the

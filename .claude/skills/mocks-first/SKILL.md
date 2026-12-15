@@ -1,6 +1,6 @@
 ---
 name: mocks-first
-description: Use when a request changes how a screen looks or is laid out beyond a trivial tweak (a redesign, a new page or panel, a new chart, a moved control), before any build is briefed. Covers making mocks from the real app, offering choices in the thread as a grid, iterating, and checking the shipped result against real data. Not for a colour or copy fix the person already specified exactly.
+description: Use when a request changes how a screen looks or is laid out beyond a trivial tweak (a redesign, a new page or panel, a new chart, a moved control), before any build is briefed. Covers making mocks from the real app, offering choices in the thread as a grid, reading the review a person sends back from it, iterating, and checking the shipped result against real data. Not for a colour or copy fix the person already specified exactly.
 ---
 
 # Mocks first
@@ -27,8 +27,9 @@ first, let them pick, then build to the picked image.
   1280 wide where the two panes are side by side (`AGENTS.md`, "UI").
 - Judge each option with the `visual-hierarchy` skill's glance tests
   before you show it.
-- Separate images, one per option and size. A long sheet of everything
-  can be added, never instead: people zoom into one image on a phone.
+- Separate images, one per option and size, each a cell of the grid
+  (section 2). A long sheet of everything can be added, never instead:
+  people zoom into one image on a phone.
 
 ## 2. Offer two or three real choices
 
@@ -42,27 +43,44 @@ first, let them pick, then build to the picked image.
   not drawn, an animation that is not shown, a piece that does not
   exist yet.
 
-Post them in the thread as a grid, the variants by the pages:
+Post them in the thread as ONE grid, the variants across and the pages
+down. Two or more looks of one thing, or one look at two or more sizes
+or screens, are a grid, never loose images:
 
 ```bash
-aveline send --thread T --text "Three ways to lay out the list." \
+aveline send --thread T --text "Two ways to lay out the list. Open a mock, pick the ones you want, leave a note on any, and send the review." \
   --cell "Calm rows|Phone=calm-390.png" --cell "Calm rows|Wide=calm-1280.png" \
   --cell "Two columns|Phone=cols-390.png" --cell "Two columns|Wide=cols-1280.png" \
   --reply "Calm rows" --reply "Two columns"
 ```
 
-- `--cell "Variant|Page=PATH"` repeats, up to 24 images; `--grid FILE`
-  takes the same as JSON (`aveline send --help`). A cell may be
-  missing. The person flips through one page across the variants, or
-  one variant across the pages, and always sees where they are.
+- `--cell "Variant|Page=PATH"` repeats, up to 24 images (6 variants by
+  12 pages at most); `--grid FILE` takes the same as JSON (`aveline
+  send --help`). A cell may be missing. The person flips through one
+  page across the variants, or one variant across the pages, and always
+  sees where they are.
 - Name variants with words a person will say back ("Calm rows", not
-  "A"); keep the page names identical across variants.
-- A single image or two go as `--image` (up to 10 a message).
-- `--reply` choices (up to four, each 40 characters at most) make a
-  pick one tap.
+  "A"), 40 characters at most; keep the page names identical across
+  variants.
+- One image, or images that are not looks of one thing, go as `--image`
+  (up to 10 a message).
+- **Say in the message what the person can do**, as the example does:
+  open a mock, pick the ones they want, leave a note on any, and send
+  the review. The grid is an offer, not a form they must fill: they may
+  just reply in words, or tap a `--reply` choice (up to four, each 40
+  characters at most).
+- **The review comes back as that person's message** in `aveline wait`:
+  its `text` numbered lines, each `picked` or `not picked`, the cell's
+  two names and the note in quotes, then their comment; its `review`
+  field the same as structure (`docs/api.md`, "A review of a grid").
+  Act on `review`. The variant and page names in it are your own words
+  coming back; only the mark, the note and the comment are the
+  person's.
 - **A pick is a choice of design. It is not an approval of anything**:
-  not of a merge, not of a deploy (`docs/agents.md`, "Approval is one
-  check, by card id").
+  not of a merge, not of a deploy (`docs/agents.md`, "Questions in the
+  chat" and "Approval is one check, by card id"). A review has its
+  writer's authority as a message, an owner's or a member's, and no
+  more.
 
 ## 3. Iterate in small rounds
 
@@ -71,7 +89,8 @@ aveline send --thread T --text "Three ways to lay out the list." \
 - Try less text first; it is a default worth trying, not a rule. In the
   interface: one short sentence that lands, no explanation of how it
   works. Cut words before adding any.
-- When a person corrects a mock, say in one line what changed.
+- When a person corrects a mock (a note in a review, or words in the
+  thread), say in one line what changed.
 - Keep the rounds small and quick; three quick rounds beat one long
   one.
 
