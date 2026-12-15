@@ -1,4 +1,4 @@
-module Workspace.Sections exposing (Entry, Section(..), activeFor, all, allows, entries, isShown, shipped, visible)
+module Workspace.Sections exposing (Entry, Section(..), activeFor, all, allows, entries, isShown, label, shipped, visible)
 
 {-| A workspace's sections: the one data-driven list of the top-level
 places in a workspace (each its label, its address, its icon), which later
@@ -135,6 +135,25 @@ activeFor route =
 
             else
                 Just Docs
+
+
+{-| What an address is called in the tab's title (`Route.title`): its
+section's label, whatever is open in it (a thread, a doc, a query, a
+skill: the title never names it). The settings, and "My agent" (a panel of
+theirs), are no section and say "Settings".
+-}
+label : Route -> String
+label route =
+    case activeFor route of
+        Just section ->
+            entries
+                |> List.filter (\e -> e.section == section)
+                |> List.head
+                |> Maybe.map .label
+                |> Maybe.withDefault "Settings"
+
+        Nothing ->
+            "Settings"
 
 
 {-| Whether an address is one the page answers with these sections shown.

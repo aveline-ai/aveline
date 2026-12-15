@@ -13,6 +13,6 @@ defmodule AvelineWeb.LoginController do
   @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def show(conn, %{"token" => token}) do
     flags = Aveline.SignIn.link_flags(token, DateTime.utc_now())
-    AvelineWeb.SpaController.render_shell(conn, 200, %{title: "Log in · Aveline", no_index: true, login: flags})
+    AvelineWeb.SpaController.render_shell(conn, 200, %{title: AvelineWeb.Title.log_in(), no_index: true, login: flags})
   end
 end

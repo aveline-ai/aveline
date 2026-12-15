@@ -275,6 +275,19 @@ async function run(browser, ownerWidth, memberWidth) {
     await p.waitForFunction(() => /five a row/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });
     check(true, `the agent's message lands live for the ${name}`);
   }
+  // The tab says the workspace's name and the section, and nothing of the
+  // thread: opening one, a message landing live and a rename leave it be.
+  const tab = `Real ${id} \u00b7 Chat`;
+  for (const [p, name] of [[owner.page, "owner"], [member.page, "member"]]) {
+    check((await p.title()) === tab, `the ${name}'s tab says "${tab}" with a thread open and a message just landed`);
+  }
+  await owner.page.click("#av-title");
+  await owner.page.fill("#av-rename", "Bigger tiles");
+  await owner.page.press("#av-rename", "Enter");
+  for (const [p, name] of [[owner.page, "owner"], [member.page, "member"]]) {
+    await p.waitForFunction(() => document.querySelector("#av-title")?.textContent === "Bigger tiles", null, { timeout: 8000 });
+    check((await p.title()) === tab, `a rename leaves the ${name}'s tab saying "${tab}"`);
+  }
   const heads = await member.page.locator(".av-group-head").allInnerTexts();
   check(heads.some((h) => /The deployer/.test(h) && /AGENT/.test(h)), "it is the deployer's, marked AGENT");
   check(heads.some((h) => /OWNER/.test(h) && !/AGENT/.test(h)), "the owner's line, to the member, wears OWNER, not AGENT");

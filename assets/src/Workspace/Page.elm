@@ -16,7 +16,6 @@ port module Workspace.Page exposing
     , rows
     , subscriptions
     , threadsOf
-    , title
     , typingWords
     , update
     , view
@@ -733,31 +732,6 @@ liveVersion model =
 withConfig : Config -> Model -> Model
 withConfig config model =
     { model | config = config }
-
-
-title : Model -> String
-title model =
-    case ( onReleases model, model.current ) of
-        ( True, _ ) ->
-            "Releases"
-
-        ( False, Just o ) ->
-            o.thread.title
-
-        ( False, Nothing ) ->
-            case ( onDocs model, model.docs, model.skills ) of
-                ( True, Just d, _ ) ->
-                    Docs.title d
-
-                ( _, _, Just skills ) ->
-                    if onSkills model then
-                        Skills.title skills
-
-                    else
-                        "Chat"
-
-                _ ->
-                    "Chat"
 
 
 {-| Which tab is up: Releases only while nothing of the Inbox's is open

@@ -68,6 +68,69 @@ suite =
         , test "a bare /login is unknown" <| \_ -> route "/login" |> Expect.equal NotFound
         , test "a bare /w is unknown" <| \_ -> route "/w" |> Expect.equal NotFound
         , test "anything else is unknown" <| \_ -> route "/somewhere/else" |> Expect.equal NotFound
-        , test "titles end with Aveline" <|
-            \_ -> List.map Route.title [ NewWorkspace, Login "x", NotFound ] |> Expect.equal [ "New workspace · Aveline", "Log in · Aveline", "Not found · Aveline" ]
+        , describe "the tab's title"
+            [ test "inside a workspace: its name, then the section, for every address" <|
+                \_ ->
+                    let
+                        rows =
+                            [ ( W.Inbox, "Oskol · Chat" )
+                            , ( W.Thread 12, "Oskol · Chat" )
+                            , ( W.Releases, "Oskol · Releases" )
+                            , ( W.Release "v12", "Oskol · Releases" )
+                            , ( W.Docs W.DocList, "Oskol · Docs" )
+                            , ( W.Docs W.DocTags, "Oskol · Docs" )
+                            , ( W.Docs W.DocNew, "Oskol · Docs" )
+                            , ( W.Docs (W.DocPage "runbook"), "Oskol · Docs" )
+                            , ( W.Docs (W.DocVersion "runbook" 3), "Oskol · Docs" )
+                            , ( W.Docs (W.DocHistory "runbook"), "Oskol · Docs" )
+                            , ( W.Docs (W.DocEdit "runbook"), "Oskol · Docs" )
+                            , ( W.Docs (W.DocView "open" Nothing), "Oskol · Docs" )
+                            , ( W.Docs W.ViewNew, "Oskol · Docs" )
+                            , ( W.Docs (W.ViewEdit "open"), "Oskol · Docs" )
+                            , ( W.Docs W.QueryList, "Oskol · Queries" )
+                            , ( W.Docs W.QueryNew, "Oskol · Queries" )
+                            , ( W.Docs (W.QueryPage "signups"), "Oskol · Queries" )
+                            , ( W.Docs (W.QueryEdit "signups"), "Oskol · Queries" )
+                            , ( W.Docs (W.QueryHistory "signups"), "Oskol · Queries" )
+                            , ( W.Team, "Oskol · Team" )
+                            , ( W.TeamMember "0b6c-9f", "Oskol · Team" )
+                            , ( W.Skills, "Oskol · Skills" )
+                            , ( W.Skill "db-migrations", "Oskol · Skills" )
+                            , ( W.Settings, "Oskol · Settings" )
+                            , ( W.MyAgent, "Oskol · Settings" )
+                            ]
+                    in
+                    rows
+                        |> List.map (\( at, _ ) -> Route.title (Just "Oskol") (Workspace "oskol" at))
+                        |> Expect.equal (List.map Tuple.second rows)
+            , test "every section's own address says its label" <|
+                \_ ->
+                    Sections.entries
+                        |> List.map (\e -> Route.title (Just "Oskol") (Workspace "oskol" e.route))
+                        |> Expect.equal [ "Oskol · Chat", "Oskol · Releases", "Oskol · Docs", "Oskol · Queries", "Oskol · Team", "Oskol · Skills" ]
+            , test "it reads only the name and the section: a thread opened, a message landed and a thread renamed change neither" <|
+                \_ ->
+                    [ W.Inbox, W.Thread 1, W.Thread 2 ]
+                        |> List.map (\at -> Route.title (Just "Oskol") (Workspace "oskol" at))
+                        |> Expect.equal (List.repeat 3 "Oskol · Chat")
+            , test "the name, never the slug, and no product name" <|
+                \_ -> Route.title (Just "Oskol Mining") (Workspace "oskol" W.Inbox) |> Expect.equal "Oskol Mining · Chat"
+            , test "while the name is not known: Aveline" <|
+                \_ ->
+                    [ W.Inbox, W.Thread 1, W.Releases, W.Docs W.DocList, W.Docs W.QueryList, W.Team, W.Skills, W.Settings, W.MyAgent ]
+                        |> List.map (\at -> Route.title Nothing (Workspace "oskol" at))
+                        |> List.filter ((/=) "Aveline")
+                        |> Expect.equal []
+            , test "a very long name is not cut (the browser does that)" <|
+                \_ ->
+                    Route.title (Just (String.repeat 200 "n")) (Workspace "n" W.Releases)
+                        |> Expect.equal (String.repeat 200 "n" ++ " · Releases")
+            , test "a name is said as it is written" <|
+                \_ -> Route.title (Just "A · B <b>") (Workspace "ab" W.Team) |> Expect.equal "A · B <b> · Team"
+            , test "outside a workspace the titles are as they were, whatever name is given" <|
+                \_ ->
+                    [ Nothing, Just "Oskol" ]
+                        |> List.map (\name -> List.map (Route.title name) [ Home, NewWorkspace, Login "x", Invite "inv_abc", NotFound ])
+                        |> Expect.equal (List.repeat 2 [ "Aveline", "New workspace · Aveline", "Log in · Aveline", "Join · Aveline", "Not found · Aveline" ])
+            ]
         ]

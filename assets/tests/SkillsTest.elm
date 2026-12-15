@@ -514,7 +514,7 @@ suite =
                             , Query.find [ class "av-pane" ] >> Query.has [ id "av-skills-pick" ]
                             , Query.hasNot [ class "is-open" ]
                             ]
-            , test "a skill picked opens the content (a phone shows it in the list's place) and names the page" <|
+            , test "a skill picked opens the content (a phone shows it in the list's place)" <|
                 \_ ->
                     let
                         page =
@@ -525,8 +525,6 @@ suite =
                     in
                     Expect.all
                         [ \_ -> Page.view page |> Query.fromHtml |> Query.has [ class "is-open", id "av-skill-body" ]
-                        , \_ -> Page.title page |> Expect.equal "db-migrations"
-                        , \_ -> Page.init Config.defaults Route.Skills |> Tuple.first |> Page.title |> Expect.equal "Skills"
                         ]
                         ()
             , test "leaving for another section drops it; coming back reads it afresh" <|

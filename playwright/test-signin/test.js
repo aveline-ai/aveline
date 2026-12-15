@@ -165,7 +165,7 @@ async function walk(browser, { width, height, scheme }) {
   await page.reload();
   await page.waitForSelector("#workspace.av-chat");
   check((await page.locator("#workspace-current, #slim-name").first().textContent()) === `Walk ${tag} ${run}`, `${tag}: a reload keeps the workspace`);
-  check((await page.title()) === `Chat · Walk ${tag} ${run} · Aveline`, `${tag}: the tab says its name`);
+  check((await page.title()) === `Walk ${tag} ${run} · Chat`, `${tag}: the tab says its name`);
   const wsBox = await box(page, "#page");
   await workspaceMenu(page);
   check((await box(page, "#page")) === wsBox, `${tag}: the drawer (on a phone) floats over the page`);

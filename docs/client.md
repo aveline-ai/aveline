@@ -12,7 +12,7 @@ read from it at build or run time.
 
 | path | what |
 |---|---|
-| `assets/src/Workspace/Page.elm` | the page: `init`, `open`, `update` (with its `Out`: `NoOut`, `Go path`, `NotFound`, `LogOutEverywhere`, `Gone`, `RoleChanged role`), `view`, `subscriptions`, `leave`, `title`, `withConfig`; a port module |
+| `assets/src/Workspace/Page.elm` | the page: `init`, `open`, `update` (with its `Out`: `NoOut`, `Go path`, `NotFound`, `LogOutEverywhere`, `Gone`, `RoleChanged role`), `view`, `subscriptions`, `leave`, `withConfig`; a port module |
 | `assets/src/Workspace/Config.elm` | what the shell tells the page (below) |
 | `assets/src/Workspace/Sections.elm` | the one list of the page's sections (below) |
 | `assets/src/Workspace/Route.elm` | the page's addresses under `pageBase` |
@@ -84,6 +84,27 @@ read from it at build or run time.
 - The bell (`Workspace.Bell`) belongs to the workspace on screen: started
   there, given the newest token, and gone (its lobby left) anywhere else.
   Its panel and the account menu are never open together.
+
+## The tab's title (`Route.title`, `AvelineWeb.Title`)
+
+Inside a workspace the tab says the workspace's **name** (never its
+slug), then the section, and no product name: "Oskol · Chat", "Oskol ·
+Docs", so a narrow tab keeps what tells two workspaces apart. It is the
+same on every address of a section: what is open there (a thread, a doc,
+a query, a skill) is not in the title. The settings and "My agent" say
+"Oskol · Settings". The name is never cut (the browser does that).
+
+Two pure functions build it and agree, so the tab does not change when
+the app boots: `AvelineWeb.Title.workspace/2` for the shell's `<title>`
+(only a member reaches it: the door; anyone else gets the unknown page's
+"Not found · Aveline", the same bytes as an address that names nothing)
+and `Route.title` for the app, given the name from the session. While the
+name is not known the app says "Aveline", as the server does at an
+address under `/w/<slug>` no section owns. Outside a workspace: "Aveline"
+(home), "New workspace · Aveline", "Log in · Aveline", "Join · Aveline"
+(the server names the workspace: "Join Oskol · Aveline"), "Not found ·
+Aveline". Tables: `assets/tests/RouteTest.elm`,
+`test/aveline_web/title_test.exs`.
 
 ## The frame (`Ui.Shell`, `Ui.Topbar`, `Ui.Drawer`, `Ui.Chrome`; decision 14)
 

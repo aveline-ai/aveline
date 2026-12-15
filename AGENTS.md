@@ -80,7 +80,7 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    renders it through `AvelineWeb.Envelope` (JSON) or `AvelineWeb.Shell`
    (the one HTML document) and writes the cookie.
 2. **Pure modules** (`lib/aveline/**/*rules.ex`, `Aveline.SignIn.SignupMode`,
-   `AvelineWeb.Envelope`, `AvelineWeb.Shell`, `AvelineWeb.Who`,
+   `AvelineWeb.Envelope`, `AvelineWeb.Shell`, `AvelineWeb.Title`, `AvelineWeb.Who`,
    `AvelineWeb.SessionCookie`) open their moduledoc with "Pure: data in,
    data out." and reach for no `Repo`, `Req`, `Ecto.Query`, `System`,
    `Application`, clock, randomness, process state, and no store or
@@ -317,7 +317,7 @@ lib/aveline/files.ex, files/     where file bytes live (FILE_STORE: database or 
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
 lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connections' passwords
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
-lib/aveline_web/                 envelope, unknown, shell, who, session_cookie, doors, client_source, endpoint,
+lib/aveline_web/                 envelope, unknown, shell, title, who, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads,sync_json,owners_only}, source_key, controllers/ (api/chat, api/agent,
                                  api/skills, ...)
