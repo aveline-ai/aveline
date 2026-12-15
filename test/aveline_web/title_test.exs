@@ -62,10 +62,46 @@ defmodule AvelineWeb.TitleTest do
   end
 
   test "the name is the workspace's, as written, and is not cut" do
-    long = String.duplicate("n", 200)
+    long = String.duplicate("N", 200)
     assert Title.workspace("Oskol Mining", []) == "Oskol Mining · Chat"
     assert Title.workspace(long, ["releases"]) == long <> " · Releases"
     assert Title.workspace("A · B <b>", ["team"]) == "A · B <b> · Team"
+  end
+
+  # The tab says the name with its first letter in upper case: the first
+  # code point upper-cased when that is one code point, the rest as
+  # written. The same rows as assets/tests/RouteTest.elm.
+  @names [
+    {"oskol", "Oskol"},
+    {"aveline", "Aveline"},
+    {"iOS club", "IOS club"},
+    {"Oskol", "Oskol"},
+    {"OSKOL", "OSKOL"},
+    {"o", "O"},
+    {"", ""},
+    {"9 lives", "9 lives"},
+    {"🚀 rockets", "🚀 rockets"},
+    {"-dash", "-dash"},
+    {" space", " space"},
+    {"(paren)", "(paren)"},
+    {"élan", "Élan"},
+    {"e\u{301}lan", "E\u{301}lan"},
+    {"ñu", "Ñu"},
+    {"жук", "Жук"},
+    {"ωmega", "Ωmega"},
+    {"ǆ", "Ǆ"},
+    {"ıstanbul", "Istanbul"},
+    {"𐐨x", "𐐀x"},
+    {"ßeta", "ßeta"},
+    {"ŉ", "ŉ"},
+    {"ﬁsh", "ﬁsh"},
+    {"日本", "日本"}
+  ]
+
+  test "the name's first letter is in upper case, the rest as written" do
+    for {name, said} <- @names do
+      assert Title.workspace(name, []) == said <> " · Chat", inspect(name)
+    end
   end
 
   test "outside a workspace the titles are as they were" do

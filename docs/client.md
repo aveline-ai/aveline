@@ -88,7 +88,9 @@ read from it at build or run time.
 ## The tab's title (`Route.title`, `AvelineWeb.Title`)
 
 Inside a workspace the tab says the workspace's **name** (never its
-slug), then the section, and no product name: "Oskol · Chat", "Oskol ·
+slug; its first letter in upper case, in the tab only: "oskol" is
+"Oskol", and a first character with no single upper-case form is left as
+written), then the section, and no product name: "Oskol · Chat", "Oskol ·
 Docs", so a narrow tab keeps what tells two workspaces apart. It is the
 same on every address of a section: what is open there (a thread, a doc,
 a query, a skill) is not in the title. The settings and "My agent" say
