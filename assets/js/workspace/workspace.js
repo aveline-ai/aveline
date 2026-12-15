@@ -363,12 +363,18 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // forgotten once sent, asked back when its thread opens. A browser that
   // keeps nothing (private mode, storage off) just answers nothing.
   // The key names the account and the form: `av-form-<account>-<form>`.
-  const stashOk = (key) => typeof key === "string" && /^av-form-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
+  // A grid's review being written is kept the same way, per account and
+  // grid message (`av-review-<account>-<message>`): at most 40,000
+  // characters (24 notes of 500 and a comment of 2,000 fit several times
+  // over); a longer one is not cut (it would no longer parse) but left
+  // unwritten, the copy before it staying.
+  const stashOk = (key) => typeof key === "string" && /^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
-      if (value) localStorage.setItem(key, String(value).slice(0, 20000));
-      else localStorage.removeItem(key);
+      if (!value) localStorage.removeItem(key);
+      else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
   });
   app.ports.workspaceUnstash?.subscribe((key) => {

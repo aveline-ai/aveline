@@ -77,6 +77,7 @@ defmodule Aveline.Chat.Reviews.Rules do
   defp review(reason), do: {:error, {:invalid, :review, reason}}
 
   defp list(nil), do: {:ok, []}
+
   defp list(list) when is_list(list) do
     if length(list) > max_items(), do: review({:count, max_items()}), else: {:ok, list}
   end

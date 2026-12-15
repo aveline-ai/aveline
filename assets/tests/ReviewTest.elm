@@ -1,0 +1,626 @@
+module ReviewTest exposing (suite)
+
+{-| A review of a mock grid (docs/client.md, "A review of a grid"): the
+draft and its changes, what this browser keeps of it (and what it makes
+of an old or broken copy), what is sent, the keys, the viewer's dock, the
+mini-map's marks and the tray, the grid's line in the thread, and a sent
+review as everyone reads it (its image gone included).
+-}
+
+import Dict
+import Expect
+import Html.Attributes
+import Json.Decode as D
+import Json.Encode as E
+import Set
+import Test exposing (Test, describe, test)
+import Test.Html.Event as Event
+import Test.Html.Query as Query
+import Test.Html.Selector exposing (attribute, class, classes, containing, id, tag, text)
+import Workspace.Api as W
+import Workspace.Config as Config
+import Workspace.Page as Page
+import Workspace.Review as Review
+import Workspace.Route as Route
+import Workspace.Viewer as Viewer
+
+
+
+-- Two variants by two pages, every cell; image ids 11, 12 (Home), 13, 14 (Settings).
+
+
+grid : W.Grid
+grid =
+    { variants = [ "Calm", "Bold" ]
+    , pages = [ "Home", "Settings" ]
+    , cells =
+        [ { variant = 0, page = 0, imageId = 11 }
+        , { variant = 1, page = 0, imageId = 12 }
+        , { variant = 0, page = 1, imageId = 13 }
+        , { variant = 1, page = 1, imageId = 14 }
+        ]
+    }
+
+
+image : Int -> W.Image
+image n =
+    { id = n, url = "/i/" ++ String.fromInt n, width = 400, height = 800 }
+
+
+apply : List Review.Msg -> Review.Draft
+apply msgs =
+    List.foldl Review.update Review.empty msgs
+
+
+{-| Calm · Home picked and noted, Bold · Home noted, Bold · Settings picked.
+-}
+some : Review.Draft
+some =
+    apply [ Review.Pick 11, Review.Note 11 "Love the header", Review.Note 12 "Too loud", Review.Pick 14 ]
+
+
+marks : Review.Draft -> List Review.Row
+marks =
+    Review.rows grid
+
+
+shown : List Viewer.Shown
+shown =
+    List.map
+        (\c -> { image = image c.imageId, who = "Agent", words = "Mocks", grid = Just { messageId = 40, variants = grid.variants, pages = grid.pages, cells = grid.cells, variant = c.variant, page = c.page } })
+        grid.cells
+
+
+type Sent
+    = Did Review.Msg
+    | Tray Bool
+    | Go Int
+    | Other
+
+
+viewer : Int -> Bool -> Review.Draft -> Query.Single Sent
+viewer imageId tray draft =
+    Viewer.view
+        { shown = shown
+        , at = Viewer.indexOf imageId shown |> Maybe.withDefault 0
+        , loaded = Set.empty
+        , failed = Set.empty
+        , close = Other
+        , step = \_ _ -> Other
+        , loadedMsg = \_ -> Other
+        , failedMsg = \_ -> Other
+        , tab = \_ -> Other
+        , move = \_ _ _ -> Other
+        , jump = Go
+        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go }
+        }
+        |> Query.fromHtml
+
+
+review : W.Review
+review =
+    { gridMessageId = Just 40
+    , comment = Just "Calm, **overall**."
+    , items =
+        [ { variant = 0, page = 0, variantName = "Calm", pageName = "Home", image = Just (image 11), picked = True, note = Just "Love the <b>header</b>" }
+        , { variant = 1, page = 0, variantName = "Bold", pageName = "Home", image = Just (image 99), picked = False, note = Just "Too loud" }
+        , { variant = 1, page = 1, variantName = "Bold", pageName = "Settings", image = Nothing, picked = True, note = Nothing }
+        ]
+    }
+
+
+sent : Query.Single Sent
+sent =
+    Review.message
+        { open =
+            \imageId ->
+                if imageId == 11 then
+                    Just (Go imageId)
+
+                else
+                    Nothing
+        , itemId = \n -> "item-" ++ String.fromInt n
+        }
+        review
+        |> Query.fromHtml
+
+
+key : Bool -> Bool -> String -> String -> Review.Key
+key reviewing tray pressed onTag =
+    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, held = False }
+
+
+message : Int -> W.Message
+message n =
+    { id = n, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Mocks", replies = [], card = Nothing, images = List.map (.imageId >> image) grid.cells, at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Just grid, review = Nothing }
+
+
+{-| The page with a thread open that holds the grid on message 40, read
+as `me`.
+-}
+page : String -> Page.Model
+page me =
+    let
+        thread =
+            { id = 7, title = "here", lastMessageMs = 9000, lastMessageId = 40, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
+
+        ( landed, _, _ ) =
+            Page.init Config.defaults (Route.Thread 7)
+                |> Tuple.first
+                |> Page.update (Page.GotThread (Ok { role = "member", me = me, thread = thread, shortcuts = [], messages = [ message 40 ], more = False, people = [], reactionKinds = [], docEvents = [] }))
+    in
+    landed
+
+
+after : List Page.Msg -> Page.Model -> Page.Model
+after msgs model =
+    List.foldl (\m acc -> Page.update m acc |> (\( next, _, _ ) -> next)) model msgs
+
+
+stashed : Int -> String -> Page.Msg
+stashed gridId value =
+    Page.Incoming (E.object [ ( "type", E.string "stash" ), ( "payload", E.object [ ( "key", E.string ("av-review-u-ann-" ++ String.fromInt gridId) ), ( "value", E.string value ) ] ) ])
+
+
+suite : Test
+suite =
+    describe "A review of a mock grid"
+        [ describe "the draft"
+            [ test "a pick toggles, a note is kept beside it, and each cell keeps its own" <|
+                \_ ->
+                    Expect.all
+                        [ \d -> Review.markOf 11 d |> Expect.equal { picked = True, note = "Love the header" }
+                        , \d -> Review.markOf 12 d |> Expect.equal { picked = False, note = "Too loud" }
+                        , \d -> Review.markOf 13 d |> Expect.equal { picked = False, note = "" }
+                        , \d -> Review.markOf 14 d |> Expect.equal { picked = True, note = "" }
+                        , \d -> Review.update (Review.Pick 11) d |> Review.markOf 11 |> Expect.equal { picked = False, note = "Love the header" }
+                        ]
+                        some
+            , test "a cell with nothing left on it is forgotten; a blank draft is no draft" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> apply [ Review.Pick 11, Review.Pick 11 ] |> Expect.equal Review.empty
+                        , \_ -> apply [ Review.Note 11 "x", Review.Note 11 "" ] |> Expect.equal Review.empty
+                        , \_ -> Review.isBlank Review.empty |> Expect.equal True
+                        , \_ -> Review.isBlank (apply [ Review.Note 11 "   " ]) |> Expect.equal True
+                        , \_ -> Review.isBlank (apply [ Review.Comment " \n " ]) |> Expect.equal True
+                        , \_ -> Review.isBlank (apply [ Review.Comment "ok" ]) |> Expect.equal False
+                        , \_ -> Review.isBlank some |> Expect.equal False
+                        ]
+                        ()
+            , test "clear takes one cell out; discard takes everything" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Review.update (Review.Clear 11) some |> marks |> List.map .imageId |> Expect.equal [ 12, 14 ]
+                        , \_ -> Review.update Review.Discard (Review.update (Review.Comment "x") some) |> Expect.equal Review.empty
+                        , \_ -> Review.update Review.Send some |> Expect.equal some
+                        ]
+                        ()
+            , test "a note is one line of 500 characters at most, a comment 2,000" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> apply [ Review.Note 11 "a\nb\tc" ] |> Review.markOf 11 |> .note |> Expect.equal "a b c"
+                        , \_ -> apply [ Review.Note 11 (String.repeat 600 "n") ] |> Review.markOf 11 |> .note |> String.length |> Expect.equal 500
+                        , \_ -> apply [ Review.Comment (String.repeat 2100 "c") ] |> .comment |> String.length |> Expect.equal 2000
+                        , \_ -> apply [ Review.Comment "one\ntwo" ] |> .comment |> Expect.equal "one\ntwo"
+                        ]
+                        ()
+            , test "a change clears the last error" <|
+                \_ ->
+                    { some | error = Just "No." } |> Review.update (Review.Pick 13) |> .error |> Expect.equal Nothing
+            , test "the rows are the grid's marked cells in reading order, each with its names; a mark on no cell of the grid is left out" <|
+                \_ ->
+                    Review.update (Review.Pick 999) some
+                        |> marks
+                        |> Expect.equal
+                            [ { imageId = 11, variantName = "Calm", pageName = "Home", picked = True, note = "Love the header" }
+                            , { imageId = 12, variantName = "Bold", pageName = "Home", picked = False, note = "Too loud" }
+                            , { imageId = 14, variantName = "Bold", pageName = "Settings", picked = True, note = "" }
+                            ]
+            , test "how far along it is, in words" <|
+                \_ ->
+                    let
+                        said draft =
+                            Review.progress (marks draft) draft
+                    in
+                    Expect.all
+                        [ \_ -> said Review.empty |> Expect.equal Nothing
+                        , \_ -> said some |> Expect.equal (Just "2 picked, 2 notes")
+                        , \_ -> said (apply [ Review.Pick 11, Review.Pick 12, Review.Note 13 "x" ]) |> Expect.equal (Just "2 picked, 1 note")
+                        , \_ -> said (apply [ Review.Comment "All fine" ]) |> Expect.equal (Just "a comment")
+                        , \_ -> said (apply [ Review.Pick 11, Review.Comment "ok" ]) |> Expect.equal (Just "1 picked, a comment")
+                        ]
+                        ()
+            ]
+        , describe "send"
+            [ test "is offered once a cell is marked or the comment has a word, and not while sending" <|
+                \_ ->
+                    let
+                        can draft =
+                            Review.canSend (marks draft) draft
+                    in
+                    Expect.all
+                        [ \_ -> can Review.empty |> Expect.equal False
+                        , \_ -> can (apply [ Review.Comment "  " ]) |> Expect.equal False
+                        , \_ -> can (apply [ Review.Note 11 "  " ]) |> Expect.equal False
+                        , \_ -> can (apply [ Review.Pick 999 ]) |> Expect.equal False
+                        , \_ -> can (apply [ Review.Pick 11 ]) |> Expect.equal True
+                        , \_ -> can (apply [ Review.Comment "ok" ]) |> Expect.equal True
+                        , \_ -> can { some | sending = True } |> Expect.equal False
+                        ]
+                        ()
+            , test "what is sent: each cell by its image, a note only where there is one, the comment trimmed" <|
+                \_ ->
+                    let
+                        draft =
+                            Review.update (Review.Comment "  Calm.  ") some
+                    in
+                    Review.encodeBody (marks draft) draft
+                        |> E.encode 0
+                        |> Expect.equal """{"items":[{"image_id":11,"picked":true,"note":"Love the header"},{"image_id":12,"picked":false,"note":"Too loud"},{"image_id":14,"picked":true}],"comment":"Calm."}"""
+            , test "a comment alone sends no items" <|
+                \_ ->
+                    let
+                        draft =
+                            apply [ Review.Comment "Neither." ]
+                    in
+                    Review.encodeBody (marks draft) draft |> E.encode 0 |> Expect.equal """{"items":[],"comment":"Neither."}"""
+            ]
+        , describe "this browser's copy"
+            [ test "a draft comes back as it was written (but never as being sent, never with an error)" <|
+                \_ ->
+                    let
+                        draft =
+                            Review.update (Review.Comment "Calm, overall.") some
+                    in
+                    Review.decodeDraft (Review.encodeDraft { draft | sending = True, error = Just "No." }) |> Expect.equal (Just draft)
+            , test "it is kept per account and per grid message" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Review.stashKey "u-ann" 40 |> Expect.equal "av-review-u-ann-40"
+                        , \_ -> Review.stashGrid "u-ann" "av-review-u-ann-40" |> Expect.equal (Just 40)
+                        , \_ -> Review.stashGrid "u-bo" "av-review-u-ann-40" |> Expect.equal Nothing
+                        , \_ -> Review.stashGrid "u-ann" "av-form-u-ann-40" |> Expect.equal Nothing
+                        , \_ -> Review.stashGrid "u-ann" "av-review-u-ann-x" |> Expect.equal Nothing
+                        , \_ -> Review.stashGrid "" "av-review--40" |> Expect.equal Nothing
+                        ]
+                        ()
+            , test "an old shape, another program's value, a string cut short: no draft, never a crash" <|
+                \_ ->
+                    [ ""
+                    , "null"
+                    , "nope"
+                    , "[]"
+                    , "{}"
+                    , """{"step":0,"picks":[]}"""
+                    , """{"v":2,"marks":[],"comment":""}"""
+                    , """{"v":"1","marks":[],"comment":""}"""
+                    , """{"v":1,"marks":{"11":true},"comment":""}"""
+                    , """{"v":1,"marks":[{"image":11,"picked":true,"note":"cut sh"""
+                    , """{"v":1,"comment":"no marks"}"""
+                    ]
+                        |> List.map Review.decodeDraft
+                        |> List.filter ((/=) Nothing)
+                        |> Expect.equal []
+            , test "a mark that is not one is left out and the rest kept; a missing comment is none" <|
+                \_ ->
+                    Review.decodeDraft """{"v":1,"marks":[{"image":11,"picked":true,"note":"ok"},{"image":"12"},7,{"image":13,"picked":false,"note":""},{"image":-4,"picked":true,"note":""},{"image":14,"picked":true,"note":"x","more":1}]}"""
+                        |> Maybe.map (\d -> ( Dict.toList d.marks, d.comment ))
+                        |> Expect.equal (Just ( [ ( 11, { picked = True, note = "ok" } ), ( 14, { picked = True, note = "x" } ) ], "" ))
+            , test "what is read is held to the bounds of what is written: 24 cells, 500 and 2,000 characters, one line" <|
+                \_ ->
+                    let
+                        big =
+                            E.encode 0
+                                (E.object
+                                    [ ( "v", E.int 1 )
+                                    , ( "marks", E.list (\n -> E.object [ ( "image", E.int n ), ( "picked", E.bool True ), ( "note", E.string (String.repeat 600 "n" ++ "\n") ) ]) (List.range 1 40) )
+                                    , ( "comment", E.string (String.repeat 3000 "c") )
+                                    ]
+                                )
+                    in
+                    Review.decodeDraft big
+                        |> Maybe.map (\d -> ( Dict.size d.marks, d.marks |> Dict.values |> List.map (.note >> String.length) |> List.maximum, String.length d.comment ))
+                        |> Expect.equal (Just ( 24, Just 500, 2000 ))
+            ]
+        , describe "the keys"
+            [ test "on an image that is no grid's cell the viewer is as it was: Escape closes, the arrows move, P is nothing" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> key False False "Escape" "DIV" |> Expect.equal Review.CloseViewer
+                        , \_ -> key False False "ArrowLeft" "BUTTON" |> Expect.equal (Review.Move -1 0)
+                        , \_ -> key False False "ArrowRight" "DIV" |> Expect.equal (Review.Move 1 0)
+                        , \_ -> key False False "ArrowUp" "DIV" |> Expect.equal (Review.Move 0 -1)
+                        , \_ -> key False False "ArrowDown" "DIV" |> Expect.equal (Review.Move 0 1)
+                        , \_ -> key False False "p" "DIV" |> Expect.equal Review.NoKey
+                        , \_ -> key False False "Enter" "BUTTON" |> Expect.equal Review.NoKey
+                        ]
+                        ()
+            , test "P toggles the pick, from the viewer or a button of it" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> key True False "p" "DIV" |> Expect.equal Review.TogglePick
+                        , \_ -> key True False "P" "BUTTON" |> Expect.equal Review.TogglePick
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", held = True } |> Expect.equal Review.NoKey
+                        ]
+                        ()
+            , test "a text field keeps its keys: P is a letter, the arrows move the caret; Escape (and Enter in the note) leaves the field, the words kept" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> key True False "p" "INPUT" |> Expect.equal Review.NoKey
+                        , \_ -> key True False "ArrowLeft" "INPUT" |> Expect.equal Review.NoKey
+                        , \_ -> key True False "ArrowUp" "TEXTAREA" |> Expect.equal Review.NoKey
+                        , \_ -> key True False "Escape" "INPUT" |> Expect.equal Review.LeaveField
+                        , \_ -> key True True "Escape" "TEXTAREA" |> Expect.equal Review.LeaveField
+                        , \_ -> key True False "Enter" "INPUT" |> Expect.equal Review.LeaveField
+                        , \_ -> key True True "Enter" "TEXTAREA" |> Expect.equal Review.NoKey
+                        ]
+                        ()
+            , test "with the tray open: Escape closes the tray, not the viewer, and the grid does not move under it" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> key True True "Escape" "SECTION" |> Expect.equal Review.CloseTray
+                        , \_ -> key True True "Escape" "BUTTON" |> Expect.equal Review.CloseTray
+                        , \_ -> key True True "ArrowRight" "BUTTON" |> Expect.equal Review.NoKey
+                        , \_ -> key True True "p" "BUTTON" |> Expect.equal Review.NoKey
+                        ]
+                        ()
+            , test "Tab walks the viewer's controls then the dock's; with the tray open, the tray's alone (a disabled one takes no focus)" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            Viewer.tabIds { at = 0, count = 4, reviewing = True, tray = Nothing }
+                                |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-next", "av-viewer-pick", "av-viewer-note", "av-viewer-tray" ]
+                        , \_ -> Viewer.tabIds { at = 0, count = 4, reviewing = False, tray = Nothing } |> Expect.equal (Viewer.controls 0 4)
+                        , \_ -> Review.trayIds [] Review.empty |> Expect.equal [ "av-tray-x", "av-tray-comment" ]
+                        , \_ ->
+                            Review.trayIds (marks (apply [ Review.Pick 12 ])) (apply [ Review.Pick 12 ])
+                                |> Expect.equal [ "av-tray-x", "av-tray-row-12", "av-tray-clear-12", "av-tray-comment", "av-tray-discard", "av-tray-send" ]
+                        , \_ -> Review.trayIds (marks some) { some | sending = True } |> List.filter (\i -> i == "av-tray-send" || i == "av-tray-discard") |> Expect.equal []
+                        ]
+                        ()
+            ]
+        , describe "in the viewer"
+            [ test "the dock: Pick says its state (pressed or not) in one box, the note holds this cell's words, the tray's button counts" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> viewer 11 False some |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "true"), attribute (Html.Attributes.attribute "aria-label" "Pick Calm · Home"), text "Picked", class "is-on" ]
+                        , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false"), text "Pick" ]
+                        , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-pick" ] |> Query.hasNot [ class "is-on" ]
+                        , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-note" ] |> Query.has [ attribute (Html.Attributes.value "Too loud"), attribute (Html.Attributes.attribute "aria-label" "Note on Bold · Home") ]
+                        , \_ -> viewer 13 False some |> Query.find [ id "av-viewer-note" ] |> Query.has [ attribute (Html.Attributes.value "") ]
+                        , \_ -> viewer 11 False some |> Query.find [ id "av-viewer-tray" ] |> Query.has [ text "3", attribute (Html.Attributes.attribute "aria-label" "Your review: 2 picked, 2 notes"), attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        , \_ -> viewer 11 False Review.empty |> Query.find [ id "av-viewer-tray" ] |> Query.has [ text "0", attribute (Html.Attributes.attribute "aria-label" "Your review: nothing marked yet") ]
+                        ]
+                        ()
+            , test "its controls send the open cell's messages" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> viewer 12 False some |> Query.find [ id "av-viewer-pick" ] |> Event.simulate Event.click |> Event.expect (Did (Review.Pick 12))
+                        , \_ -> viewer 13 False some |> Query.find [ id "av-viewer-note" ] |> Event.simulate (Event.input "Fine") |> Event.expect (Did (Review.Note 13 "Fine"))
+                        , \_ -> viewer 13 False some |> Query.find [ id "av-viewer-tray" ] |> Event.simulate Event.click |> Event.expect (Tray True)
+                        ]
+                        ()
+            , test "the mini-map marks picked cells and noted cells, two marks, and says both in the cell's name" <|
+                \_ ->
+                    Expect.all
+                        [ Query.findAll [ class "av-viewer-map-cell", class "is-picked" ] >> Query.count (Expect.equal 2)
+                        , Query.findAll [ class "av-viewer-map-cell", class "has-note" ] >> Query.count (Expect.equal 2)
+                        , Query.findAll [ class "av-viewer-map-cell", class "is-picked", class "has-note" ] >> Query.count (Expect.equal 1)
+                        , Query.find [ class "av-viewer-map-cell", class "is-on" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Calm, Settings") ]
+                        , Query.findAll [ attribute (Html.Attributes.attribute "aria-label" "Calm, Home, picked, has a note") ] >> Query.count (Expect.equal 1)
+                        , Query.findAll [ attribute (Html.Attributes.attribute "aria-label" "Bold, Home, has a note") ] >> Query.count (Expect.equal 1)
+                        , Query.findAll [ attribute (Html.Attributes.attribute "aria-label" "Bold, Settings, picked") ] >> Query.count (Expect.equal 1)
+                        , Query.findAll [ class "av-viewer-map-pick" ] >> Query.count (Expect.equal 4)
+                        ]
+                        (viewer 13 False some)
+            , test "the tray is there only when open, and the viewer says so (nothing else of it changes)" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> viewer 11 False some |> Query.findAll [ id "av-review-tray" ] |> Query.count (Expect.equal 0)
+                        , \_ -> viewer 11 True some |> Query.findAll [ id "av-review-tray" ] |> Query.count (Expect.equal 1)
+                        , \_ -> viewer 11 True some |> Query.has [ classes [ "av-viewer", "has-review", "is-tray" ] ]
+                        , \_ -> viewer 11 True some |> Query.findAll [ id "av-viewer-pick" ] |> Query.count (Expect.equal 1)
+                        ]
+                        ()
+            , test "the tray lists each marked cell: thumbnail, names, picked or not, the note; a row goes to its cell, its cross clears it" <|
+                \_ ->
+                    Expect.all
+                        [ Query.findAll [ class "av-review-row" ] >> Query.count (Expect.equal 3)
+                        , Query.find [ id "av-tray-row-11" ] >> Query.has [ text "Calm · Home", text "Picked", text "Love the header", tag "img", attribute (Html.Attributes.src "/i/11") ]
+                        , Query.find [ id "av-tray-row-12" ] >> Query.has [ text "Bold · Home", text "Too loud" ]
+                        , Query.find [ id "av-tray-row-12" ] >> Query.hasNot [ text "Picked" ]
+                        , Query.find [ id "av-tray-row-14" ] >> Event.simulate Event.click >> Event.expect (Go 14)
+                        , Query.find [ id "av-tray-clear-12" ] >> Event.simulate Event.click >> Event.expect (Did (Review.Clear 12))
+                        , Query.find [ id "av-tray-clear-12" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Remove Bold · Home from your review") ]
+                        , Query.find [ id "av-tray-comment" ] >> Event.simulate (Event.input "Calm.") >> Event.expect (Did (Review.Comment "Calm."))
+                        , Query.find [ id "av-tray-x" ] >> Event.simulate Event.click >> Event.expect (Tray False)
+                        , Query.find [ id "av-tray-discard" ] >> Event.simulate Event.click >> Event.expect (Did Review.Discard)
+                        , Query.find [ id "av-tray-send" ] >> Event.simulate Event.click >> Event.expect (Did Review.Send)
+                        , Query.find [ id "av-tray-send" ] >> Query.has [ text "Send review", attribute (Html.Attributes.disabled False) ]
+                        ]
+                        (viewer 13 True some)
+            , test "with nothing marked and no comment, Send and Discard are disabled and the list says how to start" <|
+                \_ ->
+                    Expect.all
+                        [ Query.find [ id "av-tray-send" ] >> Query.has [ attribute (Html.Attributes.disabled True) ]
+                        , Query.find [ id "av-tray-discard" ] >> Query.has [ attribute (Html.Attributes.disabled True) ]
+                        , Query.has [ text "Pick a mock or write a note on one, and it is listed here.", text "Nothing marked yet" ]
+                        ]
+                        (viewer 11 True Review.empty)
+            , test "a comment alone is enough to send; while sending nothing is sent twice; a refusal is said in the tray" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> viewer 11 True (apply [ Review.Comment "Neither." ]) |> Query.find [ id "av-tray-send" ] |> Query.has [ attribute (Html.Attributes.disabled False) ]
+                        , \_ -> viewer 11 True { some | sending = True } |> Query.find [ id "av-tray-send" ] |> Query.has [ attribute (Html.Attributes.disabled True), text "Sending" ]
+                        , \_ -> viewer 11 True { some | error = Just "A review marks 24 mocks at most." } |> Query.find [ class "av-review-error" ] |> Query.has [ text "A review marks 24 mocks at most." ]
+                        , \_ -> viewer 11 True some |> Query.findAll [ class "av-review-error" ] |> Query.count (Expect.equal 1)
+                        ]
+                        ()
+            , test "without a review to write (an image's own viewer, a reader who cannot) there is no dock" <|
+                \_ ->
+                    Viewer.view
+                        { shown = shown, at = 0, loaded = Set.empty, failed = Set.empty, close = Other, step = \_ _ -> Other, loadedMsg = \_ -> Other, failedMsg = \_ -> Other, tab = \_ -> Other, move = \_ _ _ -> Other, jump = Go, review = Nothing }
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.findAll [ class "av-viewer-dock" ] >> Query.count (Expect.equal 0)
+                            , Query.hasNot [ class "has-review" ]
+                            ]
+            ]
+        , describe "in the thread"
+            [ test "under a grid, one line whose room is always kept: the way in, or the draft so far" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Query.has [ id "av-review-line-40", text "Open a mock to pick it or leave a note" ]
+                        , \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray False)
+                        , \_ -> Review.line { open = Tray False, resume = Tray True } 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Query.has [ id "av-review-line-40", class "is-draft", text "Review in progress: 2 picked, 1 note" ]
+                        , \_ -> Review.line { open = Tray False, resume = Tray True } 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray True)
+                        ]
+                        ()
+            , test "a sent review: the comment, then each item as a row with its names, the Picked chip and its note" <|
+                \_ ->
+                    Expect.all
+                        [ Query.has [ text "Review of the mocks", text "Calm, **overall**." ]
+                        , Query.findAll [ class "av-review-row" ] >> Query.count (Expect.equal 3)
+                        , Query.find [ id "item-0" ] >> Query.has [ text "Calm · Home", text "Picked", tag "img", attribute (Html.Attributes.src "/i/11") ]
+                        , Query.find [ id "item-1" ] >> Query.has [ text "Bold · Home", text "Too loud" ]
+                        , Query.find [ id "item-1" ] >> Query.hasNot [ text "Picked" ]
+                        ]
+                        sent
+            , test "a note and a comment are text, whatever they hold: never Markdown, never HTML" <|
+                \_ ->
+                    Expect.all
+                        [ Query.has [ text "Love the <b>header</b>", text "Calm, **overall**." ]
+                        , Query.findAll [ tag "b" ] >> Query.count (Expect.equal 0)
+                        , Query.findAll [ tag "strong" ] >> Query.count (Expect.equal 0)
+                        ]
+                        sent
+            , test "a row opens the viewer on its cell; a cell not on the page is a link to the image" <|
+                \_ ->
+                    Expect.all
+                        [ Query.find [ id "item-0" ] >> Event.simulate Event.click >> Event.expect (Go 11)
+                        , Query.find [ id "item-0" ] >> Query.has [ tag "button", attribute (Html.Attributes.attribute "aria-label" "View Calm · Home") ]
+                        , Query.find [ id "item-1" ] >> Query.has [ tag "a", attribute (Html.Attributes.href "/i/99"), attribute (Html.Attributes.target "_blank") ]
+                        ]
+                        sent
+            , test "an image that is gone: the row keeps its names and its pick, says so, and is no control" <|
+                \_ ->
+                    Expect.all
+                        [ Query.find [ id "item-2" ] >> Query.has [ tag "div", class "is-gone", text "Bold · Settings", text "Picked", text "The image is gone." ]
+                        , Query.find [ id "item-2" ] >> Query.findAll [ tag "img" ] >> Query.count (Expect.equal 0)
+                        , Query.findAll [ text "The image is gone." ] >> Query.count (Expect.equal 1)
+                        ]
+                        sent
+            , test "a review with a comment alone draws no list; one whose grid is gone still draws" <|
+                \_ ->
+                    Review.message { open = \_ -> Nothing, itemId = String.fromInt } { gridMessageId = Nothing, comment = Just "Neither.", items = [] }
+                        |> Query.fromHtml
+                        |> Expect.all
+                            [ Query.has [ text "Neither." ]
+                            , Query.findAll [ class "av-review-rows" ] >> Query.count (Expect.equal 0)
+                            ]
+            ]
+        , describe "the wire"
+            [ test "a review's message decodes: its items, a gone image, a gone grid" <|
+                \_ ->
+                    D.decodeString W.messageDecoder (reviewMessage """{"grid_message_id":null,"comment":"Calm.","items":[{"variant":0,"page":1,"variant_name":"Calm","page_name":"Settings","image":{"id":13,"url":"/i/13","type":"image/png","size":9,"width":4,"height":8},"picked":true,"note":null},{"variant":1,"page":0,"variant_name":"Bold","page_name":"Home","image":null,"picked":false,"note":"Too loud"}]}""")
+                        |> Result.map .review
+                        |> Expect.equal
+                            (Ok
+                                (Just
+                                    { gridMessageId = Nothing
+                                    , comment = Just "Calm."
+                                    , items =
+                                        [ { variant = 0, page = 1, variantName = "Calm", pageName = "Settings", image = Just { id = 13, url = "/i/13", width = 4, height = 8 }, picked = True, note = Nothing }
+                                        , { variant = 1, page = 0, variantName = "Bold", pageName = "Home", image = Nothing, picked = False, note = Just "Too loud" }
+                                        ]
+                                    }
+                                )
+                            )
+            , test "a message with no review, a null one, or one this client cannot read keeps its words" <|
+                \_ ->
+                    [ """null""", """{"items":"soon"}""", """7""" ]
+                        |> List.map (\r -> D.decodeString W.messageDecoder (reviewMessage r) |> Result.map (\m -> ( m.body, m.review )))
+                        |> Expect.equal (List.repeat 3 (Ok ( "Review of the mocks in message 40", Nothing )))
+            ]
+        , describe "the page"
+            [ test "a thread's load asks this browser for each grid's draft, under the reader's account" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Page.draftKeys (page "u-ann") [ message 40, message 41 ] |> Expect.equal [ "av-review-u-ann-40", "av-review-u-ann-41" ]
+                        , \_ -> Page.draftKeys (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 11) ]) [ message 40 ] |> Expect.equal []
+                        ]
+                        ()
+            , test "a kept draft read back shows the grid's line in progress; garbage leaves the way in; another account's key is not read" <|
+                \_ ->
+                    let
+                        line model =
+                            Page.view model |> Query.fromHtml |> Query.find [ id "av-review-line-40" ]
+                    in
+                    Expect.all
+                        [ \_ -> line (page "u-ann") |> Query.has [ text "Open a mock to pick it or leave a note" ]
+                        , \_ -> line (page "u-ann" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 2 picked, 2 notes" ]
+                        , \_ -> line (page "u-ann" |> after [ stashed 40 "{{{" ]) |> Query.has [ text "Open a mock to pick it or leave a note" ]
+                        , \_ -> line (page "u-bo" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Open a mock to pick it or leave a note" ]
+                        , \_ -> line (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 12), stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 1 picked" ]
+                        ]
+                        ()
+            , test "moving between cells keeps what was entered; closing the viewer keeps the draft and shuts the tray" <|
+                \_ ->
+                    let
+                        walked =
+                            page "u-ann"
+                                |> after
+                                    [ Page.OpenImage 11
+                                    , Page.ReviewMsg 40 (Review.Pick 11)
+                                    , Page.ViewerMove 1 0 Nothing
+                                    , Page.ReviewMsg 40 (Review.Note 12 "Too loud")
+                                    , Page.ViewerMove -1 0 Nothing
+                                    ]
+                    in
+                    Expect.all
+                        [ \_ -> walked.viewer |> Expect.equal (Just 11)
+                        , \_ -> Page.view walked |> Query.fromHtml |> Query.find [ id "av-viewer-pick" ] |> Query.has [ text "Picked" ]
+                        , \_ -> walked |> after [ Page.ViewerKey Review.TogglePick ] |> Page.view |> Query.fromHtml |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false") ]
+                        , \_ -> walked |> after [ Page.ReviewTray True ] |> .reviewTray |> Expect.equal True
+                        , \_ -> walked |> after [ Page.ReviewTray True, Page.ViewerKey Review.CloseTray ] |> (\m -> ( m.reviewTray, m.viewer )) |> Expect.equal ( False, Just 11 )
+                        , \_ -> walked |> after [ Page.ReviewTray True, Page.CloseImage ] |> (\m -> ( m.reviewTray, m.viewer )) |> Expect.equal ( False, Nothing )
+                        , \_ -> walked |> after [ Page.CloseImage ] |> Page.view |> Query.fromHtml |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "Review in progress: 1 picked, 1 note" ]
+                        , \_ -> walked |> after [ Page.ReviewTray True, Page.ReviewGo 14 ] |> (\m -> ( m.reviewTray, m.viewer )) |> Expect.equal ( False, Just 14 )
+                        ]
+                        ()
+            , test "the grid's line opens the viewer: on the first cell with no draft, on the first marked cell with the tray on one" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> page "u-ann" |> after [ Page.ReviewOpen 40 False ] |> (\m -> ( m.viewer, m.reviewTray )) |> Expect.equal ( Just 11, False )
+                        , \_ -> page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 14), Page.ReviewOpen 40 True ] |> (\m -> ( m.viewer, m.reviewTray )) |> Expect.equal ( Just 14, True )
+                        , \_ -> page "u-ann" |> after [ Page.ReviewOpen 999 True ] |> .viewer |> Expect.equal Nothing
+                        ]
+                        ()
+            , test "discard forgets the draft and shuts the tray; a refusal keeps the draft and says why; sent, it is forgotten and the viewer closes" <|
+                \_ ->
+                    let
+                        drafted =
+                            page "u-ann" |> after [ Page.OpenImage 11, Page.ReviewMsg 40 (Review.Pick 11), Page.ReviewTray True ]
+
+                        posted =
+                            let
+                                m =
+                                    message 50
+                            in
+                            { m | author = W.Person { id = "u-ann", name = "Ann", role = Just "member" }, images = [], grid = Nothing, review = Just { gridMessageId = Just 40, comment = Nothing, items = [] } }
+                    in
+                    Expect.all
+                        [ \_ -> drafted |> after [ Page.ReviewMsg 40 Review.Discard ] |> (\m -> ( Dict.member 40 m.reviewDrafts, m.reviewTray, m.viewer )) |> Expect.equal ( False, False, Just 11 )
+                        , \_ -> drafted |> after [ Page.ReviewMsg 40 Review.Send ] |> (\m -> Dict.get 40 m.reviewDrafts |> Maybe.map .sending) |> Expect.equal (Just True)
+                        , \_ -> page "u-ann" |> after [ Page.OpenImage 11, Page.ReviewMsg 40 Review.Send ] |> (\m -> Dict.get 40 m.reviewDrafts) |> Expect.equal Nothing
+                        , \_ -> drafted |> after [ Page.ReviewMsg 40 Review.Send, Page.ReviewSent 40 (Ok posted) ] |> (\m -> ( Dict.member 40 m.reviewDrafts, m.viewer, m.current |> Maybe.map (.messages >> List.map .id) )) |> Expect.equal ( False, Nothing, Just [ 40, 50 ] )
+                        ]
+                        ()
+            ]
+        ]
+
+
+reviewMessage : String -> String
+reviewMessage reviewJson =
+    """{"id":50,"thread_id":7,"kind":"text","author":{"kind":"user","id":"u-ann","name":"Ann","role":"member"},"body":"Review of the mocks in message 40","replies":[],"card":null,"images":[],"at_ms":1000,"client_ref":null,"aside":false,"tags":[],"reactions":[],"refs":[],"handover_ref":null,"links":[],"form":null,"answers_to":null,"grid":null,"review":""" ++ reviewJson ++ "}"

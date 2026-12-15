@@ -6,7 +6,9 @@
 // (fetch). The agent's message live in both browsers; a person's image
 // and reaction; a card the member cannot ship and the server refuses
 // them, the owner ships, `approved` and `spend`; a release with who
-// recorded it; a form answered in the browser and read by the agent;
+// recorded it; a form answered in the browser and read by the agent; a
+// mock grid posted by the agent and reviewed by the member (picked, noted,
+// kept across a reload, sent, read by the agent);
 // unread and the bell; pin and archive; another workspace's list and
 // topics; the unknown page for the stranger and for a thread id that
 // names nothing. Dark (the one scheme). It throws on the first thing that
@@ -366,6 +368,144 @@ async function run(browser, ownerWidth, memberWidth) {
     "the agent reads the answered form and the answer",
   );
   await shoot(owner.page, `${tag}-09-form-answered`);
+
+  // A mock grid, reviewed (docs/client.md, "A review of a grid"): the agent
+  // posts a real 2 by 2 grid; the member picks a cell, moves, notes
+  // another, closes the viewer (the grid's line says the review is in
+  // progress), reloads (the draft is still there) and sends; the review
+  // lands live on both pages, a row of it opens that cell, the agent's
+  // inbox holds the line with its words and its structure, and a stranger
+  // gets nothing.
+  await until("the owner's page, loaded again, to be subscribed to the thread", () => owner.joined.filter((t) => t === threadTopic).length >= 2);
+  const mocks = new FormData();
+  mocks.set("thread_id", String(threadId));
+  mocks.set("text", "Two looks, two pages.");
+  mocks.set(
+    "grid",
+    JSON.stringify({
+      variants: ["Calm", "Bold"],
+      pages: ["Home", "Settings"],
+      cells: [
+        { variant: "Calm", page: "Home", image: 0 },
+        { variant: "Bold", page: "Home", image: 1 },
+        { variant: "Calm", page: "Settings", image: 2 },
+        { variant: "Bold", page: "Settings", image: 3 },
+      ],
+    }),
+  );
+  for (let i = 0; i < 4; i++) mocks.append("images[]", new Blob([fs.readFileSync(png)], { type: "image/png" }), `mock-${i}.png`);
+  const gridRes = await fetch(`${base}/api/workspaces/${wa.slug}/agent/messages`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: mocks });
+  check(gridRes.status === 200, "the agent posts a 2 by 2 grid of mocks through its key");
+  const gridMessage = (await gridRes.json()).message;
+  const gridId = gridMessage.id;
+  const [calmHome, boldHome] = gridMessage.file_ids;
+  const reviewer = member.page;
+  const lineSel = `#av-review-line-${gridId}`;
+  const where = (p, name) => p.waitForFunction((n) => document.querySelector(".av-viewer-where-names")?.textContent === n, name, { timeout: 8000 });
+  const pressed = (p, value) => p.waitForFunction((v) => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === v, value, { timeout: 8000 });
+  await reviewer.waitForSelector(lineSel, { timeout: 8000 });
+  check((await reviewer.textContent(lineSel)) === "Open a mock to pick it or leave a note", "the grid lands live for the member, with the way in to a review under it");
+  const lineBox = await box(reviewer, lineSel);
+  await reviewer.click(`#av-thumb-${calmHome}`);
+  await reviewer.waitForSelector("#av-viewer-pick");
+  await where(reviewer, "Calm \u00b7 Home");
+  const pickBox = await box(reviewer, "#av-viewer-pick");
+  const stageBox = await box(reviewer, ".av-viewer-frame");
+  await reviewer.click("#av-viewer-pick");
+  await pressed(reviewer, "true");
+  check((await box(reviewer, "#av-viewer-pick")) === pickBox, "Pick, pressed, keeps its box");
+  await reviewer.click("#av-viewer-next");
+  await where(reviewer, "Bold \u00b7 Home");
+  await pressed(reviewer, "false");
+  check((await reviewer.inputValue("#av-viewer-note")) === "", "the next cell starts with no note of its own");
+  await reviewer.fill("#av-viewer-note", "Too loud for a first screen");
+  await reviewer.press("#av-viewer-note", "ArrowLeft");
+  await reviewer.press("#av-viewer-note", "p");
+  check((await reviewer.textContent(".av-viewer-where-names")) === "Bold \u00b7 Home", "an arrow in the note moves the caret, not the cell");
+  check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first scree" + "pn", "and P there is a letter");
+  await reviewer.fill("#av-viewer-note", "Too loud for a first screen");
+  await reviewer.press("#av-viewer-note", "Escape");
+  await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
+  check((await reviewer.locator(".av-viewer").count()) === 1, "Escape in the note leaves the field; the viewer stays");
+  await reviewer.keyboard.press("p");
+  await pressed(reviewer, "true");
+  await reviewer.keyboard.press("p");
+  await pressed(reviewer, "false");
+  check(true, "P picks and unpicks the open cell");
+  await reviewer.keyboard.press("ArrowLeft");
+  await where(reviewer, "Calm \u00b7 Home");
+  await pressed(reviewer, "true");
+  check(true, "moving back, the first cell is still picked");
+  check((await reviewer.locator(".av-viewer-map-cell.is-picked").count()) === 1 && (await reviewer.locator(".av-viewer-map-cell.has-note").count()) === 1, "the mini-map marks the picked cell and the noted cell");
+  check(
+    (await reviewer.locator(".av-viewer-map-cell.is-picked .av-viewer-map-pick").isVisible()) && (await reviewer.locator(".av-viewer-map-cell.has-note .av-viewer-map-note").isVisible()),
+    "each with a mark of its own shape",
+  );
+  await reviewer.click("#av-viewer-tray");
+  await reviewer.waitForSelector("#av-review-tray");
+  check((await box(reviewer, ".av-viewer-frame")) === stageBox, "the tray opens over the viewer: the image's stage does not move");
+  check((await reviewer.locator("#av-review-tray .av-review-row").count()) === 2, "the tray lists the two cells marked");
+  await shoot(reviewer, `${tag}-09a-review-tray`);
+  await reviewer.keyboard.press("Escape");
+  await reviewer.waitForSelector("#av-review-tray", { state: "detached" });
+  check((await reviewer.locator(".av-viewer").count()) === 1, "Escape closes the tray first");
+  await shoot(reviewer, `${tag}-09b-review-cell`);
+  await reviewer.keyboard.press("Escape");
+  await reviewer.waitForSelector(".av-viewer", { state: "detached" });
+  await reviewer.waitForSelector(`${lineSel}.is-draft`);
+  check((await reviewer.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "with the viewer closed, the grid's line says the review is in progress");
+  check((await box(reviewer, lineSel)).split(",")[3] === lineBox.split(",")[3], "the line keeps its height");
+  await reviewer.reload();
+  await reviewer.waitForSelector(`${lineSel}.is-draft`, { timeout: 8000 });
+  check((await reviewer.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "after a reload the draft is still there");
+  await until("the member's page, loaded again, to be subscribed to the thread", () => member.joined.filter((t) => t === threadTopic).length >= 2);
+  check((await owner.page.locator(`${lineSel}.is-draft`).count()) === 0, "the draft is the member's alone: the owner's page shows none");
+  await reviewer.click(lineSel);
+  await reviewer.waitForSelector("#av-review-tray");
+  check((await reviewer.locator("#av-review-tray .av-review-row").count()) === 2, "the line reopens the viewer's tray with both cells");
+  await reviewer.fill("#av-tray-comment", "Calm, with Bold's colours toned down.");
+  await reviewer.click("#av-tray-send");
+  for (const [p, name] of [[reviewer, "member"], [owner.page, "owner"]]) {
+    await p.waitForSelector(".av-review-msg", { timeout: 8000 });
+    const words = await p.locator(".av-review-msg").innerText();
+    check(/Calm, with Bold's colours toned down\./.test(words) && /Calm \u00b7 Home/.test(words) && /Picked/.test(words) && /Bold \u00b7 Home/.test(words) && /Too loud for a first screen/.test(words), `the review lands on the ${name}'s page: the comment, then each cell with its pick or its note`);
+  }
+  await reviewer.waitForSelector(".av-viewer", { state: "detached" });
+  check((await reviewer.textContent(lineSel)) === "Open a mock to pick it or leave a note", "sent, the draft is gone from the grid's line");
+  check((await reviewer.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-review-")).length)) === 0, "and from this browser");
+  await shoot(reviewer, `${tag}-09c-review-sent`);
+  const reviewId = Number(await owner.page.locator("[data-msg-id]:has(.av-review-msg)").getAttribute("data-msg-id"));
+  await owner.page.click(`#av-review-item-${reviewId}-1`);
+  await owner.page.waitForSelector(".av-viewer");
+  await where(owner.page, "Bold \u00b7 Home");
+  check((await owner.page.locator(".av-viewer-img").getAttribute("src")).endsWith(`/files/${boldHome}`), "a row of the review opens the viewer on that cell of the grid");
+  await owner.page.keyboard.press("Escape");
+  await owner.page.waitForSelector(".av-viewer", { state: "detached" });
+  await owner.page.waitForFunction((rid) => document.activeElement?.id === `av-review-item-${rid}-1`, reviewId);
+  check(true, "and the focus comes back to the row");
+  const heard = (await agent("GET", "/inbox?after=0")).messages.find((m) => m.id === reviewId);
+  check(!!heard && heard.kind === "text" && heard.author === "user" && heard.role === "member" && heard.author_id === memberId && heard.name === member.user.username, "the agent's inbox holds the review as the member's message");
+  check(
+    heard.text === `Review of the mocks in message ${gridId}\nCalm \u00b7 Home: picked.\nBold \u00b7 Home: Too loud for a first screen\n\nComment: Calm, with Bold's colours toned down.`,
+    "its text says the review in plain words",
+  );
+  check(
+    JSON.stringify(heard.review) ===
+      JSON.stringify({
+        grid_message_id: gridId,
+        items: [
+          { variant: 0, page: 0, variant_name: "Calm", page_name: "Home", file_id: calmHome, picked: true, note: null },
+          { variant: 1, page: 0, variant_name: "Bold", page_name: "Home", file_id: boldHome, picked: false, note: "Too loud for a first screen" },
+        ],
+        comment: "Calm, with Bold's colours toned down.",
+      }),
+    "and its structure names each cell, its file, the pick and the note",
+  );
+  const strangerPost = await papiPost(stranger, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { comment: "Me too." });
+  check(strangerPost.status === 404, "a stranger's review is refused (the unknown answer)");
+  check((await stranger.page.request.get(`${base}/papi/workspaces/${wa.slug}/files/${calmHome}`)).status() === 404, "and a stranger is given none of the mocks");
+  const otherGrid = await papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { items: [{ image_id: 999999999, picked: true }] });
+  check(otherGrid.status === 422 && /not a cell of this grid/.test(otherGrid.body), "the server refuses an image that is no cell of this grid");
 
   // Unread and the bell: the agent writes in another thread.
   const other = await agent("POST", "/messages", { title: "Release notes", text: "Shall I write the notes?" });

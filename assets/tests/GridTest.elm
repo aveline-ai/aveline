@@ -51,7 +51,7 @@ cells =
 
 at : Int -> Int -> Viewer.GridAt
 at v p =
-    { variants = variants, pages = pages, cells = cells, variant = v, page = p }
+    { messageId = 40, variants = variants, pages = pages, cells = cells, variant = v, page = p }
 
 
 image : Int -> W.Image
@@ -78,6 +78,7 @@ viewAt imageId =
         , tab = \_ -> ()
         , move = \_ _ _ -> ()
         , jump = \_ -> ()
+        , review = Nothing
         }
         |> Query.fromHtml
 

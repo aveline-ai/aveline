@@ -29,7 +29,7 @@ ann =
 
 message : Int -> String -> List W.ThreadRef -> Message
 message n body refs =
-    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing }
+    { id = n, threadId = 7, kind = "text", author = ann, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = refs, handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
 
 
 thread : Int -> String -> Int -> Bool -> W.Thread

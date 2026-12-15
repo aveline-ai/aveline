@@ -138,7 +138,7 @@ suite =
             \_ ->
                 let
                     message =
-                        { id = 9, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "2 questions from the agent", replies = [], card = Nothing, images = [], at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Just six, answersTo = Nothing, grid = Nothing }
+                        { id = 9, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "2 questions from the agent", replies = [], card = Nothing, images = [], at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Just six, answersTo = Nothing, grid = Nothing, review = Nothing }
 
                     thread =
                         { id = 7, title = "here", lastMessageMs = 9000, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }

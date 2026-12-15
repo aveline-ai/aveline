@@ -124,7 +124,9 @@ defmodule AvelineWeb.ReviewsTest do
              }
 
       assert %{"variant" => 1, "page" => 1, "picked" => false, "note" => "Too loud for a settings page"} = two
-      assert %{"variant" => 0, "page" => 1, "variant_name" => "Calm", "page_name" => "Settings", "picked" => true} = three
+
+      assert %{"variant" => 0, "page" => 1, "variant_name" => "Calm", "page_name" => "Settings", "picked" => true} =
+               three
 
       # The owner reads the same message in the thread; every other message's `review` is null.
       %{"messages" => messages} = person_get(a.ws, a.owner, "/threads/#{a.thread}") |> ok!()
@@ -247,7 +249,10 @@ defmodule AvelineWeb.ReviewsTest do
 
       before = counts()
       refused = review(a, a.member, %{"comment" => "One too many."})
-      assert %{"error" => %{"code" => "rate_limited", "message" => message, "retry_after_s" => s}} = json_response(refused, 429)
+
+      assert %{"error" => %{"code" => "rate_limited", "message" => message, "retry_after_s" => s}} =
+               json_response(refused, 429)
+
       assert message == "That's a lot at once. Try again in a minute."
       assert s in 1..60
       assert counts() == before
@@ -330,7 +335,9 @@ defmodule AvelineWeb.ReviewsTest do
       assert counts() == before
 
       # And nothing of B's moved or names A's.
-      assert Repo.query!("SELECT count(*) FROM grid_reviews WHERE workspace_id = $1::text::uuid", [b.ws.id]).rows == [[0]]
+      assert Repo.query!("SELECT count(*) FROM grid_reviews WHERE workspace_id = $1::text::uuid", [b.ws.id]).rows == [
+               [0]
+             ]
     end
 
     test "every refusal a request reaches, its exact bytes, and nothing written", %{a: a} do
@@ -345,7 +352,8 @@ defmodule AvelineWeb.ReviewsTest do
         {%{"items" => "all"}, "A review is {items: [{image_id, picked?, note?}], comment?}."},
         {%{"items" => List.duplicate(pick, 25)}, "A review marks 24 mocks at most."},
         {%{"items" => [%{"picked" => true}]}, "Item 1 is {image_id, picked?, note?}."},
-        {%{"items" => [pick, %{"image_id" => to_string(two), "picked" => true}]}, "Item 2 is {image_id, picked?, note?}."},
+        {%{"items" => [pick, %{"image_id" => to_string(two), "picked" => true}]},
+         "Item 2 is {image_id, picked?, note?}."},
         {%{"items" => [pick, pick]}, "Item 2: that cell is already in the review."},
         {%{"items" => [pick, %{"image_id" => two}]}, "Item 2: pick it or write a note."},
         {%{"items" => [%{"image_id" => one, "note" => 7}]}, "Item 1's note is words."},
@@ -509,12 +517,18 @@ defmodule AvelineWeb.ReviewsTest do
       # The agent's line: the file's id is null, the words as they were.
       %{"messages" => lines} = agent_get(a.ws, a.key, "/inbox?after=0") |> ok!()
       line = Enum.find(lines, &(&1["id"] == said["id"]))
-      assert [%{"file_id" => nil, "variant_name" => "Calm", "note" => "This one"}, %{"file_id" => file}] = line["review"]["items"]
+
+      assert [%{"file_id" => nil, "variant_name" => "Calm", "note" => "This one"}, %{"file_id" => file}] =
+               line["review"]["items"]
+
       assert file == a.cell.({1, 1})
       assert line["text"] == said["body"]
     end
 
-    test "the grid's message deleted: the review stays, names no grid and no image, and still reads", %{a: a, said: said} do
+    test "the grid's message deleted: the review stays, names no grid and no image, and still reads", %{
+      a: a,
+      said: said
+    } do
       Repo.query!("DELETE FROM messages WHERE workspace_id = $1::text::uuid AND id = $2", [a.ws.id, a.grid])
 
       message = shown(a, said["id"])

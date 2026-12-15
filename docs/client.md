@@ -24,7 +24,7 @@ read from it at build or run time.
 | `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
-| `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; words as text; time words; icons; the role type |
+| `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
 | `assets/src/Workspace/DocsPane.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
@@ -402,6 +402,63 @@ someone else an owner first." With nobody picked an owner reads the
 history (`GET members/events`: joined, left, removed, promoted, demoted).
 A lobby `members` activity, and the reader's own `role` event, read it
 again.
+
+## Mock grids, and a review of a grid (`Workspace.Viewer`, `Workspace.Review`)
+
+A message with a `grid` draws its images as a table (variants across,
+pages down, a missing cell empty: `Page.gridView`); a thumbnail opens
+the viewer on its cell, where the bar says where it is, the arrows move
+across variants and down pages, and a mini-map shows every cell.
+
+**A review of a grid.** On a grid's cell, for a signed-in member, the
+viewer carries a dock under the image: **Pick** (a toggle,
+`aria-pressed`; its two states take one box), **the note** on this cell
+(one line, 500 characters) and the **tray's button** with the number of
+cells marked (its room kept at zero). Moving between cells keeps what
+was entered. The mini-map marks a picked cell with a dot and a noted
+cell with a bar along its foot (two shapes, and each cell's name says
+"picked" and "has a note"). The tray is laid over the viewer (a sheet
+from the foot on a phone, a panel at the side from 700px; the image
+never moves, and the tray's height is its own): each marked cell as a
+row (thumbnail, "Variant · Page", the Picked chip, the note; the row
+goes to its cell, its cross clears it), one optional comment (2,000
+characters), **Discard** and **Send review** (disabled with nothing
+marked and no comment). An image that is no grid's cell has the viewer
+it always had.
+
+The draft is `Page`'s `reviewDrafts` (by the grid's message) and pure
+(`Review.update`). It is kept in this browser until it is sent or
+discarded, per account and per grid message, beside the forms' drafts
+(`workspaceStash`, `localStorage` key `av-review-<account>-<message>`,
+`Review.encodeDraft`): at most 24 cells, 500 characters a note, 2,000
+the comment, and never over 40,000 characters stored (a longer value is
+not written). `Review.decodeDraft` reads it back when the thread loads
+(and an older page of it): anything that is not a draft is none, a mark
+that is not one is left out, and the same bounds are applied on the way
+in. Under the grid in the thread one quiet line always keeps its room:
+"Open a mock to pick it or leave a note", or "Review in progress: 2
+picked, 1 note", which reopens the viewer's tray.
+
+Send posts `POST threads/:id/grids/:message_id/review` (docs/api.md, "A
+review of a grid"); the answer's message joins the thread, the draft is
+forgotten and the viewer closes. A refusal is said in the tray and the
+draft stays. A sent review is drawn for everyone by `Review.message`:
+the comment, then each item as a row; a row opens the viewer on that
+cell of the grid (the focus comes back to the row), or is a link to the
+image when the grid is on an older page not loaded here; an item whose
+image is gone keeps its names, pick and note and says "The image is
+gone." Notes and comments are drawn as text, never Markdown or HTML.
+
+**Keys** (`Review.key`, one table for the viewer): Escape leaves a text
+field first (the words stay, the focus goes to the viewer or the tray),
+then closes the tray, then the viewer; Enter in the note leaves it; the
+arrows move across the grid only while no text field has the focus and
+the tray is shut (in a field they move the caret); **P** toggles the
+open cell's pick under the same condition, never with Ctrl, Alt or the
+command key. Tab stays inside the viewer: its own controls, then the
+dock's; while the tray is open, the tray's alone. While a phone's
+keyboard is up the viewer is the visual viewport's height (`--av-vh`),
+so the dock sits on the keyboard.
 
 ## Skills (`Workspace.Skills`)
 

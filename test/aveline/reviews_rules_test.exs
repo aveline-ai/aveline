@@ -81,7 +81,8 @@ defmodule Aveline.ReviewsRulesTest do
              %{"image_id" => 11, "picked" => false, "note" => "Header too tall"}
            ],
            "comment" => "  Calm, overall.\r\nShip the first.  "
-         }, [item(0, 1, 13, true, "This one"), item(0, 0, 11, false, "Header too tall")], "Calm, overall.\nShip the first."},
+         }, [item(0, 1, 13, true, "This one"), item(0, 0, 11, false, "Header too tall")],
+         "Calm, overall.\nShip the first."},
         # A comment alone: no items, items left out, items null.
         {%{"items" => [], "comment" => "Neither works yet."}, [], "Neither works yet."},
         {%{"comment" => "Neither works yet."}, [], "Neither works yet."},
@@ -267,7 +268,8 @@ defmodule Aveline.ReviewsRulesTest do
         # A note only.
         {[item(1, 0, 12, false, "Too loud")], nil, "Review of the mocks in message 41\nBold · Home: Too loud"},
         # Both.
-        {[item(0, 1, 13, true, "This one")], nil, "Review of the mocks in message 41\nCalm · Settings: picked. This one"},
+        {[item(0, 1, 13, true, "This one")], nil,
+         "Review of the mocks in message 41\nCalm · Settings: picked. This one"},
         # Several, in order, with a comment after a blank line.
         {[item(0, 0, 11, true, nil), item(1, 0, 12, false, "Too loud")], "Calm, overall.",
          "Review of the mocks in message 41\nCalm · Home: picked.\nBold · Home: Too loud\n\nComment: Calm, overall."},
