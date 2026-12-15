@@ -71,11 +71,21 @@ fromUrlWith sections url =
             Parser.parse parser url |> Maybe.withDefault NotFound
 
 
-{-| The document's title for a route, as the server's `<title>` says it. A
-workspace's own name is the page's to say once it has it.
+{-| The tab's title for a route, as the server's `<title>` says it
+(`AvelineWeb.Title`), so it does not change when the app boots.
+
+Inside a workspace it is the workspace's name, then the section, and no
+product name: "Oskol · Chat" (a narrow tab keeps the start, which is what
+tells two workspaces' tabs apart). The name is the workspace's name, never
+its slug, and it is not cut: the browser does that. What is open in the
+section (a thread, a doc, a query, a skill) is not in it. While the name is
+not known (`Nothing`: the session has not said it) it is "Aveline".
+
+Outside a workspace the name is not read.
+
 -}
-title : Route -> String
-title route =
+title : Maybe String -> Route -> String
+title workspaceName route =
     case route of
         Home ->
             "Aveline"
@@ -83,8 +93,13 @@ title route =
         NewWorkspace ->
             "New workspace · Aveline"
 
-        Workspace _ _ ->
-            "Aveline"
+        Workspace _ at ->
+            case workspaceName of
+                Just name ->
+                    name ++ " · " ++ Sections.label at
+
+                Nothing ->
+                    "Aveline"
 
         Login _ ->
             "Log in · Aveline"

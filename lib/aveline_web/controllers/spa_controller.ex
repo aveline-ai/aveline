@@ -12,7 +12,7 @@ defmodule AvelineWeb.SpaController do
   """
   use AvelineWeb, :controller
 
-  alias AvelineWeb.{Shell, Who}
+  alias AvelineWeb.{Shell, Title, Who}
 
   @spec home(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def home(conn, _params) do
@@ -26,12 +26,12 @@ defmodule AvelineWeb.SpaController do
         |> redirect(to: "/w/" <> slug)
 
       :list ->
-        render_shell(conn, 200, %{title: "Aveline"})
+        render_shell(conn, 200, %{title: Title.home()})
     end
   end
 
   @spec new_workspace(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def new_workspace(conn, _params), do: render_shell(conn, 200, %{title: "New workspace · Aveline"})
+  def new_workspace(conn, _params), do: render_shell(conn, 200, %{title: Title.new_workspace()})
 
   @doc """
   A valid invite link's page (`/invite/<token>`, behind the invite door):
@@ -42,12 +42,14 @@ defmodule AvelineWeb.SpaController do
   def invite(conn, _params) do
     reader = conn.assigns[:reader]
     info = Aveline.Workspaces.MemberDoors.invite_info(conn.assigns.invite, reader && reader.user_id)
-    render_shell(conn, 200, %{title: "Join " <> info.workspace.name <> " · Aveline", no_index: true, invite: info})
+    render_shell(conn, 200, %{title: Title.join(info.workspace.name), no_index: true, invite: info})
   end
 
   @spec workspace(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def workspace(conn, _params) do
-    render_shell(conn, 200, %{title: conn.assigns.place.name <> " · Aveline", no_index: true})
+  def workspace(conn, params) do
+    # Only a member is here (the door), so the name is theirs to read.
+    title = Title.workspace(conn.assigns.place.name, Map.get(params, "rest", []))
+    render_shell(conn, 200, %{title: title, no_index: true})
   end
 
   @doc """
@@ -57,7 +59,7 @@ defmodule AvelineWeb.SpaController do
   """
   @spec not_found(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def not_found(conn, _params),
-    do: render_shell(conn, 404, %{title: "Not found · Aveline", no_index: true, csrf: false})
+    do: render_shell(conn, 404, %{title: Title.not_found(), no_index: true, csrf: false})
 
   @doc false
   # The page a mailed link opens renders through here too (LoginController).

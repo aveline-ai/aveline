@@ -1123,7 +1123,6 @@ suite =
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.find [ id "av-title" ] |> Query.has [ text "New thread" ]
                         , \_ -> composing |> Page.view |> Query.fromHtml |> Query.hasNot [ id "av-releases" ]
                         , \_ -> arrived |> Page.view |> Query.fromHtml |> Query.has [ id "av-input" ]
-                        , \_ -> Page.title arrived |> Expect.equal "Chat"
                         ]
                         ()
             , test "the camera's new thread while Releases was up is the composer, on the Inbox" <|

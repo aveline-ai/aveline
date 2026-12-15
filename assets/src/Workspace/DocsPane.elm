@@ -18,7 +18,6 @@ module Workspace.DocsPane exposing
     , itemDecoder
     , searchPause
     , show
-    , title
     , unsaved
     , update
     )
@@ -504,36 +503,6 @@ detailOpen model =
 
             else
                 True
-
-
-title : Model -> String
-title model =
-    case ( model.at, model.doc ) of
-        ( DocTags, _ ) ->
-            "Tags"
-
-        ( other, _ ) ->
-            if Q.onQueries other then
-                Q.title model.queries
-
-            else
-                pageTitle model
-
-
-pageTitle : Model -> String
-pageTitle model =
-    case ( model.at, model.doc ) of
-        ( DocNew, _ ) ->
-            "New doc"
-
-        ( DocList, _ ) ->
-            "Docs"
-
-        ( _, Got d ) ->
-            d.title
-
-        _ ->
-            "Docs"
 
 
 

@@ -12,7 +12,6 @@ module Workspace.QueriesPane exposing
     , init
     , onQueries
     , show
-    , title
     , update
     )
 
@@ -237,25 +236,6 @@ blank query base =
 detailOpen : Model -> Bool
 detailOpen model =
     model.at /= QueryList
-
-
-title : Model -> String
-title model =
-    case model.at of
-        QueryPage n ->
-            n
-
-        QueryEdit n ->
-            n
-
-        QueryHistory n ->
-            n
-
-        QueryNew ->
-            "New query"
-
-        _ ->
-            "Queries"
 
 
 

@@ -24,7 +24,6 @@ module Workspace.Skills exposing
     , size
     , skillDecoder
     , syncedLine
-    , title
     , update
     )
 
@@ -246,13 +245,6 @@ heard event model =
 detailOpen : Model -> Bool
 detailOpen model =
     model.picked /= Nothing
-
-
-{-| The page's title: the skill picked, or the section.
--}
-title : Model -> String
-title model =
-    Maybe.withDefault "Skills" model.picked
 
 
 

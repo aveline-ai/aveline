@@ -828,12 +828,15 @@ view model =
     { title =
         case model.page of
             WorkspacePage current ->
-                Chat.title current.chat
-                    ++ (placeOf model.session current.slug |> Maybe.map (\p -> " · " ++ p.name) |> Maybe.withDefault "")
-                    ++ " · Aveline"
+                Route.title (placeOf model.session current.slug |> Maybe.map .name) model.route
+
+            -- An address the reader may not see (or one that names
+            -- nothing) says what the server's unknown page says.
+            NotFoundPage ->
+                Route.title Nothing Route.NotFound
 
             _ ->
-                Route.title model.route
+                Route.title Nothing model.route
     , body =
         [ Shell.view
             { session = model.session

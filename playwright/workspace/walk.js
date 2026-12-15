@@ -72,7 +72,7 @@ async function walk(browser, { width, height, scheme }) {
   // The Inbox
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-inbox .av-item");
-  check((await page.title()).includes("Acme"), "the title names the workspace");
+  check((await page.title()) === "Acme · Chat", "the tab says the workspace's name, then the section");
   check((await page.locator("#workspace-current, #slim-name").first().textContent()) === "Acme", "the bar names the workspace");
   await page.waitForSelector("#av-bell-count");
   check(await page.locator("#av-bell-count").isVisible(), "the bell counts the agent's unread news");

@@ -118,13 +118,14 @@ defmodule AvelineWeb.WorkspacesApiTest do
     test "a member enters the page and the JSON", %{owner: owner} do
       page = get(owner, "/w/acme")
       html = html_response(page, 200)
-      assert html =~ "<title>Acme · Aveline</title>"
+      assert html =~ "<title>Acme · Chat</title>"
       assert meta(html, "robots") == "noindex"
 
       assert %{"workspace" => %{"slug" => "acme", "role" => "owner"}} =
                owner |> get("/papi/workspaces/acme") |> json_response(200)
 
-      assert owner |> get("/w/acme/anything/below") |> html_response(200)
+      assert owner |> get("/w/acme/docs/queries") |> html_response(200) =~ "<title>Acme · Queries</title>"
+      assert owner |> get("/w/acme/anything/below") |> html_response(200) =~ "<title>Aveline</title>"
     end
 
     defp answer(conn),
@@ -148,6 +149,7 @@ defmodule AvelineWeb.WorkspacesApiTest do
       assert hidden == build_conn() |> get("/w/no-such-thing") |> answer()
       assert hidden == build_conn() |> get("/w/Not_A_Slug") |> answer()
       refute elem(hidden, 1) =~ "Acme"
+      assert elem(hidden, 1) =~ "<title>Not found · Aveline</title>"
       refute elem(hidden, 1) =~ "csrf-token"
     end
 
