@@ -5,15 +5,20 @@ with their query, the rail's title, the board's columns and their states,
 the settings form, and Delete on a query's page.
 -}
 
+import Dict
 import Expect
 import Html.Attributes
+import Json.Encode as Enc
 import Test exposing (Test, describe, test)
+import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, text)
 import Time
 import Url
+import Workspace.Board as Board
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
+import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.QueriesPane as Q
 import Workspace.Route as Route exposing (DocsAt(..))
@@ -84,9 +89,37 @@ start route =
         |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
 
 
-card : Int -> V.Card
+card : Int -> Board.Card
 card i =
     { slug = "doc-" ++ String.fromInt i, title = "Doc " ++ String.fromInt i, tags = [ "status:todo", "area:ci" ], by = "Ann" }
+
+
+withBoard : Page.Model
+withBoard =
+    boardOf Nothing
+
+
+{-| Docs 1 and 2 to do (and more, or not), nothing in review.
+-}
+boardOf : Maybe String -> Page.Model
+boardOf more =
+    start (DocView "work-board" Nothing)
+        |> step
+            (DocsMsg
+                (Docs.ViewsMsg
+                    (V.GotBoard "work-board"
+                        (Ok
+                            { slug = "work-board"
+                            , columns =
+                                [ { tag = "status:todo", count = 2, docs = [ card 1, card 2 ], more = more }
+                                , { tag = "status:review", count = 0, docs = [], more = Nothing }
+                                ]
+                            , inScope = 2
+                            }
+                        )
+                    )
+                )
+            )
 
 
 board : Test
@@ -148,6 +181,157 @@ board =
                     |> Query.fromHtml
                     |> Query.find [ id "av-board-capped" ]
                     |> Query.has [ text "Showing the first 50 of 53" ]
+        , test "a card dropped on a column is there at once, and back with a reason when the save fails" <|
+            \_ ->
+                let
+                    hand sign =
+                        step (DocsMsg (Docs.ViewsMsg (V.Hand sign)))
+
+                    dropped =
+                        withBoard
+                            |> hand (Board.Press "doc-1")
+                            |> hand Board.Lift
+                            |> hand (Board.Over (Just "status:review"))
+
+                    col tag =
+                        Page.view >> Query.fromHtml >> Query.find [ id ("av-board-col-" ++ tag) ]
+                in
+                Expect.all
+                    [ \_ -> dropped |> Page.view |> Query.fromHtml |> Query.find [ class "is-gap" ] |> Query.has [ text "Doc 1" ]
+                    , \_ -> dropped |> Page.view |> Query.fromHtml |> Query.find [ class "is-over" ] |> Query.has [ text "status:review" ]
+                    , \_ -> dropped |> hand Board.Drop |> col "status:review" |> Query.has [ text "Doc 1" ]
+                    , \_ -> dropped |> hand Board.Cancel |> col "status:review" |> Query.has [ text "Nothing here." ]
+                    , \_ ->
+                        dropped
+                            |> hand Board.Drop
+                            |> step (DocsMsg (Docs.ViewsMsg (V.Moved "doc-1" (Err Api.NetworkError))))
+                            |> Expect.all
+                                [ col "status:review" >> Query.has [ text "Nothing here." ]
+                                , Page.view >> Query.fromHtml >> Query.find [ id "av-board-said", class "is-loud" ] >> Query.has [ text "Doc 1", text " was not moved. Lost the connection. Try again." ]
+                                ]
+                    ]
+                    ()
+        , test "a page asked for before a move is asked again after it, so no card is skipped; the one asked after is taken" <|
+            \_ ->
+                let
+                    views msg =
+                        step (DocsMsg (Docs.ViewsMsg msg))
+
+                    first =
+                        Maybe.map (.views >> .desk >> .turn) (boardOf Nothing).docs |> Maybe.withDefault 0
+
+                    -- Asked after this many answers.
+                    page n =
+                        views (V.GotPage "work-board" "status:todo" (first + n) (Ok ( [ card 8 ], Nothing )))
+
+                    asked =
+                        boardOf (Just "1") |> views (V.ShowAll "status:todo")
+
+                    dropped =
+                        asked |> views (V.Hand (Board.Press "doc-1")) |> views (V.Hand Board.Lift) |> views (V.Hand (Board.Over (Just "status:review"))) |> views (V.Hand Board.Drop)
+
+                    answered =
+                        dropped |> page 0 |> views (V.Moved "doc-1" (Ok (card 1)))
+
+                    asking m =
+                        m.docs |> Maybe.andThen (.views >> .paging >> Dict.get "status:todo")
+
+                    has n =
+                        Page.view >> Query.fromHtml >> Query.findAll [ id "av-move-doc-8" ] >> Query.count (Expect.equal n)
+                in
+                Expect.all
+                    [ \_ -> asked |> page 0 |> has 1
+                    , \_ -> dropped |> page 0 |> has 0
+                    , \_ -> answered |> has 0
+                    , \_ -> answered |> page 1 |> has 1
+                    , \_ -> dropped |> views (V.Moved "doc-1" (Ok (card 1))) |> page 0 |> has 0
+
+                    -- Asked again once the move is answered, not while it is out.
+                    , \_ -> dropped |> page 0 |> asking |> Expect.equal (Just False)
+                    , \_ -> answered |> asking |> Expect.equal (Just True)
+
+                    -- Taken once; another board's, or one nobody waits for, is not.
+                    , \_ -> boardOf (Just "1") |> page 0 |> has 0
+                    , \_ -> asked |> views (V.GotPage "another" "status:todo" first (Ok ( [ card 8 ], Nothing ))) |> has 0
+                    ]
+                    ()
+        , test "a menu's move that fails takes the focus back with it, but not out of another card's menu" <|
+            \_ ->
+                let
+                    views msg =
+                        step (DocsMsg (Docs.ViewsMsg msg))
+
+                    box =
+                        { scene = { width = 1280, height = 800 }, viewport = { x = 0, y = 0, width = 1280, height = 800 }, element = { x = 100, y = 100, width = 32, height = 32 } }
+
+                    menuOf slug =
+                        views (V.MoveAt slug (Ok ( box, { scene = box.scene, viewport = box.viewport } )))
+
+                    sent =
+                        boardOf Nothing |> menuOf "doc-1" |> views (V.MoveTo "status:review")
+
+                    failed =
+                        views (V.Moved "doc-1" (Err Api.NetworkError))
+
+                    focus value =
+                        Page.view >> Query.fromHtml >> Query.find [ id "av-board" ] >> Query.has [ attribute (Html.Attributes.attribute "data-focus" value) ]
+                in
+                Expect.all
+                    [ \_ -> sent |> focus "1 doc-1"
+                    , \_ -> sent |> failed |> focus "2 doc-1"
+                    , \_ -> sent |> menuOf "doc-2" |> failed |> focus "1 doc-1"
+                    , \_ -> sent |> failed |> views (V.CloseSaid True) |> focus "3 doc-1"
+                    , \_ -> sent |> failed |> views (V.CloseSaid False) |> focus "2 doc-1"
+                    ]
+                    ()
+        , test "the line about a move goes with its board; a move that fails after it is left is said on the next; the tab is guarded until it is answered" <|
+            \_ ->
+                let
+                    views msg =
+                        step (DocsMsg (Docs.ViewsMsg msg))
+
+                    open route =
+                        Page.open (Route.Docs route) >> Tuple.first
+
+                    sent =
+                        boardOf Nothing |> views (V.Hand (Board.Press "doc-1")) |> views (V.Hand Board.Lift) |> views (V.Hand (Board.Over (Just "status:review"))) |> views (V.Hand Board.Drop)
+
+                    failed =
+                        views (V.Moved "doc-1" (Err Api.NetworkError))
+
+                    back =
+                        open (DocView "work-board" Nothing)
+
+                    loud n =
+                        Page.view >> Query.fromHtml >> Query.findAll [ class "av-board-said", class "is-loud" ] >> Query.count (Expect.equal n)
+
+                    guarded m =
+                        Maybe.map Docs.unsaved m.docs
+                in
+                Expect.all
+                    [ \_ -> sent |> failed |> loud 1
+                    , \_ -> sent |> failed |> open (DocPage "doc-2") |> back |> loud 0
+                    , \_ -> sent |> open (DocPage "doc-2") |> failed |> back |> loud 1
+                    , \_ -> sent |> guarded |> Expect.equal (Just True)
+                    , \_ -> sent |> failed |> guarded |> Expect.equal (Just False)
+                    ]
+                    ()
+        , test "each card has its Move to; the page takes a drag only when it carries files" <|
+            \_ ->
+                let
+                    over types =
+                        withBoard
+                            |> Page.view
+                            |> Query.fromHtml
+                            |> Query.find [ class "av-pane" ]
+                            |> Event.simulate (Event.custom "dragover" (Enc.object [ ( "dataTransfer", Enc.object [ ( "types", Enc.list Enc.string types ) ] ) ]))
+                in
+                Expect.all
+                    [ \_ -> withBoard |> Page.view |> Query.fromHtml |> Query.find [ id "av-move-doc-1" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Move Doc 1 to") ]
+                    , \_ -> over [ "Files" ] |> Event.expect (DragOver True)
+                    , \_ -> over [ "text/uri-list", "text/html" ] |> Event.toResult |> Expect.err
+                    ]
+                    ()
         , test "the list layout of the same view shows no board" <|
             \_ ->
                 start (DocView "work-board" (Just False))

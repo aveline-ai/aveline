@@ -3940,9 +3940,9 @@ view model =
         , rail = railView model
         , contentAttrs =
             [ classList [ ( "is-dragging", model.dragging ) ]
-            , E.preventDefaultOn "dragover" (D.succeed ( DragOver True, True ))
+            , E.preventDefaultOn "dragover" (withFiles (D.succeed ( DragOver True, True )))
             , E.on "dragleave" (D.succeed (DragOver False))
-            , E.preventDefaultOn "drop" (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder)))
+            , E.preventDefaultOn "drop" (withFiles (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder))))
             ]
         , content = contentView model
         , over = [ whoView model, viewerView model ]
@@ -4726,6 +4726,22 @@ releasesConfig model =
     , listHref = pathTo model Route.Releases
     , deployerName = model.config.deployerName
     }
+
+
+{-| Only a drag that carries files: a link, a doc's card or selected words
+dragged over the page are none of its business.
+-}
+withFiles : D.Decoder a -> D.Decoder a
+withFiles decoder =
+    D.at [ "dataTransfer", "types" ] (D.oneOf [ D.list D.string, D.map (List.map Tuple.second) (D.keyValuePairs D.string) ])
+        |> D.andThen
+            (\types ->
+                if List.member "Files" types then
+                    decoder
+
+                else
+                    D.fail "no files"
+            )
 
 
 dropped : List File -> Msg

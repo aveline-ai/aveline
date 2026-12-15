@@ -542,11 +542,12 @@ draftKey at =
             Nothing
 
 
-{-| Whether any draft has words not saved (the page's guard).
+{-| Whether any draft has words not saved, or a move on a board no answer
+yet (the page's guard).
 -}
 unsaved : Model -> Bool
 unsaved model =
-    Dict.values model.drafts |> List.any .changed
+    V.moving model.views || (Dict.values model.drafts |> List.any .changed)
 
 
 {-| The editor is open (a doc's or a new one's): it takes the page's
@@ -1514,10 +1515,26 @@ update ctx msg model =
                     if viewMoved model next then
                         again ctx { next | viewGone = viewShown { next | viewGone = False } == Nothing }
 
+                    else if V.settled model.views next.views then
+                        -- Docs were moved on the board: the list, and how
+                        -- many docs a tag has, are older.
+                        refetch ctx next |> (\( asked, ask ) -> ( asked, Cmd.batch [ ask, fetchTags ctx ], Nothing ))
+
                     else
                         ( next, Cmd.none, Nothing )
             in
-            ( done, Cmd.batch [ Cmd.map ViewsMsg cmd, more ], to )
+            ( done
+            , Cmd.batch
+                [ Cmd.map ViewsMsg cmd
+                , more
+                , if unsaved model == unsaved done then
+                    Cmd.none
+
+                  else
+                    ctx.guard (unsaved done)
+                ]
+            , to
+            )
 
         QueriesMsg m ->
             let
@@ -2056,6 +2073,8 @@ boardPage ctx model slug =
             ]
         , Html.div [] (V.boardView (vctx ctx) model.views (tagChip model) ViewsMsg)
         ]
+    , Html.div [ class "av-board-over" ]
+        (V.overBoard (vctx ctx) model.views { chip = tagChip model, wrap = ViewsMsg, scrim = Menus.scrim, onKey = Menus.onMenuKey })
     ]
 
 

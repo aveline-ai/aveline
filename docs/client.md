@@ -25,10 +25,10 @@ read from it at build or run time.
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
-| `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus; what filters it, as plain functions) and Queries; the camera, not wired |
+| `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
-| `assets/js/workspace/workspace_viewer.js`, `workspace_chart.js`, `workspace_camera.js`, `workspace_camera_size.js` | `<av-zoom>` (the viewer's stage), `<av-chart>` (ECharts, on demand), the composer's paste |
+| `assets/js/workspace/workspace_viewer.js`, `workspace_chart.js`, `workspace_board.js`, `workspace_camera.js`, `workspace_camera_size.js` | `<av-zoom>` (the viewer's stage), `<av-chart>` (ECharts, on demand), `<av-board>` (the hand on a docs board), the composer's paste |
 | `assets/css/parts/05-workspace.css` | the sheet (docs/design-system.md) |
 | `priv/static/vendor/echarts.esm.min.js`, `ECHARTS-NOTICE.txt` | Apache ECharts and its notice, served at `/vendor/` |
 
@@ -360,6 +360,48 @@ again, asks it again too.
 The counts are the server's (`counts=1`, docs/api.md), so they hold past
 the page of 50; without them (an older server, or a count that failed) the
 rail leaves them out.
+
+### Moving a card (`Workspace.Board`, `<av-board>`)
+
+A board's card is moved to another column by hand or by its **Move to**
+menu, by anyone who may edit a doc. The doc's tag of the board's scope
+becomes the column's ("none" takes it off); every other tag stays. It is
+a version of the doc, "Moved to ticket:doing", by who moved it (`POST
+docs/:doc/move`, docs/api.md, "Moving a doc").
+
+- **By hand**: `<av-board>` (`workspace_board.js`) says what the pointer
+  does, `Workspace.Board.hold` decides what it means. A mouse lifts a card
+  once it has moved a little; a finger by holding still 300 ms, so one
+  that moves at once scrolls. Its place is a gap, the column under it is
+  marked and named on the card in the hand, and near an edge the board
+  scrolls sideways and its page down. Escape, leaving the window or letting
+  go outside puts it back. A click is still a click.
+- **Move to** (`#av-move-<slug>`, beside the title, quiet until the card
+  is hovered or focused, always there under a finger): a `menu` of the
+  columns, the one it is in ticked. The focus goes with the card. Under
+  1024px the columns are stacked, so this is the quick way to one far
+  down; by hand a card goes there by the edge's scroll.
+- **At once, then for sure**: the board kept is the server's; what is
+  drawn is that with the moves not answered made on it, so one that fails
+  is left out and its card is back, a line saying why. A card has one move
+  at the server at a time; a later one waits, and goes straight to the
+  last column asked for. `from` is sent with each, so nobody's move is
+  written over: the line says where the card is instead. Another view's
+  board of the scope shows a move not answered yet too, and goes on from
+  it. A column's next page asked for before a move is asked for again once
+  the moves are answered, as they shift where it starts. The tab asks
+  before it closes while a move is unanswered. The line goes with its
+  board; a move that fails after that is said on the next one.
+- **Where it lands** is the view's order: newest change first puts it on
+  top, by title among the titles. Nothing is ordered by hand.
+- A view that itself asks for tags of the scope loses a doc moved to a
+  column it does not ask for: that column says "not in this view" in the
+  menu and in the hand, and the line says the doc left.
+- A board does not follow what others change; it is asked for again after
+  a move that failed, and never while a card is in the hand, a menu is
+  open or a move is unanswered.
+
+The page's "Drop images" is for a drag that carries files only.
 
 ## The config (`Workspace.Config`)
 

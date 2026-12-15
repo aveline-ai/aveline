@@ -52,6 +52,7 @@ defmodule Aveline.Docs.Refusal do
           | {:invalid, :layout, :unknown | :board_without_group}
           | {:invalid, :search, :too_long | :not_text | :nul}
           | {:invalid, :tag_filter, :format | :too_many}
+          | {:invalid, :move, :shape}
           | {:invalid, :cursor, :format}
           | {:invalid, :offset, :format}
           | {:invalid, :column, :no_group | {:not_of, String.t()}}
@@ -59,6 +60,7 @@ defmodule Aveline.Docs.Refusal do
           | {:invalid, :section, :format | :no_headings | {:none, [String.t()]}}
           | {:forbidden, :not_your_thread}
           | {:conflict, {:changed, pos_integer(), pos_integer()}}
+          | {:conflict, {:moved, String.t(), String.t() | nil}}
           | {:conflict, :deleted}
           | {:conflict, :orientation}
           | {:conflict, :already_deleted}
@@ -163,6 +165,10 @@ defmodule Aveline.Docs.Refusal do
   def render({:invalid, :search, :nul}), do: invalid("Plain text only.")
   def render({:invalid, :tag_filter, :format}), do: invalid("A tag filter is tag names, separated by commas.")
   def render({:invalid, :tag_filter, :too_many}), do: invalid("Sixteen tags at most.")
+
+  def render({:invalid, :move, :shape}),
+    do: invalid("A move is from one tag to another of its scope, or to or from none (null).")
+
   def render({:invalid, :cursor, :format}), do: invalid("That is not a cursor.")
   def render({:invalid, :offset, :format}), do: invalid("That is not an offset.")
   def render({:invalid, :column, :no_group}), do: invalid("This view groups by nothing: it has no columns.")
@@ -189,6 +195,10 @@ defmodule Aveline.Docs.Refusal do
       {:conflict, "changed", "This doc changed since version #{base}: it is at version #{current} now. Read it again.",
        [{"current", current}]}
 
+  def render({:conflict, {:moved, scope, nil}}),
+    do: {:conflict, "moved", "Someone took its #{scope} tag off meanwhile."}
+
+  def render({:conflict, {:moved, _scope, tag}}), do: {:conflict, "moved", "Someone moved it to #{tag} meanwhile."}
   def render({:conflict, :deleted}), do: {:conflict, "deleted", "That doc is deleted: undelete it first."}
 
   def render({:conflict, :orientation}),

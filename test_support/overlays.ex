@@ -27,7 +27,7 @@ defmodule AvelineWeb.Overlays do
       {"assets/src/Workspace/Page.elm:reactPicker", :tapped,
        "the reactions over the composer and the clear layer under them: a tap on a message's react control"},
       {"assets/src/Workspace/DocsMenus.elm:scrim", :tapped,
-       "the clear layer under the Docs rail's menus: a tap on its title (the views) or on Filter (the tags)"}
+       "the clear layer under the Docs menus: a tap on the rail's title (the views), on Filter (the tags) or on a board card's Move to"}
     ]
   end
 

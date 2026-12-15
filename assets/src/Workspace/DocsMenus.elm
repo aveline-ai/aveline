@@ -5,6 +5,7 @@ module Workspace.DocsMenus exposing
     , choices
     , filterButton
     , filterPanel
+    , onMenuKey
     , picked
     , scrim
     , viewsButton

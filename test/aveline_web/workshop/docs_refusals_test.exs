@@ -122,6 +122,12 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A tag filter is tag names, separated by commas.\"}}"},
     {{:invalid, :tag_filter, :too_many}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Sixteen tags at most.\"}}"},
+    {{:invalid, :move, :shape}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A move is from one tag to another of its scope, or to or from none (null).\"}}"},
+    {{:conflict, {:moved, "status", "status:todo"}}, 409,
+     "{\"ok\":false,\"error\":{\"code\":\"moved\",\"message\":\"Someone moved it to status:todo meanwhile.\"}}"},
+    {{:conflict, {:moved, "status", nil}}, 409,
+     "{\"ok\":false,\"error\":{\"code\":\"moved\",\"message\":\"Someone took its status tag off meanwhile.\"}}"},
     {{:invalid, :cursor, :format}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"That is not a cursor.\"}}"},
     {{:invalid, :offset, :format}, 422,
@@ -231,6 +237,9 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
   defp doc(fields),
     do: Map.merge(%{"title" => "T", "body" => "b", "why" => "w"}, fields)
 
+  defp move(slug, from, to),
+    do: bytes(person_post(account("member"), "/docs/#{slug}/move", %{"from" => from, "to" => to}))
+
   defp view(fields), do: Map.merge(%{"name" => "V"}, fields)
 
   # Every refusal a request reaches: {reason, the request}.
@@ -311,6 +320,9 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
       {{:invalid, :search, :nul}, fn -> g("/docs?q=a%00b") end},
       {{:invalid, :tag_filter, :format}, fn -> g("/docs?tag=Bad") end},
       {{:invalid, :tag_filter, :too_many}, fn -> g("/docs?tag=" <> Enum.map_join(1..17, ",", &"t#{&1}")) end},
+      {{:invalid, :move, :shape}, fn -> move("both", "status:todo", "ops") end},
+      {{:conflict, {:moved, "status", "status:todo"}}, fn -> move("both", "status:done", nil) end},
+      {{:conflict, {:moved, "status", nil}}, fn -> move("flat", "status:todo", "status:done") end},
       {{:invalid, :cursor, :format}, fn -> g("/docs?before=x") end},
       {{:invalid, :offset, :format}, fn -> g("/docs?view=plain&offset=x") end},
       {{:invalid, :column, :no_group}, fn -> g("/docs?view=plain&column=ops") end},

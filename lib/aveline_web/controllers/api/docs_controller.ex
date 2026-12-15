@@ -65,6 +65,9 @@ defmodule AvelineWeb.Api.DocsController do
   def delete(conn, %{"doc" => slug}),
     do: answer(conn, Docs.delete_json(s(conn), who(conn), slug, conn.body_params, true))
 
+  @spec move(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def move(conn, %{"doc" => slug}), do: answer(conn, Docs.move_json(s(conn), who(conn), slug, conn.body_params))
+
   @spec undelete(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def undelete(conn, %{"doc" => slug}),
     do: answer(conn, Docs.delete_json(s(conn), who(conn), slug, conn.body_params, false))

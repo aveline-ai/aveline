@@ -17,7 +17,8 @@
 // two of one scope in one chip, how many past a page, what is on still in sight with the list scrolled to
 // its end, a view of two of a scope narrowed to one, a view kept while a
 // doc of it is read (back and forward, and a reload), Save as view, Manage
-// tags and its way back. Then Skills (`skills`, below): an owner at
+// tags and its way back. Then a board's cards moved (`moves`, below), by
+// mouse at 1280 and by finger at 390. Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
 // through its key and the open page shows them live; one opened reads as
 // Markdown (a heading, a code block) without its frontmatter, with its
@@ -95,8 +96,8 @@ async function shoot(page, name) {
   await page.screenshot({ path: `${shots}/${name}.png` });
 }
 
-async function browserFor(browser, width, email) {
-  const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 800 }, colorScheme: "dark", hasTouch: width < 600 });
+async function browserFor(browser, width, email, isMobile = false) {
+  const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 800 }, colorScheme: "dark", hasTouch: width < 600, isMobile });
   const page = await ctx.newPage();
   const errors = [];
   let echarts = 0;
@@ -712,6 +713,324 @@ const MIGRATIONS = (line) =>
   `---\nname: db-migrations\ndescription: Write and review a database migration, expand-only.\n---\n\n# Database migrations\n\n${line}\n\n\`\`\`sql\nALTER TABLE threads ADD COLUMN archived_at timestamptz;\n\`\`\`\n\n<b id="skill-html">not markup</b>\n`;
 const NOTES = "---\nname: release-notes\ndescription: Write a release's notes from the merged pull requests.\n---\n\n# Release notes\n\nOne line each, in the reader's words.\n";
 
+// A board's cards moved (docs/client.md, "Moving a card"), by mouse at 1280
+// and by finger at 390 (emulated touch): a drag and a reload, the drags
+// that put the card back, a save that fails and one somebody else was
+// ahead of, two quick moves of one card, a click that is still a click, a
+// view a move takes the doc out of, a column of more than a page, and Move
+// to by the keyboard. And the page's "Drop images" only for files.
+async function moves(browser, width) {
+  console.log(`walk moves ${width}`);
+  const touch = width < 600;
+  const id = `${Date.now().toString(36)}${width}`;
+  const owner = await browserFor(browser, width, `drag-${id}@example.test`, touch);
+  const { page } = owner;
+  const W = `/papi/workspaces/${(await papi(owner, "POST", "/papi/workspaces", { name: `Board ${id}` })).workspace.slug}`;
+  const slug = W.split("/").pop();
+  owner.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+  for (const [i, v] of ["todo", "doing", "review", "done"].entries()) await papi(owner, "POST", `${W}/doc-tags`, { slug: `stage:${v}`, description: v, position: i + 1 });
+  await papi(owner, "POST", `${W}/doc-tags`, { slug: "ops", description: "Ops" });
+  // Oldest first: the newest change is on top.
+  for (const [title, stage] of [["Third", "todo"], ["Second", "todo"], ["First", "todo"], ["Busy", "doing"]])
+    await papi(owner, "POST", `${W}/docs`, { title, body: `The words of ${title}.`, why: "Opened.", tags: ["ops", `stage:${stage}`] });
+  psql(
+    database,
+    `INSERT INTO docs (id, workspace_id, base_id, version, slug, title, body, tags, why, actor_kind, inserted_at)
+     SELECT nextval('docs_id_seq'), w.id, currval('docs_id_seq'), 1, 'old-' || g, 'Old ' || g, 'b', '{stage:done}', 'w', 'library', now() AT TIME ZONE 'UTC' - make_interval(hours => g)
+     FROM workspaces w, generate_series(1, 25) g WHERE w.slug = '${slug}'`,
+  );
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Stages", tags: [], group_by: "stage", layout: "board" });
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Open", tags: ["stage:todo", "stage:doing", "stage:review"], group_by: "stage", layout: "board" });
+
+  const open = async (view) => {
+    await page.goto(`${base}/w/${slug}/docs?view=${view}`);
+    await page.waitForSelector(".av-board-card");
+  };
+  const column = (v) => page.locator(`[data-column="${v === "none" ? v : `stage:${v}`}"]`);
+  const cards = async (v) => (await column(v).locator("[data-card]").evaluateAll((els) => els.map((el) => el.dataset.card))).join(",");
+  const count = async (v) => Number(await column(v).locator(".av-board-count").textContent());
+  const now = (doc) => psql(database, `SELECT version, array_to_string(tags, ' '), why FROM docs d JOIN workspaces w ON w.id = d.workspace_id WHERE w.slug = '${slug}' AND d.slug = '${doc}' AND NOT superseded`);
+  const said = () => page.locator("#av-board-said p").innerText();
+  const quiet = () => page.waitForLoadState("networkidle");
+
+  // The pointer, a mouse or a finger.
+  const cdp = await owner.ctx.newCDPSession(page);
+  const finger = (type, at) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+  const down = async (x, y) => (touch ? finger("touchStart", { x, y }) : (await page.mouse.move(x, y), page.mouse.down()));
+  const to = (x, y) => (touch ? finger("touchMove", { x, y }) : page.mouse.move(x, y));
+  const up = () => (touch ? finger("touchEnd") : page.mouse.up());
+  const middle = async (locator) => {
+    const b = await locator.boundingBox();
+    return [b.x + Math.min(60, b.width / 2), b.y + Math.min(24, b.height / 2)];
+  };
+  const lift = async (doc) => {
+    const card = page.locator(`[data-card="${doc}"]`);
+    await card.scrollIntoViewIfNeeded();
+    const [x, y] = await middle(card);
+    await down(x, y);
+    if (!touch) await to(x + 8, y + 2);
+    await page.waitForSelector(".av-board-ghost");
+    return [x, y];
+  };
+  const over = async (v) => {
+    // A column further down a phone's page: the edge scrolls to it.
+    const height = page.viewportSize().height;
+    if (touch)
+      await until(`${v} scrolled to`, async () => {
+        const box = await column(v).boundingBox();
+        if (box.y > 120 && box.y < height - 160) return true;
+        await to(180, box.y <= 120 ? 108 : height - 6);
+        return false;
+      });
+    const [x, y] = await middle(column(v));
+    await to(x - 4, y);
+    await to(x, y);
+    await until(`the hand over ${v}`, () => column(v).evaluate((el) => el.classList.contains("is-over")));
+  };
+  const drag = async (doc, v) => {
+    await lift(doc);
+    await over(v);
+    await up();
+    await page.waitForSelector(".av-board-ghost, .is-gap", { state: "detached" });
+  };
+
+  await open("stages");
+  // What the page takes a drag for: files, and nothing else.
+  const dragged = (files) =>
+    page.evaluate((withFile) => {
+      const data = new DataTransfer();
+      if (withFile) data.items.add(new File(["x"], "x.png", { type: "image/png" }));
+      else data.setData("text/uri-list", "https://example.test/");
+      const pane = document.querySelector(".av-pane");
+      pane.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: data }));
+      return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.querySelectorAll(".is-dragging").length))));
+    }, files);
+  check((await dragged(false)) === 0, "a link dragged over the page brings no image drop");
+  check((await dragged(true)) === 1, "a file dragged over it does");
+  await page.evaluate(() => document.querySelector(".av-pane").dispatchEvent(new DragEvent("dragleave", { bubbles: true })));
+
+  const address = page.url();
+  check((await cards("todo")) === "first,second,third" && (await count("todo")) === 3, "the newest change is on top");
+  await lift("second");
+  check(await page.locator('[data-card="second"]').evaluate((el) => el.classList.contains("is-gap")), "lifted, a card leaves a gap");
+  await over("doing");
+  check((await page.locator(".av-board-ghost").getAttribute("data-over")) === "stage:doing", "in the hand, it names the column it is over");
+  check((await page.evaluate(() => getSelection().toString())) === "", "dragging selects nothing");
+  await shoot(page, `${width}-30-board-drag`);
+  await up();
+  await until("the card in its column", async () => (await cards("doing")) === "second,busy");
+  check((await cards("todo")) === "first,third" && (await count("todo")) === 2 && (await count("doing")) === 2, "dropped, it is on top of the other column, the counts with it");
+  await until("the move saved", async () => now("second") === "2|ops stage:doing|Moved to stage:doing");
+  check(page.url() === address, "a drag opens nothing");
+  await quiet();
+  await page.reload();
+  await page.waitForSelector(".av-board-card");
+  check((await cards("doing")) === "second,busy", "loaded again, it is still there; its version says why, its other tag stays");
+
+  // Put back: let go outside, and Escape.
+  await lift("first");
+  await to(touch ? 200 : 640, 20);
+  await up();
+  await page.waitForSelector(".av-board-ghost", { state: "detached" });
+  check((await cards("todo")) === "first,third" && (await page.locator(".is-gap").count()) === 0, "let go outside the board, it is back");
+  await lift("first");
+  await over("doing");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".av-board-ghost, .is-gap", { state: "detached" });
+  await up();
+  check((await cards("todo")) === "first,third" && page.url() === address, "Escape puts it back, and letting go after opens nothing");
+  if (touch) {
+    // A finger that moves at once scrolls.
+    await page.evaluate(() => (document.querySelector("#av-board-page").scrollTop = 0));
+    const [x, y] = await middle(column("doing"));
+    await down(x, y);
+    for (let i = 1; i <= 8; i++) await to(x, y - i * 15);
+    check((await page.locator(".av-board-ghost").count()) === 0, "a finger that moves at once lifts nothing");
+    await up();
+    await until("the page to scroll", () => page.evaluate(() => document.querySelector("#av-board-page").scrollTop > 20));
+    check(true, "it scrolls the page");
+  }
+  check(now("first").startsWith("1|"), "nothing was saved of those");
+
+  // A save that fails.
+  await page.route("**/docs/*/move", (r) => r.abort());
+  await drag("first", "review");
+  await until("the card back", async () => (await cards("todo")) === "first,third" && (await cards("review")) === "");
+  check((await said()).includes("First") && (await said()).includes("was not moved. Lost the connection."), "a move that cannot be saved is put back, and says why");
+  await shoot(page, `${width}-31-board-failed`);
+  await page.unroute("**/docs/*/move");
+  await page.locator("#av-board-said-close").click();
+  await page.waitForSelector("#av-board-said-close", { state: "detached" });
+
+  // Somebody was there first.
+  await papi(owner, "POST", `${W}/docs/first/move`, { from: "stage:todo", to: "stage:doing" });
+  await drag("first", "review");
+  await until("the card where it is", async () => (await cards("doing")) === "first,second,busy");
+  check((await said()).includes("Someone moved it to stage:doing meanwhile.") && now("first").startsWith("2|"), "one moved by somebody else meanwhile is not moved over them, and is shown where it is");
+
+  // Two moves of one card before the first is answered, and one of another.
+  await page.route("**/docs/*/move", async (r) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await r.continue();
+  });
+  await drag("first", "review");
+  await drag("first", "todo");
+  await drag("second", "review");
+  check((await cards("todo")) === "first,third" && (await cards("review")) === "second", "each shows at once");
+  await until("all of them saved", async () => now("first").startsWith("4|ops stage:todo|") && now("second").startsWith("3|ops stage:review|"));
+  await quiet();
+  await page.unroute("**/docs/*/move");
+  check((await cards("todo")) === "first,third" && (await cards("review")) === "second" && (await cards("doing")) === "busy", "and saved, each after the last");
+
+  // The same card again on another view's board, before the first answer.
+  let held = [];
+  let holding = true;
+  const hold = (r) => (holding ? void held.push(r) : r.continue());
+  const holdAll = async (what) => {
+    [held, holding] = [[], true];
+    await page.route(what, hold);
+  };
+  await holdAll("**/docs/*/move");
+  const viaMenu = async (doc, v) => {
+    await page.locator(`#av-move-${doc}`).click();
+    await page.waitForSelector("#av-board-menu");
+    await page.locator("#av-board-menu .av-menu-row", { hasText: `stage:${v}` }).click();
+    await page.waitForSelector("#av-board-menu", { state: "detached" });
+  };
+  const version = Number(now("third").split("|")[0]);
+  await viaMenu("third", "doing");
+  await until("the move asked for", async () => held.length === 1);
+  await page.locator("#av-views-button").click();
+  await page.locator("#av-views-view-open").click();
+  await page.waitForURL("**view=open*");
+  await until("the other board, the move on it", async () => (await cards("doing")) === "third,busy");
+  await viaMenu("third", "review");
+  check(held.length === 1, "the second move waits for the first's answer");
+  holding = false;
+  await held[0].continue();
+  await until("both saved", async () => now("third").startsWith(`${version + 2}|ops stage:review|`));
+  await page.unroute("**/docs/*/move");
+  check((await page.locator(".av-board-said.is-loud").count()) === 0, "one card moved on two views' boards goes on from where it is");
+  await papi(owner, "POST", `${W}/docs/third/move`, { from: "stage:review", to: "stage:todo" });
+  await papi(owner, "POST", `${W}/docs/first/move`, { from: "stage:todo", to: "stage:doing" });
+  await papi(owner, "POST", `${W}/docs/first/move`, { from: "stage:doing", to: "stage:todo" });
+  await quiet();
+  await open("stages");
+  const firstVersion = now("first").split("|")[0];
+
+  // A failed move by the menu, with another card's menu open by then.
+  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.closest("[data-card]")?.dataset.card);
+  await holdAll("**/docs/*/move");
+  await viaMenu("first", "doing");
+  await until("the move asked for", async () => held.length === 1);
+  await page.locator("#av-move-third").click();
+  await until("the menu's focus", async () => (await focused()) === "av-move-to-0");
+  await held[0].abort();
+  await page.waitForSelector("#av-board-said-close");
+  check((await focused()) === "av-move-to-0", "a move that fails leaves another card's open menu its focus");
+  await page.unroute("**/docs/*/move");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-board-menu", { state: "detached" });
+  await page.locator("#av-board-said-close").focus();
+  await page.keyboard.press("Enter");
+  await until("the focus on the card", async () => (await focused()) === "first");
+  check(true, "the line closed by a key, the focus is on its card");
+
+  // A drag the window took away: the next key still presses.
+  await lift("first");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.waitForSelector(".av-board-ghost, .is-gap", { state: "detached" });
+  await page.locator("#av-move-first").focus();
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-board-menu");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-board-menu", { state: "detached" });
+  await up();
+  check(now("first").startsWith(`${firstVersion}|`), "a drag the window took away swallows no key after it");
+
+  // Cards moved out of a column while its next page is on its way.
+  const paging = /\/docs\?view=stages&column=/;
+  await holdAll(paging);
+  await column("done").locator(touch ? ".av-board-all" : ".av-board-more").click();
+  await until("the page asked for", async () => held.length === 1);
+  await drag("old-1", "review");
+  await until("it saved", async () => now("old-1").startsWith("2|"));
+  holding = false;
+  await held[0].continue();
+  await until("the rest of the column", async () => (await column("done").locator("[data-card]").count()) === 24);
+  check((await count("done")) === 24 && (await cards("done")).split(",").includes("old-21"), "a card moved while a page is on its way hides none");
+  await page.unroute(paging);
+  await papi(owner, "POST", `${W}/docs/old-1/move`, { from: "stage:review", to: "stage:done" });
+  await open("stages");
+
+  // A column of more than a page, one taken out of it.
+  if (touch) await column("done").locator(".av-board-all").click();
+  else await column("done").locator(".av-board-more").click();
+  await until("every card of the column", async () => (await column("done").locator("[data-card]").count()) === 25);
+  await page.reload();
+  await page.waitForSelector(".av-board-card");
+  await drag("old-2", "review");
+  await until("the count", async () => (await count("done")) === 24);
+  await quiet();
+  if (touch) await column("done").locator(".av-board-all").click();
+  else await column("done").locator(".av-board-more").click();
+  await until("the rest of the column", async () => (await column("done").locator("[data-card]").count()) === 24);
+  const all = (await cards("done")).split(",");
+  check(new Set(all).size === 24 && all.includes("old-21") && all.includes("old-22"), "a column that pages misses none and repeats none after a move");
+
+  // Move to, by the keyboard.
+  await page.locator('[data-card="third"] a').focus();
+  await page.keyboard.press("Tab");
+  check((await focused()) === "av-move-third", "Move to is the next stop after a card");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-board-menu");
+  await until("the focus on the column it is in", async () => (await focused()) === "av-move-to-0");
+  await page.keyboard.press("Escape");
+  await until("the focus back on the button", async () => (await focused()) === "av-move-third");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-board-menu");
+  await until("the menu's focus", async () => (await focused()) === "av-move-to-0");
+  await shoot(page, `${width}-32-board-menu`);
+  if (touch) {
+    const sizes = await page.evaluate(() => [...document.querySelectorAll("#av-board-menu .av-menu-row, .av-board-move")].map((el) => Math.min(el.getBoundingClientRect().height, el.getBoundingClientRect().width)));
+    check(sizes.every((s) => s >= 44), "the button and the menu's rows are 44px for a finger");
+  }
+  await page.keyboard.press("ArrowDown");
+  await until("the next row", async () => (await focused()) === "av-move-to-1");
+  await page.keyboard.press("Enter");
+  await until("the card moved", async () => (await cards("doing")) === "third,busy");
+  await until("the focus on the card", async () => (await focused()) === "third");
+  check((await page.locator("#av-board-said [role=status]").innerText()).replace(/\s+/g, " ").includes("Third was moved to stage:doing."), "the focus goes with the card, and the move is said");
+  await quiet();
+
+  // Out of every column, and out of a view that asks for some.
+  await open("open");
+  await page.locator("#av-move-busy").click();
+  await page.waitForSelector("#av-board-menu");
+  await page.locator("#av-board-menu .av-menu-row", { hasText: "stage:done" }).click();
+  await until("the card gone from the view", async () => (await page.locator('[data-card="busy"]').count()) === 0);
+  check((await said()).includes("is stage:done now, so it left this view."), "a move out of the view says so");
+  check((await count("done")) === 0 && (await count("doing")) === 1, "and no column counts it");
+  await until("it saved", async () => now("busy").startsWith("2|ops stage:done|"));
+  await quiet();
+  await open("stages");
+  await page.locator("#av-move-first").click();
+  await page.waitForSelector("#av-board-menu");
+  await page.locator("#av-board-menu .av-menu-row", { hasText: "none" }).click();
+  await until("the tag taken off", async () => now("first") === `${Number(firstVersion) + 1}|ops|Taken out of stage:todo`);
+  check((await cards("none")).split(",")[0] === "first", "none takes the tag off");
+  await quiet();
+
+  // A click is still a click.
+  const link = page.locator('[data-card="third"] a');
+  await link.scrollIntoViewIfNeeded();
+  await (touch ? link.tap() : link.click());
+  await page.waitForURL(`**/w/${slug}/docs/third`);
+  check(true, "a press that does not move opens the doc");
+  check(owner.errors.length === 0, `no page errors (${owner.errors.join(" | ")})`);
+  await owner.ctx.close();
+}
+
 async function skills(browser) {
   const id = Date.now().toString(36);
   console.log("walk skills");
@@ -868,6 +1187,8 @@ async function skills(browser) {
     await run(browser, 390);
     await filters(browser, 1280);
     await filters(browser, 390);
+    await moves(browser, 1280);
+    await moves(browser, 390);
     await skills(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {

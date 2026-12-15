@@ -1704,7 +1704,8 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 
 /* ---- Saved views and the board (Workspace.Views; docs/client.md,
    "Views"; their menu is the rail's, above). A board takes the whole width under its own bar: its
-   columns side by side from 1024px (each its own scroller), stacked
+   columns side by side from 1024px (the board scrolls sideways, its page
+   down), stacked
    sections under it, each showing three cards until Show all. ---- */
 .av-board-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; min-height: 36px; font-size: var(--fs-xs); color: var(--av-muted); }
 .av-layout-seg .av-seg-btn { height: 28px; }
@@ -1721,7 +1722,68 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-board-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 2px solid var(--av-line); }
 .av-board-count { font-size: var(--fs-xs); color: var(--av-muted); font-variant-numeric: tabular-nums; }
 .av-board-cards { list-style: none; margin: 0; padding: 0; }
-.av-board-card .av-doc-row { padding: 10px 0; }
+/* A card is a link and, beside its title, Move to: quiet until the card
+   is pointed at or focused where there is a mouse, always there for a
+   finger. Holding a card lifts it, so it selects nothing and has no
+   link menu under a finger. */
+.av-board-card { position: relative; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.av-board-card .av-doc-row { padding: 10px 36px 10px 0; -webkit-user-drag: none; }
+.av-board-move {
+  position: absolute; top: 4px; right: 0; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: var(--round-md); background: none; color: var(--fg-muted); cursor: pointer; opacity: 0;
+}
+.av-board-card:hover .av-board-move, .av-board-card:focus-within .av-board-move, .av-board-card.is-open .av-board-move { opacity: 1; }
+.av-board-move:hover, .av-board-card.is-open .av-board-move { background: var(--surface-hover); color: var(--fg); }
+.av-board-move:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+@media (pointer: coarse) {
+  .av-board-move { top: 2px; right: -10px; width: 44px; height: 44px; opacity: 1; }
+}
+/* One in the hand: its place is a gap, the column under it is marked, and
+   its copy (`<av-board>`) follows the pointer and names that column. */
+.av-board:focus { outline: none; }
+.av-board.is-held { cursor: grabbing; }
+.av-board.is-held a, .av-board.is-held button { cursor: inherit; }
+.av-board-card.is-gap > * { visibility: hidden; }
+.av-board-card.is-gap::after { content: ""; position: absolute; inset: 4px 0; border: 1px dashed var(--border-strong); border-radius: var(--round-md); }
+.av-board-col { border-radius: var(--round-md); }
+.av-board-col.is-over { background: var(--surface-hover); box-shadow: 0 0 0 8px var(--surface-hover); }
+.av-board-col.is-over .av-board-head { border-bottom-color: var(--fg-strong); }
+.av-board-ghost {
+  position: fixed; top: 0; left: 0; z-index: var(--z-tip); box-sizing: border-box; list-style: none; padding: 0 12px; pointer-events: none;
+  background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-md); box-shadow: var(--elev-float);
+}
+.av-board-ghost .av-doc-row { border: 0; }
+.av-board-ghost .av-board-move { display: none; }
+.av-board-ghost[data-over]::after {
+  content: attr(data-over); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 0; border-top: 1px solid var(--border);
+  font-size: var(--fs-xs); font-weight: 600; color: var(--fg-strong);
+}
+/* Where it landed, for a moment. */
+@media (prefers-reduced-motion: no-preference) {
+  .av-board-card.is-landed { animation: av-board-landed 1.2s ease-out; }
+}
+@keyframes av-board-landed { from { background: var(--surface-press); } to { background: transparent; } }
+/* A card's Move to menu, at its button (`Workspace.Board.menuPlace`). */
+.av-board-menu { position: fixed; width: 240px; min-width: 0; }
+.av-board-menu .av-menu-row { height: 36px; gap: 8px; padding: 0 10px; font-size: var(--fs-md); font-weight: 400; }
+.av-board-menu-label { margin: 0; padding: 6px 10px; font-size: var(--fs-xs); color: var(--fg-muted); }
+.av-board-menu-out { flex: none; font-size: var(--fs-xs); color: var(--fg-muted); }
+@media (pointer: coarse) { .av-board-menu .av-menu-row { height: 44px; } }
+/* The last move in words, over the foot of the board: read aloud always,
+   seen when the board alone does not say it. */
+.av-board-over { position: absolute; left: 0; right: 0; bottom: 0; height: 0; }
+.av-board-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.av-board-said.is-loud {
+  left: 50%; bottom: 16px; z-index: var(--z-bar); display: flex; align-items: center; gap: 4px; box-sizing: border-box; width: max-content; max-width: min(560px, calc(100% - 24px)); height: auto;
+  clip-path: none; transform: translateX(-50%); padding: 4px 4px 4px 14px; background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-float);
+}
+.av-board-said p { margin: 0; padding: 6px 0; min-width: 0; font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; color: var(--fg); }
+.av-board-said-doc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; color: var(--fg-strong); text-decoration: none; }
+.av-board-said-doc:hover { text-decoration: underline; }
+.av-board-said-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--round-md); background: none; color: var(--fg-muted); cursor: pointer; }
+.av-board-said-close:hover { background: var(--surface-hover); }
+.av-board-said-close:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+@media (pointer: coarse) { .av-board-said-close { width: 44px; height: 44px; } }
 .av-board-empty { margin: 12px 0 0; font-size: var(--fs-sm); color: var(--av-muted); }
 .av-board-all, .av-board-more { margin-top: 8px; font-size: var(--fs-sm); }
 .av-board-more { display: none; }
@@ -1737,7 +1799,8 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   .av-board-line-switch { display: inline-flex; margin-left: auto; }
 }
 @media (min-width: 1024px) {
-  .av-board { flex-direction: row; align-items: flex-start; overflow-x: auto; gap: 20px; }
+  /* Room inside what scrolls for a marked column's edge. */
+  .av-board { flex-direction: row; overflow-x: auto; margin: 0 -8px; padding: 8px; gap: 20px; }
   .av-board-col { flex: 1 0 240px; max-width: 320px; }
   .av-board-col:not(.is-open) .av-board-card:nth-child(n+4) { display: list-item; }
   .av-board-all { display: none; }

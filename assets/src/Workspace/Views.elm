@@ -1,8 +1,5 @@
 module Workspace.Views exposing
-    ( Board
-    , Card
-    , Column
-    , Context
+    ( Context
     , Model
     , Msg(..)
     , View
@@ -16,8 +13,11 @@ module Workspace.Views exposing
     , isBoard
     , learn
     , moved
+    , moving
+    , overBoard
     , refresh
     , saveAs
+    , settled
     , show
     , update
     , viewDecoder
@@ -26,23 +26,30 @@ module Workspace.Views exposing
 {-| Saved views of the docs (docs/client.md, "Views"; the menu that lists
 them is `Workspace.DocsMenus`): a view's board (a column a
 tag of its scope, in the tags' order, then "none"; each paging on its
-own; side by side from 1024px, stacked sections under it), and a view's
+own; side by side from 1024px, stacked sections under it; a card is
+moved by hand, `<av-board>`, or by its Move to menu, and what either does
+is decided in `Workspace.Board`), and a view's
 settings (its name, the tags it asks for, edited within, group by,
 show as, order). The address names the view and its layout:
 `<pageBase>/docs?view=<slug>&layout=board`.
 -}
 
+import Browser.Dom as Dom
 import Dict exposing (Dict)
 import Html exposing (Html)
 import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
+import Html.Keyed as Keyed
 import Json.Decode as D
 import Json.Encode as Enc
 import Set exposing (Set)
+import Task
+import Workspace.Board as Board exposing (Board, Card, Desk, Rules)
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
+import Workspace.Icon as Icon
 import Workspace.Route as Route exposing (DocsAt(..))
-import Workspace.TagFilter as TagFilter
+import Workspace.TagFilter as TagFilter exposing (Key(..))
 
 
 type alias Context =
@@ -62,21 +69,6 @@ type alias View =
     -- older server, and on a view's own answer).
     , count : Maybe Int
     }
-
-
-type alias Card =
-    { slug : String, title : String, tags : List String, by : String }
-
-
-type alias Column =
-    { tag : String, count : Int, docs : List Card, more : Maybe String }
-
-
-{-| A board: its columns (at most 50 tags, then none) and how many tags
-its scope has in all.
--}
-type alias Board =
-    { slug : String, columns : List Column, inScope : Int }
 
 
 type Load a
@@ -113,8 +105,17 @@ type alias Model =
     -- How many docs there are, for All docs.
     , total : Maybe Int
     , board : Load Board
+
+    -- The hand on the board, the moves the server has not answered; the
+    -- card whose Move to is open; the card the focus goes with, by a
+    -- number each time (`<av-board data-focus>`).
+    , desk : Desk
+    , menu : Maybe MoveMenu
+    , focus : ( Int, String )
     , open : Set String
-    , paging : Set String
+
+    -- The columns whose next page is wanted, and whether it is asked for.
+    , paging : Dict String Bool
     , form : Maybe Form
 
     -- Forms half typed, set aside while another is open; and what Save as
@@ -125,11 +126,27 @@ type alias Model =
     }
 
 
+{-| The Move to menu: whose, the row the focus is on, where it hangs.
+-}
+type alias MoveMenu =
+    { slug : String, at : Int, place : Board.Place }
+
+
 type Msg
     = GotViews (Result Api.Error ( List View, Maybe Int ))
     | GotBoard String (Result Api.Error Board)
     | ShowAll String
-    | GotPage String (Result Api.Error ( List Card, Maybe String ))
+    | GotPage String String Int (Result Api.Error ( List Card, Maybe String ))
+    | Hand Board.Sign
+    | AskMove String
+    | MoveAt String (Result Dom.Error ( Dom.Element, Dom.Viewport ))
+    | MoveKey Key
+    | MoveTo String
+    | CloseMove
+    | CloseSaid Bool
+    | Moved String (Result Api.Error Card)
+    | BoardAgain String Int (Result Api.Error Board)
+    | Idle
     | Name String
     | ToggleTag String
     | Days String
@@ -146,7 +163,7 @@ type Msg
 
 init : Context -> ( Model, Cmd Msg )
 init ctx =
-    ( { views = Waiting, total = Nothing, board = Waiting, open = Set.empty, paging = Set.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
+    ( { views = Waiting, total = Nothing, board = Waiting, desk = Board.desk, menu = Nothing, focus = ( 0, "" ), open = Set.empty, paging = Dict.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
 
 
 {-| The views and their counts, asked again.
@@ -197,10 +214,10 @@ cardDecoder =
 
 boardDecoder : String -> D.Decoder Board
 boardDecoder slug =
-    D.map2 (Board slug)
+    D.map2 (Board.Board slug)
         (D.field "columns"
             (D.list
-                (D.map4 Column
+                (D.map4 Board.Column
                     (D.field "tag" D.string)
                     (D.field "count" D.int)
                     (D.field "docs" (D.list cardDecoder))
@@ -263,7 +280,12 @@ isBoard model slug layout =
 
 boardOf : Context -> String -> Cmd Msg
 boardOf ctx slug =
-    Api.get ctx.config (ctx.config.apiBase ++ "/docs-board?view=" ++ slug) (boardDecoder slug) (GotBoard slug)
+    Api.get ctx.config (boardPath ctx slug) (boardDecoder slug) (GotBoard slug)
+
+
+boardPath : Context -> String -> String
+boardPath ctx slug =
+    ctx.config.apiBase ++ "/docs-board?view=" ++ slug
 
 
 uncounted : View -> View
@@ -281,20 +303,205 @@ show ctx at model =
     case at of
         DocView slug layout ->
             if isBoard model slug layout then
-                ( { model | board = Waiting, open = Set.empty, form = begun model.form, offered = Nothing }, boardOf ctx slug )
+                ( { model | board = Waiting, desk = leftAlone (model.board == Waiting) model.desk, menu = Nothing, open = Set.empty, paging = Dict.empty, form = begun model.form, offered = Nothing }, boardOf ctx slug )
 
             else
-                ( { model | form = begun model.form, offered = Nothing }, Cmd.none )
+                ( away { model | form = begun model.form, offered = Nothing }, Cmd.none )
 
         -- What was typed stays when the views (or the tags) arrive after it.
         ViewNew ->
-            ( turnTo Nothing (Just (formOf Nothing)) model, Cmd.none )
+            ( turnTo Nothing (Just (formOf Nothing)) (away model), Cmd.none )
 
         ViewEdit slug ->
-            ( turnTo (Just slug) (Maybe.map (Just >> formOf) (current model slug)) { model | offered = Nothing }, Cmd.none )
+            ( turnTo (Just slug) (Maybe.map (Just >> formOf) (current model slug)) (away { model | offered = Nothing }), Cmd.none )
 
         _ ->
-            ( { model | form = begun model.form, offered = Nothing }, Cmd.none )
+            ( away { model | form = begun model.form, offered = Nothing }, Cmd.none )
+
+
+{-| The desk of a board just come to: nothing in the hand, and the moves
+still on their way. Those may or may not be in the board about to come, so
+it is asked for again after them. The line about a move made on a board
+that was up goes with it; one that failed after that is `unseen`.
+-}
+leftAlone : Bool -> Desk -> Desk
+leftAlone unseen d =
+    { d
+        | hand = Board.Still
+        , landed = Set.empty
+        , stale = d.moves /= []
+        , turn = d.turn + 1
+        , said =
+            if unseen then
+                d.said
+
+            else
+                Nothing
+    }
+
+
+{-| No board up: it is asked for when there is one again.
+-}
+away : Model -> Model
+away model =
+    { model | board = Waiting, desk = leftAlone (model.board == Waiting) model.desk, menu = Nothing }
+
+
+{-| Whether a move made here is not answered yet.
+-}
+moving : Model -> Bool
+moving model =
+    model.desk.moves /= []
+
+
+{-| Whether the moves made on a board are all answered now, and were not.
+-}
+settled : Model -> Model -> Bool
+settled before now =
+    moving before && not (moving now)
+
+
+{-| What a view says of its board; a view not known (yet) groups by
+nothing.
+-}
+rulesOf : Model -> String -> Rules
+rulesOf model slug =
+    case current model slug of
+        Just v ->
+            { scope = Maybe.withDefault "" v.groupBy, sort = v.sort, own = v.tags }
+
+        Nothing ->
+            { scope = "", sort = "recent", own = [] }
+
+
+{-| The board as it is drawn, with the moves not answered yet.
+-}
+drawn : Model -> Maybe Board
+drawn model =
+    case model.board of
+        Got b ->
+            Just (Board.shown (rulesOf model b.slug) model.desk b)
+
+        Waiting ->
+            Nothing
+
+        Failed _ ->
+            Nothing
+
+
+{-| A card asked to another column: drawn there at once, its move at the
+server when none of its is.
+-}
+move : Context -> Bool -> String -> String -> Model -> ( Model, Cmd Msg )
+move ctx byMenu slug to model =
+    case drawn model of
+        Just b ->
+            let
+                d =
+                    Board.queue (rulesOf model b.slug) byMenu b slug to model.desk
+
+                next =
+                    { model | desk = d }
+
+                below =
+                    -- A phone shows a column's first three.
+                    drawn next
+                        |> Maybe.andThen (Board.columnOf slug)
+                        |> Maybe.map (.docs >> List.take 3 >> List.all (\c -> c.slug /= slug))
+            in
+            send ctx
+                { next
+                    | open =
+                        if below == Just True then
+                            Set.insert to model.open
+
+                        else
+                            model.open
+                    , focus = follow byMenu slug model.focus
+                }
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+follow : Bool -> String -> ( Int, String ) -> ( Int, String )
+follow on slug ( n, last ) =
+    if on then
+        ( n + 1, slug )
+
+    else
+        ( n, last )
+
+
+{-| The moves whose turn it is, asked of the server; the pages wanted, once
+every move is answered (each shifts what a page starts at, so a page asked
+again waits for that, and is asked once a burst of moves at most); and the
+board again, when it is to be and nothing is going on at it.
+-}
+send : Context -> Model -> ( Model, Cmd Msg )
+send ctx model =
+    let
+        d =
+            model.desk
+
+        ( now, moves ) =
+            Board.sendable d.moves
+
+        tagOr tag =
+            if tag == "none" then
+                Enc.null
+
+            else
+                Enc.string tag
+
+        post m =
+            Api.post ctx.config
+                (ctx.config.apiBase ++ "/docs/" ++ m.card.slug ++ "/move")
+                (Enc.object [ ( "from", tagOr m.from ), ( "to", tagOr m.to ) ])
+                (D.field "doc" cardDecoder)
+                (Moved m.card.slug)
+
+        idle =
+            d.stale && moves == [] && d.hand == Board.Still && model.menu == Nothing
+
+        again =
+            if idle then
+                drawn model |> Maybe.map .slug
+
+            else
+                Nothing
+
+        ( pages, paging ) =
+            case ( moves, model.board ) of
+                ( [], Got b ) ->
+                    ( List.filter (\c -> Dict.get c.tag model.paging == Just False) b.columns |> List.map (pageOf ctx model b.slug)
+                    , Dict.map (\_ _ -> True) model.paging
+                    )
+
+                _ ->
+                    ( [], model.paging )
+    in
+    ( { model | desk = { d | moves = moves, stale = d.stale && again == Nothing }, paging = paging }
+    , Cmd.batch
+        (List.map post now
+            ++ pages
+            ++ (case again of
+                    Just slug ->
+                        [ Api.get ctx.config (boardPath ctx slug) (boardDecoder slug) (BoardAgain slug d.turn) ]
+
+                    Nothing ->
+                        []
+               )
+        )
+    )
+
+
+pageOf : Context -> Model -> String -> Board.Column -> Cmd Msg
+pageOf ctx model slug column =
+    Api.get ctx.config
+        (ctx.config.apiBase ++ "/docs?view=" ++ slug ++ "&column=" ++ String.replace ":" "%3A" column.tag ++ "&offset=" ++ String.fromInt (Board.pageFrom model.desk column))
+        (D.map2 Tuple.pair (D.field "docs" (D.list cardDecoder)) (D.field "more" (D.nullable D.string)))
+        (GotPage slug column.tag model.desk.turn)
 
 
 begun : Maybe Form -> Maybe Form
@@ -491,6 +698,38 @@ put view load =
             load
 
 
+{-| The view whose address this is.
+-}
+boardAt : DocsAt -> Maybe String
+boardAt at =
+    case at of
+        DocView slug _ ->
+            Just slug
+
+        _ ->
+            Nothing
+
+
+still : ( Model, Cmd Msg ) -> ( Model, Cmd Msg, Maybe String )
+still ( model, cmd ) =
+    ( model, cmd, Nothing )
+
+
+focusOn : String -> Cmd Msg
+focusOn target =
+    Dom.focus target |> Task.attempt (always Idle)
+
+
+moveButtonId : String -> String
+moveButtonId slug =
+    "av-move-" ++ slug
+
+
+moveRowId : Int -> String
+moveRowId i =
+    "av-move-to-" ++ String.fromInt i
+
+
 update : Context -> DocsAt -> Msg -> Model -> ( Model, Cmd Msg, Maybe String )
 update ctx at msg model =
     let
@@ -517,75 +756,271 @@ update ctx at msg model =
                     arrived ctx at { model | views = Got views, total = total } model
 
         GotBoard slug result ->
-            ( { model
-                | board =
-                    case result of
-                        Ok b ->
-                            Got b
+            if boardAt at == Just slug then
+                send ctx
+                    { model
+                        | board =
+                            case result of
+                                Ok b ->
+                                    Got b
 
-                        Err e ->
-                            Failed (Api.errorMessage e)
-              }
-            , Cmd.none
-            , Nothing
-            )
+                                Err e ->
+                                    Failed (Api.errorMessage e)
+                    }
+                    |> still
+
+            else
+                -- Another's by now.
+                ( model, Cmd.none, Nothing )
 
         ShowAll tag ->
             case model.board of
                 Got b ->
                     let
-                        col =
-                            List.filter (\c -> c.tag == tag) b.columns |> List.head
-
-                        opened =
-                            { model | open = Set.insert tag model.open }
+                        more =
+                            List.any (\c -> c.tag == tag && c.more /= Nothing) b.columns
                     in
-                    case col |> Maybe.andThen .more of
-                        Just offset ->
-                            if Set.member tag model.paging then
-                                ( opened, Cmd.none, Nothing )
+                    send ctx
+                        { model
+                            | open = Set.insert tag model.open
+                            , paging =
+                                if more && not (Dict.member tag model.paging) then
+                                    Dict.insert tag False model.paging
 
-                            else
-                                ( { opened | paging = Set.insert tag model.paging }
-                                , Api.get ctx.config
-                                    (ctx.config.apiBase ++ "/docs?view=" ++ b.slug ++ "&column=" ++ String.replace ":" "%3A" tag ++ "&offset=" ++ offset)
-                                    (D.map2 Tuple.pair (D.field "docs" (D.list cardDecoder)) (D.field "more" (D.nullable D.string)))
-                                    (GotPage tag)
-                                , Nothing
-                                )
-
-                        Nothing ->
-                            ( opened, Cmd.none, Nothing )
+                                else
+                                    model.paging
+                        }
+                        |> still
 
                 _ ->
                     ( model, Cmd.none, Nothing )
 
-        GotPage tag result ->
-            case ( model.board, result ) of
-                ( Got b, Ok ( cards, more ) ) ->
-                    ( { model
-                        | paging = Set.remove tag model.paging
-                        , board =
-                            Got
-                                { b
-                                    | columns =
-                                        List.map
-                                            (\c ->
-                                                if c.tag == tag then
-                                                    { c | docs = c.docs ++ cards, more = more }
+        GotPage slug tag turn result ->
+            case ( model.board, Dict.get tag model.paging ) of
+                ( Got b, Just True ) ->
+                    if b.slug /= slug then
+                        ( model, Cmd.none, Nothing )
 
-                                                else
-                                                    c
-                                            )
-                                            b.columns
+                    else
+                        case result of
+                            Ok page ->
+                                if turn /= model.desk.turn || model.desk.moves /= [] then
+                                    -- Cards were moved since it was asked for,
+                                    -- so it may start past one not here.
+                                    send ctx { model | paging = Dict.insert tag False model.paging } |> still
+
+                                else
+                                    ( { model | paging = Dict.remove tag model.paging, board = Got (Board.paged tag page b) }, Cmd.none, Nothing )
+
+                            Err _ ->
+                                ( { model | paging = Dict.remove tag model.paging }, Cmd.none, Nothing )
+
+                _ ->
+                    ( model, Cmd.none, Nothing )
+
+        Hand sign ->
+            case drawn model of
+                Just b ->
+                    let
+                        ( hand, drop ) =
+                            Board.hold b sign model.desk.hand
+
+                        d =
+                            model.desk
+
+                        next =
+                            { model | desk = { d | hand = hand } }
+                    in
+                    case drop of
+                        Just ( slug, to ) ->
+                            move ctx False slug to next |> still
+
+                        Nothing ->
+                            send ctx next |> still
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
+
+        AskMove slug ->
+            ( model
+            , Task.map2 Tuple.pair (Dom.getElement (moveButtonId slug)) Dom.getViewport |> Task.attempt (MoveAt slug)
+            , Nothing
+            )
+
+        MoveAt slug result ->
+            case ( drawn model, result ) of
+                ( Just b, Ok ( button, screen ) ) ->
+                    let
+                        at_ =
+                            List.indexedMap Tuple.pair b.columns
+                                |> List.filter (\( _, c ) -> List.any (\d -> d.slug == slug) c.docs)
+                                |> List.head
+                                |> Maybe.map Tuple.first
+                                |> Maybe.withDefault 0
+
+                        box =
+                            button.element
+                    in
+                    ( { model
+                        | menu =
+                            Just
+                                { slug = slug
+                                , at = at_
+                                , place =
+                                    Board.menuPlace { box | x = box.x - screen.viewport.x, y = box.y - screen.viewport.y }
+                                        { width = screen.viewport.width, height = screen.viewport.height }
+                                        (List.length b.columns)
                                 }
                       }
-                    , Cmd.none
+                    , focusOn (moveRowId at_)
                     , Nothing
                     )
 
                 _ ->
-                    ( { model | paging = Set.remove tag model.paging }, Cmd.none, Nothing )
+                    ( model, Cmd.none, Nothing )
+
+        MoveKey key ->
+            case ( model.menu, drawn model ) of
+                ( Just m, Just b ) ->
+                    let
+                        to i =
+                            ( { model | menu = Just { m | at = i } }, focusOn (moveRowId i), Nothing )
+
+                        step_ =
+                            to (TagFilter.move key (List.length b.columns) (Just m.at) |> Maybe.withDefault m.at)
+                    in
+                    case key of
+                        Away ->
+                            update ctx at CloseMove model
+
+                        Press ->
+                            case List.drop m.at b.columns |> List.head of
+                                Just c ->
+                                    update ctx at (MoveTo c.tag) model
+
+                                Nothing ->
+                                    ( model, Cmd.none, Nothing )
+
+                        Letter letter ->
+                            -- By the tag's own name: its scope is every row's.
+                            to (TagFilter.startingWith letter (List.map (.tag >> String.split ":" >> List.reverse >> List.head >> Maybe.withDefault "") b.columns) m.at)
+
+                        Down ->
+                            step_
+
+                        Up ->
+                            step_
+
+                        Home ->
+                            step_
+
+                        End ->
+                            step_
+
+                _ ->
+                    ( model, Cmd.none, Nothing )
+
+        MoveTo to ->
+            case ( model.menu, drawn model ) of
+                ( Just m, Just b ) ->
+                    if (Board.columnOf m.slug b |> Maybe.map .tag) == Just to then
+                        update ctx at CloseMove model
+
+                    else
+                        move ctx True m.slug to { model | menu = Nothing } |> still
+
+                _ ->
+                    ( { model | menu = Nothing }, Cmd.none, Nothing )
+
+        CloseMove ->
+            let
+                ( next, cmd ) =
+                    send ctx { model | menu = Nothing }
+            in
+            ( next
+            , Cmd.batch
+                [ cmd
+                , case model.menu of
+                    Just m ->
+                        focusOn (moveButtonId m.slug)
+
+                    Nothing ->
+                        Cmd.none
+                ]
+            , Nothing
+            )
+
+        CloseSaid byKey ->
+            let
+                d =
+                    model.desk
+            in
+            -- By a key, the focus was on its Close: to the card, then.
+            ( { model
+                | desk = { d | said = Nothing }
+                , focus = follow byKey (Maybe.map .slug d.said |> Maybe.withDefault "") model.focus
+              }
+            , Cmd.none
+            , Nothing
+            )
+
+        Moved slug result ->
+            case result of
+                Ok card ->
+                    let
+                        ( board, d ) =
+                            case model.board of
+                                Got b ->
+                                    Board.confirm (rulesOf model b.slug) card (Just b) model.desk
+
+                                Waiting ->
+                                    Board.confirm (rulesOf model "") card Nothing model.desk
+
+                                Failed _ ->
+                                    Board.confirm (rulesOf model "") card Nothing model.desk
+                    in
+                    send ctx { model | desk = d, board = Maybe.map Got board |> Maybe.withDefault model.board } |> still
+
+                Err e ->
+                    let
+                        ( byMenu, d ) =
+                            Board.fail slug (Api.errorMessage e) model.desk
+                    in
+                    send ctx { model | desk = d, focus = follow (byMenu && model.menu == Nothing) slug model.focus } |> still
+
+        BoardAgain slug turn result ->
+            let
+                d =
+                    model.desk
+
+                busy =
+                    d.turn /= turn || d.moves /= [] || d.hand /= Board.Still || model.menu /= Nothing
+            in
+            case ( model.board, result ) of
+                ( Got old, Ok new ) ->
+                    if old.slug /= slug then
+                        ( model, Cmd.none, Nothing )
+
+                    else if busy then
+                        -- Older than what is here, or it would move what is
+                        -- under the pointer: once more, after.
+                        send ctx { model | desk = { d | stale = True } } |> still
+
+                    else
+                        -- Another turn: a page asked for before it may start
+                        -- past a card that is gone from the column now.
+                        send ctx
+                            { model
+                                | board = Got (Board.renewed old new)
+                                , desk = { d | landed = Set.filter (\s -> Board.columnOf s new == Nothing) d.landed, turn = d.turn + 1 }
+                            }
+                            |> still
+
+                _ ->
+                    ( model, Cmd.none, Nothing )
+
+        Idle ->
+            ( model, Cmd.none, Nothing )
 
         Name v ->
             typed (\f -> { f | name = v, error = Nothing })
@@ -773,23 +1208,25 @@ update ctx at msg model =
 
 
 {-| A view's board: its columns, each its tag (the dot), its count, its
-cards and Show all.
+cards and Show all. `<av-board>` (assets/js/workspace/workspace\_board.js)
+says what the hand does with a card and draws the card in it; `data-card`
+and `data-column` are what it goes by.
 -}
 boardView : Context -> Model -> (String -> Html msg) -> (Msg -> msg) -> List (Html msg)
 boardView ctx model chip wrap =
-    case model.board of
-        Waiting ->
-            [ Html.div [ class "av-board" ] (List.repeat 4 (Html.div [ class "av-board-col" ] [ Html.div [ class "av-skel av-kn-skel" ] [] ])) ]
-
-        Failed e ->
+    case ( model.board, drawn model ) of
+        ( Failed e, _ ) ->
             [ Html.p [ class "av-kn-refused" ] [ Html.text e ] ]
 
-        Got b ->
-            (let
+        ( _, Just b ) ->
+            let
                 tagColumns =
                     List.length (List.filter (\c -> c.tag /= "none") b.columns)
-             in
-             if b.inScope > tagColumns then
+
+                inHand =
+                    Board.held model.desk.hand
+            in
+            (if b.inScope > tagColumns then
                 [ Html.p [ class "av-doc-meta av-board-capped", id "av-board-capped" ]
                     [ Html.text ("Showing the first " ++ String.fromInt tagColumns ++ " of " ++ String.fromInt b.inScope) ]
                 ]
@@ -797,55 +1234,206 @@ boardView ctx model chip wrap =
              else
                 []
             )
-                ++ [ Html.div [ class "av-board", id "av-board" ]
-                        (List.map
-                            (\c ->
-                                let
-                                    open =
-                                        Set.member c.tag model.open
-                                in
-                                Html.section [ class "av-board-col", classList [ ( "is-open", open ) ], id ("av-board-col-" ++ c.tag) ]
-                                    [ Html.header [ class "av-board-head" ]
-                                        [ if c.tag == "none" then
-                                            Html.span [ class "av-doc-tag" ] [ Html.span [ class "av-doc-dot is-grey" ] [], Html.text "none" ]
-
-                                          else
-                                            chip c.tag
-                                        , Html.span [ class "av-board-count" ] [ Html.text (String.fromInt c.count) ]
-                                        ]
-                                    , if c.docs == [] then
-                                        Html.p [ class "av-board-empty" ] [ Html.text "Nothing here." ]
-
-                                      else
-                                        Html.ul [ class "av-board-cards" ]
-                                            (List.map
-                                                (\d ->
-                                                    Html.li [ class "av-board-card" ]
-                                                        [ Html.a [ class "av-doc-row av-board-link", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage d.slug))) ]
-                                                            [ Html.span [ class "av-doc-row-title" ] [ Html.text d.title ]
-                                                            , Html.span [ class "av-doc-row-meta" ]
-                                                                (List.map chip (List.filter (\t -> t /= c.tag) d.tags) ++ [ Html.span [ class "av-doc-row-by" ] [ Html.text d.by ] ])
-                                                            ]
-                                                        ]
-                                                )
-                                                c.docs
-                                            )
-                                    , if c.count > 3 && not open then
-                                        Html.button [ A.type_ "button", class "av-link-btn av-board-all", E.onClick (wrap (ShowAll c.tag)) ] [ Html.text ("Show all " ++ String.fromInt c.count) ]
-
-                                      else
-                                        Html.text ""
-                                    , if c.more /= Nothing then
-                                        Html.button [ A.type_ "button", class "av-link-btn av-board-more", E.onClick (wrap (ShowAll c.tag)) ]
-                                            [ Html.text ("More (" ++ String.fromInt (c.count - List.length c.docs) ++ ")") ]
-
-                                      else
-                                        Html.text ""
-                                    ]
-                            )
-                            b.columns
-                        )
+                ++ [ Html.node "av-board"
+                        [ class "av-board"
+                        , classList [ ( "is-held", inHand /= Nothing ) ]
+                        , id "av-board"
+                        , A.tabindex -1
+                        , A.attribute "data-focus" (String.fromInt (Tuple.first model.focus) ++ " " ++ Tuple.second model.focus)
+                        , E.on "av-hand" (D.map (Hand >> wrap) (D.field "detail" Board.signDecoder))
+                        ]
+                        (List.map (columnView ctx model chip wrap (rulesOf model b.slug)) b.columns)
                    ]
+
+        ( _, Nothing ) ->
+            [ Html.div [ class "av-board" ] (List.repeat 4 (Html.div [ class "av-board-col" ] [ Html.div [ class "av-skel av-kn-skel" ] [] ])) ]
+
+
+columnChip : (String -> Html msg) -> String -> Html msg
+columnChip chip tag =
+    if tag == "none" then
+        Html.span [ class "av-doc-tag" ] [ Html.span [ class "av-doc-dot is-grey" ] [], Html.text "none" ]
+
+    else
+        chip tag
+
+
+columnView : Context -> Model -> (String -> Html msg) -> (Msg -> msg) -> Rules -> Board.Column -> Html msg
+columnView ctx model chip wrap rules c =
+    let
+        open =
+            Set.member c.tag model.open
+
+        under =
+            (Board.held model.desk.hand |> Maybe.andThen Tuple.second) == Just c.tag
+    in
+    Html.section
+        [ class "av-board-col"
+        , classList [ ( "is-open", open ), ( "is-over", under ) ]
+        , id ("av-board-col-" ++ c.tag)
+        , A.attribute "data-column" c.tag
+        , A.attribute "data-says" (Board.words rules c.tag)
+        ]
+        [ Html.header [ class "av-board-head" ]
+            [ columnChip chip c.tag
+            , Html.span [ class "av-board-count" ] [ Html.text (String.fromInt c.count) ]
+            ]
+        , if c.docs == [] then
+            Html.p [ class "av-board-empty" ] [ Html.text "Nothing here." ]
+
+          else
+            Keyed.node "ul" [ class "av-board-cards" ] (List.map (\d -> ( d.slug, cardView ctx model chip wrap c.tag d )) c.docs)
+        , if c.count > 3 && not open then
+            Html.button [ A.type_ "button", class "av-link-btn av-board-all", E.onClick (wrap (ShowAll c.tag)) ] [ Html.text ("Show all " ++ String.fromInt c.count) ]
+
+          else
+            Html.text ""
+        , if c.more /= Nothing then
+            Html.button [ A.type_ "button", class "av-link-btn av-board-more", E.onClick (wrap (ShowAll c.tag)) ]
+                [ Html.text ("More (" ++ String.fromInt (c.count - List.length c.docs) ++ ")") ]
+
+          else
+            Html.text ""
+        ]
+
+
+cardView : Context -> Model -> (String -> Html msg) -> (Msg -> msg) -> String -> Card -> Html msg
+cardView ctx model chip wrap column d =
+    let
+        menuOpen =
+            Maybe.map .slug model.menu == Just d.slug
+    in
+    Html.li
+        [ class "av-board-card"
+        , classList
+            [ ( "is-gap", (Board.held model.desk.hand |> Maybe.map Tuple.first) == Just d.slug )
+            , ( "is-landed", Set.member d.slug model.desk.landed )
+            , ( "is-open", menuOpen )
+            ]
+        , A.attribute "data-card" d.slug
+        ]
+        [ Html.a [ class "av-doc-row av-board-link", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage d.slug))), A.draggable "false" ]
+            [ Html.span [ class "av-doc-row-title" ] [ Html.text d.title ]
+            , Html.span [ class "av-doc-row-meta" ]
+                (List.map chip (List.filter (\t -> t /= column) d.tags) ++ [ Html.span [ class "av-doc-row-by" ] [ Html.text d.by ] ])
+            ]
+        , Html.button
+            [ A.type_ "button"
+            , class "av-board-move"
+            , id (moveButtonId d.slug)
+            , A.attribute "aria-haspopup" "menu"
+            , A.attribute "aria-expanded"
+                (if menuOpen then
+                    "true"
+
+                 else
+                    "false"
+                )
+            , A.attribute "aria-label" ("Move " ++ d.title ++ " to")
+            , A.attribute "data-tip" "Move to"
+            , E.onClick (wrap (AskMove d.slug))
+            ]
+            [ Icon.icon "arrows-right-left" Icon.S16 ]
+        ]
+
+
+{-| Over the board, and outside what scrolls: the line about the last move
+(read aloud; seen when it says more than the board does), and a card's
+Move to menu. `scrim` is the menus' clear layer.
+-}
+overBoard : Context -> Model -> { chip : String -> Html msg, wrap : Msg -> msg, scrim : msg -> Html msg, onKey : (Key -> msg) -> Html.Attribute msg } -> List (Html msg)
+overBoard ctx model c =
+    saidView ctx model.desk.said c.wrap
+        :: (case ( model.menu, drawn model ) of
+                ( Just m, Just b ) ->
+                    [ c.scrim (c.wrap CloseMove), moveMenu c (rulesOf model b.slug) m b ]
+
+                _ ->
+                    []
+           )
+
+
+saidView : Context -> Maybe Board.Said -> (Msg -> msg) -> Html msg
+saidView ctx said wrap =
+    Html.div
+        [ class "av-board-said"
+        , classList [ ( "is-loud", Maybe.map .loud said == Just True ) ]
+        , id "av-board-said"
+        ]
+        (Html.p [ A.attribute "role" "status" ]
+            (case said of
+                Just s ->
+                    [ Html.a [ class "av-board-said-doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage s.slug))) ] [ Html.text s.title ]
+                    , Html.span [] [ Html.text (" " ++ s.words) ]
+                    ]
+
+                Nothing ->
+                    []
+            )
+            :: (if Maybe.map .loud said == Just True then
+                    [ Html.button [ A.type_ "button", class "av-board-said-close", id "av-board-said-close", A.attribute "aria-label" "Close", E.on "click" (D.map ((==) 0 >> CloseSaid >> wrap) (D.field "detail" D.int)) ]
+                        [ Icon.icon "x-mark" Icon.S16 ]
+                    ]
+
+                else
+                    []
+               )
+        )
+
+
+moveMenu : { c | chip : String -> Html msg, wrap : Msg -> msg, onKey : (Key -> msg) -> Html.Attribute msg } -> Rules -> MoveMenu -> Board -> Html msg
+moveMenu c rules m b =
+    let
+        px name value =
+            A.style name (String.fromFloat value ++ "px")
+
+        here =
+            Board.columnOf m.slug b |> Maybe.map .tag
+
+        row i column =
+            Html.button
+                [ A.type_ "button"
+                , class "av-menu-row"
+                , classList [ ( "is-current", here == Just column.tag ) ]
+                , id (moveRowId i)
+                , A.attribute "role" "menuitemradio"
+                , A.attribute "aria-checked"
+                    (if here == Just column.tag then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                , A.attribute "tabindex" "-1"
+                , E.onClick (c.wrap (MoveTo column.tag))
+                ]
+                [ Html.span [ class "av-menu-grow av-menu-name" ] [ columnChip c.chip column.tag ]
+                , if Board.leaves rules column.tag then
+                    Html.span [ class "av-board-menu-out" ] [ Html.text "not in this view" ]
+
+                  else
+                    Html.text ""
+                , if here == Just column.tag then
+                    Icon.icon "check" Icon.S16
+
+                  else
+                    Html.text ""
+                ]
+    in
+    Html.div
+        [ class "av-menu av-board-menu"
+        , id "av-board-menu"
+        , A.attribute "role" "menu"
+        , A.attribute "aria-label" "Move to"
+        , c.onKey (MoveKey >> c.wrap)
+        , px "left" m.place.left
+        , Maybe.map (px "top") m.place.top |> Maybe.withDefault (A.style "top" "auto")
+        , Maybe.map (px "bottom") m.place.bottom |> Maybe.withDefault (A.style "bottom" "auto")
+        , px "max-height" m.place.height
+        ]
+        (Html.p [ class "av-board-menu-label", A.attribute "role" "none" ] [ Html.text "Move to" ]
+            :: List.indexedMap row b.columns
+        )
 
 
 {-| A view's settings: its name, the tags it asks for, edited within,
