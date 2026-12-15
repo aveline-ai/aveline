@@ -132,6 +132,9 @@ defmodule Aveline.DocsCommandsTest do
       assert {:error, {:invalid, :search, :nul}} = Commands.parse_list(%{"q" => "a\0b"})
       assert {:ok, %ListQuery{tags: ["ops", "ci"]}} = Commands.parse_list(%{"tag" => "ops,ci, ops"})
       assert {:error, {:invalid, :tag_filter, :format}} = Commands.parse_list(%{"tag" => "Bad"})
+      tags = fn n -> %{"tag" => Enum.map_join(1..n, ",", &"t#{&1}")} end
+      assert {:ok, %ListQuery{tags: [_ | _]}} = Commands.parse_list(tags.(16))
+      assert {:error, {:invalid, :tag_filter, :too_many}} = Commands.parse_list(tags.(17))
       assert {:error, {:invalid, :cursor, :format}} = Commands.parse_list(%{"before" => "5"})
       refute Commands.prefix?(%{"prefix" => "1", "q" => "gate "})
       assert {:ok, 0} = Commands.offset(nil)

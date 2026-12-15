@@ -5,6 +5,7 @@ module Workspace.TagFilter exposing
     , Tally
     , asked
     , both
+    , full
     , groups
     , line
     , move
@@ -108,6 +109,14 @@ toggle tag on =
 
     else
         on ++ [ tag ]
+
+
+{-| Whether no more tags fit: the server reads sixteen at most
+(docs/api.md, "Filtering by tags").
+-}
+full : List String -> Bool
+full on =
+    List.length on >= 16
 
 
 {-| A tag put on a doc, or taken off it: a doc carries one tag a scope, so

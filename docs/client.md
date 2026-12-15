@@ -309,7 +309,8 @@ view as it is now (`view`), and the rail goes by that; when the views are
 asked again (their menu opened, a view or a tag saved) and the one shown
 has changed, or is gone, its list is asked again too, the rows dimmed
 until it answers. A view that is gone is "No such view".
-A list that did not come says why, with Retry; the view shown, picked
+A list that did not come says why, with Retry unless it was refused for
+what it asks (asked again, it would be again); the view shown, picked
 again, asks it again too.
 
 - **The views** (`#av-views-button`): All docs and each view with its
@@ -329,7 +330,8 @@ again, asks it again too.
   tag a scope, so in its editor a tag takes the place of another of its
   scope (`TagFilter.wear`). What every doc of the view shown carries is on
   and stays on; one of several its scope may be can be picked, and narrows
-  it. A finger that opens it leaves the box, and so the keyboard, alone.
+  it. Both say "in this view". Sixteen tags at most: with that many on, the
+  list says so and only those can be pressed. A finger that opens it leaves the box, and so the keyboard, alone.
 - **What is on**: a chip a tag, wrapping, a press takes it off; several of
   one scope are one chip, "status: open or done", each value taken off by
   itself. So chips side by side are all asked. Then "5 of 30 docs", Save

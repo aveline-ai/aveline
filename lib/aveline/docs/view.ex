@@ -1,7 +1,7 @@
 defmodule Aveline.Docs.View do
   @moduledoc """
   A saved view as the doors see it (a row of `doc_views`,
-  `Aveline.Docs.Views`): its slug and name, the tags a doc must carry, an
+  `Aveline.Docs.Views`): its slug and name, the tags it asks for, an
   optional "edited within" window, a scope to group a board by, its order
   and layout, and who last changed it (`by` their name, `who` in full).
   """

@@ -344,12 +344,14 @@ filterButton b =
 
 
 {-| The tags to filter by: a box to find one, the tags in their groups
-(any can be picked, whatever it finds), Manage tags and Clear. `fixed`,
-what every doc of the view shown carries, is on and stays on.
+(any can be picked, whatever it finds, until no more fit), Manage tags and
+Clear. `own`, what the view shown asks for, is said to be in it; `fixed`,
+those every doc of it carries, are on and stay on.
 -}
 filterPanel :
     { on : List String
     , fixed : List String
+    , own : List String
     , pick : String -> msg
     , find : String -> msg
     , key : Key -> msg
@@ -431,6 +433,15 @@ filterPanel c picker tags =
                         TagFilter.groups { pinned = picker.pinned, find = picker.find } all
                             |> List.map (groupView c atSlug)
             )
+        , Html.p [ class "av-tagpick-full", classList [ ( "is-said", TagFilter.full c.on ) ], id "av-tagpick-full", A.attribute "role" "status" ]
+            [ Html.text
+                (if TagFilter.full c.on then
+                    "Sixteen tags at most."
+
+                 else
+                    ""
+                )
+            ]
         , Html.div [ class "av-tagpick-foot" ]
             [ if tags == Just [] then
                 Html.button [ A.type_ "button", class "av-link-btn", id "av-tagpick-new", E.onClick c.newTag ] [ Html.text "New tag" ]
@@ -450,7 +461,7 @@ filterPanel c picker tags =
 
 
 groupView :
-    { c | on : List String, fixed : List String, pick : String -> msg, idle : msg }
+    { c | on : List String, fixed : List String, own : List String, pick : String -> msg, idle : msg }
     -> Maybe String
     -> TagFilter.Group { a | slug : String, color : String, description : String }
     -> Html msg
@@ -466,7 +477,7 @@ groupView c atSlug group =
 
 
 optionView :
-    { c | on : List String, fixed : List String, pick : String -> msg, idle : msg }
+    { c | on : List String, fixed : List String, own : List String, pick : String -> msg, idle : msg }
     -> Maybe String
     -> { a | slug : String, color : String, description : String }
     -> Html msg
@@ -477,6 +488,9 @@ optionView c atSlug tag =
 
         on =
             fixed || List.member tag.slug c.on
+
+        off =
+            fixed || (not on && TagFilter.full c.on)
     in
     Html.button
         [ A.type_ "button"
@@ -486,13 +500,13 @@ optionView c atSlug tag =
         , A.attribute "role" "option"
         , A.attribute "tabindex" "-1"
         , A.attribute "aria-selected" (bool on)
-        , A.attribute "aria-disabled" (bool fixed)
+        , A.attribute "aria-disabled" (bool off)
         , A.attribute "data-tip" tag.description
 
         -- The box keeps the focus.
         , E.preventDefaultOn "mousedown" (D.succeed ( c.idle, True ))
         , E.onClick
-            (if fixed then
+            (if off then
                 c.idle
 
              else
@@ -501,6 +515,11 @@ optionView c atSlug tag =
         ]
         [ Html.span [ class ("av-doc-dot is-" ++ tag.color), A.attribute "aria-hidden" "true" ] []
         , Html.span [ class "av-tagpick-name" ] [ Html.text tag.slug ]
+        , if List.member tag.slug c.own then
+            Html.span [ class "av-tagpick-own" ] [ Html.text " in this view" ]
+
+          else
+            Html.text ""
         , if on then
             Icon.icon "check" Icon.S16
 

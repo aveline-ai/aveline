@@ -2,8 +2,8 @@ defmodule Aveline.Docs.Views do
   @moduledoc """
   A workspace's saved views of its docs: the rows of `doc_views` (lifted
   from the Workshop's `Workshop.Docs.Views`; the rules are
-  `Aveline.Docs.Rules.check_view/3`). A view is a name, the tags a doc
-  must carry, an optional "edited within" window, a tag scope to group
+  `Aveline.Docs.Rules.check_view/3`). A view is a name, the tags it
+  asks for (`Aveline.Docs.TagFilter`), an optional "edited within" window, a tag scope to group
   by, an order and a layout. Not versioned: a view keeps who last changed
   it (person or agent) and when. At most 50 a workspace.
   """

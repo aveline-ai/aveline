@@ -1273,8 +1273,13 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 @media (hover: hover) { .av-tagpick-opt:hover { background: var(--surface-hover); } }
 .av-tagpick-opt.is-on { color: var(--fg-strong); font-weight: 600; }
 .av-tagpick-opt[aria-disabled="true"] { cursor: default; }
+/* No more fit: only what is on can be pressed. */
+.av-tagpick-full.is-said { padding: 10px 16px; border-top: 1px solid var(--border); }
+.av-tagpick:has(.av-tagpick-full.is-said) .av-tagpick-opt[aria-disabled="true"]:not(.is-on) { color: var(--fg-disabled); }
+.av-tagpick-own { flex: none; font-size: var(--fs-xs); font-weight: 400; color: var(--fg-muted); }
 .av-tagpick-opt .av-ico { color: var(--fg-muted); }
 .av-tagpick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-tagpick-full { flex: none; margin: 0; font-size: var(--fs-sm); color: var(--av-muted); }
 .av-tagpick-note { margin: 12px 10px; font-size: var(--fs-sm); color: var(--av-muted); }
 .av-tagpick-skel { height: 26px; margin: 8px 10px; }
 .av-tagpick-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 44px; padding: 0 16px; border-top: 1px solid var(--border); }
