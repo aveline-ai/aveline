@@ -178,6 +178,7 @@ defmodule AvelineWeb.Router do
     post "/docs/:doc/edit", DocsController, :edit
     post "/docs/:doc/restore", DocsController, :restore
     post "/docs/:doc/questions", DocsController, :questions
+    post "/docs/:doc/move", DocsController, :move
     post "/docs/:doc/delete", DocsController, :delete
     post "/docs/:doc/undelete", DocsController, :undelete
     get "/doc-questions", DocsController, :question_search

@@ -1514,6 +1514,11 @@ update ctx msg model =
                     if viewMoved model next then
                         again ctx { next | viewGone = viewShown { next | viewGone = False } == Nothing }
 
+                    else if V.settled model.views next.views then
+                        -- Docs were moved on the board: the list, and how
+                        -- many docs a tag has, are older.
+                        refetch ctx next |> (\( asked, ask ) -> ( asked, Cmd.batch [ ask, fetchTags ctx ], Nothing ))
+
                     else
                         ( next, Cmd.none, Nothing )
             in
@@ -2056,6 +2061,8 @@ boardPage ctx model slug =
             ]
         , Html.div [] (V.boardView (vctx ctx) model.views (tagChip model) ViewsMsg)
         ]
+    , Html.div [ class "av-board-over" ]
+        (V.overBoard (vctx ctx) model.views { chip = tagChip model, wrap = ViewsMsg, scrim = Menus.scrim, onKey = Menus.onMenuKey })
     ]
 
 

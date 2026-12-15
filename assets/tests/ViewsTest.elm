@@ -7,13 +7,17 @@ the settings form, and Delete on a query's page.
 
 import Expect
 import Html.Attributes
+import Json.Encode as Enc
 import Test exposing (Test, describe, test)
+import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, text)
 import Time
 import Url
+import Workspace.Board as Board
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
+import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.QueriesPane as Q
 import Workspace.Route as Route exposing (DocsAt(..))
@@ -84,9 +88,32 @@ start route =
         |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
 
 
-card : Int -> V.Card
+card : Int -> Board.Card
 card i =
     { slug = "doc-" ++ String.fromInt i, title = "Doc " ++ String.fromInt i, tags = [ "status:todo", "area:ci" ], by = "Ann" }
+
+
+{-| Doc 1 to do, nothing in review.
+-}
+withBoard : Page.Model
+withBoard =
+    start (DocView "work-board" Nothing)
+        |> step
+            (DocsMsg
+                (Docs.ViewsMsg
+                    (V.GotBoard "work-board"
+                        (Ok
+                            { slug = "work-board"
+                            , columns =
+                                [ { tag = "status:todo", count = 1, docs = [ card 1 ], more = Nothing }
+                                , { tag = "status:review", count = 0, docs = [], more = Nothing }
+                                ]
+                            , inScope = 2
+                            }
+                        )
+                    )
+                )
+            )
 
 
 board : Test
@@ -148,6 +175,52 @@ board =
                     |> Query.fromHtml
                     |> Query.find [ id "av-board-capped" ]
                     |> Query.has [ text "Showing the first 50 of 53" ]
+        , test "a card dropped on a column is there at once, and back with a reason when the save fails" <|
+            \_ ->
+                let
+                    hand sign =
+                        step (DocsMsg (Docs.ViewsMsg (V.Hand sign)))
+
+                    dropped =
+                        withBoard
+                            |> hand (Board.Press "doc-1")
+                            |> hand Board.Lift
+                            |> hand (Board.Over (Just "status:review"))
+
+                    col tag =
+                        Page.view >> Query.fromHtml >> Query.find [ id ("av-board-col-" ++ tag) ]
+                in
+                Expect.all
+                    [ \_ -> dropped |> Page.view |> Query.fromHtml |> Query.find [ class "is-gap" ] |> Query.has [ text "Doc 1" ]
+                    , \_ -> dropped |> Page.view |> Query.fromHtml |> Query.find [ class "is-over" ] |> Query.has [ text "status:review" ]
+                    , \_ -> dropped |> hand Board.Drop |> col "status:review" |> Query.has [ text "Doc 1" ]
+                    , \_ -> dropped |> hand Board.Cancel |> col "status:review" |> Query.has [ text "Nothing here." ]
+                    , \_ ->
+                        dropped
+                            |> hand Board.Drop
+                            |> step (DocsMsg (Docs.ViewsMsg (V.Moved "doc-1" (Err Api.NetworkError))))
+                            |> Expect.all
+                                [ col "status:review" >> Query.has [ text "Nothing here." ]
+                                , Page.view >> Query.fromHtml >> Query.find [ id "av-board-said", class "is-loud" ] >> Query.has [ text "Doc 1", text " was not moved. Lost the connection. Try again." ]
+                                ]
+                    ]
+                    ()
+        , test "each card has its Move to; the page takes a drag only when it carries files" <|
+            \_ ->
+                let
+                    over types =
+                        withBoard
+                            |> Page.view
+                            |> Query.fromHtml
+                            |> Query.find [ class "av-pane" ]
+                            |> Event.simulate (Event.custom "dragover" (Enc.object [ ( "dataTransfer", Enc.object [ ( "types", Enc.list Enc.string types ) ] ) ]))
+                in
+                Expect.all
+                    [ \_ -> withBoard |> Page.view |> Query.fromHtml |> Query.find [ id "av-move-doc-1" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Move Doc 1 to") ]
+                    , \_ -> over [ "Files" ] |> Event.expect (DragOver True)
+                    , \_ -> over [ "text/uri-list", "text/html" ] |> Event.toResult |> Expect.err
+                    ]
+                    ()
         , test "the list layout of the same view shows no board" <|
             \_ ->
                 start (DocView "work-board" (Just False))

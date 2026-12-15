@@ -16,6 +16,7 @@ defmodule Aveline.Docs do
       POST docs/:slug                    a new version (the whole doc), from `base`
       POST docs/:slug/edit               a new version by exact-text edits, from `base`
       POST docs/:slug/restore            a new version with an old one's words
+      POST docs/:slug/move               its tag of one scope replaced (people)
       POST docs/:slug/delete, /undelete  a new version, deleted or not
       GET  doc-tags; POST doc-tags; POST doc-tags/:slug; POST doc-tags/:slug/delete
       GET  orientation                   (agents) the orientation
@@ -699,6 +700,22 @@ defmodule Aveline.Docs do
          %Version{} = old <- (Docs.slug?(slug) && Store.version(scope, slug, command.version)) || {:error, :not_found} do
       # The tags still there are read inside the write, under the tags' lock.
       next(scope, who, slug, nil, &Commands.decide_restore(command, old, &1, Tags.tag_slugs(scope)))
+    end
+  end
+
+  @doc """
+  `POST docs/:slug/move {from, to}` (people): the next version with the
+  doc's tag of one scope replaced (null: none), as a board's card is
+  moved; decided on the current version under its lock, so every other tag
+  and every word stays as it is then. 409 `moved` when its tag of that
+  scope is no longer `from`. `{doc}`.
+  """
+  @spec move_json(Scope.t(), who(), term(), term()) :: answer()
+  def move_json(scope, who, slug, body) do
+    with {:ok, body} <- request(body),
+         :ok <- may_write(who),
+         {:ok, command} <- Commands.parse_move(body) do
+      next(scope, who, slug, nil, &Commands.decide_move(command, &1))
     end
   end
 

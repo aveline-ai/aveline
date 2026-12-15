@@ -338,6 +338,11 @@ narrowed to one, a view kept while a doc of it is read, back and
 forward, Save as view, Manage tags and back, the focus and the keys; and
 with the page open, a tag used for the first time picked, the view shown
 changed and then deleted from elsewhere, a new view half typed found again.
+Then a board's cards moved (`moves`, by mouse at 1280, by emulated touch at
+390): a drag and a reload, the ways a card is put back, a save that fails,
+one somebody else was ahead of, quick moves, a column of more than a page,
+Move to by the keyboard, a view a move leaves, a click still a click, and
+"Drop images" only for files.
 Then Skills (its own walk, `skills`: an owner at 1280, a member at 390, a
 stranger), the skills put there as the CLI would, by `POST
 agent/skills/sync` with the deployer's key the owner minted: the empty

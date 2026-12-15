@@ -42,6 +42,7 @@ defmodule AvelineWeb.Workshop.DocsTest do
       "/docs/deploys",
       "/docs/deploys/edit",
       "/docs/deploys/restore",
+      "/docs/deploys/move",
       "/docs/deploys/delete",
       "/docs/deploys/undelete",
       "/doc-tags",
@@ -500,5 +501,93 @@ defmodule AvelineWeb.Workshop.DocsTest do
     assert Enum.uniq(slugs) == slugs
     assert Enum.all?(slugs, &(String.length(&1) <= 60))
     assert slugs |> tl() |> Enum.map(&List.last(String.split(&1, "-"))) == ["2", "3", "4"]
+  end
+
+  describe "moving a doc on a board (POST docs/:doc/move)" do
+    setup do
+      owner = account("owner")
+
+      for t <- ~w(stage:todo stage:doing ops),
+          do: ok!(person_post(owner, "/doc-tags", %{"slug" => t, "description" => "d"}))
+
+      _ = new_doc(owner, %{"tags" => ["stage:todo", "ops"], "questions" => ["How?"]}) |> ok!()
+      %{owner: owner}
+    end
+
+    defp move(user, from, to, slug \\ "deploys"),
+      do: person_post(user, "/docs/#{slug}/move", %{"from" => from, "to" => to})
+
+    test "the scope's tag alone changes, in its place; a version with its why and who", %{owner: owner} do
+      mover = account("member")
+      %{"doc" => moved} = move(mover, "stage:todo", "stage:doing") |> ok!()
+      assert %{"tags" => ["stage:doing", "ops"], "version" => 2, "why" => "Moved to stage:doing"} = moved
+      assert %{"title" => "Deploys", "body" => "Run the gate."} = moved
+      assert moved["by"]["name"] == mover.name
+
+      assert %{"doc" => %{"tags" => ["ops"], "why" => "Taken out of stage:doing"}} =
+               move(owner, "stage:doing", nil) |> ok!()
+
+      assert %{"doc" => %{"tags" => ["ops", "stage:todo"], "version" => 4}} = move(owner, nil, "stage:todo") |> ok!()
+      assert %{"doc" => %{"questions" => ["How?"]}} = person_get(owner, "/docs/deploys") |> ok!()
+    end
+
+    test "a tag nobody made, a tag of another scope, or no scope at all is refused, and nothing is written", %{
+      owner: owner
+    } do
+      for {from, to} <- [
+            {"stage:todo", "stage:nope"},
+            {"stage:todo", "ops"},
+            {"stage:todo", "other:doing"},
+            {"ops", nil},
+            {nil, nil},
+            {"stage:todo", "stage:todo"},
+            {"stage:todo", 5},
+            {"stage:todo", "Bad Tag"}
+          ] do
+        assert refused(move(owner, from, to)) == {422, "validation_failed"}, inspect({from, to})
+      end
+
+      assert Aveline.Docs.Store.current(scope(), "deploys").version == 1
+    end
+
+    test "a doc that is elsewhere by then, deleted, or not here", %{owner: owner} do
+      assert refused(move(owner, nil, "stage:doing")) == {409, "moved"}
+      assert refused(move(owner, "stage:doing", nil)) == {409, "moved"}
+      assert refused(move(owner, nil, "stage:doing", "nowhere")) == {404, "not_found"}
+      _ = person_post(owner, "/docs/deploys/delete", %{"why" => "w"}) |> ok!()
+      assert refused(move(owner, "stage:todo", "stage:doing")) == {409, "deleted"}
+      assert Aveline.Docs.Store.current(scope(), "deploys").version == 2
+    end
+
+    test "a body saved meanwhile is kept, and who edits from before the move is told", %{owner: owner} do
+      _ = person_post(owner, "/docs/deploys", %{"base" => 1, "body" => "New words.", "why" => "w"}) |> ok!()
+
+      assert %{"doc" => %{"body" => "New words.", "version" => 3}} = move(owner, "stage:todo", "stage:doing") |> ok!()
+
+      assert refused(person_post(owner, "/docs/deploys", %{"base" => 2, "body" => "Older.", "why" => "w"})) ==
+               {409, "changed"}
+    end
+
+    test "a doc of sixteen tags takes no seventeenth", %{owner: owner} do
+      tags = for i <- 1..16, do: "t#{i}"
+
+      Repo.query!(
+        "INSERT INTO doc_tags (workspace_id, slug, description, color, updated_kind, inserted_at, updated_at) " <>
+          "SELECT $2::text::uuid, t, 'd', 'grey', 'user', now(), now() FROM unnest($1::text[]) t",
+        [tags, workspace_id()]
+      )
+
+      _ = new_doc(owner, %{"title" => "Full", "tags" => tags}) |> ok!()
+      assert refused(move(owner, nil, "stage:todo", "full")) == {422, "validation_failed"}
+    end
+
+    test "a doc of another workspace is not found", %{owner: owner} do
+      there = AvelineWeb.ChatCase.workspace(owner, "elsewhere")
+      post = &AvelineWeb.ChatCase.person_post(there, owner, &1, &2)
+      for t <- ~w(stage:todo stage:doing), do: ok!(post.("/doc-tags", %{"slug" => t, "description" => "d"}))
+      _ = post.("/docs", %{"title" => "Only there", "body" => "b", "why" => "w", "tags" => ["stage:todo"]}) |> ok!()
+      assert refused(move(owner, "stage:todo", "stage:doing", "only-there")) == {404, "not_found"}
+      assert %{"doc" => %{"version" => 1}} = AvelineWeb.ChatCase.person_get(there, owner, "/docs/only-there") |> ok!()
+    end
   end
 end

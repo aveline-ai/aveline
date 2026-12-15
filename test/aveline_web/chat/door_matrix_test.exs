@@ -85,6 +85,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
      %{"base" => 1, "why" => "w", "edits" => [%{"replace" => "body", "with" => "text"}]}},
     {"POST", "/docs/:doc/restore", :member, %{"version" => 1, "why" => "w"}},
     {"POST", "/docs/:doc/questions", :member, %{"add" => "Why?", "why" => "w"}},
+    {"POST", "/docs/:doc/move", :member, %{"to" => "area:other"}},
     {"POST", "/docs/:doc/delete", :member, %{"why" => "w"}},
     {"POST", "/docs/:doc/undelete", :member, %{"why" => "w"}},
     {"GET", "/doc-questions", :member, nil},

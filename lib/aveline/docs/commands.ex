@@ -107,6 +107,14 @@ defmodule Aveline.Docs.Commands do
     @type t :: %__MODULE__{why: String.t(), deleted: boolean()}
   end
 
+  defmodule MoveDoc do
+    @moduledoc "A `POST docs/:slug/move` body, checked: the tag of one scope a doc has (nil: none), and the one it is to have."
+    @enforce_keys [:scope, :from, :to]
+    defstruct @enforce_keys
+
+    @type t :: %__MODULE__{scope: String.t(), from: String.t() | nil, to: String.t() | nil}
+  end
+
   defmodule NewTag do
     @moduledoc "A `POST doc-tags` body, checked."
     @enforce_keys [:slug, :description, :color, :position]
@@ -257,6 +265,20 @@ defmodule Aveline.Docs.Commands do
     with {:ok, why} <- Rules.check_why(body["why"]), do: {:ok, %DeleteDoc{why: why, deleted: deleted}}
   end
 
+  @doc "Parse a `POST docs/:slug/move` body: two tags of one scope, or one and none (null)."
+  @spec parse_move(map()) :: {:ok, MoveDoc.t()} | {:error, Refusal.t()}
+  def parse_move(%{} = body) do
+    {from, to} = {body["from"], body["to"]}
+    named = Enum.reject([from, to], &is_nil/1)
+
+    with true <- from != to and Enum.all?(named, &(is_binary(&1) and Rules.tag?(&1))),
+         [scope] when is_binary(scope) <- named |> Enum.map(&Rules.scope/1) |> Enum.uniq() do
+      {:ok, %MoveDoc{scope: scope, from: from, to: to}}
+    else
+      _ -> {:error, {:invalid, :move, :shape}}
+    end
+  end
+
   # The thread an agent's doc write is recorded against (an agent's alone:
   # a person's own edits stay on the doc's page), or nil.
   defp parse_thread(_kind, nil), do: {:ok, nil}
@@ -309,6 +331,33 @@ defmodule Aveline.Docs.Commands do
     with {:ok, text} <- Rules.apply_edits(body, edits),
          {:ok, text} <- Rules.check_body(text) do
       {:ok, %{body: text, why: why}}
+    end
+  end
+
+  @doc """
+  The next version from a move: the scope's tag replaced where it stood,
+  added at the end or taken off, every other tag and every word as they
+  are now. Refused when the doc's tag of that scope is not the one the
+  mover saw. The why is the move's own.
+  """
+  @spec decide_move(MoveDoc.t(), Version.t()) :: {:ok, map()} | {:error, Refusal.t()}
+  def decide_move(%MoveDoc{}, %Version{deleted: true}), do: {:error, {:conflict, :deleted}}
+
+  def decide_move(%MoveDoc{scope: scope, from: from, to: to}, %Version{deleted: false, tags: tags}) do
+    now = Enum.find(tags, &(Rules.scope(&1) == scope))
+
+    moved =
+      case {from, to} do
+        {nil, to} -> tags ++ [to]
+        {from, nil} -> List.delete(tags, from)
+        {from, to} -> Enum.map(tags, &if(&1 == from, do: to, else: &1))
+      end
+
+    cond do
+      now != from -> {:error, {:conflict, {:moved, scope, now}}}
+      length(moved) > Rules.max_tags() -> {:error, {:invalid, :tags, :too_many}}
+      to -> {:ok, %{tags: moved, why: "Moved to #{to}"}}
+      true -> {:ok, %{tags: moved, why: "Taken out of #{from}"}}
     end
   end
 

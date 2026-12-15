@@ -23,6 +23,7 @@
 import { installWorkspacePaste } from "./workspace_camera.js";
 import { installWorkspaceViewer } from "./workspace_viewer.js";
 import { installWorkspaceCharts } from "./workspace_chart.js";
+import "./workspace_board.js";
 
 // installWorkspace(app, csrfToken, opts)
 //

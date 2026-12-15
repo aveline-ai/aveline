@@ -153,6 +153,7 @@ is the unknown answer, as one that names nothing.
 | `POST docs/:doc` | `{base, why, title?, summary?, body?, tags?, questions?, thread?}` | `{doc}`; 409 `changed` with `current` |
 | `POST docs/:doc/edit` | `{base, why, edits: [{replace, with}], thread?}` | `{doc}` |
 | `POST docs/:doc/restore` | `{version, why}` | `{doc}` |
+| `POST docs/:doc/move` (people) | `{from, to}` | `{doc}` ("Moving a doc", below); 409 `moved` |
 | `POST docs/:doc/questions` | `{add \| remove, why, base?, thread?}` | `{doc}` |
 | `POST docs/:doc/delete`, `/undelete` | `{why}` | `{doc}` (never the orientation: 409) |
 | `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}` |
@@ -181,6 +182,17 @@ scope (a doc still carries one). `tag=` on a view narrows it: the view's
 own tags are read by the rule, then the added ones, and a doc answers
 both, so `area:web` on a view of `area:metrics` finds nothing. One rule
 (`Aveline.Docs.TagFilter`) for lists, searches, views, boards and counts.
+
+**Moving a doc.** A card moved on a board: the doc's tag of one scope,
+`from`, becomes `to`, both of that scope; null is none, so `to: null`
+takes it off and `from: null` puts one on. The server decides on the doc's
+current version, under its lock, and writes the next one: only that tag
+differs, whatever else was saved meanwhile, and the why is "Moved to
+ticket:doing" (or "Taken out of ticket:doing"). `from` is what the mover
+saw: when the doc's tag of that scope is another by then, nothing is
+written and the answer is 409 `moved`, which says where it is. A deleted
+doc is 409 `deleted`, a tag nobody made 422. Any member may, as they may
+edit a doc. An agent changes a doc's tags with `POST docs/:doc`.
 
 **Counts.** A list asked with `counts=1` says how many docs there are,
 whatever its page shows: `total` before the search and the tags (every
