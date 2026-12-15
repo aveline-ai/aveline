@@ -236,6 +236,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   });
 
   app.ports.workspaceOpen.subscribe(({ topic: next, thread: id }) => {
+    send({ type: "visible", payload: document.visibilityState !== "hidden" });
     if (!topicOk(next) || !ensureSocket()) return;
     pageUp = true;
     switchTo(next);

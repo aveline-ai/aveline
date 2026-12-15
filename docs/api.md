@@ -159,7 +159,7 @@ is the unknown answer, as one that names nothing.
 | `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}` |
 | `GET doc-links` | | `{docs, views, queries}` for the composer's picker (`queries` is `[]` until PR 6) |
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
-| `GET docs-board?view=&q=&tag=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}` |
+| `GET docs-board?view=&q=&tag=&rows=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}`; each column's first 20 docs, or as many as `rows` asks: "A board read again", below |
 | `GET doc-views`, `POST doc-views`, `POST doc-views/:view`, `POST doc-views/:view/delete` | `{name, tags?, edited_days?, group_by?, sort?, layout?}` | `{views, total}` (each view with its `count`; `total`, every doc), `{view}`, `{view}`, `{}` |
 | `GET orientation` (agents) | | `{note, doc}` |
 
@@ -189,6 +189,12 @@ backwards, ties too) or `title`. It is the order of the view's list, of
 each column of its board, and of their pages. A change is a new version of
 the doc, so under `oldest` a doc that is edited or moved goes last. The
 docs list without a view is always the newest first.
+
+**A board read again.** `rows=ticket:todo:70,none:40` reads those columns
+that far from their top, so an open board is replaced by what is there now
+however far it was shown. 20 at least, 220 at most, and all columns
+together 1,000 past their first 20; `more` says where the next page
+starts. A column the board does not have is ignored.
 
 **Moving a doc.** A card moved on a board: the doc's tag of one scope,
 `from`, becomes `to`, both of that scope; null is none, so `to: null`

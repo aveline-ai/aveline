@@ -482,6 +482,21 @@ defmodule Aveline.Docs.Commands do
 
   def tag_filter(_), do: {:error, {:invalid, :tag_filter, :format}}
 
+  @doc "How far a board's columns are read (`rows=ticket:todo:70,none:40`): `%{column => rows}`."
+  @spec board_rows(term()) :: {:ok, %{String.t() => pos_integer()}} | {:error, Refusal.t()}
+  def board_rows(nil), do: {:ok, %{}}
+  def board_rows(""), do: {:ok, %{}}
+
+  def board_rows(raw) when is_binary(raw) do
+    asked = Enum.map(String.split(raw, ","), &Regex.run(~r/\A(none|[a-z0-9][a-z0-9:-]*):([1-9][0-9]{0,3})\z/, &1))
+
+    if Enum.all?(asked),
+      do: {:ok, Map.new(asked, fn [_, column, n] -> {column, String.to_integer(n)} end)},
+      else: {:error, {:invalid, :rows, :format}}
+  end
+
+  def board_rows(_), do: {:error, {:invalid, :rows, :format}}
+
   defp cursor(nil), do: {:ok, nil}
   defp cursor(""), do: {:ok, nil}
 

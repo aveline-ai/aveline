@@ -8,7 +8,13 @@ defmodule Aveline.Repo.Migrations.ViewsOldestFirst do
   as `recent`. The check is added NOT VALID (new writes only, at once) and
   validated in the next migration. A short lock_timeout: a deploy that
   cannot take the lock fails rather than queueing every request behind it.
-  Going down leaves the rows alone: the narrow check is of new writes.
+
+  Putting the code back needs nothing of this one. Taking it down leaves
+  the rows alone (the narrow check is of new writes), so a view set to
+  `oldest` is still shown, as `recent`, but the database refuses every
+  change of it, a new name too, unless the same change sets another order.
+  It can be deleted. To find them first:
+  `SELECT workspace_id, slug FROM doc_views WHERE sort = 'oldest'`.
   """
   use Ecto.Migration
 

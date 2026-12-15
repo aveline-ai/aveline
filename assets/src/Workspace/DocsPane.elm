@@ -89,6 +89,9 @@ type alias Context =
     , now : Int
     , focus : String -> Cmd Msg
     , guard : Bool -> Cmd Msg
+
+    -- Whether the reader sees this pane: the tab shows, and it is open.
+    , seen : Bool
     }
 
 
@@ -419,7 +422,18 @@ show ctx at model00 =
         ( done, cmd ) =
             showRoute ctx at model0
     in
-    ( done, Cmd.batch [ cmd, listCmd, Cmd.map ViewsMsg viewCmd ] )
+    ( done
+    , Cmd.batch
+        [ cmd
+        , listCmd
+        , Cmd.map ViewsMsg viewCmd
+        , if V.behind model00.views viewed then
+            fetchTags ctx
+
+          else
+            Cmd.none
+        ]
+    )
 
 
 {-| The list asked again from its top, for what filters it now; an answer
@@ -459,7 +473,7 @@ railAt model =
 
 vctx : Context -> V.Context
 vctx ctx =
-    { config = ctx.config, now = ctx.now }
+    { config = ctx.config, now = ctx.now, seen = ctx.seen }
 
 
 showRoute : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
@@ -1612,24 +1626,21 @@ docChanged change model =
 
 
 {-| The lobby said something was written. A board up is asked for again
-(`Workspace.Follow`), and the list behind it once it is back; a list in
-sight stays as it is, as its rows would move under a finger.
+(`Workspace.Follow`), and the list behind it once it is back; with none
+up, the views are asked again at the next address. A list in sight stays
+as it is, as its rows would move under a finger.
 -}
 heard : Context -> Follow.Heard -> Model -> ( Model, Cmd Msg )
 heard ctx what model =
-    if boardShown model then
-        V.hear (vctx ctx) what model.views
-            |> (\( views, cmd ) -> ( { model | views = views, old = True }, Cmd.map ViewsMsg cmd ))
-
-    else
-        ( model, Cmd.none )
+    V.hear (vctx ctx) model.at what model.views
+        |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
 
 
-{-| The page is seen again, or is not seen.
+{-| The page is seen again.
 -}
-looked : Context -> Bool -> Model -> ( Model, Cmd Msg )
-looked ctx seen model =
-    V.look (vctx ctx) seen model.views
+looked : Context -> Model -> ( Model, Cmd Msg )
+looked ctx model =
+    V.look (vctx ctx) model.at model.views
         |> (\( views, cmd ) -> ( { model | views = views }, Cmd.map ViewsMsg cmd ))
 
 
