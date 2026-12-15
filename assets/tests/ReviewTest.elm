@@ -86,6 +86,10 @@ viewer imageId tray draft =
         , at = Viewer.indexOf imageId shown |> Maybe.withDefault 0
         , loaded = Set.empty
         , failed = Set.empty
+        , stages = Viewer.noStages
+        , chosen = Nothing
+        , stagedMsg = \_ _ -> Other
+        , setMode = \_ -> Other
         , close = Other
         , step = \_ _ -> Other
         , loadedMsg = \_ -> Other
@@ -510,9 +514,9 @@ suite =
                 \_ ->
                     Expect.all
                         [ \_ ->
-                            Viewer.tabIds { at = 0, count = 4, reviewing = True, tray = Nothing }
+                            Viewer.tabIds { at = 0, count = 4, reviewing = True, toggles = False, scrolls = False, tray = Nothing }
                                 |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-next", "av-viewer-pick", "av-viewer-note", "av-viewer-tray" ]
-                        , \_ -> Viewer.tabIds { at = 0, count = 4, reviewing = False, tray = Nothing } |> Expect.equal (Viewer.controls 0 4)
+                        , \_ -> Viewer.tabIds { at = 0, count = 4, reviewing = False, toggles = False, scrolls = False, tray = Nothing } |> Expect.equal (Viewer.controls 0 4)
                         , \_ -> Review.trayIds [] Review.empty |> Expect.equal [ "av-tray-x", "av-tray-comment" ]
                         , \_ ->
                             Review.trayIds (marks (apply [ Review.Pick 12 ])) (apply [ Review.Pick 12 ])
@@ -601,7 +605,7 @@ suite =
             , test "without a review to write (an image's own viewer, a reader who cannot) there is no dock" <|
                 \_ ->
                     Viewer.view
-                        { shown = shown, at = 0, loaded = Set.empty, failed = Set.empty, close = Other, step = \_ _ -> Other, loadedMsg = \_ -> Other, failedMsg = \_ -> Other, tab = \_ -> Other, move = \_ _ _ -> Other, jump = Go, review = Nothing }
+                        { shown = shown, at = 0, loaded = Set.empty, failed = Set.empty, stages = Viewer.noStages, chosen = Nothing, stagedMsg = \_ _ -> Other, setMode = \_ -> Other, close = Other, step = \_ _ -> Other, loadedMsg = \_ -> Other, failedMsg = \_ -> Other, tab = \_ -> Other, move = \_ _ _ -> Other, jump = Go, review = Nothing }
                         |> Query.fromHtml
                         |> Expect.all
                             [ Query.findAll [ class "av-viewer-dock" ] >> Query.count (Expect.equal 0)

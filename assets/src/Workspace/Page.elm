@@ -50,6 +50,7 @@ A host embeds it as any page of its own: `init` on a Workspace address
 
 -}
 
+import Browser.Dom
 import Browser.Events
 import Dict
 import File exposing (File)
@@ -241,6 +242,13 @@ type alias Model =
     , viewer : Maybe Int
     , viewerLoaded : Set Int
     , viewerFailed : Set Int
+
+    -- The size each of the viewer's stages last said it has, and the
+    -- mode the reader chose for the open image (`Viewer.look`): the
+    -- choice goes when the viewer moves to another image, the sizes
+    -- when it closes.
+    , viewerStages : Viewer.Stages
+    , viewerChosen : Maybe Viewer.Mode
     , answering : Maybe Int
     , renaming : Maybe String
     , now : Int
@@ -549,6 +557,8 @@ initPlain config at =
             , viewer = Nothing
             , viewerLoaded = Set.empty
             , viewerFailed = Set.empty
+            , viewerStages = Viewer.noStages
+            , viewerChosen = Nothing
             , answering = Nothing
             , renaming = Nothing
             , now = 0
@@ -903,6 +913,11 @@ type Msg
     | ReviewItem String Int
     | ReviewSent Int (Result Api.Error Message)
     | ViewerKey Review.Key
+    | ViewerStaged Bool Viewer.Stage
+    | ViewerMode Viewer.Mode (Maybe String)
+    | ViewerToggleMode String
+    | ViewerScroll Viewer.Scroll
+    | ViewerScrolled
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -910,24 +925,38 @@ no longer holds (a refetch that kept only the newest page, a thread
 moved on) closes it, its history entry with it, so the viewer is never
 open without being on screen. The simpler of the two correct answers
 (rather than a snapshot of the images kept while it is open): what the
-reader sees is always the thread's.
+reader sees is always the thread's. And one for its modes: a mode chosen
+(Fit or Full width) is the open image's alone, so it goes when the
+viewer moves to another image, and the stages' sizes go when it closes
+(a window may be another size by the next opening).
 -}
 update : Msg -> Model -> ( Model, Cmd Msg, Out )
 update msg model =
     let
-        ( next, cmd, out ) =
+        ( moved, cmd, out ) =
             updatePage msg model
+
+        next =
+            if moved.viewer == model.viewer then
+                moved
+
+            else
+                { moved | viewerChosen = Nothing }
     in
     case next.viewer of
         Just imageId ->
             if Viewer.indexOf imageId (shownImages next) == Nothing then
-                ( { next | viewer = Nothing, reviewTray = False, viewerFrom = Nothing }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
+                ( { next | viewer = Nothing, reviewTray = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
 
             else
                 ( next, cmd, out )
 
         Nothing ->
-            ( next, cmd, out )
+            if next.viewerStages == Viewer.noStages then
+                ( next, cmd, out )
+
+            else
+                ( { next | viewerStages = Viewer.noStages }, cmd, out )
 
 
 updatePage : Msg -> Model -> ( Model, Cmd Msg, Out )
@@ -1443,10 +1472,11 @@ updatePage msg model =
                                 -- The arrow that was pressed (or held the
                                 -- focus) is disabled at the end: the focus
                                 -- goes to the dialog, never out of it.
+                                -- So is the stage, which goes with its image.
                                 spent =
                                     case source of
                                         Just arrowId ->
-                                            not (List.member arrowId (Viewer.controls nextAt (List.length shown)))
+                                            arrowId == Viewer.stageId || not (List.member arrowId (Viewer.controls nextAt (List.length shown)))
 
                                         Nothing ->
                                             False
@@ -1487,10 +1517,11 @@ updatePage msg model =
                                             shown |> List.filter (\s -> s.image.id == next) |> List.head |> Maybe.andThen .grid
 
                                         -- The control pressed is spent at the edge: the focus to the dialog.
+                                        -- So is the stage, which goes with its image.
                                         spent =
                                             case ( source, landed ) of
-                                                ( Just _, Just lg ) ->
-                                                    Viewer.gridTarget lg dx dy == Nothing
+                                                ( Just from, Just lg ) ->
+                                                    from == Viewer.stageId || Viewer.gridTarget lg dx dy == Nothing
 
                                                 _ ->
                                                     False
@@ -1562,6 +1593,60 @@ updatePage msg model =
 
                 Review.NoKey ->
                     ( model, Cmd.none, NoOut )
+
+        ViewerStaged reviewed stage ->
+            ( { model | viewerStages = Viewer.staged reviewed stage model.viewerStages }, Cmd.none, NoOut )
+
+        -- The open image's mode, chosen. A stage that stops scrolling
+        -- stops taking the focus: the dialog has it then.
+        ViewerMode mode source ->
+            ( { model | viewerChosen = Just mode }
+            , if mode == Viewer.Fit && source == Just Viewer.stageId then
+                workspaceFocus Viewer.dialogId
+
+              else
+                Cmd.none
+            , NoOut
+            )
+
+        ViewerToggleMode source ->
+            case viewerLook model of
+                Just { mode, differ } ->
+                    if differ then
+                        update
+                            (ViewerMode
+                                (case mode of
+                                    Viewer.Fit ->
+                                        Viewer.FullWidth
+
+                                    Viewer.FullWidth ->
+                                        Viewer.Fit
+                                )
+                                (Just source)
+                            )
+                            model
+
+                    else
+                        ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        ViewerScroll scroll ->
+            ( model
+            , Browser.Dom.getViewportOf Viewer.stageId
+                |> Task.andThen
+                    (\at ->
+                        Browser.Dom.setViewportOf Viewer.stageId
+                            0
+                            (Viewer.scrollTo scroll { top = at.viewport.y, view = at.viewport.height, whole = at.scene.height })
+                    )
+                |> Task.attempt (\_ -> ViewerScrolled)
+            , NoOut
+            )
+
+        ViewerScrolled ->
+            ( model, Cmd.none, NoOut )
 
         ReviewMsg gridId Review.Send ->
             let
@@ -2197,6 +2282,38 @@ stashReview me gridId draft =
                 else
                     Review.encodeDraft draft
             }
+
+
+{-| The image the viewer is on, as the thread holds it.
+-}
+viewerOn : Model -> Maybe Viewer.Shown
+viewerOn model =
+    model.viewer
+        |> Maybe.andThen (\imageId -> shownImages model |> List.filter (\s -> s.image.id == imageId) |> List.head)
+
+
+{-| The open image is a grid's cell (Up and Down move down its pages).
+-}
+viewerOnGrid : Model -> Bool
+viewerOnGrid model =
+    (viewerOn model |> Maybe.andThen .grid) /= Nothing
+
+
+{-| How the open image is drawn (`Viewer.look`: its mode, and whether
+there is another), as the view decides it; Nothing for one that did not
+load, which has neither.
+-}
+viewerLook : Model -> Maybe Viewer.Look
+viewerLook model =
+    viewerOn model
+        |> Maybe.andThen
+            (\s ->
+                if Set.member s.image.id model.viewerFailed then
+                    Nothing
+
+                else
+                    Viewer.look model.viewerStages (viewerCell model /= Nothing) model.viewerChosen s.image
+            )
 
 
 {-| The viewer is on screen: an image open that the thread holds. Its
@@ -3738,23 +3855,44 @@ subscriptions model =
             -- at the ends); the arrow that had the focus says so.
             -- On a grid under review (`Review.key`): P picks, the arrows
             -- are a text field's own while one has the focus, and Escape
-            -- leaves a field, then the tray, then the viewer.
+            -- leaves a field, then the tray, then the viewer. And the
+            -- viewer's own (`Viewer.key`): F for the image's mode, and
+            -- the keys that scroll an image at its full width.
             Browser.Events.onKeyDown
-                (Review.pressedDecoder
+                (D.map2 (\pressed shift -> { pressed = pressed, shift = shift })
+                    Review.pressedDecoder
+                    (D.oneOf [ D.field "shiftKey" D.bool, D.succeed False ])
                     |> D.andThen
-                        (\pressed ->
-                            case Review.key { reviewing = viewerCell model /= Nothing, tray = model.reviewTray } pressed of
-                                Review.NoKey ->
+                        (\event ->
+                            case
+                                Viewer.key
+                                    { reviewing = viewerCell model /= Nothing
+                                    , tray = model.reviewTray
+                                    , grid = viewerOnGrid model
+                                    , look = viewerLook model
+                                    }
+                                    event
+                            of
+                                Viewer.NoKey ->
                                     D.fail "other"
 
-                                Review.CloseViewer ->
+                                Viewer.ScrollBy scroll ->
+                                    D.succeed (ViewerScroll scroll)
+
+                                Viewer.ToggleMode ->
+                                    D.succeed (ViewerToggleMode event.pressed.id)
+
+                                Viewer.Shared Review.NoKey ->
+                                    D.fail "other"
+
+                                Viewer.Shared Review.CloseViewer ->
                                     D.succeed Escape
 
                                 -- The arrow that had the focus says so.
-                                Review.Move dx dy ->
-                                    D.succeed (ViewerMove dx dy (Just pressed.id))
+                                Viewer.Shared (Review.Move dx dy) ->
+                                    D.succeed (ViewerMove dx dy (Just event.pressed.id))
 
-                                other ->
+                                Viewer.Shared other ->
                                     D.succeed (ViewerKey other)
                         )
                 )
@@ -6286,6 +6424,10 @@ viewerView model =
                         , at = at
                         , loaded = model.viewerLoaded
                         , failed = model.viewerFailed
+                        , stages = model.viewerStages
+                        , chosen = model.viewerChosen
+                        , stagedMsg = ViewerStaged
+                        , setMode = \mode -> ViewerMode mode Nothing
                         , close = CloseImage
                         , step = ViewerStep
                         , loadedMsg = ViewerLoaded

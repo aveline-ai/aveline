@@ -19,9 +19,11 @@
 # stranger; the deployer's key minted in the page and the agent driven
 # with it; live messages, an image, a reaction, a card the member cannot
 # ship, approved and spent, a release, a form, a mock grid reviewed (a
-# pick, a note, the draft across a reload, sent, read by the agent), the
-# bell, pin, archive, another workspace, the unknown page.
-1 test-chat    # 14s (bin/check --browser on port 4784, a fresh database, 2026-12-11)
+# pick, a note, the draft across a reload, sent, read by the agent), a
+# long screenshot in the viewer (full width, scrolled, fitted, and as a
+# grid's cell over the dock and a phone's keyboard), the bell, pin,
+# archive, another workspace, the unknown page.
+1 test-chat    # 29s (bin/check --smokes on port 4786, a fresh database, 2026-12-14)
 # A workspace's Docs and Queries against the real server: a doc made and
 # edited (a person, then the deployer through its key), History's authors,
 # a search finding a question, a doc in the chat, a tag's position, a

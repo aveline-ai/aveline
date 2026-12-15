@@ -1,13 +1,26 @@
 module Workspace.Viewer exposing
     ( Config
     , GridAt
+    , Key(..)
+    , Look
+    , Mode(..)
     , Reviewing
+    , Scroll(..)
     , Shown
+    , Stage
+    , Stages
     , controls
     , dialogId
     , gridTarget
     , indexOf
+    , key
+    , look
     , neighbour
+    , noStages
+    , scrollTo
+    , sizing
+    , stageId
+    , staged
     , tabIds
     , tabTarget
     , view
@@ -25,6 +38,12 @@ The zoom and the pan, the pinch, the wheel and the swipe are the
 (keyed by its id), so a new image always starts fitted; a swipe comes
 back as a `viewerswipe` event. Only the open image and its two neighbours
 load.
+
+A long image (a full page's screenshot) fitted to the screen is a thin
+strip nobody can read, so each image opens in one of two modes (`Mode`,
+decided by `sizing` from its stored size and the stage's): fitted, or at
+its full width and scrolling down inside the stage. One button in the
+bar (and F) changes the open image's mode; `key` is the viewer's key map.
 
 On a grid's cell a person may review (`Config`'s `review`), the viewer
 also carries the review's dock (Pick, the note, the tray's button), its
@@ -105,11 +124,278 @@ gridTarget g dx dy =
         go (g.variant + dx) (g.page + dy)
 
 
+{-| How the open image is laid out in the stage: fitted whole (and then
+zoomed and panned by `<av-zoom>`), or at its full width, scrolling down.
+-}
+type Mode
+    = Fit
+    | FullWidth
+
+
+{-| The stage's size in CSS pixels, as `<av-zoom>` measures it
+(`viewerstage`).
+-}
+type alias Stage =
+    { w : Float, h : Float }
+
+
+{-| The last size each of the viewer's two stages said it has: a plain
+image's, and the shorter one over a review's dock. Kept apart so the
+mode of an image is decided from its own stage before it is drawn.
+-}
+type alias Stages =
+    { plain : Maybe Stage, review : Maybe Stage }
+
+
+noStages : Stages
+noStages =
+    { plain = Nothing, review = Nothing }
+
+
+{-| A stage said its size (`reviewing`: the one over a review's dock).
+-}
+staged : Bool -> Stage -> Stages -> Stages
+staged reviewing stage stages =
+    if reviewing then
+        { stages | review = Just stage }
+
+    else
+        { stages | plain = Just stage }
+
+
+{-| The rule (docs/client.md, "The image viewer"). Full width is the
+image's own width or the stage's, whichever is less: an image is never
+enlarged. The two modes differ when the image at full width is taller
+than the stage (by a pixel or more); otherwise fitted is full width and
+there is nothing to choose.
+
+An image opens at full width when both hold, and fitted otherwise:
+
+  - it is long: more than two and a half times as tall as it is wide.
+    No single screen is that shape (the tallest phones are 2.44), so one
+    phone's screenshot, at any pixel density, always opens fitted: a
+    mock of a phone drawn at three pixels a point is 1170 wide and must
+    not open three screens tall.
+  - fitted, it would be drawn at less than half its full width.
+
+At exactly two and a half, or exactly half: fitted. A size that is not
+known (zero, of the image or of the stage) is fitted, with nothing to
+choose.
+
+-}
+sizing : { a | width : Int, height : Int } -> Stage -> { opens : Mode, differ : Bool }
+sizing natural stage =
+    let
+        w =
+            toFloat natural.width
+
+        h =
+            toFloat natural.height
+
+        full =
+            min w stage.w
+
+        -- Fitted, a taller image is `w * stage.h / h` wide: compared by
+        -- multiplying, so a whole-number case is exact.
+        differ =
+            full * h >= w * (stage.h + 1)
+
+        long =
+            2 * natural.height > 5 * natural.width
+
+        small =
+            2 * w * stage.h < full * h
+    in
+    if natural.width <= 0 || natural.height <= 0 || stage.w <= 0 || stage.h <= 0 then
+        { opens = Fit, differ = False }
+
+    else if differ && long && small then
+        { opens = FullWidth, differ = True }
+
+    else
+        { opens = Fit, differ = differ }
+
+
+{-| How the open image is drawn now, and whether the other mode would
+draw it differently (the toggle is live only then).
+-}
+type alias Look =
+    { mode : Mode, differ : Bool }
+
+
+{-| The open image's look: the mode the rule opens it in, or the one the
+reader chose for it (`chosen`) where there is a choice. Nothing until
+its stage has said its size.
+-}
+look : Stages -> Bool -> Maybe Mode -> { a | width : Int, height : Int } -> Maybe Look
+look stages reviewing chosen natural =
+    (if reviewing then
+        stages.review
+
+     else
+        stages.plain
+    )
+        |> Maybe.map
+            (\stage ->
+                let
+                    sized =
+                        sizing natural stage
+                in
+                { mode =
+                    if sized.differ then
+                        chosen |> Maybe.withDefault sized.opens
+
+                    else
+                        sized.opens
+                , differ = sized.differ
+                }
+            )
+
+
+{-| A move of a scrolling image: by lines, by screens, to an end.
+-}
+type Scroll
+    = Lines Int
+    | Screens Int
+    | ToTop
+    | ToBottom
+
+
+{-| Where a scroll lands: `top` of `view` pixels shown of `whole`. A line
+is 40 pixels, a screen most of what is shown (so a line or two carries
+over); never past an end.
+-}
+scrollTo : Scroll -> { top : Float, view : Float, whole : Float } -> Float
+scrollTo scroll at =
+    let
+        to =
+            case scroll of
+                Lines n ->
+                    at.top + toFloat n * 40
+
+                Screens n ->
+                    at.top + toFloat n * max 40 (at.view * 0.85)
+
+                ToTop ->
+                    0
+
+                ToBottom ->
+                    at.whole
+    in
+    clamp 0 (max 0 (at.whole - at.view)) to
+
+
+{-| What a key is to the viewer: one of the review's (`Review.key`:
+Escape, Enter in the note, the arrows, P), a scroll of the open image,
+its mode's toggle, or nothing.
+-}
+type Key
+    = Shared Review.Key
+    | ScrollBy Scroll
+    | ToggleMode
+    | NoKey
+
+
+{-| The viewer's key map (docs/client.md, "The image viewer"). Everything
+`Review.key` decides stays as it decides it: Escape, Enter in the note,
+P, and the arrows (Left and Right move between images, or across a
+grid's variants; Up and Down move down a grid's pages, scrollable or
+not). The viewer's own keys are never a text field's, never the tray's,
+and never taken with Ctrl, Alt or the command key held:
+
+  - F changes the open image's mode, where the two modes differ.
+  - On an image that scrolls: PageDown and Space a screen down, PageUp
+    and Shift with Space a screen up, Home and End to the ends; off a
+    grid, where Up and Down move nothing, they scroll by a line.
+    Space on a button or a link is that control's press. While the
+    scrolling stage itself has the focus these are the browser's own
+    (it scrolls what has the focus), and are not taken twice.
+
+-}
+key : { reviewing : Bool, tray : Bool, grid : Bool, look : Maybe Look } -> { pressed : Review.Pressed, shift : Bool } -> Key
+key state event =
+    let
+        pressed =
+            event.pressed
+
+        free =
+            not (pressed.tag == "INPUT" || pressed.tag == "TEXTAREA") && not state.tray && not pressed.held
+
+        scrolls =
+            (state.look |> Maybe.map .mode) == Just FullWidth
+
+        toggles =
+            (state.look |> Maybe.map .differ) == Just True
+
+        -- The focused stage scrolls itself.
+        mine =
+            free && scrolls && pressed.id /= stageId
+
+        onControl =
+            pressed.tag == "BUTTON" || pressed.tag == "A"
+
+        scroll by =
+            if mine then
+                ScrollBy by
+
+            else
+                NoKey
+    in
+    case Review.key { reviewing = state.reviewing, tray = state.tray } pressed of
+        Review.Move 0 dy ->
+            if state.grid then
+                Shared (Review.Move 0 dy)
+
+            else
+                scroll (Lines dy)
+
+        Review.NoKey ->
+            case pressed.key of
+                "PageDown" ->
+                    scroll (Screens 1)
+
+                "PageUp" ->
+                    scroll (Screens -1)
+
+                "Home" ->
+                    scroll ToTop
+
+                "End" ->
+                    scroll ToBottom
+
+                " " ->
+                    if onControl then
+                        NoKey
+
+                    else if event.shift then
+                        scroll (Screens -1)
+
+                    else
+                        scroll (Screens 1)
+
+                _ ->
+                    if (pressed.key == "f" || pressed.key == "F") && toggles && free then
+                        ToggleMode
+
+                    else
+                        NoKey
+
+        other ->
+            Shared other
+
+
 type alias Config msg =
     { shown : List Shown
     , at : Int
     , loaded : Set Int
     , failed : Set Int
+
+    -- The stages' sizes as they said them (`staged`), and the mode the
+    -- reader chose for the open image, if they chose one.
+    , stages : Stages
+    , chosen : Maybe Mode
+    , stagedMsg : Bool -> Stage -> msg
+    , setMode : Mode -> msg
     , close : msg
     , step : Int -> Maybe String -> msg
     , loadedMsg : Int -> msg
@@ -183,16 +469,33 @@ controls at count =
 
 
 {-| The controls Tab walks: the viewer's own and, on a grid under review,
-the dock's after them; while the tray is open, the tray's alone.
+the dock's after them; while the tray is open, the tray's alone. Where
+the image has two modes (`toggles`) the mode's button comes first, as
+it does in the bar; while the image scrolls in the stage (`scrolls`)
+the stage itself comes after the bar's.
 -}
-tabIds : { at : Int, count : Int, reviewing : Bool, tray : Maybe (List String) } -> List String
+tabIds : { at : Int, count : Int, reviewing : Bool, toggles : Bool, scrolls : Bool, tray : Maybe (List String) } -> List String
 tabIds state =
     case state.tray of
         Just ids ->
             ids
 
         Nothing ->
-            controls state.at state.count
+            (if state.toggles then
+                [ modeId ]
+
+             else
+                []
+            )
+                ++ List.concatMap
+                    (\control ->
+                        if control == "av-viewer-x" && state.scrolls then
+                            [ control, stageId ]
+
+                        else
+                            [ control ]
+                    )
+                    (controls state.at state.count)
                 ++ (if state.reviewing then
                         Review.dockIds
 
@@ -239,6 +542,19 @@ dialogId =
     "av-viewer-root"
 
 
+{-| The stage's id: what scrolls, and takes the focus, while the image is
+at its full width.
+-}
+stageId : String
+stageId =
+    "av-viewer-stage"
+
+
+modeId : String
+modeId =
+    "av-viewer-mode"
+
+
 view : Config msg -> Html msg
 view config =
     case List.drop config.at config.shown |> List.head of
@@ -275,11 +591,28 @@ view config =
                 trayOpen =
                     reviewing |> Maybe.map (\r -> r.with.tray) |> Maybe.withDefault False
 
+                -- How the image is drawn: nothing until its stage has
+                -- said its size (and the image is not shown until then).
+                drawn =
+                    if failed then
+                        Just { mode = Fit, differ = False }
+
+                    else
+                        look config.stages (reviewing /= Nothing) config.chosen img
+
+                scrolls =
+                    (drawn |> Maybe.map .mode) == Just FullWidth
+
+                differ =
+                    (drawn |> Maybe.map .differ) == Just True
+
                 ids =
                     tabIds
                         { at = config.at
                         , count = count
                         , reviewing = reviewing /= Nothing
+                        , toggles = differ
+                        , scrolls = scrolls
                         , tray =
                             case reviewing of
                                 Just r ->
@@ -317,15 +650,15 @@ view config =
                                 )
                         )
 
-                arrow by key label icon enabled =
+                arrow by name label icon enabled =
                     Html.button
                         [ A.type_ "button"
-                        , class ("av-viewer-nav is-" ++ key)
-                        , id ("av-viewer-" ++ key)
+                        , class ("av-viewer-nav is-" ++ name)
+                        , id ("av-viewer-" ++ name)
                         , A.disabled (not enabled)
                         , A.attribute "aria-label" label
                         , A.attribute "data-tip" label
-                        , E.onClick (config.step by (Just ("av-viewer-" ++ key)))
+                        , E.onClick (config.step by (Just ("av-viewer-" ++ name)))
                         ]
                         [ Icon.icon icon Icon.S24 ]
 
@@ -379,6 +712,61 @@ view config =
                           else
                             Html.span [ class "av-viewer-words" ] [ Html.text current.words ]
                         ]
+                    , Html.button
+                        ([ A.type_ "button"
+                         , class "av-viewer-btn"
+                         , id modeId
+                         , A.attribute "aria-label" "Full width"
+                         , A.attribute "aria-pressed" (bool scrolls)
+                         , A.attribute "aria-disabled" (bool (not differ))
+                         , A.attribute "aria-keyshortcuts" "F"
+
+                         -- With nothing to choose it says so and Tab passes it by; it is
+                         -- never `disabled`, which would drop the focus it may be holding
+                         -- (and the keys with it) when the viewer moves on.
+                         , A.tabindex
+                            (if differ then
+                                0
+
+                             else
+                                -1
+                            )
+                         , A.attribute "data-tip"
+                            (if not differ then
+                                "Already at full width"
+
+                             else if scrolls then
+                                "Fit to screen (F)"
+
+                             else
+                                "Full width (F)"
+                            )
+                         ]
+                            ++ (if differ then
+                                    [ E.onClick
+                                        (config.setMode
+                                            (if scrolls then
+                                                Fit
+
+                                             else
+                                                FullWidth
+                                            )
+                                        )
+                                    ]
+
+                                else
+                                    []
+                               )
+                        )
+                        [ Icon.icon
+                            (if scrolls then
+                                "arrows-pointing-in"
+
+                             else
+                                "arrows-pointing-out"
+                            )
+                            Icon.S20
+                        ]
                     , Html.a
                         [ class "av-viewer-btn"
                         , id "av-viewer-orig"
@@ -403,12 +791,18 @@ view config =
                     [ class "av-viewer-frame", A.attribute "data-close" "1" ]
                     [ ( String.fromInt img.id
                       , Html.node "av-zoom"
-                            [ class "av-viewer-stage"
-                            , classList [ ( "is-loaded", loaded ), ( "is-failed", failed ) ]
-                            , A.attribute "data-close" "1"
-                            , A.attribute "data-w" (String.fromInt img.width)
-                            , A.attribute "data-h" (String.fromInt img.height)
-                            , E.on "viewerswipe"
+                            ([ class "av-viewer-stage"
+                             , classList [ ( "is-loaded", loaded ), ( "is-failed", failed ), ( "in-grid", current.grid /= Nothing ) ]
+                             , id stageId
+                             , A.attribute "data-close" "1"
+                             , A.attribute "data-w" (String.fromInt img.width)
+                             , A.attribute "data-h" (String.fromInt img.height)
+                             , E.on "viewerstage"
+                                (D.map2 (\w h -> config.stagedMsg (reviewing /= Nothing) { w = w, h = h })
+                                    (D.at [ "detail", "w" ] D.float)
+                                    (D.at [ "detail", "h" ] D.float)
+                                )
+                             , E.on "viewerswipe"
                                 (D.at [ "detail" ] D.int
                                     |> D.map
                                         (\by ->
@@ -419,13 +813,33 @@ view config =
                                                 config.step by Nothing
                                         )
                                 )
-                            , E.on "viewerswipev" (D.at [ "detail" ] D.int |> D.map (\by -> config.move 0 by Nothing))
-                            ]
+                             , E.on "viewerswipev" (D.at [ "detail" ] D.int |> D.map (\by -> config.move 0 by Nothing))
+                             ]
+                                ++ (case drawn of
+                                        Just { mode } ->
+                                            case mode of
+                                                Fit ->
+                                                    [ A.attribute "data-mode" "fit" ]
+
+                                                -- What scrolls takes the focus and says what it is.
+                                                FullWidth ->
+                                                    [ A.attribute "data-mode" "full"
+                                                    , A.tabindex 0
+                                                    , A.attribute "role" "group"
+                                                    , A.attribute "aria-label" "The image at full width: it scrolls"
+                                                    ]
+
+                                        Nothing ->
+                                            []
+                                   )
+                            )
                             (if failed then
                                 [ Html.p [ class "av-viewer-failed" ] [ Html.text "This image didn't load." ] ]
 
                              else
-                                [ Html.img
+                                [ -- How far down a scrolling image is (drawn by <av-zoom>; no sign while fitted).
+                                  Html.span [ class "av-viewer-pos", A.attribute "aria-hidden" "true" ] [ Html.span [ class "av-viewer-pos-thumb" ] [] ]
+                                , Html.img
                                     [ class "av-viewer-img"
                                     , A.src img.url
                                     , A.alt ""
@@ -479,6 +893,15 @@ view config =
                 ]
 
 
+bool : Bool -> String
+bool b =
+    if b then
+        "true"
+
+    else
+        "false"
+
+
 nameAt : List String -> Int -> String
 nameAt names i =
     List.drop i names |> List.head |> Maybe.withDefault ""
@@ -511,15 +934,15 @@ gridControls config g draft =
                         ""
                    )
 
-        nav dx dy key label icon =
+        nav dx dy name label icon =
             Html.button
                 [ A.type_ "button"
-                , class ("av-viewer-nav is-" ++ key)
-                , id ("av-viewer-" ++ key)
+                , class ("av-viewer-nav is-" ++ name)
+                , id ("av-viewer-" ++ name)
                 , A.disabled (gridTarget g dx dy == Nothing)
                 , A.attribute "aria-label" label
                 , A.attribute "data-tip" label
-                , E.onClick (config.move dx dy (Just ("av-viewer-" ++ key)))
+                , E.onClick (config.move dx dy (Just ("av-viewer-" ++ name)))
                 ]
                 [ Icon.icon icon Icon.S24 ]
 

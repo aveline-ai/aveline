@@ -92,6 +92,14 @@ is always laid out there for what was said; the words are clamped to the
 box, never the box grown to the words. A rail's foot (Skills' last sync)
 is one fixed line under the rows, cut with an ellipsis.
 
+A pane that scrolls inside a full-screen layer (the viewer's stage, at
+full width) scrolls by the browser, draws no scrollbar of the browser's
+(it takes width on one system and shows nothing on another) and says
+where it is with a thin thumb the layer draws over it
+(`.av-viewer-pos`); it takes the focus, with a name, so the keys reach
+it. What floats over its ends is cleared by room at the ends of what
+scrolls, not by moving the floating thing.
+
 The skeleton is sized once: a number that two parts of the page must
 agree on (the rail's width for the frame and the top bar; the head's
 height for the rail and the content) is one custom property both read,
