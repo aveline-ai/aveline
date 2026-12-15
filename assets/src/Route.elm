@@ -77,7 +77,8 @@ fromUrlWith sections url =
 Inside a workspace it is the workspace's name, then the section, and no
 product name: "Oskol · Chat" (a narrow tab keeps the start, which is what
 tells two workspaces' tabs apart). The name is the workspace's name, never
-its slug, and it is not cut: the browser does that. What is open in the
+its slug, with its first letter in upper case ("oskol" is "Oskol"), and it
+is not cut: the browser does that. What is open in the
 section (a thread, a doc, a query, a skill) is not in it. While the name is
 not known (`Nothing`: the session has not said it) it is "Aveline".
 
@@ -96,7 +97,7 @@ title workspaceName route =
         Workspace _ at ->
             case workspaceName of
                 Just name ->
-                    name ++ " · " ++ Sections.label at
+                    capitalized name ++ " · " ++ Sections.label at
 
                 Nothing ->
                     "Aveline"
@@ -109,3 +110,24 @@ title workspaceName route =
 
         NotFound ->
             "Not found · Aveline"
+
+
+{-| The name as the tab says it (and only the tab): its first code point
+in upper case when that is one code point too, the rest as written. So
+"oskol" is "Oskol" and "iOS club" is "IOS club"; a digit, an emoji or a
+sign has no upper case and stays; "ß" (whose upper case is "SS") stays.
+`AvelineWeb.Title` has the same rule and the same table.
+-}
+capitalized : String -> String
+capitalized name =
+    case String.uncons name of
+        Just ( first, rest ) ->
+            case String.toList (String.toUpper (String.fromChar first)) of
+                [ upper ] ->
+                    String.cons upper rest
+
+                _ ->
+                    name
+
+        Nothing ->
+            name

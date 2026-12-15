@@ -113,6 +113,39 @@ suite =
                     [ W.Inbox, W.Thread 1, W.Thread 2 ]
                         |> List.map (\at -> Route.title (Just "Oskol") (Workspace "oskol" at))
                         |> Expect.equal (List.repeat 3 "Oskol · Chat")
+            , test "the name's first letter is in upper case, the rest as written (the rows of title_test.exs)" <|
+                \_ ->
+                    let
+                        rows =
+                            [ ( "oskol", "Oskol" )
+                            , ( "aveline", "Aveline" )
+                            , ( "iOS club", "IOS club" )
+                            , ( "Oskol", "Oskol" )
+                            , ( "OSKOL", "OSKOL" )
+                            , ( "o", "O" )
+                            , ( "", "" )
+                            , ( "9 lives", "9 lives" )
+                            , ( "🚀 rockets", "🚀 rockets" )
+                            , ( "-dash", "-dash" )
+                            , ( " space", " space" )
+                            , ( "(paren)", "(paren)" )
+                            , ( "élan", "Élan" )
+                            , ( "élan", "Élan" )
+                            , ( "ñu", "Ñu" )
+                            , ( "жук", "Жук" )
+                            , ( "ωmega", "Ωmega" )
+                            , ( "ǆ", "Ǆ" )
+                            , ( "ıstanbul", "Istanbul" )
+                            , ( "𐐨x", "𐐀x" )
+                            , ( "ßeta", "ßeta" )
+                            , ( "ŉ", "ŉ" )
+                            , ( "ﬁsh", "ﬁsh" )
+                            , ( "日本", "日本" )
+                            ]
+                    in
+                    rows
+                        |> List.map (\( name, _ ) -> Route.title (Just name) (Workspace "w" W.Inbox))
+                        |> Expect.equal (List.map (\( _, said ) -> said ++ " · Chat") rows)
             , test "the name, never the slug, and no product name" <|
                 \_ -> Route.title (Just "Oskol Mining") (Workspace "oskol" W.Inbox) |> Expect.equal "Oskol Mining · Chat"
             , test "while the name is not known: Aveline" <|
@@ -123,8 +156,8 @@ suite =
                         |> Expect.equal []
             , test "a very long name is not cut (the browser does that)" <|
                 \_ ->
-                    Route.title (Just (String.repeat 200 "n")) (Workspace "n" W.Releases)
-                        |> Expect.equal (String.repeat 200 "n" ++ " · Releases")
+                    Route.title (Just (String.repeat 200 "N")) (Workspace "n" W.Releases)
+                        |> Expect.equal (String.repeat 200 "N" ++ " · Releases")
             , test "a name is said as it is written" <|
                 \_ -> Route.title (Just "A · B <b>") (Workspace "ab" W.Team) |> Expect.equal "A · B <b> · Team"
             , test "outside a workspace the titles are as they were, whatever name is given" <|
