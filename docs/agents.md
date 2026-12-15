@@ -149,8 +149,10 @@ the terminal.
   feedback kept word for word).
 - **Search before acting, questions first**: `aveline questions --q
   "gate command"`, then the docs (`aveline docs --q "gate command"`,
-  `--tag status:todo`); each result's snippets say whether it is the one;
-  read a section (`aveline doc get <slug> --section "Heading"`) or the whole.
+  `--tag status:todo`; several with commas: any of one scope, all of the
+  others, so `--tag status:todo,status:doing,area:api`); each result's
+  snippets say whether it is the one; read a section (`aveline doc get
+  <slug> --section "Heading"`) or the whole.
   Search sees this workspace's docs only.
 - **A why on every write**: every version says why (`--why`, one line:
   what changed and who asked, with the thread); the server refuses one

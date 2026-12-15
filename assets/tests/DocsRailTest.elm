@@ -13,7 +13,7 @@ import Html.Attributes
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
-import Test.Html.Selector exposing (Selector, attribute, id, text)
+import Test.Html.Selector exposing (Selector, attribute, class, id, tag, text)
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsMenus as Menus
 import Workspace.DocsPane as Docs exposing (Msg(..))
@@ -101,16 +101,9 @@ answer items tally model =
     step (GotList model.asked False (Ok { docs = items, more = Nothing, answers = [], tally = tally, view = Nothing })) model
 
 
-{-| The answer to what opening Filter asks: how many now.
--}
-recounted : Maybe Tally -> Docs.Model -> Docs.Model
-recounted tally model =
-    step (GotCounts model.asked (Ok { docs = [], more = Nothing, answers = [], tally = tally, view = Nothing })) model
-
-
-counts : Int -> Int -> List ( String, Int ) -> Maybe Tally
-counts n total each =
-    Just { count = n, total = total, tags = Just (Dict.fromList each) }
+counts : Int -> Int -> Maybe Tally
+counts n total =
+    Just { count = n, total = total }
 
 
 rail : Docs.Model -> Query.Single Msg
@@ -140,7 +133,7 @@ truth =
             \_ ->
                 let
                     on =
-                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 [])
+                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6)
                 in
                 Expect.all
                     [ \_ -> on |> named "API"
@@ -152,12 +145,12 @@ truth =
                     ]
                     ()
         , test "a doc's address loaded afresh names no view: All docs" <|
-            \_ -> start (DocPage "deploys") |> answer [ item ] (counts 30 30 []) |> Expect.all [ named "All docs", missing "av-on" ]
+            \_ -> start (DocPage "deploys") |> answer [ item ] (counts 30 30) |> Expect.all [ named "All docs", missing "av-on" ]
         , test "another view starts clean; the same one's docs keep what was added" <|
             \_ ->
                 let
                     narrowed =
-                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 []) |> step (Filter "decision") |> step (Typed "x")
+                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6) |> step (Filter "decision") |> step (Typed "x")
                 in
                 Expect.all
                     [ \_ -> narrowed |> visit (DocPage "deploys") |> .filter |> Expect.equal [ "decision" ]
@@ -193,7 +186,7 @@ oneFilter : Test
 oneFilter =
     let
         on =
-            start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 []) |> step OpenViews
+            start (DocView "api" Nothing) |> answer [ item ] (counts 6 6) |> step OpenViews
 
         runs =
             view "runs" "Runbooks" [ "runbook" ]
@@ -233,7 +226,7 @@ oneFilter =
             \_ ->
                 let
                     told =
-                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, answers = [], tally = counts 2 2 [], view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
+                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, answers = [], tally = counts 2 2, view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
                 in
                 Expect.all
                     [ named "The API"
@@ -252,14 +245,14 @@ tags =
             \_ ->
                 let
                     on =
-                        start DocList |> step (Filter "decision") |> step (Filter "status:open") |> answer [ item ] (counts 5 30 [])
+                        start DocList |> step (Filter "decision") |> step (Filter "status:open") |> answer [ item ] (counts 5 30)
                 in
                 Expect.all
                     [ \_ -> on |> rail |> Query.find [ id "av-on" ] |> Query.has [ text "decision", text "status:open", text "5 of 30 docs", text "Save as view", text "Clear" ]
                     , \_ -> on |> rail |> Query.find [ id "av-filter" ] |> Query.has [ text "2", aria "label" "Filter by tag, 2 on" ]
                     , \_ -> on |> rail |> Query.find [ id "av-on-decision" ] |> Event.simulate Event.click |> Event.expect (Unfilter "decision")
                     , \_ -> on |> step (Unfilter "decision") |> .filter |> Expect.equal [ "status:open" ]
-                    , \_ -> on |> step (Filter "status:done") |> .filter |> Expect.equal [ "decision", "status:done" ]
+                    , \_ -> on |> step (Filter "status:done") |> .filter |> Expect.equal [ "decision", "status:open", "status:done" ]
                     , \_ -> on |> step (Typed "x") |> step ClearFilter |> (\m -> ( m.filter, m.query )) |> Expect.equal ( [], "" )
                     ]
                     ()
@@ -267,7 +260,7 @@ tags =
             \_ ->
                 let
                     chips =
-                        start (DocView "api" Nothing) |> step (Filter "decision") |> answer [ item ] (counts 2 6 []) |> rail |> Query.find [ id "av-on" ]
+                        start (DocView "api" Nothing) |> step (Filter "decision") |> answer [ item ] (counts 2 6) |> rail |> Query.find [ id "av-on" ]
                 in
                 Expect.all
                     [ Query.has [ text "area:api", text "edited within 30 days", text "decision", text "2 of 6 docs" ]
@@ -275,11 +268,46 @@ tags =
                     , Query.findAll [ id "av-on-decision" ] >> Query.count (Expect.equal 1)
                     ]
                     chips
+        , test "several of a scope are one chip, each taken off by itself; one left is a chip again" <|
+            \_ ->
+                let
+                    on =
+                        start DocList |> step (Filter "status:open") |> step (Filter "decision") |> step (Filter "status:done") |> answer [ item ] (counts 5 30)
+
+                    line =
+                        rail >> Query.find [ id "av-on" ]
+
+                    chips name is =
+                        line >> Query.findAll [ class name ] >> Query.count is
+                in
+                Expect.all
+                    [ chips "av-on-any" (Expect.equal 1)
+                    , chips "av-on-chip" (Expect.equal 1)
+                    , line >> Query.find [ class "av-on-any" ] >> Query.has [ text "status: ", text "open", text " or ", text "done", aria "label" "status: open or done" ]
+                    , line >> Query.find [ id "av-on-status:open" ] >> Query.has [ aria "label" "Remove status:open" ]
+                    , line >> Query.find [ id "av-on-status:open" ] >> Event.simulate Event.click >> Event.expect (Unfilter "status:open")
+                    , step (Unfilter "status:open") >> .filter >> Expect.equal [ "decision", "status:done" ]
+                    , step (Unfilter "status:open") >> chips "av-on-any" (Expect.equal 0)
+                    , step (Unfilter "status:open") >> line >> Query.find [ id "av-on-status:done" ] >> Query.has [ class "av-on-chip", text "status:done" ]
+                    ]
+                    on
+        , test "a view's own several of a scope read the same, with nothing to press" <|
+            \_ ->
+                let
+                    moving =
+                        start (DocView "moving" Nothing) |> viewsNow [ view "moving" "Moving" [ "status:open", "status:done", "decision" ] ] |> answer [ item ] (counts 5 5)
+                in
+                Expect.all
+                    [ rail >> Query.find [ class "av-on-any" ] >> Query.has [ text "status: ", text "open", text " or ", text "done" ]
+                    , rail >> Query.find [ id "av-on" ] >> Query.findAll [ tag "button" ] >> Query.count (Expect.equal 0)
+                    , step (Filter "area:api") >> rail >> Query.find [ class "av-on-any" ] >> Query.has [ class "is-own" ]
+                    ]
+                    moving
         , test "a number is never said of words it was not counted for" <|
             \_ ->
                 let
                     on =
-                        start DocList |> step (Filter "decision") |> answer (List.repeat 50 item) (counts 60 121 [])
+                        start DocList |> step (Filter "decision") |> answer (List.repeat 50 item) (counts 60 121)
 
                     said =
                         rail >> Query.find [ id "av-on-count" ]
@@ -288,20 +316,20 @@ tags =
                     [ said >> Query.has [ text "60 of 121 docs" ]
                     , step (Typed "c") >> said >> Query.has [ text "" ]
                     , step (Typed "c") >> rail >> Query.hasNot [ text "Best 50 of 60 docs" ]
-                    , step (Typed "cache") >> answer (List.repeat 20 item) (Just { count = 36, total = 121, tags = Nothing }) >> said >> Query.has [ text "Best 20 of 36 docs" ]
-                    , step (Typed "cache") >> answer [ item ] (Just { count = 1, total = 121, tags = Nothing }) >> step ClearFilter >> rail >> Query.hasNot [ text "1 of 121 docs" ]
+                    , step (Typed "cache") >> answer (List.repeat 20 item) (Just { count = 36, total = 121 }) >> said >> Query.has [ text "Best 20 of 36 docs" ]
+                    , step (Typed "cache") >> answer [ item ] (Just { count = 1, total = 121 }) >> step ClearFilter >> rail >> Query.hasNot [ text "1 of 121 docs" ]
                     ]
                     on
         , test "while a change is asked the rows stay, marked busy; an older answer is dropped" <|
             \_ ->
                 let
                     asked =
-                        start DocList |> answer [ item ] (counts 30 30 []) |> step (Filter "decision")
+                        start DocList |> answer [ item ] (counts 30 30) |> step (Filter "decision")
                 in
                 Expect.all
                     [ rail >> Query.find [ id "av-docs-rows" ] >> Query.has [ aria "busy" "true", text "Deploys" ]
                     , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, answers = [], tally = Nothing, view = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
-                    , answer [] (counts 0 30 []) >> rail >> Query.find [ id "av-docs-none" ] >> Query.has [ text "No doc matches." ]
+                    , answer [] (counts 0 30) >> rail >> Query.find [ id "av-docs-none" ] >> Query.has [ text "No doc matches." ]
                     ]
                     asked
         , test "a tag deleted or renamed here follows in what is on; the others stay" <|
@@ -326,68 +354,65 @@ tags =
 filterMenu : Test
 filterMenu =
     describe "the Filter list"
-        [ test "its groups, each tag its count; none left cannot be picked; the view's own is on and stays" <|
+        [ test "its groups and names, no number; any tag can be picked, but what every doc of the view carries" <|
             \_ ->
                 let
                     open =
-                        start (DocView "api" Nothing) |> step (OpenFilter False) |> recounted (counts 6 6 [ ( "area:api", 6 ), ( "decision", 2 ) ])
+                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6) |> step (OpenFilter False)
 
                     option slug =
                         rail >> Query.find [ id ("av-tag-opt-" ++ slug) ]
                 in
                 Expect.all
                     [ rail >> Query.find [ id "av-tagpick" ] >> Query.has [ text "area", text "status", text "Other", text "Manage tags" ]
-                    , option "decision" >> Query.has [ text "2", aria "selected" "false", aria "disabled" "false" ]
-                    , option "area:web" >> Query.has [ text "0", aria "disabled" "true" ]
-                    , option "area:web" >> Event.simulate Event.click >> Event.expect Idle
+                    , rail >> Query.find [ id "av-tagpick" ] >> Query.findAll [ class "av-rail-count" ] >> Query.count (Expect.equal 0)
+                    , option "decision" >> Query.has [ aria "selected" "false", aria "disabled" "false" ]
+                    , option "area:web" >> Event.simulate Event.click >> Event.expect (Filter "area:web")
                     , option "area:api" >> Query.has [ aria "selected" "true", aria "disabled" "true" ]
+                    , option "area:api" >> Event.simulate Event.click >> Event.expect Idle
+                    , step (FindTag "area:api") >> step (MenuKey Press) >> .filter >> Expect.equal []
                     ]
                     open
-        , test "a tag is refused on a count for what is on now alone: not one from before the list was opened, nor one missing" <|
-            \_ ->
-                let
-                    before =
-                        start DocList |> answer [ item ] (counts 30 30 [ ( "decision", 5 ) ])
-
-                    open =
-                        before |> step (OpenFilter False)
-
-                    disabled slug is =
-                        rail >> Query.find [ id ("av-tag-opt-" ++ slug) ] >> Query.has [ aria "disabled" is ]
-                in
-                Expect.all
-                    [ \_ -> open |> disabled "runbook" "false"
-                    , \_ -> open |> step (FindTag "runbook") |> step (MenuKey Press) |> .filter |> Expect.equal [ "runbook" ]
-                    , \_ -> open |> recounted (counts 31 31 [ ( "decision", 5 ), ( "runbook", 1 ) ]) |> Expect.all [ disabled "runbook" "false", disabled "area:web" "true", rail >> Query.find [ id "av-tag-opt-runbook" ] >> Query.has [ text "1" ] ]
-                    , \_ -> open |> recounted (counts 30 30 [ ( "decision", 5 ) ]) |> Expect.all [ disabled "runbook" "true", step (Filter "decision") >> disabled "runbook" "false" ]
-                    , \_ -> open |> recounted Nothing |> Expect.all [ disabled "runbook" "false", .tally >> Expect.equal Nothing ]
-                    , \_ -> open |> (\m -> step (GotCounts m.asked (Err Api.NetworkError)) m) |> disabled "runbook" "false"
-                    , \_ -> open |> step (Filter "decision") |> (\m -> step (GotCounts (m.asked - 1) (Ok { docs = [], more = Nothing, answers = [], tally = Nothing, view = Nothing })) m) |> .tally |> Expect.equal (counts 30 30 [ ( "decision", 5 ) ])
-                    ]
-                    ()
-        , test "a search has no count a tag, and every tag can be picked" <|
+        , test "the ticks of a scope stack, by a press or a key, with a search on too" <|
             \_ ->
                 start DocList
                     |> step (Typed "cache")
-                    |> answer [ item ] (Just { count = 1, total = 30, tags = Nothing })
                     |> step (OpenFilter False)
-                    |> rail
-                    |> Query.find [ id "av-tag-opt-runbook" ]
-                    |> Expect.all [ Query.has [ aria "disabled" "false" ], Query.hasNot [ text "0" ] ]
-        , test "opened on a view changed elsewhere, its docs are asked again" <|
+                    |> step (Filter "status:open")
+                    |> step (FindTag "done")
+                    |> step (MenuKey Press)
+                    |> step (FindTag "")
+                    |> Expect.all
+                        [ .filter >> Expect.equal [ "status:open", "status:done" ]
+                        , rail >> Query.find [ id "av-tag-opt-status:open" ] >> Query.has [ aria "selected" "true" ]
+                        , rail >> Query.find [ id "av-tag-opt-status:done" ] >> Query.has [ aria "selected" "true" ]
+                        ]
+        , test "a doc's own tags do not stack: another of a scope takes its place" <|
             \_ ->
-                let
-                    open =
-                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 []) |> step (OpenFilter False)
-
-                    api =
-                        view "api" "API" [ "area:web" ]
-                in
-                Expect.all
-                    [ \_ -> open |> step (GotCounts open.asked (Ok { docs = [], more = Nothing, answers = [], tally = counts 2 2 [], view = Just api })) |> (\m -> ( m.asked - open.asked, m.settling )) |> Expect.equal ( 1, True )
-                    , \_ -> open |> step (GotCounts open.asked (Err (Api.ApiError { code = "not_found", message = "No." }))) |> (\m -> ( m.asked - open.asked, m.settling )) |> Expect.equal ( 1, True )
-                    ]
-                    ()
+                start DocNew
+                    |> step (DraftTag "status:open")
+                    |> step (DraftTag "decision")
+                    |> step (DraftTag "status:done")
+                    |> .drafts
+                    |> Dict.values
+                    |> List.map .tags
+                    |> Expect.equal [ [ "status:done", "decision" ] ]
+        , test "of several the view asks for, one can be picked: it narrows the view" <|
+            \_ ->
+                start (DocView "moving" Nothing)
+                    |> viewsNow [ view "moving" "Moving" [ "status:open", "status:done" ] ]
+                    |> step (OpenFilter False)
+                    |> Expect.all
+                        [ rail >> Query.find [ id "av-tag-opt-status:open" ] >> Query.has [ aria "selected" "false", aria "disabled" "false" ]
+                        , step (Filter "status:open") >> .filter >> Expect.equal [ "status:open" ]
+                        ]
+        , test "a tag made elsewhere since is there once the list is opened" <|
+            \_ ->
+                start DocList
+                    |> step (OpenFilter False)
+                    |> step (GotTags (Ok ({ slug = "new", description = "", color = "grey", position = Nothing, count = 0 } :: theTags)))
+                    |> rail
+                    |> Query.has [ id "av-tag-opt-new" ]
         , test "words find a tag; Enter picks the first; the list stays open and nothing in it moves" <|
             \_ ->
                 let
@@ -502,6 +527,19 @@ saving =
                     , step SaveAsView >> visit ViewNew >> visit DocList >> visit ViewNew >> form >> Expect.equal (Just blank)
                     ]
                     asked
+        , test "of a scope in both, the tags in both; none, and there is no view to save" <|
+            \_ ->
+                let
+                    on =
+                        start (DocView "two" Nothing) |> viewsNow [ view "two" "Two" [ "area:api", "area:web" ] ]
+                in
+                Expect.all
+                    [ step (Filter "area:web") >> step (Filter "status:open") >> step (Filter "status:done") >> step SaveAsView >> form >> Maybe.map .tags >> Expect.equal (Just [ "area:web", "status:open", "status:done" ])
+                    , step (Filter "area:web") >> rail >> Query.has [ id "av-on-save" ]
+                    , step (Filter "area:ops") >> missing "av-on-save"
+                    , step (Filter "area:ops") >> goes SaveAsView >> Expect.equal Nothing
+                    ]
+                    on
         , test "a board's copy is a board" <|
             \_ ->
                 let
@@ -641,18 +679,7 @@ again =
                 in
                 Expect.all
                     [ \_ -> failed (DocView "api" Nothing) |> pick |> Expect.equal (Just 1)
-                    , \_ -> start (DocView "api" Nothing) |> answer [ item ] (counts 1 1 []) |> pick |> Expect.equal (Just 0)
+                    , \_ -> start (DocView "api" Nothing) |> answer [ item ] (counts 1 1) |> pick |> Expect.equal (Just 0)
                     ]
                     ()
-        , test "the line's number is the rows' own: newer counts are Filter's" <|
-            \_ ->
-                let
-                    open =
-                        start (DocView "api" Nothing) |> answer [ item, item ] (counts 2 2 [ ( "decision", 1 ) ]) |> step (OpenFilter False) |> recounted (counts 3 3 [ ( "decision", 2 ) ])
-                in
-                Expect.all
-                    [ rail >> Query.find [ id "av-on-count" ] >> Query.has [ text "2 docs" ]
-                    , rail >> Query.find [ id "av-tag-opt-decision" ] >> Query.has [ text "2" ]
-                    ]
-                    open
         ]

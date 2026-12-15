@@ -22,6 +22,7 @@ defmodule Aveline.Docs.Store do
   alias Aveline.Chat.{Scope, Store}
   alias Aveline.Docs.Rules, as: Docs
   alias Aveline.Docs.Store.Tags
+  alias Aveline.Docs.TagFilter
   alias Aveline.Docs.Version
   alias Aveline.Repo
 
@@ -124,28 +125,31 @@ defmodule Aveline.Docs.Store do
   end
 
   @doc """
-  Current, undeleted docs, newest version first, carrying every tag of
-  `tags`, older than the cursor `{at_ms, id}`, at most `limit`. With no
+  Current, undeleted docs, newest version first, that answer `tags`
+  (`Aveline.Docs.TagFilter`), older than the cursor `{at_ms, id}`, at most
+  `limit`. With no
   tag the orientation is left out (the door pins it first); with one it is
   a doc like any other, there if it carries them.
   """
   @spec list(Scope.t(), [String.t()], {integer(), integer()} | nil, pos_integer()) :: [Version.t()]
   def list(scope, tags, cursor, limit) do
     {before_ms, before_id} = cursor || {0, 0}
+    {carry, params} = TagFilter.sql([tags], 4)
 
     rows(
       scope,
       "SELECT #{@cols} FROM docs d WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL " <>
-        "AND d.tags @> $1::text[] AND NOT (d.orientation AND cardinality($1::text[]) = 0) " <>
-        "AND ($2::bigint = 0 OR (#{ms("d.inserted_at")}, d.id) < ($2::bigint, $3::bigint)) " <>
-        "ORDER BY d.inserted_at DESC, d.id DESC LIMIT $4",
-      [tags, before_ms, before_id, limit]
+        "AND #{carry} #{if tags == [], do: "AND NOT d.orientation "}" <>
+        "AND ($1::bigint = 0 OR (#{ms("d.inserted_at")}, d.id) < ($1::bigint, $2::bigint)) " <>
+        "ORDER BY d.inserted_at DESC, d.id DESC LIMIT $3",
+      [before_ms, before_id, limit | params]
     )
   end
 
   @doc """
   Current, undeleted docs (the orientation included) as a view shows them:
-  carrying every tag of `tags`; edited within `edited_days`; in one column
+  answering each list of `tags` (the view's own, and what is added on top;
+  `Aveline.Docs.TagFilter`); edited within `edited_days`; in one column
   of a board (`{:tag, slug}`, `{:none, scope}` or nil); matching `q`;
   `sort` `"recent"` or `"title"`; `limit` from `offset`.
   """
@@ -189,16 +193,18 @@ defmodule Aveline.Docs.Store do
   defp view_where(o) do
     {column_sql, column_params} =
       case o[:column] do
-        {:tag, slug} -> {"d.tags @> ARRAY[$4::text]", [slug]}
-        {:none, scope} -> {"NOT EXISTS (SELECT 1 FROM unnest(d.tags) x WHERE x LIKE $4 || ':%')", [scope]}
-        nil -> {"$4::text IS NULL", [nil]}
+        {:tag, slug} -> {"d.tags @> ARRAY[$3::text]", [slug]}
+        {:none, scope} -> {"NOT EXISTS (SELECT 1 FROM unnest(d.tags) x WHERE x LIKE $3 || ':%')", [scope]}
+        nil -> {"$3::text IS NULL", [nil]}
       end
 
+    {carry, tag_params} = TagFilter.sql(o.tags, 5)
+
     {"NOT d.superseded AND d.deleted_at IS NULL " <>
-       "AND ($1::text IS NULL OR #{Aveline.Docs.Search.matches_sql("english", "$1", "$5")}) " <>
-       "AND d.tags @> $2::text[] " <>
-       "AND ($3::int IS NULL OR d.inserted_at > #{@now} - make_interval(days => $3::int)) " <>
-       "AND " <> column_sql, [o[:q], o.tags, o[:edited_days]] ++ column_params ++ ["english"]}
+       "AND ($1::text IS NULL OR #{Aveline.Docs.Search.matches_sql("english", "$1", "$4")}) " <>
+       "AND #{carry} " <>
+       "AND ($2::int IS NULL OR d.inserted_at > #{@now} - make_interval(days => $2::int)) " <>
+       "AND " <> column_sql, [o[:q], o[:edited_days]] ++ column_params ++ ["english"] ++ tag_params}
   end
 
   @doc "The workspace's orientation's current row (made first if need be)."

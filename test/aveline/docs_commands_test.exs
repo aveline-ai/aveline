@@ -138,6 +138,18 @@ defmodule Aveline.DocsCommandsTest do
       assert {:error, {:invalid, :offset, :format}} = Commands.offset("10001")
     end
 
+    test "a list is counted only when it asks" do
+      for {params, asks?} <- [
+            {%{}, false},
+            {%{"counts" => "1"}, true},
+            {%{"counts" => "true"}, true},
+            {%{"counts" => "0"}, false},
+            {%{"counts" => ["1"]}, false}
+          ] do
+        assert Commands.counts?(params) == asks?, inspect(params)
+      end
+    end
+
     test "a board's column is a tag of the view's scope, or none" do
       plain =
         struct!(View,

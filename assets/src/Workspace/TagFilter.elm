@@ -1,36 +1,36 @@
 module Workspace.TagFilter exposing
-    ( Group
+    ( Asked
+    , Group
     , Key(..)
     , Tally
+    , asked
+    , both
     , groups
     , line
     , move
     , optional
-    , pickable
     , scope
     , scopes
     , startingWith
     , sum
     , tallyDecoder
     , toggle
+    , wear
     )
 
 {-| What filters the docs (docs/client.md, "Docs"), as plain functions:
-picking a tag, the Filter list's groups, the line that says how many, and
+picking a tag, what the tags on ask of a doc, the Filter list's groups, the line that says how many, and
 where the arrow keys go in a menu. Nothing here draws or asks.
 -}
 
-import Dict exposing (Dict)
 import Json.Decode as D
 
 
-{-| A list's counts (docs/api.md, "Counts"): every doc before anything
-narrows it, how many there are now, and how many there would be with each
-tag on too (a tag left out: none). A search has none by tag: one more tag
-can change whether every word or any word is asked for.
+{-| A list's counts (docs/api.md, "Counts"): every doc before a search or
+a tag narrows it, and how many there are now.
 -}
 type alias Tally =
-    { count : Int, total : Int, tags : Maybe (Dict String Int) }
+    { count : Int, total : Int }
 
 
 {-| The counts in a list's answer; none when it has none (an older
@@ -44,7 +44,7 @@ tallyDecoder =
             (\present ->
                 case present of
                     Just total ->
-                        D.map Just (D.map2 (\count each -> { count = count, total = total, tags = each }) (D.field "count" D.int) (optional "tag_counts" (D.dict D.int)))
+                        D.map (\count -> Just { count = count, total = total }) (D.field "count" D.int)
 
                     Nothing ->
                         D.succeed Nothing
@@ -86,7 +86,7 @@ scopes =
     List.filterMap scope >> unique
 
 
-unique : List String -> List String
+unique : List a -> List a
 unique =
     List.foldl
         (\s kept ->
@@ -99,20 +99,27 @@ unique =
         []
 
 
-{-| A tag picked: one that was on goes; another of its scope gives it its
-place (a doc carries one tag a scope, so both would find nothing); any
-other joins the end.
+{-| A tag picked: off when it was on, else on, after the others.
 -}
 toggle : String -> List String -> List String
 toggle tag on =
+    if List.member tag on then
+        List.filter ((/=) tag) on
+
+    else
+        on ++ [ tag ]
+
+
+{-| A tag put on a doc, or taken off it: a doc carries one tag a scope, so
+another of its scope gives it its place.
+-}
+wear : String -> List String -> List String
+wear tag on =
     let
         gives other =
             scope other /= Nothing && scope other == scope tag
     in
-    if List.member tag on then
-        List.filter ((/=) tag) on
-
-    else if List.any gives on then
+    if List.any gives on && not (List.member tag on) then
         on
             |> List.map
                 (\other ->
@@ -125,7 +132,62 @@ toggle tag on =
             |> unique
 
     else
-        on ++ [ tag ]
+        toggle tag on
+
+
+{-| One thing a filter asks of a doc: any of these tags, which are one
+scope's, or the one tag without a scope.
+-}
+type alias Asked =
+    { scope : Maybe String, tags : List String }
+
+
+{-| What a list of tags asks, as the server reads it (docs/api.md,
+"Filtering by tags"): any of a scope's, and every scope and every tag
+without one. In the order they come.
+-}
+asked : List String -> List Asked
+asked on =
+    unique on
+        |> List.map
+            (\tag ->
+                case scope tag of
+                    Just s ->
+                        { scope = Just s, tags = List.filter (\t -> scope t == Just s) (unique on) }
+
+                    Nothing ->
+                        { scope = Nothing, tags = [ tag ] }
+            )
+        |> unique
+
+
+{-| One list that asks what a view's tags and those added on top ask
+together. Of a scope in both, the tags in both (a doc carries one); none
+of them, and no doc is in both: nothing one list can ask.
+-}
+both : List String -> List String -> Maybe (List String)
+both own added =
+    let
+        shared =
+            List.filter (\s -> List.member s (scopes added)) (scopes own)
+
+        kept =
+            unique (own ++ added)
+                |> List.filter
+                    (\tag ->
+                        case scope tag of
+                            Just s ->
+                                not (List.member s shared) || (List.member tag own && List.member tag added)
+
+                            Nothing ->
+                                True
+                    )
+    in
+    if List.all (\s -> List.member s (scopes kept)) shared then
+        Just kept
+
+    else
+        Nothing
 
 
 type alias Group a =
@@ -153,19 +215,6 @@ groups { pinned, find } tags =
         :: List.map (\s -> { label = s, tags = List.filter (\t -> scope t.slug == Just s) rest }) (scopes (List.map .slug rest))
         ++ [ { label = "Other", tags = List.filter (\t -> scope t.slug == Nothing) rest } ]
         |> List.filter (\g -> g.tags /= [])
-
-
-{-| Whether a tag can be picked in the Filter list: one that is on can
-(off); a view's own cannot, nor one that would leave no doc by a count of
-what is on now (`tally`: none when that is not known).
--}
-pickable : { on : List String, fixed : List String, tally : Maybe Tally } -> String -> Bool
-pickable { on, fixed, tally } tag =
-    if List.member tag fixed then
-        False
-
-    else
-        List.member tag on || Maybe.map (Dict.member tag) (Maybe.andThen .tags tally) /= Just False
 
 
 {-| How many, said once: "5 of 30 docs" when something narrows the list,

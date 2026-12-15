@@ -319,29 +319,31 @@ again, asks it again too.
   view picked gives the focus back to the title; New view and Edit view
   give it to the form's name.
 - **Filter** (`#av-filter`, its number the tags on): a box to find a tag
-  over the tags by scope, "Other" last, each with how many docs there
-  would be with it on. What was on when it opened leads ("On"); a tag
-  picked since keeps its place, and the list stays open. Opening it asks
-  the tags and the counts again. A tag that would leave no doc is drawn
-  faint and cannot be picked, but only by a count of what is on now
-  (`counted`): with none, or while it is asked, every tag can be. A search
-  has no counts by tag (docs/api.md, "Counts"), so nothing is refused
-  then. A view's own tags are on and stay on. A doc carries one tag a scope, so a tag takes the place
-  of another of its scope (`TagFilter.toggle`, the editor's and a view's
-  settings' too); every other tag adds up, all of them asked. A finger
-  that opens it leaves the box, and so the keyboard, alone.
-- **What is on**: a chip a tag, wrapping, a press takes it off; then
-  "5 of 30 docs", Save as view and Clear (the tags and the search). The
-  number came with the rows under it; the newer counts that opening Filter
-  asks for are its list's alone. A
-  view's own tags and "edited within 30 days" stay in sight before them,
-  plain, as nothing here takes them off; with nothing added, they, how
-  many docs, and List | Board when it groups. A search of every doc shows
+  over the tags by scope, "Other" last. What was on when it opened leads
+  ("On"); a tag picked since keeps its place, and the list stays open.
+  Opening it asks the tags again, so one made elsewhere is there. It has
+  no numbers, and any tag can be picked whatever is on: what finds nothing
+  says so, with Clear. Ticks of one scope stack, any of them; scopes and
+  tags without one are all asked (docs/api.md, "Filtering by tags";
+  `TagFilter.asked`), in a view's settings too. A doc itself carries one
+  tag a scope, so in its editor a tag takes the place of another of its
+  scope (`TagFilter.wear`). What every doc of the view shown carries is on
+  and stays on; one of several its scope may be can be picked, and narrows
+  it. A finger that opens it leaves the box, and so the keyboard, alone.
+- **What is on**: a chip a tag, wrapping, a press takes it off; several of
+  one scope are one chip, "status: open or done", each value taken off by
+  itself. So chips side by side are all asked. Then "5 of 30 docs", Save
+  as view and Clear (the tags and the search). The number came with the
+  rows under it. A view's own tags and "edited within 30 days" stay in
+  sight before them, plain, as nothing here takes them off; with nothing
+  added, they, how many docs, and List | Board when it groups. A search of every doc shows
   its best 20, so with a tag on it says "Best 20 of 36 docs"; from a key
   typed until its answer there is no number.
 - **Save as view** is always a new view: its form starts with the view's
-  settings (its layout too) and the tags added on top. Changing the view
-  itself is Edit view. Left as it came, the form is dropped; once anything
+  settings (its layout too) and the tags added on top, and shows the same
+  docs: of a scope in both, the tags in both (`TagFilter.both`). With none
+  in both no doc is shown and no view could say why, so it is not offered.
+  Changing the view itself is Edit view. Left as it came, the form is dropped; once anything
   in it is changed it is kept, as every view's form half typed is, until
   it is saved or the page is loaded again. Save as view then never writes
   over it: the form says "You had started this view." and offers to start

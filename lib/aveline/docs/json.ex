@@ -8,7 +8,7 @@ defmodule Aveline.Docs.Json do
 
   import Aveline.Chat.Json, only: [object: 1]
 
-  alias Aveline.Docs.{SearchRules, Tag, Tally, Version, View}
+  alias Aveline.Docs.{SearchRules, Tag, Version, View}
 
   @type json :: Jason.OrderedObject.t()
 
@@ -195,11 +195,10 @@ defmodule Aveline.Docs.Json do
     object(values ++ [{"count", count}])
   end
 
-  @doc "A list's counts, as fields of its answer; none when it was not asked for them, or they could not be had."
-  @spec counts(Tally.t() | nil) :: [{String.t(), term()}]
+  @doc "A list's counts, `{count, total}`, as fields of its answer; none when it was not asked for them, or they could not be had."
+  @spec counts({non_neg_integer(), non_neg_integer()} | nil) :: [{String.t(), term()}]
   def counts(nil), do: []
-  def counts(%Tally{tags: nil} = t), do: [{"count", t.count}, {"total", t.total}]
-  def counts(%Tally{} = t), do: [{"count", t.count}, {"total", t.total}, {"tag_counts", t.tags}]
+  def counts({count, total}), do: [{"count", count}, {"total", total}]
 
   @doc "A doc's write, as the lobby hears it: an open page says a newer version exists."
   @spec said(Version.t()) :: json()

@@ -27,7 +27,7 @@ module Workspace.Views exposing
 them is `Workspace.DocsMenus`): a view's board (a column a
 tag of its scope, in the tags' order, then "none"; each paging on its
 own; side by side from 1024px, stacked sections under it), and a view's
-settings (its name, the tags a doc must carry, edited within, group by,
+settings (its name, the tags it asks for, edited within, group by,
 show as, order). The address names the view and its layout:
 `<pageBase>/docs?view=<slug>&layout=board`.
 -}
@@ -338,12 +338,12 @@ turnTo original fresh model =
     }
 
 
-{-| A new view's form from what filters the docs now: these tags, and the
-rest from the view they were added on top of, if any. A new view half
-typed already stays as it is, and the form says so (`offered`).
+{-| A new view's form from what filters the docs now: these tags, all of
+them, and the rest from the view some were added on top of, if any. A new
+view half typed already stays as it is, and the form says so (`offered`).
 -}
 saveAs : Maybe View -> List String -> Model -> Model
-saveAs on extra model =
+saveAs on tags model =
     let
         blank =
             formOf Nothing
@@ -351,10 +351,10 @@ saveAs on extra model =
         filled =
             case on of
                 Just v ->
-                    { blank | tags = v.tags ++ List.filter (\t -> not (List.member t v.tags)) extra, editedDays = v.editedDays, groupBy = v.groupBy, layout = v.layout, sort = v.sort }
+                    { blank | tags = tags, editedDays = v.editedDays, groupBy = v.groupBy, layout = v.layout, sort = v.sort }
 
                 Nothing ->
-                    { blank | tags = extra }
+                    { blank | tags = tags }
 
         turned =
             turnTo Nothing (Just filled) model
@@ -848,7 +848,7 @@ boardView ctx model chip wrap =
                    ]
 
 
-{-| A view's settings: its name, the tags a doc must carry, edited within,
+{-| A view's settings: its name, the tags it asks for, edited within,
 group by (the scopes the tags make), show as, order; Save view, and
 Delete this view for a saved one. `back` is the head's way back to the
 rail, on a phone.
@@ -936,7 +936,7 @@ formView { back } tags scopes model wrap =
                             )
                             tags
                         )
-                    , Html.p [ class "av-doc-meta av-doc-hint" ] [ Html.text "All of these tags. None: every doc." ]
+                    , Html.p [ class "av-doc-meta av-doc-hint" ] [ Html.text "Any of one scope, all of the others. None: every doc." ]
                     , Html.label [ class "av-doc-label", A.for "av-view-days" ] [ Html.text "Edited within" ]
                     , Html.select [ id "av-view-days", class "av-input av-doc-field av-view-days", E.onInput (Days >> wrap) ]
                         (List.map
