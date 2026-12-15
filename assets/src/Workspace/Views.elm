@@ -6,19 +6,22 @@ module Workspace.Views exposing
     , Model
     , Msg(..)
     , View
+    , all
     , boardOf
     , boardView
     , current
+    , failed
     , formView
     , init
     , isBoard
+    , refresh
+    , saveAs
     , show
     , update
-    , viewsRow
     )
 
-{-| Saved views of the docs (docs/client.md, "Views"): the views row over
-the list (All docs, then each saved view), a view's board (a column a
+{-| Saved views of the docs (docs/client.md, "Views"; the menu that lists
+them is `Workspace.DocsMenus`): a view's board (a column a
 tag of its scope, in the tags' order, then "none"; each paging on its
 own; side by side from 1024px, stacked sections under it), and a view's
 settings (its name, the tags a doc must carry, edited within, group by,
@@ -36,6 +39,7 @@ import Set exposing (Set)
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 import Workspace.Route as Route exposing (DocsAt(..))
+import Workspace.TagFilter as TagFilter
 
 
 type alias Context =
@@ -50,6 +54,10 @@ type alias View =
     , groupBy : Maybe String
     , sort : String
     , layout : String
+
+    -- How many docs it shows, as the list of views says (none from an
+    -- older server, and on a view's own answer).
+    , count : Maybe Int
     }
 
 
@@ -90,6 +98,9 @@ type alias Form =
 
 type alias Model =
     { views : Load (List View)
+
+    -- How many docs there are, for All docs.
+    , total : Maybe Int
     , board : Load Board
     , open : Set String
     , paging : Set String
@@ -98,7 +109,7 @@ type alias Model =
 
 
 type Msg
-    = GotViews (Result Api.Error (List View))
+    = GotViews (Result Api.Error ( List View, Maybe Int ))
     | GotBoard String (Result Api.Error Board)
     | ShowAll String
     | GotPage String (Result Api.Error ( List Card, Maybe String ))
@@ -117,17 +128,38 @@ type Msg
 
 init : Context -> ( Model, Cmd Msg )
 init ctx =
-    ( { views = Waiting, board = Waiting, open = Set.empty, paging = Set.empty, form = Nothing }, fetchViews ctx )
+    ( { views = Waiting, total = Nothing, board = Waiting, open = Set.empty, paging = Set.empty, form = Nothing }, refresh ctx )
 
 
-fetchViews : Context -> Cmd Msg
-fetchViews ctx =
-    Api.get ctx.config (ctx.config.apiBase ++ "/doc-views") (D.field "views" (D.list viewDecoder)) GotViews
+{-| The views and their counts, asked again.
+-}
+refresh : Context -> Cmd Msg
+refresh ctx =
+    Api.get ctx.config
+        (ctx.config.apiBase ++ "/doc-views")
+        (D.map2 Tuple.pair (D.field "views" (D.list viewDecoder)) (optionalInt "total"))
+        GotViews
+
+
+{-| A count a newer server adds: none when absent.
+-}
+optionalInt : String -> D.Decoder (Maybe Int)
+optionalInt name =
+    D.maybe (D.field name D.value)
+        |> D.andThen
+            (\present ->
+                case present of
+                    Just _ ->
+                        D.map Just (D.field name D.int)
+
+                    Nothing ->
+                        D.succeed Nothing
+            )
 
 
 viewDecoder : D.Decoder View
 viewDecoder =
-    D.map7 View
+    D.map8 View
         (D.field "slug" D.string)
         (D.field "name" D.string)
         (D.field "tags" (D.list D.string))
@@ -135,6 +167,7 @@ viewDecoder =
         (D.field "group_by" (D.nullable D.string))
         (D.field "sort" D.string)
         (D.field "layout" D.string)
+        (optionalInt "count")
 
 
 cardDecoder : D.Decoder Card
@@ -158,16 +191,41 @@ boardDecoder slug =
         (D.oneOf [ D.field "tags_in_scope" D.int, D.succeed 0 ])
 
 
+{-| The saved views; none until they have come.
+-}
+all : Model -> List View
+all model =
+    case model.views of
+        Got views ->
+            views
+
+        Waiting ->
+            []
+
+        Failed _ ->
+            []
+
+
+{-| Why the views did not come, if they did not.
+-}
+failed : Model -> Maybe String
+failed model =
+    case model.views of
+        Failed e ->
+            Just e
+
+        Waiting ->
+            Nothing
+
+        Got _ ->
+            Nothing
+
+
 {-| The saved view named, once the views have come.
 -}
 current : Model -> String -> Maybe View
 current model slug =
-    case model.views of
-        Got views ->
-            List.filter (\v -> v.slug == slug) views |> List.head
-
-        _ ->
-            Nothing
+    List.filter (\v -> v.slug == slug) (all model) |> List.head
 
 
 {-| Whether a view's address shows its board: the layout the address
@@ -188,18 +246,24 @@ boardOf ctx slug =
     Api.get ctx.config (ctx.config.apiBase ++ "/docs-board?view=" ++ slug) (boardDecoder slug) (GotBoard slug)
 
 
+uncounted : View -> View
+uncounted v =
+    { v | count = Nothing }
+
+
 {-| A docs address: the board fetched when one is shown; the form set for
-a view's settings.
+a view's settings. A new view's is dropped once its address is left (Save
+as view fills one in: the next New view starts blank).
 -}
 show : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
 show ctx at model =
     case at of
         DocView slug layout ->
             if isBoard model slug layout then
-                ( { model | board = Waiting, open = Set.empty }, boardOf ctx slug )
+                ( { model | board = Waiting, open = Set.empty, form = saved model.form }, boardOf ctx slug )
 
             else
-                ( model, Cmd.none )
+                ( { model | form = saved model.form }, Cmd.none )
 
         -- What was typed stays when the views (or the tags) arrive after it.
         ViewNew ->
@@ -227,7 +291,39 @@ show ctx at model =
                     ( { model | form = Maybe.map (Just >> formOf) (current model slug) }, Cmd.none )
 
         _ ->
-            ( model, Cmd.none )
+            ( { model | form = saved model.form }, Cmd.none )
+
+
+saved : Maybe Form -> Maybe Form
+saved =
+    Maybe.andThen
+        (\f ->
+            if f.original == Nothing then
+                Nothing
+
+            else
+                Just f
+        )
+
+
+{-| A new view's form from what filters the docs now: these tags, and the
+rest from the view they were added on top of, if any.
+-}
+saveAs : Maybe View -> List String -> Model -> Model
+saveAs on extra model =
+    let
+        blank =
+            formOf Nothing
+
+        form =
+            case on of
+                Just v ->
+                    { blank | tags = v.tags ++ List.filter (\t -> not (List.member t v.tags)) extra, editedDays = v.editedDays, groupBy = v.groupBy, sort = v.sort }
+
+                Nothing ->
+                    { blank | tags = extra }
+    in
+    { model | form = Just form }
 
 
 formOf : Maybe View -> Form
@@ -251,23 +347,38 @@ update ctx at msg model =
     in
     case msg of
         GotViews result ->
-            let
-                next =
-                    { model
-                        | views =
-                            case result of
-                                Ok v ->
-                                    Got v
+            case ( result, model.views ) of
+                ( Err _, Got _ ) ->
+                    -- The ones we have stay.
+                    ( model, Cmd.none, Nothing )
 
-                                Err e ->
-                                    Failed (Api.errorMessage e)
-                    }
+                ( Err e, _ ) ->
+                    ( { model | views = Failed (Api.errorMessage e) }, Cmd.none, Nothing )
 
-                -- An address that came before the views: shown now.
-                ( shown, cmd ) =
-                    show ctx at next
-            in
-            ( shown, cmd, Nothing )
+                ( Ok ( views, total ), _ ) ->
+                    let
+                        next =
+                            { model | views = Got views, total = total }
+
+                        -- An address that came before the views is shown
+                        -- now; a view as it was is left alone (its board
+                        -- is up already).
+                        known slug =
+                            Maybe.map uncounted (current model slug) == Maybe.map uncounted (current next slug)
+
+                        ( shown, cmd ) =
+                            case at of
+                                DocView slug _ ->
+                                    if known slug then
+                                        ( next, Cmd.none )
+
+                                    else
+                                        show ctx at next
+
+                                _ ->
+                                    show ctx at next
+                    in
+                    ( shown, cmd, Nothing )
 
         GotBoard slug result ->
             ( { model
@@ -345,16 +456,7 @@ update ctx at msg model =
 
         ToggleTag t ->
             form
-                (\f ->
-                    { f
-                        | tags =
-                            if List.member t f.tags then
-                                List.filter ((/=) t) f.tags
-
-                            else
-                                f.tags ++ [ t ]
-                    }
-                )
+                (\f -> { f | tags = TagFilter.toggle t f.tags })
 
         Days v ->
             form (\f -> { f | editedDays = String.toInt v })
@@ -419,7 +521,7 @@ update ctx at msg model =
         Saved result ->
             case result of
                 Ok v ->
-                    ( { model | form = Nothing }, fetchViews ctx, path (DocView v.slug Nothing) )
+                    ( { model | form = Nothing }, refresh ctx, path (DocView v.slug Nothing) )
 
                 Err e ->
                     form (\f -> { f | busy = False, error = Just (Api.errorMessage e) })
@@ -438,7 +540,7 @@ update ctx at msg model =
         Deleted result ->
             case result of
                 Ok () ->
-                    ( { model | form = Nothing }, fetchViews ctx, path DocList )
+                    ( { model | form = Nothing }, refresh ctx, path DocList )
 
                 Err e ->
                     form (\f -> { f | error = Just (Api.errorMessage e) })
@@ -446,49 +548,6 @@ update ctx at msg model =
 
 
 -- VIEW
-
-
-{-| The views row: All docs, then each saved view (a link to its address),
-then New view.
--}
-viewsRow : Context -> Model -> DocsAt -> Html msg
-viewsRow ctx model at =
-    let
-        on slug =
-            case at of
-                DocView s _ ->
-                    Just s == slug
-
-                _ ->
-                    slug == Nothing
-
-        chip slug label href =
-            Html.a
-                [ class "av-view-chip"
-                , classList [ ( "is-on", on slug ) ]
-                , A.href href
-                , A.attribute "aria-current"
-                    (if on slug then
-                        "page"
-
-                     else
-                        "false"
-                    )
-                ]
-                [ Html.text label ]
-    in
-    Html.nav [ class "av-views-row", id "av-views-row", A.attribute "aria-label" "Views" ]
-        ((chip Nothing "All docs" (Route.toPath ctx.config.pageBase (Route.Docs DocList))
-            :: (case model.views of
-                    Got views ->
-                        List.map (\v -> chip (Just v.slug) v.name (Route.toPath ctx.config.pageBase (Route.Docs (DocView v.slug Nothing)))) views
-
-                    _ ->
-                        []
-               )
-         )
-            ++ [ Html.a [ class "av-view-chip av-view-new", id "av-view-new", A.href (Route.toPath ctx.config.pageBase (Route.Docs ViewNew)), A.attribute "aria-label" "New view", A.attribute "data-tip" "New view" ] [ Html.text "+ view" ] ]
-        )
 
 
 {-| A view's board: its columns, each its tag (the dot), its count, its
@@ -569,13 +628,23 @@ boardView ctx model chip wrap =
 
 {-| A view's settings: its name, the tags a doc must carry, edited within,
 group by (the scopes the tags make), show as, order; Save view, and
-Delete this view for a saved one.
+Delete this view for a saved one. `back` is the head's way back to the
+rail, on a phone.
 -}
-formView : List ( String, String ) -> List String -> Model -> (Msg -> msg) -> List (Html msg)
-formView tags scopes model wrap =
+formView : { back : Html msg } -> List ( String, String ) -> List String -> Model -> (Msg -> msg) -> List (Html msg)
+formView { back } tags scopes model wrap =
     case model.form of
         Nothing ->
-            [ Html.div [ class "av-detail" ] [ Html.p [ class "av-kn-refused" ] [ Html.text "No view at this address." ] ] ]
+            case model.views of
+                Waiting ->
+                    [ Html.header [ class "av-head av-detail-head av-docs-detail-head" ] [ back ]
+                    , Html.div [ class "av-detail" ] [ Html.div [ class "av-skel av-kn-skel" ] [] ]
+                    ]
+
+                _ ->
+                    [ Html.header [ class "av-head av-detail-head av-docs-detail-head" ] [ back ]
+                    , Html.div [ class "av-detail" ] [ Html.p [ class "av-kn-refused" ] [ Html.text "No view at this address." ] ]
+                    ]
 
         Just f ->
             let
@@ -596,7 +665,8 @@ formView tags scopes model wrap =
                         [ Html.text label ]
             in
             [ Html.header [ class "av-head av-detail-head av-docs-detail-head" ]
-                [ Html.div [ class "av-head-main" ]
+                [ back
+                , Html.div [ class "av-head-main" ]
                     [ Html.h2 [ class "av-head-title av-rel-title" ]
                         [ Html.text
                             (if f.name == "" then

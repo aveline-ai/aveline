@@ -1141,8 +1141,9 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-kn-back:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* ---- Docs (Workspace.DocsPane; docs/client.md, "Docs") ----
-   The column's head: Docs | Tags, a segmented switch, and the one New
-   button. A row is one title (two lines at most) over one line of tags,
+   The column's head: its title, which is the views menu's button, and the
+   one New button. Over the list, outside its scroller: the search and
+   Filter, then what is on (always wrapping, never scrolled). A row is one title (two lines at most) over one line of tags,
    who and when. A doc reads like a README: the title, its tags, the
    version line, then the why in the secondary ink. The editor fills the
    pane: the title and the tags, then the text beside its preview from
@@ -1170,16 +1171,125 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 }
 .av-seg-btn.is-on { background: var(--av-panel); color: var(--fg-strong); box-shadow: var(--elev-raised); }
 .av-seg-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-/* The tags as filters: one row that scrolls sideways, so the list stays
-   in view; its last 24px fade, so a cut chip says more are there. */
-.av-docs-filters {
-  display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 28px; align-items: center;
-  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
-  padding-right: 24px; box-sizing: border-box;
+/* The rail's title: the view the list shows; a press opens the views. */
+.av-rail-title {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 36px; padding: 0 10px; margin-left: -10px;
+  border: 0; border-radius: var(--round-md); background: none; font: inherit; font-size: var(--fs-lg); font-weight: 700; color: var(--fg-strong); cursor: pointer;
 }
-.av-docs-filters::-webkit-scrollbar { display: none; }
-.av-docs-filters .av-doc-filter { flex: none; }
+.av-rail-title:hover, .av-rail-title.is-open { background: var(--surface-hover); }
+.av-rail-title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-rail-title .av-ico { flex: none; color: var(--fg-muted); }
+.av-docs-head .av-new { flex: none; }
+/* The menus hang over the list, inside the rail; a clear layer under them
+   takes the press that closes them, the bar's included. */
+.av-list { position: relative; }
+.av-rail-scrim { position: fixed; inset: 0; z-index: calc(var(--z-menu) - 1); }
+.av-rail-menu { top: calc(var(--head-h) - 4px); left: 12px; right: 12px; min-width: 0; max-width: none; max-height: calc(100% - var(--head-h) - 8px); padding: 4px 6px 8px; }
+.av-rail-menu .av-menu-row { height: 34px; gap: 10px; padding: 0 10px; font-size: var(--fs-md); font-weight: 400; }
+.av-rail-menu .av-menu-row.is-current { font-weight: 600; color: var(--fg-strong); }
+.av-rail-tick { flex: none; display: inline-grid; place-items: center; width: 16px; color: var(--fg-muted); }
+.av-rail-board { flex: none; display: inline-grid; color: var(--fg-muted); }
+.av-rail-count { flex: none; font-size: var(--fs-sm); font-weight: 400; color: var(--fg-hint); font-variant-numeric: tabular-nums; }
+.av-rail-menu-note { margin: 4px 10px; }
+.av-docs-top { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px 16px; }
+.av-docs-bar { display: flex; align-items: center; gap: 8px; }
+.av-docs-bar .av-kn-search { flex: 1; min-width: 0; }
+.av-docs-log { padding-top: 0; }
+.av-filter {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; min-width: 92px; padding: 0 14px; box-sizing: border-box;
+  border: 1px solid var(--border-strong); border-radius: var(--round-pill); background: none; font: inherit; font-size: var(--fs-body); font-weight: 600; color: var(--fg); cursor: pointer;
+}
+.av-filter:hover, .av-filter.is-on, .av-filter.is-open { background: var(--av-active); color: var(--fg-strong); }
+.av-filter .av-ico { color: var(--fg-muted); }
+.av-filter-n {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: var(--round-pill);
+  background: var(--surface-inverse); color: var(--fg-on-inverse); font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.av-on { display: flex; flex-direction: column; gap: 6px; }
+.av-on-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.av-on-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; height: 30px; padding: 0 5px 0 10px; box-sizing: border-box;
+  border: 1px solid var(--border-strong); border-radius: var(--round-pill); background: var(--av-active); font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); cursor: pointer;
+}
+.av-on-chip.is-gone { color: var(--av-muted); }
+.av-on-chip.is-gone .av-on-name { text-decoration: line-through; }
+.av-on-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-on-x { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--fg-muted); }
+.av-on-chip:hover .av-on-x { color: var(--fg-strong); }
+.av-on-line { display: flex; align-items: center; gap: 14px; min-height: 28px; font-size: var(--fs-sm); color: var(--fg-muted); white-space: nowrap; }
+.av-on-line > .av-on-count { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.av-on-count { font-variant-numeric: tabular-nums; }
+.av-on-line .av-link-btn { position: relative; font-size: var(--fs-sm); font-weight: 600; }
+.av-on-view { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.av-on-view .av-doc-tag { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); }
+.av-on-line .av-seg { height: 30px; padding: 2px; }
+.av-on-line .av-layout-seg .av-seg-btn { height: 26px; padding: 0 10px; }
+.av-rail-title:focus-visible, .av-filter:focus-visible, .av-on-chip:focus-visible, .av-on-line .av-link-btn:focus-visible, .av-tagpick-foot .av-link-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* A change to the filter still being asked: the last rows, dimmed once it
+   takes longer than a moment. */
+#av-docs-rows { transition: opacity var(--motion-fast) var(--motion-ease); }
+#av-docs-rows.is-settling { opacity: 0.5; transition-delay: 150ms; }
+/* The tags to filter by. It hangs under Filter; where the rail is short (a
+   phone on its side, the keyboard up) it slides up over the head, so a few
+   tags always show. */
+.av-tagpick {
+  --at: clamp(8px, 100% - 440px, var(--head-h) + 62px);
+  position: absolute; z-index: var(--z-menu); top: var(--at); left: 12px; right: 12px; max-height: calc(100% - var(--at) - 12px); box-sizing: border-box;
+  display: flex; flex-direction: column; overflow: hidden; background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-float);
+}
+.av-tagpick:focus { outline: none; }
+@media (min-width: 1024px) { .av-tagpick { max-height: min(575px, 100% - var(--at) - 12px); } }
+.av-tagpick-find { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--border); color: var(--av-hint); }
+.av-tagpick-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 6px 8px; }
+.av-tagpick-group { margin: 8px 10px 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-hint); }
+.av-tagpick-group::first-letter { text-transform: uppercase; }
+.av-tagpick-opt {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; box-sizing: border-box; border: 0; border-radius: var(--round-md);
+  background: none; font: inherit; font-size: var(--fs-md); color: var(--fg); text-align: left; cursor: pointer;
+}
+.av-tagpick-opt.is-at { background: var(--surface-hover); }
+@media (hover: hover) { .av-tagpick-opt:hover { background: var(--surface-hover); } }
+.av-tagpick-opt.is-on { color: var(--fg-strong); font-weight: 600; }
+.av-tagpick-opt[aria-disabled="true"] { cursor: default; }
+.av-tagpick-opt.is-none, .av-tagpick-opt.is-none .av-rail-count { color: var(--fg-disabled); }
+.av-tagpick-opt.is-none .av-doc-dot { opacity: 0.45; }
+.av-tagpick-opt .av-ico { color: var(--fg-muted); }
+.av-tagpick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-tagpick-note { margin: 12px 10px; font-size: var(--fs-sm); color: var(--av-muted); }
+.av-tagpick-skel { height: 26px; margin: 8px 10px; }
+.av-tagpick-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 44px; padding: 0 16px; border-top: 1px solid var(--border); }
+.av-tagpick-foot .av-link-btn { display: inline-flex; align-items: center; height: 100%; font-size: var(--fs-sm); font-weight: 600; text-decoration: none; }
+/* The tags page's head: the way back, then its name. */
+.av-tags-head { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -12px; }
+.av-tags-back { text-decoration: none; }
+.av-tags-title { margin: 0; font-size: var(--fs-lg); font-weight: 700; color: var(--fg-strong); }
+/* Under 1024px, a finger: 44px to press each, the drawn size kept. */
+@media (max-width: 1023.98px) {
+  .av-docs-top { padding-right: 16px; }
+  .av-on-chips { gap: 10px 6px; }
+  .av-on-chip { height: 34px; }
+  .av-on-line { min-height: 32px; }
+  .av-rail-menu .av-menu-row, .av-tagpick-opt { height: 44px; }
+  .av-rail-title::after, .av-on-chip::after, .av-on-line .av-link-btn::after, .av-on-line .av-seg-btn::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+  .av-on-line .av-link-btn::after { left: -7px; right: -7px; }
+  .av-on-line .av-seg-btn { position: relative; }
+}
+/* Room for it: what is on and its line share one row. */
+@media (min-width: 600px) and (max-width: 1023.98px) {
+  .av-on { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  .av-on-line { flex: 1; }
+}
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .av-docs-top > * { width: 100%; max-width: var(--av-measure); margin-inline: auto; box-sizing: border-box; }
+  .av-tagpick { left: max(12px, calc((100% - var(--av-measure)) / 2 - 4px)); right: max(12px, calc((100% - var(--av-measure)) / 2 - 4px)); }
+}
+/* A very short rail with many tags on: the rail scrolls as a whole, so the
+   list keeps a few rows of its own. */
+@media (max-height: 560px) {
+  .av-list:has(> .av-docs-top) { overflow-y: auto; }
+  .av-docs-log { flex-basis: auto; min-height: 140px; }
+  .av-tagpick { left: 12px; right: 12px; }
+}
 .av-doc-filter {
   display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; box-sizing: border-box;
   border: 1px solid var(--av-line); border-radius: var(--round-pill); background: none; cursor: pointer;
@@ -1287,6 +1397,9 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-doc-pick-tags { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 28px; align-items: center; }
 .av-doc-pick-tags::-webkit-scrollbar { display: none; }
 .av-doc-pick-tags .av-doc-filter { flex: none; }
+/* A view's settings have the room: every tag shows, the picked ones too. */
+.av-doc-pick-tags.av-view-tags { flex-wrap: wrap; overflow-x: visible; }
+.av-view-tags + .av-doc-hint { margin-top: 8px; }
 .av-doc-tabs { display: none; align-self: flex-start; }
 .av-doc-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .av-doc-text {
@@ -1554,42 +1667,26 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-query-sql-input { min-height: 240px; border: 1px solid var(--av-line); border-radius: var(--round-md); background: var(--av-field); }
 .av-query-save { padding: 12px 0 0; border-top: 0; }
 .av-query-ver-sql summary { cursor: pointer; font-size: var(--fs-xs); color: var(--fg-muted); }
-/* The narrowest phones: the column head's New is its plus alone, so the
-   three-way switch and it share one line. */
+/* The narrowest phones: the column head's New is its plus alone, so a
+   view's name has room. */
 @media (max-width: 359.98px) {
   .av-docs-head .av-new-label { display: none; }
   .av-docs-head .av-new { padding: 0 11px; }
 }
 
 /* ---- Saved views and the board (Workspace.Views; docs/client.md,
-   "Views"). The views row is one line that scrolls sideways, the one
-   picked outlined. A board takes the whole width under its own bar: its
+   "Views"; their menu is the rail's, above). A board takes the whole width under its own bar: its
    columns side by side from 1024px (each its own scroller), stacked
    sections under it, each showing three cards until Show all. ---- */
-.av-views-row {
-  display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; min-height: 36px; align-items: center;
-  -webkit-mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, var(--fg) calc(100% - 24px), transparent);
-  padding-right: 24px; box-sizing: border-box;
-}
-.av-views-row::-webkit-scrollbar { display: none; }
-.av-view-chip {
-  flex: none; display: inline-flex; align-items: center; height: 32px; padding: 0 10px; box-sizing: border-box;
-  border: 1px solid transparent; border-radius: var(--round-pill); font-size: var(--fs-sm); font-weight: 600;
-  color: var(--fg-muted); text-decoration: none; white-space: nowrap;
-}
-.av-view-chip:hover { color: var(--fg-strong); }
-.av-view-chip.is-on { border-color: var(--border-strong); background: var(--av-active); color: var(--fg-strong); }
-.av-view-chip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.av-view-new { color: var(--link); }
 .av-board-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; min-height: 36px; font-size: var(--fs-xs); color: var(--av-muted); }
-.av-view-line { margin: 0; }
 .av-layout-seg .av-seg-btn { height: 28px; }
 .av-board-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 16px;
+  --head-h: 52px;
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 16px;
   box-sizing: border-box; border-bottom: 1px solid var(--av-line);
 }
 .av-board-bar .av-layout-seg { margin-left: auto; }
+.av-board-bar .av-rail-menu { right: auto; width: min(315px, calc(100% - 24px)); max-height: calc(100dvh - 140px); }
 .av-board-page { padding: 12px 16px 40px; box-sizing: border-box; }
 .av-board { display: flex; flex-direction: column; gap: 24px; margin-top: 8px; }
 .av-board-col { min-width: 0; }
@@ -1602,8 +1699,8 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-board-more { display: none; }
 .av-board-col.is-open .av-board-more { display: inline-flex; }
 .av-board-col:not(.is-open) .av-board-card:nth-child(n+4) { display: none; }
-/* On a phone the board's bar keeps Docs | Queries | Tags and New (its
-   plus alone); List | Board moves to the line under the views. */
+/* On a phone the board's bar keeps the views menu and New (its plus
+   alone); List | Board moves to the line under it. */
 .av-board-line-switch { display: none; }
 @media (max-width: 1023.98px) {
   .av-board-bar .av-layout-seg { display: none; }

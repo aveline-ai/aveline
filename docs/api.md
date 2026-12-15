@@ -145,8 +145,8 @@ is the unknown answer, as one that names nothing.
 
 | door | body | answer |
 |---|---|---|
-| `GET docs?q=&tag=&before=&prefix=` | | `{docs, more, answers}`; with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
-| `GET docs?view=&column=&offset=&q=&tag=` | | a view's docs: `{docs, more, count}` |
+| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total, tag_counts}` ("Counts", below); with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
+| `GET docs?view=&column=&offset=&q=&tag=&counts=` | | a view's docs: `{docs, more, count}`, with `counts=1` (and no `column`) also `{total, tag_counts}` |
 | `GET docs/:doc?v=&section=` | | `{doc}` (people: with `mentions` and `links`), or `{section}` |
 | `GET docs/:doc/history?before=` | | `{doc: {slug, title, latest, orientation, deleted}, versions, more}` |
 | `POST docs` | `{title, body, summary?, tags?, questions?, why, thread?}` | `{doc}` (`thread`: an agent's quiet line) |
@@ -159,7 +159,7 @@ is the unknown answer, as one that names nothing.
 | `GET doc-links` | | `{docs, views, queries}` for the composer's picker (`queries` is `[]` until PR 6) |
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
 | `GET docs-board?view=&q=&tag=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}` |
-| `GET doc-views`, `POST doc-views`, `POST doc-views/:view`, `POST doc-views/:view/delete` | `{name, tags?, edited_days?, group_by?, sort?, layout?}` | `{views}`, `{view}`, `{view}`, `{}` |
+| `GET doc-views`, `POST doc-views`, `POST doc-views/:view`, `POST doc-views/:view/delete` | `{name, tags?, edited_days?, group_by?, sort?, layout?}` | `{views, total}` (each view with its `count`; `total`, every doc), `{view}`, `{view}`, `{}` |
 | `GET orientation` (agents) | | `{note, doc}` |
 
 Agents' answers carrying a doc's words have `note`. Every version
@@ -170,6 +170,21 @@ a view return who changed them last (`by`, and a view's `who`). The
 orientation is seeded per workspace on its first read. Search runs with
 the Workshop's limits: 60 a minute a caller, two at a time a node
 (`search_busy`), a 2 s statement timeout (`search_slow`), 200 characters.
+
+**Counts.** A list asked with `counts=1` says how many docs there are,
+whatever its page shows: `total` before the search and the tags (every
+doc, or the view's), `count` with them (a search's best 20 are not its
+count), and `tag_counts: {<tag>: n}`, how many there would be with that
+tag on too. A tag of a scope that already has one on counts in that one's
+place (a doc carries one a scope); a tag missing from the map would leave
+none. The orientation counts as the doc it is. All of it is one statement
+(`Aveline.Docs.Tallies`) over the rows the list itself reads, this
+workspace's current, undeleted docs, so a count never speaks of a doc its
+reader could not list. Without `counts` no answer changes; `GET
+doc-views` always has its counts.
+
+A list narrowed by tags holds the orientation when it carries them, as a
+search and a view always did.
 
 **Docs in the chat.** A message's and a release's `#doc:<slug>` and
 `#view:<slug>` resolve to `links: [{kind, key, title}]` against this

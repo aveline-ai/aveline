@@ -1,7 +1,7 @@
 module ViewsTest exposing (suite)
 
 {-| Saved views and the board (docs/client.md, "Views"): the addresses
-with their query, the views row, the board's columns and their states,
+with their query, the rail's title, the board's columns and their states,
 the settings form, and Delete on a query's page.
 -}
 
@@ -72,7 +72,7 @@ addresses =
 
 workBoard : V.View
 workBoard =
-    { slug = "work-board", name = "Work board", tags = [], editedDays = Nothing, groupBy = Just "status", sort = "recent", layout = "board" }
+    { slug = "work-board", name = "Work board", tags = [], editedDays = Nothing, groupBy = Just "status", sort = "recent", layout = "board", count = Just 16 }
 
 
 start : DocsAt -> Page.Model
@@ -81,7 +81,7 @@ start route =
         |> Tuple.first
         |> step (Tick (Time.millisToPosix 1795000000000))
         |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
-        |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+        |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
 
 
 card : Int -> V.Card
@@ -92,7 +92,7 @@ card i =
 board : Test
 board =
     describe "the board"
-        [ test "a column a tag in order, then none; counts; an empty column says so; Show all past three; the views row marks the view" <|
+        [ test "a column a tag in order, then none; counts; an empty column says so; Show all past three; the title names the view" <|
             \_ ->
                 start (DocView "work-board" Nothing)
                     |> step
@@ -119,11 +119,10 @@ board =
                         , Query.find [ id "av-board-col-status:todo" ] >> Query.has [ text "15", text "Show all 15" ]
                         , Query.find [ id "av-board-col-status:review" ] >> Query.has [ text "Nothing here." ]
                         , Query.find [ id "av-board-col-none" ] >> Query.has [ text "none", text "Doc 99" ]
-                        , Query.find [ id "av-views-row" ] >> Query.find [ class "is-on" ] >> Query.has [ text "Work board" ]
+                        , Query.find [ id "av-views-button" ] >> Query.has [ text "Work board" ]
                         , Query.find [ id "av-layout-board" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
                         , Query.find [ id "av-board-layout-board" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
                         , Query.find [ id "av-board-layout-list" ] >> Query.has [ attribute (Html.Attributes.href "/workspace/docs?view=work-board&layout=list") ]
-                        , Query.find [ id "av-view-edit" ] >> Query.has [ attribute (Html.Attributes.href "/workspace/docs/views/work-board/edit") ]
                         , Query.has [ text "Grouped by status" ]
                         , Query.hasNot [ id "av-board-capped" ]
                         ]
@@ -165,7 +164,7 @@ form =
         [ test "a view's form: its name, Board only while it groups, Save view, Delete" <|
             \_ ->
                 start (ViewEdit "work-board")
-                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
                     |> Page.view
                     |> Query.fromHtml
                     |> Expect.all
@@ -180,7 +179,7 @@ form =
                     |> step (Tick (Time.millisToPosix 1795000000000))
                     |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
                     |> step (DocsMsg (Docs.ViewsMsg (V.Name "My board")))
-                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
                     |> step (DocsMsg (Docs.GotTags (Ok [ { slug = "status:todo", description = "Not started.", color = "grey", position = Just 1, count = 0 } ])))
                     |> Page.view
                     |> Query.fromHtml
@@ -189,7 +188,7 @@ form =
         , test "grouping by nothing leaves List alone" <|
             \_ ->
                 start (ViewEdit "work-board")
-                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok [ workBoard ]))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
                     |> step (DocsMsg (Docs.ViewsMsg (V.GroupBy Nothing)))
                     |> Page.view
                     |> Query.fromHtml

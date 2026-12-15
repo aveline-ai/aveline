@@ -7,6 +7,7 @@ module Workspace.DocsPane exposing
     , Item
     , Model
     , Msg(..)
+    , Page
     , Tag
     , boardShown
     , columnView
@@ -26,9 +27,13 @@ module Workspace.DocsPane exposing
 notes, written by people and agents alike, every save a version with the
 reason for it.
 
-The column: Docs | Tags, and the one New button; on Docs a search, the
-tags as filters and the list (the orientation pinned first, "Agents read
-this first"); on Tags the tags by scope. The detail: a doc read like a
+The column: its title is the menu of saved views (`Workspace.DocsMenus`),
+beside the one New button; under it, over the list and never scrolled
+away, the search, Filter (a menu of tags) and what is on; then the list
+(the orientation pinned first, "Agents read this first"). Filter's Manage
+tags puts the tags by scope in its place. What filters the list is the
+model's (`viewSlug`, `filter`, `query`), never read off the address: a doc
+opened from a view keeps it. The detail: a doc read like a
 README (the title, its tags, the version, who and when, a link to its
 history and the latest version's why under it); an old version, read
 only, with Restore; the history, each version's why its main line; the
@@ -45,6 +50,7 @@ moves under the reader.
 
 -}
 
+import Browser.Dom as Dom
 import Dict exposing (Dict)
 import Html exposing (Html)
 import Html.Attributes as A exposing (class, classList, id)
@@ -55,12 +61,14 @@ import Process
 import Task
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
+import Workspace.DocsMenus as Menus exposing (Menu(..))
 import Workspace.Found as Found
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Markdown as Markdown
 import Workspace.QueriesPane as Q
 import Workspace.Route as Route exposing (DocsAt(..))
+import Workspace.TagFilter as TagFilter exposing (Key(..), Tally, scope, scopes)
 import Workspace.Text as Text
 import Workspace.Time as WTime
 import Workspace.Views as V
@@ -140,6 +148,13 @@ type alias Answer =
     { slug : String, title : String, question : String }
 
 
+{-| An answer to the list: its rows, where the next page starts, the docs
+whose questions match, and how many there are (a first page's alone).
+-}
+type alias Page =
+    { docs : List Item, more : Maybe String, answers : List Answer, tally : Maybe Tally }
+
+
 type alias Version =
     { version : Int, deleted : Bool, why : String, by : By, atMs : Int }
 
@@ -204,8 +219,17 @@ type alias Prompt =
 type alias Model =
     { at : DocsAt
     , query : String
+
+    -- The tags on, over the view's own.
     , filter : List String
     , asked : Int
+
+    -- How many docs there are, and what each tag would leave; whether a
+    -- change to the filter is still being asked (the rows shown are the
+    -- last ones).
+    , tally : Maybe Tally
+    , settling : Bool
+    , menu : Menu
     , list : Load (List Item)
 
     -- The docs whose questions match the search, shown above the list.
@@ -224,18 +248,33 @@ type alias Model =
     , tagForm : Maybe TagForm
     , queries : Q.Model
     , views : V.Model
+
+    -- The view the list shows (none: every doc) and how its address last
+    -- showed it; whether the server knows no such view.
     , viewSlug : Maybe String
+    , viewLayout : Maybe Bool
+    , viewGone : Bool
     }
 
 
 type Msg
-    = GotList Int Bool (Result Api.Error ( List Item, Maybe String, List Answer ))
+    = GotList Int Bool (Result Api.Error Page)
     | GotTags (Result Api.Error (List Tag))
     | GotDoc ( String, Maybe Int ) (Result Api.Error Doc)
     | GotHistory String (Result Api.Error History)
     | Typed String
     | Settled Int
     | Filter String
+    | Unfilter String
+    | ClearFilter
+    | OpenViews
+    | OpenFilter Bool
+    | CloseMenu Bool
+    | MenuKey Key
+    | PickView Menus.Choice
+    | FindTag String
+    | SaveAsView
+    | Idle
     | More
     | ReadNewer
     | DraftTitle String
@@ -287,6 +326,9 @@ init ctx at =
             , query = ""
             , filter = []
             , asked = 0
+            , tally = Nothing
+            , settling = False
+            , menu = Closed
             , list = Waiting
             , answers = []
             , more = Nothing
@@ -304,6 +346,8 @@ init ctx at =
             , queries = Q.init
             , views = Tuple.first (V.init (vctx ctx))
             , viewSlug = Nothing
+            , viewLayout = Nothing
+            , viewGone = False
             }
 
         ( shown, cmd ) =
@@ -313,51 +357,76 @@ init ctx at =
 
 
 {-| Another docs address while the pane is up: the list and the drafts
-stay.
+stay, and an open menu closes. An address that names a view, or All docs,
+is what the list shows from then on; a change of it starts clean, with no
+tag and no search left from the last (so it shows what the menu counted).
+Every other address leaves what filters the list alone.
 -}
 show : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
 show ctx at model00 =
     let
-        -- The list follows the view the address names (All docs: none).
-        wanted =
+        ( wanted, layout ) =
             case at of
-                DocView slug _ ->
-                    Just slug
+                DocView slug as_ ->
+                    ( Just slug, as_ )
 
                 DocList ->
-                    Nothing
+                    ( Nothing, Nothing )
 
                 _ ->
-                    model00.viewSlug
+                    ( model00.viewSlug, model00.viewLayout )
 
         ( viewed, viewCmd ) =
             V.show (vctx ctx) at model00.views
 
-        model0 =
-            { model00
-                | viewSlug = wanted
-                , views = viewed
-                , asked =
-                    model00.asked
-                        + (if wanted /= model00.viewSlug then
-                            1
+        kept =
+            { model00 | views = viewed, menu = Closed, viewLayout = layout }
 
-                           else
-                            0
-                          )
-            }
-
-        listCmd =
-            if wanted /= model00.viewSlug then
-                fetchList ctx model0 False
+        ( model0, listCmd ) =
+            if wanted == model00.viewSlug then
+                ( kept, Cmd.none )
 
             else
-                Cmd.none
+                refetch ctx
+                    { kept
+                        | viewSlug = wanted
+                        , viewGone = False
+                        , filter = []
+                        , query = ""
+                        , list = Waiting
+                        , answers = []
+                        , more = Nothing
+                        , tally = Nothing
+                    }
 
         ( done, cmd ) =
             showRoute ctx at model0
     in
     ( done, Cmd.batch [ cmd, listCmd, Cmd.map ViewsMsg viewCmd ] )
+
+
+{-| The list asked again from its top, for what filters it now; an answer
+to an older ask is dropped.
+-}
+refetch : Context -> Model -> ( Model, Cmd Msg )
+refetch ctx model =
+    let
+        next =
+            { model | asked = model.asked + 1, loadingMore = False }
+    in
+    ( next, fetchList ctx next False )
+
+
+{-| What the rail shows, as an address: a way back to it.
+-}
+railAt : Model -> DocsAt
+railAt model =
+    case model.viewSlug of
+        Just slug ->
+            DocView slug model.viewLayout
+
+        Nothing ->
+            DocList
 
 
 vctx : Context -> V.Context
@@ -536,7 +605,7 @@ fetchList ctx model more =
                     model.more
 
               else
-                Nothing
+                Just "counts=1"
             ]
                 |> List.filterMap identity
                 |> String.join "&"
@@ -551,7 +620,7 @@ fetchList ctx model more =
                     "?" ++ q
                )
         )
-        (D.map3 (\a b c -> ( a, b, c ))
+        (D.map4 Page
             (D.field "docs" (D.list itemDecoder))
             (D.field "more" (D.nullable D.string))
             (D.oneOf
@@ -559,6 +628,7 @@ fetchList ctx model more =
                 , D.succeed []
                 ]
             )
+            TagFilter.tallyDecoder
         )
         (GotList model.asked more)
 
@@ -809,30 +879,48 @@ update ctx msg model =
 
             else
                 case result of
-                    Ok ( items, next, answers ) ->
+                    Ok found ->
                         ( { model
                             | answers =
                                 if more then
                                     model.answers
 
                                 else
-                                    answers
+                                    found.answers
+                            , tally =
+                                if more then
+                                    model.tally
+
+                                else
+                                    found.tally
                             , list =
                                 case ( more, model.list ) of
                                     ( True, Got old ) ->
-                                        Got (old ++ items)
+                                        Got (old ++ found.docs)
 
                                     _ ->
-                                        Got items
-                            , more = next
+                                        Got found.docs
+                            , more = found.more
                             , loadingMore = False
+                            , settling = False
+                            , viewGone = False
                           }
                         , Cmd.none
                         , Nothing
                         )
 
                     Err e ->
-                        ( { model | list = Failed (Api.errorMessage e), loadingMore = False }, Cmd.none, Nothing )
+                        ( { model
+                            | list = Failed (Api.errorMessage e)
+                            , loadingMore = False
+                            , settling = False
+                            , tally = Nothing
+                            , more = Nothing
+                            , viewGone = model.viewSlug /= Nothing && Api.errorCode e == "not_found"
+                          }
+                        , Cmd.none
+                        , Nothing
+                        )
 
         GotTags result ->
             ( { model
@@ -842,7 +930,13 @@ update ctx msg model =
                             Got t
 
                         Err e ->
-                            Failed (Api.errorMessage e)
+                            case model.tags of
+                                Got t ->
+                                    -- The ones we have stay.
+                                    Got t
+
+                                _ ->
+                                    Failed (Api.errorMessage e)
               }
             , Cmd.none
             , Nothing
@@ -916,22 +1010,128 @@ update ctx msg model =
                 ( model, Cmd.none, Nothing )
 
         Filter tag ->
-            let
-                next =
-                    { model
-                        | filter =
-                            if List.member tag model.filter then
-                                List.filter ((/=) tag) model.filter
+            filtered ctx (TagFilter.toggle tag model.filter) model
 
-                            else
-                                model.filter ++ [ tag ]
-                        , asked = model.asked + 1
-                    }
+        Unfilter tag ->
+            filtered ctx (List.filter ((/=) tag) model.filter) model
+                |> alongside (ctx.focus "av-filter")
+
+        ClearFilter ->
+            filtered ctx [] { model | query = "" }
+                |> alongside
+                    (ctx.focus
+                        (case model.menu of
+                            FilterOpen _ ->
+                                "av-tagpick"
+
+                            ViewsOpen _ ->
+                                "av-filter"
+
+                            Closed ->
+                                "av-filter"
+                        )
+                    )
+
+        OpenViews ->
+            let
+                rows =
+                    Menus.choices model.views model.viewSlug
+
+                at =
+                    List.indexedMap Tuple.pair rows |> List.filter (Tuple.second >> .current) |> List.head |> Maybe.map Tuple.first |> Maybe.withDefault 0
             in
-            ( next, fetchList ctx next False, Nothing )
+            -- The views and their counts are asked again: they may be old.
+            ( { model | menu = ViewsOpen at }
+            , Cmd.batch [ focusRow ctx rows at, Cmd.map ViewsMsg (V.refresh (vctx ctx)) ]
+            , Nothing
+            )
+
+        OpenFilter byTouch ->
+            ( { model | menu = FilterOpen { find = "", at = Nothing, pinned = model.filter } }
+            , Cmd.batch
+                [ ctx.focus
+                    (if byTouch then
+                        "av-tagpick"
+
+                     else
+                        "av-tag-find"
+                    )
+                , fetchTags ctx
+                ]
+            , Nothing
+            )
+
+        CloseMenu back ->
+            ( { model | menu = Closed }
+            , if back then
+                ctx.focus (menuButton model.menu)
+
+              else
+                Cmd.none
+            , Nothing
+            )
+
+        FindTag words ->
+            case model.menu of
+                FilterOpen picker ->
+                    ( { model
+                        | menu =
+                            FilterOpen
+                                { picker
+                                    | find = words
+                                    , at =
+                                        if String.trim words == "" then
+                                            Nothing
+
+                                        else
+                                            Just 0
+                                }
+                      }
+                    , Cmd.none
+                    , Nothing
+                    )
+
+                ViewsOpen _ ->
+                    ( model, Cmd.none, Nothing )
+
+                Closed ->
+                    ( model, Cmd.none, Nothing )
+
+        MenuKey key ->
+            case model.menu of
+                ViewsOpen at ->
+                    viewsKey ctx key at model
+
+                FilterOpen picker ->
+                    filterKey ctx key picker model
+
+                Closed ->
+                    ( model, Cmd.none, Nothing )
+
+        PickView choice ->
+            let
+                closed =
+                    { model | menu = Closed }
+            in
+            -- The one shown already: its own docs again, nothing on top.
+            -- (Any other is its address's, `show`.)
+            if choice.current && (model.filter /= [] || model.query /= "") then
+                filtered ctx [] { closed | query = "" }
+
+            else
+                ( closed, Cmd.none, Nothing )
+
+        SaveAsView ->
+            ( { model | views = V.saveAs (model.viewSlug |> Maybe.andThen (V.current model.views)) model.filter model.views }
+            , ctx.focus "av-view-name"
+            , go ViewNew
+            )
+
+        Idle ->
+            ( model, Cmd.none, Nothing )
 
         More ->
-            if model.more == Nothing || model.loadingMore then
+            if model.more == Nothing || model.loadingMore || model.settling then
                 ( model, Cmd.none, Nothing )
 
             else
@@ -970,13 +1170,7 @@ update ctx msg model =
                 (\d ->
                     typed
                         { d
-                            | tags =
-                                if List.member tag d.tags then
-                                    List.filter ((/=) tag) d.tags
-
-                                else
-                                    -- One a scope: a tag of the same scope gives way.
-                                    List.filter (\t -> scope t == Nothing || scope t /= scope tag) d.tags ++ [ tag ]
+                            | tags = TagFilter.toggle tag d.tags
                         }
                 )
 
@@ -1077,7 +1271,7 @@ update ctx msg model =
                             go (DocPage slug)
 
                         _ ->
-                            go DocList
+                            go (railAt model)
                     )
 
                 Nothing ->
@@ -1240,8 +1434,16 @@ update ctx msg model =
             case result of
                 Ok tag ->
                     let
+                        -- A tag that is on keeps its place under its new name.
+                        renamed t =
+                            if Maybe.andThen .original model.tagForm |> Maybe.map .slug |> (==) (Just t) then
+                                tag.slug
+
+                            else
+                                t
+
                         next =
-                            { model | tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False }, asked = model.asked + 1 }
+                            { model | filter = List.map renamed model.filter, tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False }, asked = model.asked + 1 }
                     in
                     ( next, Cmd.batch [ fetchTags ctx, fetchList ctx next False ], Nothing )
 
@@ -1253,16 +1455,23 @@ update ctx msg model =
                 ( views, cmd, to ) =
                     V.update (vctx ctx) model.at m model.views
 
-                -- The views came: an address that names one shows it now.
-                refetch =
-                    case ( m, model.at ) of
-                        ( V.Saved (Ok _), _ ) ->
-                            fetchList ctx model False
+                next =
+                    { model | views = views }
+
+                -- The view the list shows was changed: its docs again.
+                ( done, again ) =
+                    case m of
+                        V.Saved (Ok v) ->
+                            if Just v.slug == model.viewSlug then
+                                refetch ctx next
+
+                            else
+                                ( next, Cmd.none )
 
                         _ ->
-                            Cmd.none
+                            ( next, Cmd.none )
             in
-            ( { model | views = views }, Cmd.batch [ Cmd.map ViewsMsg cmd, refetch ], to )
+            ( done, Cmd.batch [ Cmd.map ViewsMsg cmd, again ], to )
 
         QueriesMsg m ->
             let
@@ -1292,8 +1501,11 @@ update ctx msg model =
             case result of
                 Ok () ->
                     let
+                        gone =
+                            Maybe.andThen .original model.tagForm |> Maybe.map .slug
+
                         next =
-                            { model | tagForm = Nothing, filter = [], asked = model.asked + 1 }
+                            { model | tagForm = Nothing, filter = List.filter (\t -> Just t /= gone) model.filter, asked = model.asked + 1 }
                     in
                     ( next, Cmd.batch [ fetchTags ctx, fetchList ctx next False ], Nothing )
 
@@ -1319,102 +1531,351 @@ docChanged change model =
             model
 
 
-scope : String -> Maybe String
-scope tag =
-    case String.split ":" tag of
-        [ s, _ ] ->
-            Just s
+{-| The tags on are now these: the list asked again, the rows shown
+dimmed until it answers.
+-}
+filtered : Context -> List String -> Model -> ( Model, Cmd Msg, Maybe String )
+filtered ctx tags model =
+    let
+        ( next, cmd ) =
+            refetch ctx { model | filter = tags, settling = True }
+    in
+    ( next, cmd, Nothing )
 
-        _ ->
-            Nothing
+
+alongside : Cmd Msg -> ( Model, Cmd Msg, Maybe String ) -> ( Model, Cmd Msg, Maybe String )
+alongside more ( model, cmd, to ) =
+    ( model, Cmd.batch [ cmd, more ], to )
+
+
+{-| The button an open menu hangs from: the focus goes back to it.
+-}
+menuButton : Menu -> String
+menuButton menu =
+    case menu of
+        FilterOpen _ ->
+            "av-filter"
+
+        ViewsOpen _ ->
+            "av-views-button"
+
+        Closed ->
+            "av-views-button"
+
+
+focusRow : Context -> List Menus.Choice -> Int -> Cmd Msg
+focusRow ctx rows at =
+    List.drop at rows |> List.head |> Maybe.map (.key >> ctx.focus) |> Maybe.withDefault Cmd.none
+
+
+{-| A key in the views menu: the focus moves, a letter finds the next view
+of that name, Space goes there (Enter is the link's own).
+-}
+viewsKey : Context -> Key -> Int -> Model -> ( Model, Cmd Msg, Maybe String )
+viewsKey ctx key at model =
+    let
+        rows =
+            Menus.choices model.views model.viewSlug
+
+        to i =
+            ( { model | menu = ViewsOpen i }, focusRow ctx rows i, Nothing )
+
+        moved =
+            to (TagFilter.move key (List.length rows) (Just at) |> Maybe.withDefault at)
+    in
+    case key of
+        Away ->
+            update ctx (CloseMenu True) model
+
+        Letter letter ->
+            to (TagFilter.startingWith letter (List.map .label rows) at)
+
+        Press ->
+            case List.drop at rows |> List.head of
+                Just choice ->
+                    let
+                        ( next, cmd, _ ) =
+                            update ctx (PickView choice) model
+                    in
+                    ( next, cmd, Just (Route.toPath ctx.config.pageBase (Route.Docs choice.at)) )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
+
+        Down ->
+            moved
+
+        Up ->
+            moved
+
+        Home ->
+            moved
+
+        End ->
+            moved
+
+
+{-| A key in the Filter list: the row lit moves and stays in sight, Enter
+picks it.
+-}
+filterKey : Context -> Key -> Menus.Picker -> Model -> ( Model, Cmd Msg, Maybe String )
+filterKey ctx key picker model =
+    let
+        rows =
+            Menus.picked picker (known model)
+
+        moved =
+            case TagFilter.move key (List.length rows) picker.at of
+                Just i ->
+                    ( { model | menu = FilterOpen { picker | at = Just i } }
+                    , List.drop i rows |> List.head |> Maybe.map (.slug >> reveal) |> Maybe.withDefault Cmd.none
+                    , Nothing
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
+    in
+    case key of
+        Away ->
+            update ctx (CloseMenu True) model
+
+        Press ->
+            case picker.at |> Maybe.andThen (\i -> List.head (List.drop i rows)) of
+                Just tag ->
+                    if TagFilter.pickable { on = model.filter, fixed = viewTags model, tally = model.tally } tag.slug then
+                        update ctx (Filter tag.slug) model
+
+                    else
+                        ( model, Cmd.none, Nothing )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
+
+        Letter _ ->
+            ( model, Cmd.none, Nothing )
+
+        Down ->
+            moved
+
+        Up ->
+            moved
+
+        Home ->
+            moved
+
+        End ->
+            moved
+
+
+{-| The Filter list scrolled just enough to show a tag's row.
+-}
+reveal : String -> Cmd Msg
+reveal slug =
+    Task.map3
+        (\row_ box seen ->
+            let
+                above =
+                    row_.element.y - box.element.y
+
+                below =
+                    (row_.element.y + row_.element.height) - (box.element.y + box.element.height)
+            in
+            if above < 0 then
+                Dom.setViewportOf "av-tagpick-list" 0 (seen.viewport.y + above - 32)
+
+            else if below > 0 then
+                Dom.setViewportOf "av-tagpick-list" 0 (seen.viewport.y + below + 8)
+
+            else
+                Task.succeed ()
+        )
+        (Dom.getElement ("av-tag-opt-" ++ slug))
+        (Dom.getElement "av-tagpick-list")
+        (Dom.getViewportOf "av-tagpick-list")
+        |> Task.andThen identity
+        |> Task.attempt (\_ -> Idle)
+
+
+known : Model -> List Tag
+known model =
+    case model.tags of
+        Got tags ->
+            tags
+
+        Waiting ->
+            []
+
+        Failed _ ->
+            []
+
+
+{-| The tags the view shown asks for itself.
+-}
+viewTags : Model -> List String
+viewTags model =
+    model.viewSlug |> Maybe.andThen (V.current model.views) |> Maybe.map .tags |> Maybe.withDefault []
 
 
 
 -- VIEW: THE COLUMN
 
 
-{-| The Docs column's head: Docs | Queries | Tags, the board's List |
-Board when asked, and the one New button.
+{-| The rail's title: what the list shows, whatever the address is.
 -}
-columnHead : Context -> Model -> Bool -> List (Html Msg)
-columnHead ctx model withLayout =
+title : Model -> String
+title model =
+    case model.viewSlug of
+        Nothing ->
+            "All docs"
+
+        Just slug ->
+            case ( V.current model.views slug, model.viewGone ) of
+                ( Just v, _ ) ->
+                    v.name
+
+                ( Nothing, True ) ->
+                    "No such view"
+
+                ( Nothing, False ) ->
+                    "View"
+
+
+newDoc : Context -> Html Msg
+newDoc ctx =
+    Html.a [ class "av-btn-primary av-new", id "av-doc-new", A.attribute "aria-label" "New doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
+        [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New doc" ] ]
+
+
+viewsButton : Model -> Html Msg
+viewsButton model =
     let
-        onTags =
-            model.at == DocTags
+        open =
+            case model.menu of
+                ViewsOpen _ ->
+                    True
 
-        onQueries =
-            Q.onQueries model.at
+                FilterOpen _ ->
+                    False
 
-        seg key label at on =
-            Html.a
-                [ class "av-seg-btn"
-                , classList [ ( "is-on", on ) ]
-                , id ("av-docs-" ++ key)
-                , A.href (Route.toPath ctx.config.pageBase (Route.Docs at))
-                , A.attribute "aria-current"
-                    (if on then
-                        "page"
-
-                     else
-                        "false"
-                    )
-                ]
-                [ Html.text label ]
+                Closed ->
+                    False
     in
-    [ -- Queries is a section of its own (the top bar's): its rail's head
-      -- holds New query alone; Docs' holds Docs | Tags.
-      if onQueries then
-        Html.span [ class "av-col-meta" ] [ Html.text "Saved queries" ]
+    Menus.viewsButton
+        { title = title model
+        , open = open
+        , press =
+            if open then
+                CloseMenu True
 
-      else
-        Html.nav [ class "av-seg", A.attribute "aria-label" "Docs" ]
-            [ seg "docs" "Docs" DocList (not onTags)
-            , seg "tags" "Tags" DocTags onTags
-            ]
-    , if withLayout then
-        layoutSwitch ctx model
-
-      else
-        Html.text ""
-    , if onQueries then
-        Html.a [ class "av-btn-primary av-new", id "av-query-new", A.attribute "aria-label" "New query", A.href (Route.toPath ctx.config.pageBase (Route.Docs QueryNew)) ]
-            [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New query" ] ]
-
-      else if onTags then
-        Html.button [ A.type_ "button", class "av-btn-primary av-new", id "av-tag-new", A.attribute "aria-label" "New tag", E.onClick NewTag ]
-            [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New tag" ] ]
-
-      else
-        Html.a [ class "av-btn-primary av-new", id "av-doc-new", A.attribute "aria-label" "New doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
-            [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New doc" ] ]
-    ]
+            else
+                OpenViews
+        }
 
 
-{-| The column: its head, then the docs, the queries or the tags.
+{-| The column: its head, then the docs, the queries or the tags. What is
+over the list's scroller (the search, Filter, what is on) is never
+scrolled away.
 -}
 columnView : Context -> Model -> List (Html Msg)
 columnView ctx model =
     let
-        onTags =
-            model.at == DocTags
-
-        onQueries =
-            Q.onQueries model.at
+        body more content =
+            Html.div [ class ("av-col-body av-kn-log" ++ more), id "av-docs" ] [ Html.div [ class "av-kn" ] content ]
     in
-    [ Html.div [ class "av-col-head av-docs-head" ] (columnHead ctx model False)
-    , Html.div [ class "av-col-body av-kn-log", id "av-docs" ]
-        [ Html.div [ class "av-kn" ]
-            (if onTags then
-                tagsColumn model
-
-             else if onQueries then
-                Q.columnView (qctx ctx) model.queries |> List.map (Html.map QueriesMsg)
-
-             else
-                docsColumn ctx model
-            )
+    if Q.onQueries model.at then
+        -- Queries is a section of its own (the top bar's).
+        [ Html.div [ class "av-col-head av-docs-head" ]
+            [ Html.span [ class "av-col-meta" ] [ Html.text "Saved queries" ]
+            , Html.a [ class "av-btn-primary av-new", id "av-query-new", A.attribute "aria-label" "New query", A.href (Route.toPath ctx.config.pageBase (Route.Docs QueryNew)) ]
+                [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New query" ] ]
+            ]
+        , body "" (Q.columnView (qctx ctx) model.queries |> List.map (Html.map QueriesMsg))
         ]
-    ]
+
+    else if model.at == DocTags then
+        [ Html.div [ class "av-col-head av-docs-head" ]
+            [ Html.div [ class "av-tags-head" ]
+                [ Html.a
+                    [ class "av-icon-btn av-tags-back"
+                    , id "av-tags-back"
+                    , A.href (Route.toPath ctx.config.pageBase (Route.Docs (railAt model)))
+                    , A.attribute "aria-label" "Back to docs"
+                    , A.attribute "data-tip" "Back to docs"
+                    ]
+                    [ Icon.icon "chevron-left" Icon.S20 ]
+                , Html.h2 [ class "av-tags-title" ] [ Html.text "Tags" ]
+                ]
+            , Html.button [ A.type_ "button", class "av-btn-primary av-new", id "av-tag-new", A.attribute "aria-label" "New tag", E.onClick NewTag ]
+                [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New tag" ] ]
+            ]
+        , body "" (tagsColumn model)
+        ]
+
+    else
+        [ Html.div [ class "av-col-head av-docs-head" ] [ viewsButton model, newDoc ctx ]
+        , docsTop ctx model
+        , body " av-docs-log" (docsColumn ctx model)
+        ]
+            ++ openMenu ctx model
+
+
+{-| The open menu and the layer under it, last in the rail (so opening one
+moves nothing), or in the board's bar.
+-}
+openMenu : Context -> Model -> List (Html Msg)
+openMenu ctx model =
+    case model.menu of
+        Closed ->
+            []
+
+        ViewsOpen _ ->
+            [ Menus.scrim (CloseMenu True)
+            , Menus.viewsMenu
+                { href = \at -> Route.toPath ctx.config.pageBase (Route.Docs at)
+                , pick = PickView
+                , key = MenuKey
+                , failed = V.failed model.views
+                }
+                (Menus.choices model.views model.viewSlug)
+            ]
+
+        FilterOpen picker ->
+            [ Menus.scrim (CloseMenu True)
+            , Menus.filterPanel
+                { on = model.filter
+                , fixed = viewTags model
+                , tally = model.tally
+                , pick = Filter
+                , find = FindTag
+                , key = MenuKey
+                , close = CloseMenu
+                , clear = ClearFilter
+                , newTag = NewTag
+                , tagsHref = Route.toPath ctx.config.pageBase (Route.Docs DocTags)
+                , idle = Idle
+                , failed =
+                    case model.tags of
+                        Failed e ->
+                            Just e
+
+                        Got _ ->
+                            Nothing
+
+                        Waiting ->
+                            Nothing
+                }
+                picker
+                (case model.tags of
+                    Got tags ->
+                        Just tags
+
+                    Waiting ->
+                        Nothing
+
+                    Failed _ ->
+                        Nothing
+                )
+            ]
 
 
 pickView : List (Html Msg)
@@ -1428,194 +1889,271 @@ pickView =
     ]
 
 
-viewForm : Model -> List (Html Msg)
-viewForm model =
+viewForm : Context -> Model -> List (Html Msg)
+viewForm ctx model =
     let
         tags =
-            case model.tags of
-                Got ts ->
-                    List.map (\t -> ( t.slug, t.color )) ts
-
-                _ ->
-                    []
-
-        scopes =
-            tags
-                |> List.filterMap (Tuple.first >> scope)
-                |> List.foldl
-                    (\sc acc ->
-                        if List.member sc acc then
-                            acc
-
-                        else
-                            acc ++ [ sc ]
-                    )
-                    []
+            known model |> List.map (\t -> ( t.slug, t.color ))
     in
-    V.formView tags scopes model.views ViewsMsg
+    V.formView { back = backLink ctx (railAt model) } tags (scopes (List.map Tuple.first tags)) model.views ViewsMsg
 
 
-{-| The board, the whole width: its own bar (Docs | Queries | Tags, List |
-Board, New doc), the views row, what it groups by and Edit view, then
-the columns (stacked sections on a phone).
+{-| The board, the whole width: its own bar (the views menu, List | Board,
+New doc), what it groups by, then the columns (stacked sections on a
+phone).
 -}
 boardPage : Context -> Model -> String -> List (Html Msg)
 boardPage ctx model slug =
     let
-        path at =
-            Route.toPath ctx.config.pageBase (Route.Docs at)
-
         group =
             V.current model.views slug |> Maybe.andThen .groupBy |> Maybe.withDefault ""
     in
     [ Html.div [ class "av-board-bar" ]
-        (columnHead ctx model True)
+        (viewsButton model :: layoutSwitch True ctx model :: newDoc ctx :: openMenu ctx model)
     , Html.div [ class "av-log av-detail-log av-board-page", id "av-board-page" ]
-        [ V.viewsRow (vctx ctx) model.views model.at
-        , Html.p [ class "av-board-line" ]
+        [ Html.p [ class "av-board-line" ]
             [ Html.span [] [ Html.text ("Grouped by " ++ group) ]
-            , Html.span [ class "av-board-line-switch" ] [ layoutSwitchWith False ctx model ]
-            , Html.a [ class "av-link-btn", id "av-view-edit", A.href (path (ViewEdit slug)) ] [ Html.text "Edit view" ]
+            , Html.span [ class "av-board-line-switch" ] [ layoutSwitch False ctx model ]
             ]
         , Html.div [] (V.boardView (vctx ctx) model.views (tagChip model) ViewsMsg)
         ]
     ]
 
 
-layoutSwitch : Context -> Model -> Html Msg
-layoutSwitch =
-    layoutSwitchWith True
-
-
-{-| List | Board. The bar's copy has `#av-layout-list` and
-`#av-layout-board` (shown from 1024px); the board's line repeats it
+{-| List | Board, for a view that groups. The bar's copy and the rail's
+have `#av-layout-list` and `#av-layout-board`; the board's line repeats it
 under 1024px as `#av-board-layout-list` and `#av-board-layout-board`.
 -}
-layoutSwitchWith : Bool -> Context -> Model -> Html Msg
-layoutSwitchWith ids ctx model =
-    case model.at of
-        DocView slug layout ->
-            case V.current model.views slug |> Maybe.andThen .groupBy of
-                Just _ ->
-                    let
-                        board =
-                            V.isBoard model.views slug layout
+layoutSwitch : Bool -> Context -> Model -> Html Msg
+layoutSwitch ids ctx model =
+    case model.viewSlug |> Maybe.andThen (V.current model.views) |> Maybe.andThen (\v -> Maybe.map (always v.slug) v.groupBy) of
+        Just slug ->
+            let
+                board =
+                    boardShown model
 
-                        seg label value on =
-                            Html.a
-                                [ class "av-seg-btn"
-                                , classList [ ( "is-on", on ) ]
-                                , if ids then
-                                    id ("av-layout-" ++ String.toLower label)
+                seg label value on =
+                    Html.a
+                        [ class "av-seg-btn"
+                        , classList [ ( "is-on", on ) ]
+                        , id
+                            ((if ids then
+                                "av-layout-"
 
-                                  else
-                                    id ("av-board-layout-" ++ String.toLower label)
-                                , A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocView slug (Just value))))
-                                , A.attribute "aria-current"
-                                    (if on then
-                                        "page"
+                              else
+                                "av-board-layout-"
+                             )
+                                ++ String.toLower label
+                            )
+                        , A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocView slug (Just value))))
+                        , A.attribute "aria-current"
+                            (if on then
+                                "page"
 
-                                     else
-                                        "false"
-                                    )
-                                ]
-                                [ Html.text label ]
-                    in
-                    Html.nav [ class "av-seg av-layout-seg", A.attribute "aria-label" "Show as" ] [ seg "List" False (not board), seg "Board" True board ]
+                             else
+                                "false"
+                            )
+                        ]
+                        [ Html.text label ]
+            in
+            Html.nav [ class "av-seg av-layout-seg", A.attribute "aria-label" "Show as" ] [ seg "List" False (not board), seg "Board" True board ]
+
+        Nothing ->
+            Html.text ""
+
+
+{-| Over the list: the search and Filter on one row, then what is on (the
+tags, each taken off by a press; or the view's own, plain), then how many
+docs that leaves.
+-}
+docsTop : Context -> Model -> Html Msg
+docsTop ctx model =
+    let
+        filterOpen =
+            case model.menu of
+                FilterOpen _ ->
+                    True
+
+                ViewsOpen _ ->
+                    False
+
+                Closed ->
+                    False
+
+        rows =
+            case model.list of
+                Got items ->
+                    List.length items
+
+                Waiting ->
+                    0
+
+                Failed _ ->
+                    0
+
+        searching =
+            String.trim model.query /= ""
+
+        -- How many, in words. Every doc's search shows its best rows
+        -- alone; a view's pages on.
+        count =
+            case model.tally of
+                Just tally ->
+                    TagFilter.line
+                        { narrowed = searching || model.filter /= []
+                        , best =
+                            if searching && model.viewSlug == Nothing && tally.count > rows then
+                                Just rows
+
+                            else
+                                Nothing
+                        }
+                        tally
+
+                Nothing ->
+                    ""
+
+        number =
+            Html.span [ class "av-on-count", id "av-on-count" ] [ Html.text count ]
+    in
+    Html.div [ class "av-docs-top" ]
+        [ Html.div [ class "av-docs-bar" ]
+            [ Html.div [ class "av-kn-search", A.attribute "role" "search" ]
+                [ Html.label [ class "av-sr-only", A.for "av-docs-q" ] [ Html.text "Search docs" ]
+                , Icon.icon "magnifying-glass" Icon.S16
+                , Html.input
+                    [ id "av-docs-q"
+                    , class "av-kn-input"
+                    , A.type_ "search"
+                    , A.placeholder "Search docs"
+                    , A.value model.query
+                    , A.maxlength 200
+                    , E.onInput Typed
+                    ]
+                    []
+                ]
+            , Menus.filterButton
+                { on = List.length model.filter
+                , open = filterOpen
+                , press =
+                    \byTouch ->
+                        if filterOpen then
+                            CloseMenu True
+
+                        else
+                            OpenFilter byTouch
+                }
+            ]
+        , if model.filter /= [] then
+            Html.div [ class "av-on", id "av-on" ]
+                [ Html.div [ class "av-on-chips", A.attribute "role" "group", A.attribute "aria-label" "Filtered by" ] (List.map (onChip model) model.filter)
+                , Html.div [ class "av-on-line" ]
+                    [ number
+                    , Html.button [ A.type_ "button", class "av-link-btn", id "av-on-save", E.onClick SaveAsView ] [ Html.text "Save as view" ]
+                    , Html.button [ A.type_ "button", class "av-link-btn", id "av-on-clear", E.onClick ClearFilter ] [ Html.text "Clear" ]
+                    ]
+                ]
+
+          else
+            case model.viewSlug |> Maybe.andThen (V.current model.views) of
+                Just v ->
+                    Html.div [ class "av-on", id "av-on" ]
+                        [ Html.div [ class "av-on-line" ]
+                            [ Html.div [ class "av-on-view" ]
+                                (List.map (tagChip model) v.tags
+                                    ++ (case v.editedDays of
+                                            Just n ->
+                                                [ Html.span [] [ Html.text (within n) ] ]
+
+                                            Nothing ->
+                                                []
+                                       )
+                                    ++ [ number ]
+                                )
+                            , layoutSwitch True ctx model
+                            ]
+                        ]
 
                 Nothing ->
                     Html.text ""
+        , Html.p [ class "av-sr-only", A.attribute "role" "status" ]
+            [ Html.text
+                (if searching || model.filter /= [] then
+                    count
 
-        _ ->
-            Html.text ""
+                 else
+                    ""
+                )
+            ]
+        ]
+
+
+within : Int -> String
+within days =
+    if days == 1 then
+        "edited within a day"
+
+    else
+        "edited within " ++ String.fromInt days ++ " days"
+
+
+{-| A tag that is on: a press takes it off.
+-}
+onChip : Model -> String -> Html Msg
+onChip model slug =
+    let
+        ( color, gone ) =
+            case ( knownTag model slug, model.tags ) of
+                ( Just tag, _ ) ->
+                    ( tag.color, False )
+
+                ( Nothing, Got _ ) ->
+                    ( "grey", True )
+
+                ( Nothing, _ ) ->
+                    ( "grey", False )
+    in
+    Html.button
+        [ A.type_ "button"
+        , class "av-on-chip"
+        , classList [ ( "is-gone", gone ) ]
+        , id ("av-on-" ++ slug)
+        , A.attribute "aria-label" ("Remove " ++ slug)
+        , E.onClick (Unfilter slug)
+        ]
+        [ dot color, Html.span [ class "av-on-name" ] [ Html.text slug ], Html.span [ class "av-on-x" ] [ Icon.icon "x-mark" Icon.S12 ] ]
 
 
 docsColumn : Context -> Model -> List (Html Msg)
 docsColumn ctx model =
-    let
-        shownSlug =
-            Route.docSlug model.at
-    in
-    [ Html.div [ class "av-kn-search", A.attribute "role" "search" ]
-        [ Html.label [ class "av-sr-only", A.for "av-docs-q" ] [ Html.text "Search docs" ]
-        , Icon.icon "magnifying-glass" Icon.S16
-        , Html.input
-            [ id "av-docs-q"
-            , class "av-kn-input"
-            , A.type_ "search"
-            , A.placeholder "Search docs"
-            , A.value model.query
-            , A.maxlength 200
-            , E.onInput Typed
-            ]
-            []
-        ]
-    , V.viewsRow (vctx ctx) model.views model.at
-    , case model.at of
-        DocView slug _ ->
-            Html.div [ class "av-board-line av-view-line" ]
-                [ layoutSwitch ctx model
-                , Html.a [ class "av-link-btn", id "av-view-edit", A.href (Route.toPath ctx.config.pageBase (Route.Docs (ViewEdit slug))) ] [ Html.text "Edit view" ]
-                ]
-
-        _ ->
-            Html.text ""
-    , case model.tags of
-        Got (t :: ts) ->
-            Html.div [ class "av-docs-filters", A.attribute "aria-label" "Filter by tag" ]
-                (List.map
-                    (\tag ->
-                        let
-                            on =
-                                List.member tag.slug model.filter
-                        in
-                        Html.button
-                            [ A.type_ "button"
-                            , class "av-doc-filter"
-                            , classList [ ( "is-on", on ) ]
-                            , A.attribute "aria-pressed"
-                                (if on then
-                                    "true"
-
-                                 else
-                                    "false"
-                                )
-                            , A.attribute "data-tip" tag.description
-                            , E.onClick (Filter tag.slug)
-                            ]
-                            [ dot tag.color, Html.text tag.slug ]
-                    )
-                    (t :: ts)
-                )
-
-        _ ->
-            Html.text ""
-    , case model.list of
+    [ case model.list of
         Waiting ->
             Html.div [ class "av-sk-rows" ] (List.repeat 4 (Html.div [ class "av-skel av-kn-skel" ] []))
 
         Failed e ->
-            Html.p [ class "av-kn-refused", id "av-docs-error" ] [ Html.text e ]
-
-        Got items ->
-            Html.div [ class "av-sk-rows", id "av-docs-rows" ]
-                ((if List.filter (not << .orientation) items == [] then
-                    [ Html.p [ class "av-sk-none", id "av-docs-none" ]
-                        [ Html.text
-                            (if model.query /= "" || model.filter /= [] then
-                                "No doc matches."
-
-                             else
-                                "No docs yet but the orientation. New doc starts one."
-                            )
-                        ]
+            if model.viewGone then
+                Html.p [ class "av-sk-none", id "av-docs-none" ]
+                    [ Html.text "No view at this address. "
+                    , Html.a [ class "av-link-btn", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocList)) ] [ Html.text "All docs" ]
                     ]
 
-                  else
-                    []
-                 )
-                    |> (\none -> answersRows ctx model ++ List.map (row ctx model shownSlug) items ++ none)
-                )
+            else
+                Html.p [ class "av-kn-refused", id "av-docs-error" ] [ Html.text e ]
+
+        Got items ->
+            Html.div
+                [ class "av-sk-rows"
+                , classList [ ( "is-settling", model.settling ) ]
+                , id "av-docs-rows"
+                , A.attribute "aria-busy"
+                    (if model.settling then
+                        "true"
+
+                     else
+                        "false"
+                    )
+                ]
+                (answersRows ctx model ++ List.map (row ctx model (Route.docSlug model.at)) items ++ noneRow model items)
     , if model.more /= Nothing then
         Html.button [ A.type_ "button", class "av-link-btn av-docs-more", id "av-docs-more", E.onClick More ]
             [ Html.text
@@ -1630,6 +2168,41 @@ docsColumn ctx model =
       else
         Html.text ""
     ]
+
+
+{-| What an empty list says. With tags on, Clear is in the line over it.
+-}
+noneRow : Model -> List Item -> List (Html Msg)
+noneRow model items =
+    let
+        none content =
+            [ Html.p [ class "av-sk-none", id "av-docs-none" ] content ]
+    in
+    if model.query /= "" || model.filter /= [] then
+        if items /= [] then
+            []
+
+        else if model.filter == [] then
+            none
+                [ Html.text "No doc matches. "
+                , Html.button [ A.type_ "button", class "av-link-btn", id "av-docs-clear", E.onClick ClearFilter ] [ Html.text "Clear" ]
+                ]
+
+        else
+            none [ Html.text "No doc matches." ]
+
+    else if model.viewSlug /= Nothing then
+        if items == [] then
+            none [ Html.text "No docs in this view." ]
+
+        else
+            []
+
+    else if List.all .orientation items then
+        none [ Html.text "No docs yet but the orientation. New doc starts one." ]
+
+    else
+        []
 
 
 row : Context -> Model -> Maybe String -> Item -> Html Msg
@@ -1722,19 +2295,6 @@ tagsColumn model =
 
         Got tags ->
             let
-                scopes =
-                    tags
-                        |> List.filterMap (.slug >> scope)
-                        |> List.foldl
-                            (\s acc ->
-                                if List.member s acc then
-                                    acc
-
-                                else
-                                    acc ++ [ s ]
-                            )
-                            []
-
                 group label members =
                     if members == [] then
                         []
@@ -1745,7 +2305,7 @@ tagsColumn model =
             in
             [ Html.p [ class "av-kn-note av-tags-note" ] [ Html.text "A scoped tag (scope:value) allows one a doc." ]
             , Html.div [ class "av-sk-rows", id "av-tags-rows" ]
-                (List.concatMap (\s -> group (s ++ ", one a doc") (List.filter (\t -> scope t.slug == Just s) tags)) scopes
+                (List.concatMap (\s -> group (s ++ ", one a doc") (List.filter (\t -> scope t.slug == Just s) tags)) (scopes (List.map .slug tags))
                     ++ group "No scope" (List.filter (\t -> scope t.slug == Nothing) tags)
                 )
             ]
@@ -1763,18 +2323,9 @@ tagRow model tag =
         [ Html.span [ class "av-doc-row-title av-tag-name" ] [ dot tag.color, Html.text tag.slug ]
         , Html.span [ class "av-doc-row-meta" ]
             [ Html.span [ class "av-tag-desc" ] [ Html.text tag.description ]
-            , Html.span [ class "av-doc-row-by" ] [ Html.text (docs tag.count) ]
+            , Html.span [ class "av-doc-row-by" ] [ Html.text (TagFilter.sum tag.count) ]
             ]
         ]
-
-
-docs : Int -> String
-docs n =
-    if n == 1 then
-        "1 doc"
-
-    else
-        String.fromInt n ++ " docs"
 
 
 
@@ -1821,10 +2372,10 @@ detailView ctx model =
                 pickView
 
         ViewNew ->
-            viewForm model
+            viewForm ctx model
 
         ViewEdit _ ->
-            viewForm model
+            viewForm ctx model
 
         _ ->
             Q.detailView (qctx ctx) model.queries |> List.map (Html.map QueriesMsg)
@@ -1833,20 +2384,27 @@ detailView ctx model =
 head : Context -> { back : DocsAt, title : String, sub : String, action : Html Msg } -> Html Msg
 head ctx h =
     Html.header [ class "av-head av-detail-head av-docs-detail-head" ]
-        [ Html.a
-            [ class "av-icon-btn av-back av-kn-back"
-            , id "av-doc-back"
-            , A.href (Route.toPath ctx.config.pageBase (Route.Docs h.back))
-            , A.attribute "aria-label" "Back"
-            , A.attribute "data-tip" "Back"
-            ]
-            [ Icon.icon "chevron-left" Icon.S20 ]
+        [ backLink ctx h.back
         , Html.div [ class "av-head-main" ]
             [ Html.h2 [ class "av-head-title av-rel-title" ] [ Html.text h.title ]
             , Html.div [ class "av-head-status" ] [ Html.span [ class "av-head-quiet", id "av-doc-head-sub" ] [ Html.text h.sub ] ]
             ]
         , Html.div [ class "av-docs-head-action" ] [ h.action ]
         ]
+
+
+{-| A detail's way back, shown under 1024px, where it has the screen.
+-}
+backLink : Context -> DocsAt -> Html Msg
+backLink ctx at =
+    Html.a
+        [ class "av-icon-btn av-back av-kn-back"
+        , id "av-doc-back"
+        , A.href (Route.toPath ctx.config.pageBase (Route.Docs at))
+        , A.attribute "aria-label" "Back"
+        , A.attribute "data-tip" "Back"
+        ]
+        [ Icon.icon "chevron-left" Icon.S20 ]
 
 
 byLine : Context -> By -> Int -> String
@@ -1874,7 +2432,7 @@ docView ctx model slug version =
                     Route.toPath ctx.config.pageBase (Route.Docs at)
             in
             [ head ctx
-                { back = DocList
+                { back = railAt model
                 , title = "Doc"
                 , sub =
                     if old then
@@ -1958,17 +2516,17 @@ docView ctx model slug version =
             ]
 
         Failed e ->
-            [ head ctx { back = DocList, title = "Doc", sub = "", action = Html.text "" }
+            [ head ctx { back = railAt model, title = "Doc", sub = "", action = Html.text "" }
             , Html.div [ class "av-log av-detail-log" ] [ Html.div [ class "av-detail" ] [ Html.p [ class "av-kn-refused", id "av-doc-error" ] [ Html.text e ] ] ]
             ]
 
         Waiting ->
-            skeleton ctx slug version
+            skeleton ctx model
 
 
-skeleton : Context -> String -> Maybe Int -> List (Html Msg)
-skeleton ctx _ _ =
-    [ head ctx { back = DocList, title = "Doc", sub = "", action = Html.text "" }
+skeleton : Context -> Model -> List (Html Msg)
+skeleton ctx model =
+    [ head ctx { back = railAt model, title = "Doc", sub = "", action = Html.text "" }
     , Html.div [ class "av-log av-detail-log" ]
         [ Html.div [ class "av-detail" ] [ Html.div [ class "av-skel av-kn-skel" ] [], Html.div [ class "av-skel av-kn-skel" ] [] ] ]
     ]
@@ -2102,12 +2660,12 @@ editorView ctx model key =
         Nothing ->
             case model.doc of
                 Failed e ->
-                    [ head ctx { back = DocList, title = "Editing", sub = "", action = Html.text "" }
+                    [ head ctx { back = railAt model, title = "Editing", sub = "", action = Html.text "" }
                     , Html.div [ class "av-log av-detail-log" ] [ Html.div [ class "av-detail" ] [ Html.p [ class "av-kn-refused" ] [ Html.text e ] ] ]
                     ]
 
                 _ ->
-                    skeleton ctx key Nothing
+                    skeleton ctx model
 
         Just d ->
             let
@@ -2394,7 +2952,7 @@ tagDetail ctx model =
                                     "A name, what it means, a colour"
 
                                  else
-                                    "Tag · " ++ docs count
+                                    "Tag · " ++ TagFilter.sum count
                                 )
                             ]
                         ]
@@ -2462,7 +3020,7 @@ tagDetail ctx model =
 
                       else if f.deleting then
                         Html.p [ class "av-doc-meta av-tag-delete" ]
-                            [ Html.text ("Delete " ++ f.slug ++ "? It comes off " ++ docs count ++ "; older versions keep it. ")
+                            [ Html.text ("Delete " ++ f.slug ++ "? It comes off " ++ TagFilter.sum count ++ "; older versions keep it. ")
                             , Html.button [ A.type_ "button", class "av-link-btn av-danger-link", id "av-tag-delete-go", A.disabled f.busy, E.onClick DeleteTag ] [ Html.text "Delete" ]
                             , Html.button [ A.type_ "button", class "av-link-btn", E.onClick (AskDeleteTag False) ] [ Html.text "Cancel" ]
                             ]
@@ -2470,7 +3028,7 @@ tagDetail ctx model =
                       else
                         Html.p [ class "av-doc-meta av-tag-delete" ]
                             [ Html.button [ A.type_ "button", class "av-link-btn av-danger-link", id "av-tag-delete", E.onClick (AskDeleteTag True) ] [ Html.text "Delete this tag" ]
-                            , Html.text (" · removes it from " ++ docs count)
+                            , Html.text (" · removes it from " ++ TagFilter.sum count)
                             ]
                     ]
                 ]
