@@ -390,6 +390,16 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
   });
+  // A review's draft written or forgotten in another tab of this browser
+  // (`storage` fires only in the tabs that did not make the change): the
+  // page is told, so a draft sent or discarded there is not sent again
+  // from here (docs/client.md, "Two tabs").
+  window.addEventListener("storage", (e) => {
+    let own = false;
+    try { own = e.storageArea === localStorage; } catch (_) {}
+    if (!own || !stashOk(e.key) || !e.key.startsWith("av-review-")) return;
+    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue } });
+  });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
     let value = null;

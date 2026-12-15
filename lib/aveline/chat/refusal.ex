@@ -60,7 +60,7 @@ defmodule Aveline.Chat.Refusal do
           | :too_long
           | {:item, pos_integer(), :shape | :not_a_cell | :twice | :unmarked}
           | {:item, pos_integer(), :note, line()}
-          | {:comment, :not_words | :nul | {:too_long, pos_integer()}}
+          | {:comment, :not_words | :nul | :controls | {:too_long, pos_integer()}}
           | :draft_id
 
   @type release_reason ::
@@ -107,7 +107,7 @@ defmodule Aveline.Chat.Refusal do
           | :deployer_only
           | :builder_only
           | :not_your_thread
-          | {:conflict, :named | :answers_closed | :form_closed}
+          | {:conflict, :named | :answers_closed | :form_closed | :draft_sent}
           | {:conflict, {:forms_open, pos_integer()}}
           | {:forms_limited, pos_integer()}
           | :upload_busy
@@ -183,6 +183,9 @@ defmodule Aveline.Chat.Refusal do
 
   def render({:conflict, :answers_closed}),
     do: {:conflict, "closed", "These questions are answered or withdrawn already."}
+
+  def render({:conflict, :draft_sent}),
+    do: {:conflict, "draft_sent", "That draft was already sent: send this as a new review."}
 
   def render({:conflict, :form_closed}), do: {:conflict, "closed", "That form is answered or withdrawn already."}
 
@@ -267,6 +270,10 @@ defmodule Aveline.Chat.Refusal do
   defp review({:item, n, :note, l}), do: line("Item #{n}'s note", l)
   defp review({:comment, :not_words}), do: "A comment is words."
   defp review({:comment, :nul}), do: "Plain text only."
+
+  defp review({:comment, :controls}),
+    do: "A comment is plain text: no tabs or control characters (a line ends with a line feed)."
+
   defp review({:comment, {:too_long, max}}), do: "A comment is #{thousands(max)} characters at most."
 
   defp thousands(n) when n >= 1000,

@@ -439,7 +439,8 @@ the comment, and never over 40,000 characters stored (a longer value is
 not written). `Review.decodeDraft` reads it back when the thread loads
 (and an older page of it): anything that is not a draft is none, a mark
 that is not one is left out, and the same bounds are applied on the way
-in. The note and the comment are cut by whole characters
+in. A tab in the comment is made a space (the server takes none). The
+note and the comment are cut by whole characters
 (`Review.cut`: code points, never half a surrogate pair; the server
 counts what a person counts, which is never more). **Signing out
 leaves a draft in this browser**, as it leaves a form's: both are kept
@@ -459,6 +460,23 @@ is sent once"). The id is spent when the review is sent; the draft
 after a send or a discard takes the next. Where the browser gives none
 (no `crypto`), a draft has no id and is sent without one.
 
+**A draft is cleared only by a `200`**, which the server gives only for
+this very review. If the id already has a review that is not this one
+(`409 draft_sent`: a send whose answer was lost, then an edit), the
+draft stays exactly as it is (`Review.resent`), takes a fresh id, and
+the tray's line says "An earlier version of this review was already
+sent. Send review sends this one as a new review."
+
+**Two tabs.** `workspace.js` passes on the window's `storage` event for
+a review's key (`stash_changed`). With the viewer shut on that grid the
+tab follows the browser's copy: a draft sent or discarded in the other
+tab is dropped here, one edited there is shown here. With the viewer
+open on that grid, what is being written here is never replaced: an
+edit elsewhere is ignored, and if the kept copy is gone (sent or
+discarded elsewhere) the draft stays, takes a fresh id and the tray
+says "This review was sent or discarded in another tab. Send review
+sends what is here as a new review." (`Review.goneElsewhere`).
+
 Send posts `POST threads/:id/grids/:message_id/review` (docs/api.md, "A
 review of a grid"); the answer's message joins the thread, the draft is
 forgotten and the viewer closes. A refusal is said in the tray and the
@@ -471,7 +489,9 @@ gone." Notes and comments are drawn as text, never Markdown or HTML.
 
 **Keys** (`Review.key`, one table for the viewer): Escape leaves a text
 field first (the words stay, the focus goes to the viewer or the tray),
-then closes the tray, then the viewer; Enter in the note leaves it; the
+then closes the tray, then the viewer; Enter in the note leaves it
+(never while an input method is composing: `isComposing`, or key code
+229, and then no key in a field is the viewer's); the
 arrows move across the grid only while no text field has the focus and
 the tray is shut (in a field they move the caret); **P** toggles the
 open cell's pick under the same condition, never with Ctrl, Alt or the

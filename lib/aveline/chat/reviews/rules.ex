@@ -165,6 +165,15 @@ defmodule Aveline.Chat.Reviews.Rules do
   defp marked(false, nil, n), do: review({:item, n, :unmarked})
   defp marked(_picked, _note, _n), do: :ok
 
+  # What a comment may not hold: what `Aveline.Line` refuses in a name or
+  # a note (the controls, a tab among them, the line and paragraph
+  # separators, the bidirectional marks and overrides), less the line
+  # feed. So LF alone ends a comment's line (CRLF and a lone CR are made
+  # LF first, as in any message), and nothing inside a line can break it
+  # or reorder it for a reader: the count `words/1` announces is the
+  # count anyone sees.
+  @comment_controls ~r/[\x{0000}-\x{0009}\x{000B}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u
+
   defp comment(nil), do: {:ok, nil}
 
   defp comment(raw) when is_binary(raw) do
@@ -173,6 +182,7 @@ defmodule Aveline.Chat.Reviews.Rules do
     cond do
       words == "" -> {:ok, nil}
       not String.valid?(words) or Text.contains?(words, <<0>>) -> review({:comment, :nul})
+      Regex.match?(@comment_controls, words) -> review({:comment, :controls})
       Text.length(words) > max_comment() -> review({:comment, {:too_long, max_comment()}})
       true -> {:ok, words}
     end
@@ -201,6 +211,31 @@ defmodule Aveline.Chat.Reviews.Rules do
       do: review(:too_long),
       else: :ok
   end
+
+  # ---------- A draft sent again ----------
+
+  @doc """
+  Whether a request is the review that already stands for its draft:
+  `standing` is the message this sender's `draft_id` already posted (its
+  `thread_id`, and its `review` as stored: `grid_message_id`, `comment`,
+  `items`), or nil. It is the same review only if it is in this thread,
+  of this grid's message, with the same comment and the same items in
+  the same order (each cell's variant and page, its pick, its note):
+  the structure as stored, compared field by field, so nothing that
+  differs can pass for the same. Then `:ok`: the door answers with the
+  standing message. Anything else is a draft already sent, and refused.
+  """
+  @spec repeat(Review.t(), pos_integer(), map() | nil) :: :ok | {:error, {:conflict, :draft_sent}}
+  def repeat(%Review{} = review, thread_id, %{thread_id: thread_id, review: %{} = stood}) do
+    cell = &{&1.variant, &1.page, &1.picked, &1.note}
+
+    if stood.grid_message_id == review.grid_message_id and stood.comment == review.comment and
+         Enum.map(stood.items, cell) == Enum.map(review.items, cell),
+       do: :ok,
+       else: {:error, {:conflict, :draft_sent}}
+  end
+
+  def repeat(%Review{}, _thread_id, _standing), do: {:error, {:conflict, :draft_sent}}
 
   # ---------- Words for a reader that does not know reviews ----------
 

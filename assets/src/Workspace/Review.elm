@@ -3,6 +3,7 @@ module Workspace.Review exposing
     , Key(..)
     , Mark
     , Msg(..)
+    , Pressed
     , Row
     , canSend
     , cut
@@ -12,6 +13,8 @@ module Workspace.Review exposing
     , empty
     , encodeBody
     , encodeDraft
+    , enterLeaves
+    , goneElsewhere
     , isBlank
     , key
     , line
@@ -20,7 +23,9 @@ module Workspace.Review exposing
     , maxNote
     , message
     , noteId
+    , pressedDecoder
     , progress
+    , resent
     , rows
     , stashGrid
     , stashKey
@@ -209,13 +214,44 @@ update msg draft =
             { draft | marks = Dict.remove imageId draft.marks, error = Nothing }
 
         Comment words ->
-            { draft | comment = cut maxComment words, error = Nothing }
+            -- A tab is a space: the server takes no tab in a comment.
+            { draft | comment = words |> String.map tabless |> cut maxComment, error = Nothing }
 
         Discard ->
             empty
 
         Send ->
             draft
+
+
+tabless : Char -> Char
+tabless c =
+    if c == '\t' then
+        ' '
+
+    else
+        c
+
+
+{-| The server said this draft's id already has a review, and it is not
+this one (`409 draft_sent`: an earlier version was sent, its answer
+lost, and the draft edited since; or another tab sent it). Nothing is
+dropped: the draft stays exactly as the person has it, without the
+spent id (the page gives it a fresh one), and the tray's line says what
+happened. Send review is still there, and sends this one.
+-}
+resent : Draft -> Draft
+resent draft =
+    { draft | id = "", sending = False, error = Just "An earlier version of this review was already sent. Send review sends this one as a new review." }
+
+
+{-| This draft's kept copy went from the browser while it is open here:
+another tab sent or discarded it. As `resent`: kept as it is, a fresh
+id, and a line that says so.
+-}
+goneElsewhere : Draft -> Draft
+goneElsewhere draft =
+    { draft | id = "", error = Just "This review was sent or discarded in another tab. Send review sends what is here as a new review." }
 
 
 oneLine : Char -> Char
@@ -489,7 +525,8 @@ down.
 
   - Escape leaves a text field first (the focus goes back to the
     viewer, the words stay), then closes the tray, then the viewer.
-  - Enter in the note field leaves it too.
+  - Enter in the note field leaves it too (never while an input method
+    is composing there: then every key is the input method's).
   - The arrows move across the grid only while no text field has the
     focus and the tray is shut: in a field they move the caret.
   - P toggles the open cell's pick, on a grid a person may review, under
@@ -500,11 +537,21 @@ not review) this is the viewer as it always was: Escape closes, the
 arrows move, with or without Ctrl, Alt or the command key held.
 
 -}
-key : { reviewing : Bool, tray : Bool } -> { key : String, tag : String, id : String, held : Bool } -> Key
-key state pressed =
+key : { reviewing : Bool, tray : Bool } -> Pressed -> Key
+key state event =
     let
         inField =
-            pressed.tag == "INPUT" || pressed.tag == "TEXTAREA"
+            event.tag == "INPUT" || event.tag == "TEXTAREA"
+
+        -- While an input method is composing in a field, every key is
+        -- its own: Enter takes a candidate, Escape drops the
+        -- composition, the arrows walk the candidates.
+        pressed =
+            if event.composing && inField then
+                { event | key = "" }
+
+            else
+                event
 
         free =
             not inField && not state.tray && not pressed.held
@@ -558,6 +605,56 @@ key state pressed =
 
 
 -- THE VIEWER'S DOCK AND TRAY
+
+
+{-| A key pressed, as the viewer reads it.
+-}
+type alias Pressed =
+    { key : String, tag : String, id : String, held : Bool, composing : Bool }
+
+
+{-| A `keydown` event read: the key, the focused element's tag and id,
+whether Ctrl, Alt or the command key is held, and whether an input
+method is composing (`isComposing`, or the key code 229 some browsers
+give in its place).
+-}
+pressedDecoder : D.Decoder Pressed
+pressedDecoder =
+    D.map5 Pressed
+        (D.field "key" D.string)
+        (D.oneOf [ D.at [ "target", "tagName" ] D.string, D.succeed "" ])
+        (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
+        (D.map3 (\c m a -> c || m || a)
+            (D.oneOf [ D.field "ctrlKey" D.bool, D.succeed False ])
+            (D.oneOf [ D.field "metaKey" D.bool, D.succeed False ])
+            (D.oneOf [ D.field "altKey" D.bool, D.succeed False ])
+        )
+        (D.map2 (||)
+            (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
+            (D.oneOf [ D.field "keyCode" D.int |> D.map ((==) 229), D.succeed False ])
+        )
+
+
+{-| On the note field's own `keydown`: succeeds only for an Enter that
+leaves the field (then the browser's line break is prevented), never
+for one an input method is composing with.
+-}
+enterLeaves : D.Decoder ()
+enterLeaves =
+    D.map2 Tuple.pair
+        (D.field "key" D.string)
+        (D.map2 (||)
+            (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
+            (D.oneOf [ D.field "keyCode" D.int |> D.map ((==) 229), D.succeed False ])
+        )
+        |> D.andThen
+            (\( pressed, composing ) ->
+                if pressed == "Enter" && not composing then
+                    D.succeed ()
+
+                else
+                    D.fail "not an Enter that leaves"
+            )
 
 
 {-| The dock's controls, in the page's order: Tab walks them after the
@@ -671,16 +768,7 @@ dock cfg cell marks draft =
                 -- One line: Enter leaves the field (`key`) and writes
                 -- no line break.
                 , E.preventDefaultOn "keydown"
-                    (D.field "key" D.string
-                        |> D.andThen
-                            (\pressed ->
-                                if pressed == "Enter" then
-                                    D.succeed ( cfg.toMsg (Note cell.imageId mark.note), True )
-
-                                else
-                                    D.fail "another key"
-                            )
-                    )
+                    (D.map (\_ -> ( cfg.toMsg (Note cell.imageId mark.note), True )) enterLeaves)
                 ]
                 []
             ]

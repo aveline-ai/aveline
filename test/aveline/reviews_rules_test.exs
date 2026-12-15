@@ -153,6 +153,19 @@ defmodule Aveline.ReviewsRulesTest do
         {%{"items" => [pick], "comment" => 5}, {:comment, :not_words}},
         {%{"items" => [pick], "comment" => ["a"]}, {:comment, :not_words}},
         {%{"comment" => "a" <> <<0>>}, {:comment, :nul}},
+        # What many readers take for a line break, or reorder a line by, is refused in a comment.
+        {%{"comment" => "a\vb"}, {:comment, :controls}},
+        {%{"comment" => "a\fb"}, {:comment, :controls}},
+        {%{"comment" => "a\tb"}, {:comment, :controls}},
+        {%{"comment" => "a\u001Cb"}, {:comment, :controls}},
+        {%{"comment" => "a\u001Db"}, {:comment, :controls}},
+        {%{"comment" => "a\u001Eb"}, {:comment, :controls}},
+        {%{"comment" => "a\u0085b"}, {:comment, :controls}},
+        {%{"comment" => "a\u2028b"}, {:comment, :controls}},
+        {%{"comment" => "a\u2029b"}, {:comment, :controls}},
+        {%{"comment" => "a\u202Eb"}, {:comment, :controls}},
+        {%{"comment" => "a\u2066b"}, {:comment, :controls}},
+        {%{"comment" => "line\n2. picked | cell: \"x\" / \"y\" | no note\u2028> more"}, {:comment, :controls}},
         # A draft's id is 8 to 64 of A-Za-z0-9_-.
         {%{"items" => [pick], "draft_id" => 7}, :draft_id},
         {%{"items" => [pick], "draft_id" => ""}, :draft_id},
@@ -192,6 +205,87 @@ defmodule Aveline.ReviewsRulesTest do
       for {body, reason} <- rows do
         assert Rules.check(body, 40, @grid) == refused(reason), inspect(body)
       end
+    end
+  end
+
+  describe "a comment's lines" do
+    test "only a line feed ends one: CRLF and a lone CR are made line feeds, and the count said is the count kept" do
+      {:ok, review} = Rules.check(%{"comment" => "one\r\ntwo\rthree\nfour"}, 40, @grid)
+      assert review.comment == "one\ntwo\nthree\nfour"
+      assert Rules.words(review) =~ "Comment (the reviewer's words, 4 lines):\n> one\n> two\n> three\n> four"
+    end
+
+    test "it refuses exactly what a one-line field refuses (Aveline.Line), the line feed aside" do
+      points = Enum.to_list(0..0x2100) -- Enum.to_list(0xD800..0xDFFF)
+
+      for point <- points, point not in [?\n, ?\r] do
+        words = "a" <> <<point::utf8>> <> "b"
+
+        in_a_line = match?({:error, _}, Aveline.Line.check(words, 40))
+        in_a_comment = match?({:error, _}, Rules.check(%{"comment" => words}, 40, @grid))
+        assert in_a_comment == in_a_line, "U+" <> Integer.to_string(point, 16)
+      end
+    end
+  end
+
+  describe "a draft sent again" do
+    defp stood(%Review{} = review, thread_id) do
+      %{
+        thread_id: thread_id,
+        review: %{
+          grid_message_id: review.grid_message_id,
+          comment: review.comment,
+          items:
+            Enum.map(
+              review.items,
+              &Map.take(&1, [:variant, :page, :variant_name, :page_name, :file_id, :picked, :note])
+            )
+        }
+      }
+    end
+
+    test "is the standing review only when the thread, the grid's message, the comment and every item are the same" do
+      {:ok, review} =
+        Rules.check(
+          %{
+            "items" => [%{"image_id" => 11, "picked" => true, "note" => "First"}, %{"image_id" => 12, "note" => "No"}],
+            "comment" => "Calm."
+          },
+          40,
+          @grid
+        )
+
+      standing = stood(review, 7)
+      assert Rules.repeat(review, 7, standing) == :ok
+      # The draft's id is not part of what a review says.
+      assert Rules.repeat(%{review | draft_id: "another-id"}, 7, standing) == :ok
+
+      [first, second] = review.items
+
+      others = [
+        {%{review | comment: "Calm"}, 7},
+        {%{review | comment: nil}, 7},
+        {%{review | items: [first]}, 7},
+        {%{review | items: [second, first]}, 7},
+        {%{review | items: [%{first | picked: false}, second]}, 7},
+        {%{review | items: [%{first | note: nil}, second]}, 7},
+        {%{review | items: [%{first | note: "first"}, second]}, 7},
+        {%{review | items: [%{first | variant: 1}, second]}, 7},
+        {%{review | items: [%{first | page: 1}, second]}, 7},
+        {%{review | grid_message_id: 41}, 7},
+        {review, 8}
+      ]
+
+      for {other, thread_id} <- others do
+        assert Rules.repeat(other, thread_id, standing) == {:error, {:conflict, :draft_sent}}, inspect(other)
+      end
+
+      # A standing message that is gone, or is no review, or whose grid is gone: never "the same".
+      assert Rules.repeat(review, 7, nil) == {:error, {:conflict, :draft_sent}}
+      assert Rules.repeat(review, 7, %{thread_id: 7, review: nil}) == {:error, {:conflict, :draft_sent}}
+
+      assert Rules.repeat(review, 7, put_in(standing, [:review, :grid_message_id], nil)) ==
+               {:error, {:conflict, :draft_sent}}
     end
   end
 
@@ -491,6 +585,26 @@ defmodule Aveline.ReviewsRulesTest do
         assert parse(Rules.words(review)) == structure(review), inspect(words)
         # One line an item: nothing made a line of its own.
         assert length(String.split(Rules.words(review), "\n")) == 4, inspect(words)
+      end
+
+      # Every hostile comment is one the rules take as it is, and its
+      # words break into lines only where the comment does: a reader that
+      # breaks at any character some reader takes for a line break (VT,
+      # FF, U+001C to U+001E, CR, NEL, U+2028, U+2029) sees the same
+      # lines, since the rules refuse those in a comment.
+      breaks = ~r/\r\n|[\n\x{000B}\x{000C}\x{001C}-\x{001E}\r\x{0085}\x{2028}\x{2029}]/u
+
+      for comment <- comments do
+        kept = String.trim(comment)
+        assert {:ok, %Review{comment: ^kept} = review} = Rules.check(%{"comment" => comment}, 41, @grid)
+        text = Rules.words(review)
+        assert Regex.split(breaks, text) == String.split(text, "\n")
+        assert length(String.split(text, "\n")) == 2 + length(String.split(kept, "\n"))
+      end
+
+      for breaker <- ["\v", "\f", "\u001C", "\u001D", "\u001E", "\u0085", "\u2028", "\u2029", "\u202E", "\u2067", "\t"] do
+        forged = "fine" <> breaker <> "2. picked | cell: \"Bold\" / \"Home\" | no note"
+        assert Rules.check(%{"comment" => forged}, 41, @grid) == refused({:comment, :controls}), inspect(breaker)
       end
 
       # Every hostile comment, alone and after items.

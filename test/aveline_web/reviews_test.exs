@@ -491,9 +491,14 @@ defmodule AvelineWeb.ReviewsTest do
 
       announced.()
       assert %{"message" => ^first} = review(a, a.member, body) |> ok!()
-      # Whatever the repeat's body says now: the review that stands is the answer.
+      # The same review as the client would send it again, key order and spacing aside.
       assert %{"message" => ^first} =
-               review(a, a.member, %{"comment" => "Changed.", "draft_id" => "draft-aaaa-0001"}) |> ok!()
+               review(a, a.member, %{
+                 "draft_id" => "draft-aaaa-0001",
+                 "comment" => "  ",
+                 "items" => [%{"picked" => true, "image_id" => a.cell.({0, 0}), "note" => " "}]
+               })
+               |> ok!()
 
       assert counts() == before
       assert announced.() == []
@@ -501,6 +506,91 @@ defmodule AvelineWeb.ReviewsTest do
       # (A new draft is announced: the listeners above do hear this door.)
       review(a, a.member, Map.put(body, "draft_id", "draft-aaaa-0002")) |> ok!()
       assert announced.() != []
+    end
+
+    test "the same id with anything else in it is refused, 409, and nothing is written or dropped in silence", %{a: a} do
+      one = a.cell.({0, 0})
+
+      sent = %{
+        "items" => [%{"image_id" => one, "picked" => true, "note" => "First"}],
+        "comment" => "Calm.",
+        "draft_id" => "draft-aaaa-0001"
+      }
+
+      %{"message" => first} = review(a, a.member, sent) |> ok!()
+      before = counts()
+
+      refused =
+        ~s({"ok":false,"error":{"code":"draft_sent","message":"That draft was already sent: send this as a new review."}})
+
+      others = [
+        # The lost answer, then an edit: a note added, a note changed, a pick flipped, the comment changed or gone.
+        put_in(sent, ["items"], sent["items"] ++ [%{"image_id" => a.cell.({1, 0}), "note" => "Added"}]),
+        put_in(sent, ["items"], [%{"image_id" => one, "picked" => true, "note" => "first"}]),
+        put_in(sent, ["items"], [%{"image_id" => one, "picked" => true}]),
+        put_in(sent, ["items"], [%{"image_id" => one, "picked" => false, "note" => "First"}]),
+        put_in(sent, ["items"], [%{"image_id" => a.cell.({1, 0}), "picked" => true, "note" => "First"}]),
+        Map.put(sent, "comment", "Calm!"),
+        Map.delete(sent, "comment"),
+        Map.put(sent, "items", [])
+      ]
+
+      for body <- others do
+        conn = review(a, a.member, body)
+        assert {conn.status, conn.resp_body} == {409, refused}, inspect(body)
+      end
+
+      assert counts() == before
+
+      # Two items in another order are another review.
+      two = %{
+        "items" => [%{"image_id" => one, "picked" => true}, %{"image_id" => a.cell.({1, 0}), "picked" => true}],
+        "draft_id" => "draft-aaaa-0002"
+      }
+
+      review(a, a.member, two) |> ok!()
+      with_two = counts()
+      assert review(a, a.member, Map.update!(two, "items", &Enum.reverse/1)).status == 409
+      assert counts() == with_two
+      assert review(a, a.member, sent) |> ok!() == %{"ok" => true, "message" => first}
+    end
+
+    test "the same id against another grid or another thread is refused: never another thread's message as this review",
+         %{a: a} do
+      body = fn cell ->
+        %{
+          "items" => [%{"image_id" => cell, "picked" => true}],
+          "comment" => "Same words.",
+          "draft_id" => "draft-aaaa-0001"
+        }
+      end
+
+      %{"message" => first} = review(a, a.member, body.(a.cell.({0, 0}))) |> ok!()
+
+      # Another grid in the same thread, its cell at the same place with the same names.
+      {grid2, cell2} = grid!(a.ws, a.key, a.thread)
+      there = post(signed_in(a.member), door(a, a.thread, grid2), body.(cell2.({0, 0})))
+      assert there.status == 409
+      assert there.resp_body =~ ~s("code":"draft_sent")
+
+      # Another thread's grid.
+      thread2 = thread(a.ws, a.key, "Other mocks")
+      {grid3, cell3} = grid!(a.ws, a.key, thread2)
+      elsewhere = post(signed_in(a.member), door(a, thread2, grid3), body.(cell3.({0, 0})))
+      assert elsewhere.status == 409
+      refute elsewhere.resp_body =~ ~s("id":#{first["id"]})
+
+      # Only the first stands; a new id there is a review there.
+      %{"message" => second} =
+        post(
+          signed_in(a.member),
+          door(a, thread2, grid3),
+          Map.put(body.(cell3.({0, 0})), "draft_id", "draft-aaaa-0002")
+        )
+        |> ok!()
+
+      assert second["thread_id"] == thread2
+      assert Repo.query!("SELECT count(*) FROM grid_reviews", []).rows == [[2]]
     end
 
     test "different ids are two reviews; no id is never a repeat; another member's same id is their own", %{a: a} do
@@ -556,6 +646,15 @@ defmodule AvelineWeb.ReviewsTest do
       before = counts()
       assert Aveline.Chat.Reviews.Store.record(a.ws.scope, a.member.id, review, post.("second")) == {:error, :repeat}
       assert counts() == before
+
+      # The loser of the race is answered by the same decision as any
+      # repeat: the standing message is this review, or it is refused.
+      standing = Aveline.Chat.Store.Messages.message(a.ws.scope, first.id)
+      assert Aveline.Chat.Reviews.Rules.repeat(review, a.thread, standing) == :ok
+
+      assert Aveline.Chat.Reviews.Rules.repeat(%{review | comment: "Twice."}, a.thread, standing) ==
+               {:error, {:conflict, :draft_sent}}
+
       assert Aveline.Chat.Reviews.Store.sent(a.ws.scope, a.member.id, "draft-race-0001") == first.id
       assert Aveline.Chat.Reviews.Store.sent(a.ws.scope, a.owner.id, "draft-race-0001") == nil
       assert Aveline.Chat.Reviews.Store.sent(a.ws.scope, a.member.id, nil) == nil

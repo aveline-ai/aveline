@@ -477,6 +477,11 @@ async function run(browser, ownerWidth, memberWidth) {
   check(/^[0-9a-f]{32}$/.test(draftId), "kept with an id of its own, random");
   await until("the member's page, loaded again, to be subscribed to the thread", () => member.joined.filter((t) => t === threadTopic).length >= 2);
   check((await owner.page.locator(`${lineSel}.is-draft`).count()) === 0, "the draft is the member's alone: the owner's page shows none");
+  // A second tab of the member's on the same thread reads the same kept draft.
+  const secondTab = await member.ctx.newPage();
+  await secondTab.goto(reviewer.url());
+  await secondTab.waitForSelector(`${lineSel}.is-draft`, { timeout: 8000 });
+  check((await secondTab.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "a second tab shows the same draft");
   await reviewer.click(lineSel);
   await reviewer.waitForSelector("#av-review-tray");
   check((await reviewer.locator("#av-review-tray .av-review-row").count()) === 2, "the line reopens the viewer's tray with both cells");
@@ -490,6 +495,9 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.waitForSelector(".av-viewer", { state: "detached" });
   check((await reviewer.textContent(lineSel)) === "Open a mock to pick it or leave a note", "sent, the draft is gone from the grid's line");
   check((await reviewer.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-review-")).length)) === 0, "and from this browser");
+  await secondTab.waitForFunction((sel) => document.querySelector(sel)?.textContent === "Open a mock to pick it or leave a note", lineSel, { timeout: 8000 });
+  check((await secondTab.locator(`${lineSel}.is-draft`).count()) === 0, "sent in one tab, the draft is dropped in the other: it cannot be sent again from there");
+  await secondTab.close();
   await shoot(reviewer, `${tag}-09c-review-sent`);
   const reviewId = Number(await owner.page.locator("[data-msg-id]:has(.av-review-msg)").getAttribute("data-msg-id"));
   await owner.page.click(`#av-review-item-${reviewId}-1`);
@@ -519,8 +527,16 @@ async function run(browser, ownerWidth, memberWidth) {
     "and its structure names each cell, its file, the pick and the note",
   );
   // The same draft sent again (a retry, a second tab): the review that stands, and nothing new.
-  const resent = await papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { comment: "Sent twice.", draft_id: draftId });
+  const reviewDoor = `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`;
+  const sentBody = {
+    items: [{ image_id: calmHome, picked: true }, { image_id: boldHome, picked: false, note: "Too loud for a first screen" }],
+    comment: "Calm, with Bold's colours toned down.",
+    draft_id: draftId,
+  };
+  const resent = await papiPost(member, reviewDoor, sentBody);
   check(resent.status === 200 && JSON.parse(resent.body).message.id === reviewId, "the same draft sent again is answered with the review that stands");
+  const edited = await papiPost(member, reviewDoor, { ...sentBody, comment: "Calm. And one more thing." });
+  check(edited.status === 409 && JSON.parse(edited.body).error.code === "draft_sent", "the same draft's id with other words is refused (409), not dropped as sent");
   const after = (await agent("GET", "/inbox?after=0")).messages.filter((m) => m.review);
   check(after.length === 1 && after[0].id === reviewId, "and posts nothing twice");
   check((await owner.page.locator(".av-review-msg").count()) === 1, "the owner's page still shows one review");

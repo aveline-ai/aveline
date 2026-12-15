@@ -403,8 +403,9 @@ defmodule Aveline.Chat.People do
   person's role and id. It is never an approval. A message that is not a
   grid of this thread (another thread's, another workspace's, none) is
   not there. An archived thread takes it as it takes a message. A
-  `draft_id` this person already sent a review from is answered with
-  that review's message and writes nothing. `{message}`.
+  `draft_id` this person already sent a review from writes nothing: the
+  same review again is answered with its message, any other is refused
+  (409 `draft_sent`). `{message}`.
   """
   @spec review_grid_json(Scope.t(), Member.t(), term(), term(), term()) :: answer()
   def review_grid_json(scope, %Member{user_id: user_id}, raw_thread, raw_message, body) do
@@ -428,8 +429,9 @@ defmodule Aveline.Chat.People do
 
       post = fn -> Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, 0)) end
 
-      # A draft sent before (a retry, a second tab) is answered with the
-      # message that stands: nothing is posted, announced or spent again.
+      # A draft sent before (a retry, a second tab): the very same review
+      # is answered with the message that stands, and nothing is posted,
+      # announced or spent again; anything else under that id is refused.
       case Reviews.sent(scope, user_id, review.draft_id) do
         nil ->
           case Reviews.record(scope, user_id, review, post) do
@@ -441,20 +443,25 @@ defmodule Aveline.Chat.People do
               {:ok, ok([{"message", Wire.message_json(said, nil)}])}
 
             {:error, :repeat} ->
-              review_sent(scope, Reviews.sent(scope, user_id, review.draft_id))
+              review_repeat(scope, thread.id, review, Reviews.sent(scope, user_id, review.draft_id))
 
             {:error, _} = refused ->
               refused
           end
 
         message_id ->
-          review_sent(scope, message_id)
+          review_repeat(scope, thread.id, review, message_id)
       end
     end
   end
 
-  defp review_sent(scope, message_id) do
-    with {:ok, said} <- found(message_id && Store.Messages.message(scope, message_id)) do
+  # The draft's id has a review already: the rules say whether this
+  # request is that review (then its message is the answer) or another
+  # (refused: nothing is dropped in silence).
+  defp review_repeat(scope, thread_id, review, message_id) do
+    said = message_id && Store.Messages.message(scope, message_id)
+
+    with :ok <- ReviewRules.repeat(review, thread_id, said) do
       {:ok, ok([{"message", Wire.message_json(said, nil)}])}
     end
   end

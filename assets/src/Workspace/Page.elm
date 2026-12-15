@@ -1729,6 +1729,26 @@ updatePage msg model =
             , NoOut
             )
 
+        -- The draft's id already has a review that is not this one: the
+        -- draft stays as it is, takes a fresh id (this browser is
+        -- asked), and the tray says so. Nothing is cleared.
+        ReviewSent gridId (Err (Api.ApiError refusal)) ->
+            if refusal.code == "draft_sent" then
+                let
+                    kept =
+                        Review.resent (reviewDraft gridId model)
+                in
+                ( { model | reviewDrafts = Dict.insert gridId kept model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
+                , Cmd.batch [ stashReview model.me gridId kept, workspaceUnstash (Review.stashKey model.me gridId) ]
+                , NoOut
+                )
+
+            else
+                ( { model | reviewDrafts = Dict.update gridId (Maybe.map (\d -> { d | sending = False, error = Just refusal.message })) model.reviewDrafts }
+                , Cmd.none
+                , NoOut
+                )
+
         ReviewSent gridId (Err err) ->
             ( { model | reviewDrafts = Dict.update gridId (Maybe.map (\d -> { d | sending = False, error = Just (Api.errorMessage err) })) model.reviewDrafts }
             , Cmd.none
@@ -2641,6 +2661,64 @@ incoming value model =
             case D.decodeValue (D.list File.decoder) payload of
                 Ok (f :: more) ->
                     attach (f :: more) model
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- A grid's review kept in this browser changed in another tab
+        -- (the window's `storage` event). With the viewer shut on that
+        -- grid, this tab follows: the draft as it is kept now, or none
+        -- (sent or discarded there). With it open, what is being written
+        -- here is never replaced: only if the kept copy is gone does the
+        -- draft take a fresh id and say so (`Review.goneElsewhere`).
+        Ok ( "stash_changed", payload ) ->
+            case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
+                Ok ( key, kept ) ->
+                    case Review.stashGrid model.me key of
+                        Just gridId ->
+                            let
+                                onScreen =
+                                    viewerCell model |> Maybe.map (\( g, _ ) -> g.messageId == gridId) |> Maybe.withDefault False
+
+                                here =
+                                    Dict.get gridId model.reviewDrafts
+                            in
+                            if not onScreen then
+                                ( { model
+                                    | reviewDrafts =
+                                        case kept |> Maybe.andThen Review.decodeDraft of
+                                            Just draft ->
+                                                Dict.insert gridId draft model.reviewDrafts
+
+                                            Nothing ->
+                                                Dict.remove gridId model.reviewDrafts
+                                    , reviewIds = Dict.remove gridId model.reviewIds
+                                  }
+                                , Cmd.none
+                                , NoOut
+                                )
+
+                            else
+                                case ( kept, here ) of
+                                    ( Nothing, Just draft ) ->
+                                        if draft.sending || Review.isBlank draft then
+                                            ( model, Cmd.none, NoOut )
+
+                                        else
+                                            let
+                                                named =
+                                                    Review.goneElsewhere draft
+                                            in
+                                            ( { model | reviewDrafts = Dict.insert gridId named model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
+                                            , Cmd.batch [ stashReview model.me gridId named, workspaceUnstash (Review.stashKey model.me gridId) ]
+                                            , NoOut
+                                            )
+
+                                    _ ->
+                                        ( model, Cmd.none, NoOut )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
 
                 _ ->
                     ( model, Cmd.none, NoOut )
@@ -3662,18 +3740,10 @@ subscriptions model =
             -- are a text field's own while one has the focus, and Escape
             -- leaves a field, then the tray, then the viewer.
             Browser.Events.onKeyDown
-                (D.map4 (\k target tag held -> { key = k, target = target, tag = tag, held = held })
-                    (D.field "key" D.string)
-                    (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
-                    (D.oneOf [ D.at [ "target", "tagName" ] D.string, D.succeed "" ])
-                    (D.map3 (\c m a -> c || m || a)
-                        (D.oneOf [ D.field "ctrlKey" D.bool, D.succeed False ])
-                        (D.oneOf [ D.field "metaKey" D.bool, D.succeed False ])
-                        (D.oneOf [ D.field "altKey" D.bool, D.succeed False ])
-                    )
+                (Review.pressedDecoder
                     |> D.andThen
                         (\pressed ->
-                            case Review.key { reviewing = viewerCell model /= Nothing, tray = model.reviewTray } { key = pressed.key, tag = pressed.tag, id = pressed.target, held = pressed.held } of
+                            case Review.key { reviewing = viewerCell model /= Nothing, tray = model.reviewTray } pressed of
                                 Review.NoKey ->
                                     D.fail "other"
 
@@ -3682,7 +3752,7 @@ subscriptions model =
 
                                 -- The arrow that had the focus says so.
                                 Review.Move dx dy ->
-                                    D.succeed (ViewerMove dx dy (Just pressed.target))
+                                    D.succeed (ViewerMove dx dy (Just pressed.id))
 
                                 other ->
                                     D.succeed (ViewerKey other)

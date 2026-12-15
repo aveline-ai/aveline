@@ -248,6 +248,8 @@ defmodule Aveline.ChatRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A comment is words.\"}}"},
     {{:invalid, :review, {:comment, :nul}}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Plain text only.\"}}"},
+    {{:invalid, :review, {:comment, :controls}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A comment is plain text: no tabs or control characters (a line ends with a line feed).\"}}"},
     {{:invalid, :review, {:comment, {:too_long, 2000}}}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A comment is 2,000 characters at most.\"}}"},
     {{:invalid, :release, :shape}, 422,
@@ -301,6 +303,8 @@ defmodule Aveline.ChatRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"closed\",\"message\":\"These questions are answered or withdrawn already.\"}}"},
     {{:conflict, :form_closed}, 409,
      "{\"ok\":false,\"error\":{\"code\":\"closed\",\"message\":\"That form is answered or withdrawn already.\"}}"},
+    {{:conflict, :draft_sent}, 409,
+     "{\"ok\":false,\"error\":{\"code\":\"draft_sent\",\"message\":\"That draft was already sent: send this as a new review.\"}}"},
     {{:conflict, {:forms_open, 3}}, 409,
      "{\"ok\":false,\"error\":{\"code\":\"forms_open\",\"message\":\"This thread has 3 open forms: wait for an answer, or withdraw one.\"}}"},
     {{:forms_limited, 20}, 429,
@@ -515,6 +519,7 @@ defmodule Aveline.ChatRefusalTest do
 
   defp review_input({:invalid, :review, {:comment, :not_words}}), do: %{"comment" => 3}
   defp review_input({:invalid, :review, {:comment, :nul}}), do: %{"comment" => "a\0b"}
+  defp review_input({:invalid, :review, {:comment, :controls}}), do: %{"comment" => "a\u2028b"}
 
   defp review_input({:invalid, :review, {:comment, {:too_long, max}}}),
     do: %{"comment" => String.duplicate("x", max + 1)}
@@ -624,6 +629,7 @@ defmodule Aveline.ChatRefusalTest do
       [
         {:invalid, :review, {:comment, :not_words}},
         {:invalid, :review, {:comment, :nul}},
+        {:invalid, :review, {:comment, :controls}},
         {:invalid, :review, {:comment, {:too_long, 2000}}},
         {:invalid, :release, :shape},
         {:invalid, :release, :version},
@@ -651,6 +657,7 @@ defmodule Aveline.ChatRefusalTest do
         {:conflict, :named},
         {:conflict, :answers_closed},
         {:conflict, :form_closed},
+        {:conflict, :draft_sent},
         {:conflict, {:forms_open, 3}},
         {:forms_limited, 20},
         :upload_busy,

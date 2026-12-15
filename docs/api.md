@@ -248,7 +248,14 @@ no agent door for it. The rules are `Aveline.Chat.Reviews.Rules` (pure):
   an item is picked, noted, or both; `picked` left out is false;
 * a note is one line of plain text, 500 characters at most; the comment
   is plain text, 2,000 at most, and may run over several lines; a blank
-  one is none. A character is what a person counts (a grapheme cluster:
+  one is none. **Only a line feed ends a comment's line**: CRLF and a
+  lone CR are made line feeds first (as in any message), and the
+  comment may hold no other control character (a tab, a vertical tab, a
+  form feed, U+001C to U+001E, the C1 controls with U+0085), no line or
+  paragraph separator (U+2028, U+2029) and no bidirectional mark or
+  override (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069): what a
+  note may not hold, the line feed aside. So the lines a comment is
+  said to have are the lines any reader sees. A character is what a person counts (a grapheme cluster:
   a flag, an accented letter, an emoji with a skin tone are one each),
   as everywhere in a message;
 * 24 items at most (a grid's most), at least one item or a comment;
@@ -266,16 +273,30 @@ no agent door for it. The rules are `Aveline.Chat.Reviews.Rules` (pure):
   draft, 8 to 64 of `A-Za-z0-9_-` (below);
 * items are kept in the order sent.
 
-**Sent twice is sent once.** A review whose `draft_id` this person has
+**Sent twice is sent once.** A request whose `draft_id` this person has
 already sent a review from in this workspace (a retry after a lost
-answer, a second tab holding the same draft) posts nothing: the answer
-is `200` with the message that stands, the same shape, and nothing is
-written, announced or marked again (the request still counts against
-the account's posts, as any request at this door does). The key is the
-workspace, the person and the id: another member's same id, or the same
-person's in another workspace, is another review. A request without
-`draft_id` is never a repeat. The repeat is recognised after the
-request's own rules pass, so a malformed repeat is still refused.
+answer, a second tab holding the same draft) posts nothing, and is
+answered in one of two ways (`Aveline.Chat.Reviews.Rules.repeat/3`):
+
+* **`200` with the message that stands**, the same shape, only when
+  this request **is that review**: the same thread, the same grid's
+  message, the same comment, and the same items in the same order
+  (each cell, its pick, its note), compared with what is stored, after
+  this request has passed the rules (so trimmed as the stored one was);
+* otherwise **`409 draft_sent`**, "That draft was already sent: send
+  this as a new review.": the id is spent, and a review that differs in
+  anything (a note added since, another grid, another thread) is never
+  dropped in silence nor answered with another review's message. The
+  client keeps the draft and sends it under a new id.
+
+Either way nothing is written, announced or marked again (the request
+still counts against the account's posts, as any request at this door
+does), and two requests racing with one id end the same way: one
+posts, the other gets this answer. The key is the workspace, the
+person and the id: another member's same id, or the same person's in
+another workspace, is another review. A request without `draft_id` is
+never a repeat. The repeat is recognised after the request's own rules
+pass, so a malformed repeat is refused as malformed.
 
 Refusals are `422 validation_failed`, the first found in that order:
 "A review is {items: [{image_id, picked?, note?}], comment?}.", "A
@@ -285,7 +306,8 @@ that cell is already in the review.", "Item N's note is words." (and
 "is one line.", "is plain text on one line: no tabs or control
 characters.", "is 500 characters at most."), "Item N: pick it or write a
 note.", "A comment is words.", "A comment is 2,000 characters at most.",
-"Plain text only." (a NUL), "A draft id is 8 to 64 letters, digits, - or
+"Plain text only." (a NUL), "A comment is plain text: no tabs or control
+characters (a line ends with a line feed).", "A draft id is 8 to 64 letters, digits, - or
 _.", "Pick a mock, write a note or write a comment first.", "A review is
 8,000 characters (32,000 bytes) in all at most: shorten a note or the
 comment." A refused review writes nothing.
@@ -320,7 +342,9 @@ marks, the notes and the comment.
   can hold neither a line break nor the end of its own field.
 * Then, only if there is a comment: `Comment (the reviewer's words, <k>
   line[s]):` and exactly `<k>` lines, each the comment's line after
-  `> ` (an empty line of the comment is `> `). Whatever such a line
+  `> ` (an empty line of the comment is `> `). Lines end with a line
+  feed and nothing else: the rules keep every other line break out of
+  a comment. Whatever such a line
   says, it is the comment's: items come before the head, and the count
   has said where the comment ends (the message's end).
 

@@ -128,7 +128,7 @@ sent =
 
 key : Bool -> Bool -> String -> String -> Review.Key
 key reviewing tray pressed onTag =
-    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False }
+    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False, composing = False }
 
 
 message : Int -> W.Message
@@ -419,7 +419,7 @@ suite =
                 \_ ->
                     let
                         held reviewing pressed =
-                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True }
+                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True, composing = False }
                     in
                     Expect.all
                         [ \_ -> held False "ArrowLeft" |> Expect.equal (Review.Move -1 0)
@@ -431,12 +431,54 @@ suite =
                         , \_ -> List.map (held True) [ "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown" ] |> Expect.equal (List.repeat 4 Review.NoKey)
                         ]
                         ()
+            , test "while an input method composes in a field, Enter does not leave it and no key is the viewer's" <|
+                \_ ->
+                    let
+                        event fields =
+                            E.object (( "target", E.object [ ( "tagName", E.string "TEXTAREA" ), ( "id", E.string Review.noteId ) ] ) :: fields)
+
+                        read fields =
+                            D.decodeValue Review.pressedDecoder (event fields)
+                                |> Result.map (Review.key { reviewing = True, tray = False })
+
+                        leaves fields =
+                            D.decodeValue Review.enterLeaves (event fields) |> Result.toMaybe
+                    in
+                    Expect.all
+                        [ -- A plain Enter leaves, and its line break is prevented.
+                          \_ -> read [ ( "key", E.string "Enter" ), ( "isComposing", E.bool False ), ( "keyCode", E.int 13 ) ] |> Expect.equal (Ok Review.LeaveField)
+                        , \_ -> leaves [ ( "key", E.string "Enter" ), ( "isComposing", E.bool False ), ( "keyCode", E.int 13 ) ] |> Expect.equal (Just ())
+                        , \_ -> leaves [ ( "key", E.string "Enter" ) ] |> Expect.equal (Just ())
+
+                        -- Composing (`isComposing`), or the key code 229 a browser gives in its place: the input method's Enter.
+                        , \_ -> read [ ( "key", E.string "Enter" ), ( "isComposing", E.bool True ), ( "keyCode", E.int 13 ) ] |> Expect.equal (Ok Review.NoKey)
+                        , \_ -> read [ ( "key", E.string "Enter" ), ( "isComposing", E.bool False ), ( "keyCode", E.int 229 ) ] |> Expect.equal (Ok Review.NoKey)
+                        , \_ -> read [ ( "key", E.string "Enter" ), ( "keyCode", E.int 229 ) ] |> Expect.equal (Ok Review.NoKey)
+                        , \_ -> leaves [ ( "key", E.string "Enter" ), ( "isComposing", E.bool True ) ] |> Expect.equal Nothing
+                        , \_ -> leaves [ ( "key", E.string "Enter" ), ( "keyCode", E.int 229 ) ] |> Expect.equal Nothing
+                        , \_ -> leaves [ ( "key", E.string "Process" ), ( "keyCode", E.int 229 ) ] |> Expect.equal Nothing
+                        , \_ -> leaves [ ( "key", E.string "a" ) ] |> Expect.equal Nothing
+
+                        -- Escape and the arrows are the input method's too.
+                        , \_ -> read [ ( "key", E.string "Escape" ), ( "isComposing", E.bool True ) ] |> Expect.equal (Ok Review.NoKey)
+                        , \_ -> read [ ( "key", E.string "ArrowLeft" ), ( "isComposing", E.bool True ) ] |> Expect.equal (Ok Review.NoKey)
+                        , \_ -> read [ ( "key", E.string "Escape" ), ( "isComposing", E.bool False ) ] |> Expect.equal (Ok Review.LeaveField)
+
+                        -- What the decoder reads: the tag, the id, the keys held.
+                        , \_ ->
+                            D.decodeValue Review.pressedDecoder (event [ ( "key", E.string "p" ), ( "metaKey", E.bool True ) ])
+                                |> Expect.equal (Ok { key = "p", tag = "TEXTAREA", id = Review.noteId, held = True, composing = False })
+                        , \_ ->
+                            D.decodeValue Review.pressedDecoder (E.object [ ( "key", E.string "ArrowUp" ) ])
+                                |> Expect.equal (Ok { key = "ArrowUp", tag = "", id = "", held = False, composing = False })
+                        ]
+                        ()
             , test "P toggles the pick, from the viewer or a button of it" <|
                 \_ ->
                     Expect.all
                         [ \_ -> key True False "p" "DIV" |> Expect.equal Review.TogglePick
                         , \_ -> key True False "P" "BUTTON" |> Expect.equal Review.TogglePick
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True, composing = False } |> Expect.equal Review.NoKey
                         ]
                         ()
             , test "a text field keeps its keys: P is a letter, the arrows move the caret; Escape (and Enter in the note) leaves the field, the words kept" <|
@@ -450,8 +492,8 @@ suite =
                         , \_ -> key True False "Enter" "INPUT" |> Expect.equal Review.LeaveField
 
                         -- The note field is one line though it is drawn as a text area; the comment's Enter is a line break.
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False } |> Expect.equal Review.LeaveField
-                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, composing = False } |> Expect.equal Review.LeaveField
+                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, composing = False } |> Expect.equal Review.NoKey
                         , \_ -> key True True "Enter" "TEXTAREA" |> Expect.equal Review.NoKey
                         ]
                         ()
@@ -707,6 +749,103 @@ suite =
                         , \_ -> idOf (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 11), fresh 40 "ffffffffffffffff", fresh 40 "gggggggggggggggg" ]) |> Expect.equal (Just "ffffffffffffffff")
                         ]
                         ()
+            , test "a send whose answer was lost, then an edit: the server's 409 keeps the draft as it is, gives it a fresh id and says so" <|
+                \_ ->
+                    let
+                        draftOf model =
+                            Dict.get 40 model.reviewDrafts
+
+                        refusal =
+                            Page.ReviewSent 40 (Err (Http.ApiError { code = "draft_sent", message = "That draft was already sent: send this as a new review." }))
+
+                        -- Sent (the answer never came), a note added, sent again: refused.
+                        edited =
+                            page "u-ann"
+                                |> after
+                                    [ fresh 40 "aaaaaaaaaaaaaaaa"
+                                    , Page.ReviewMsg 40 (Review.Pick 11)
+                                    , Page.ReviewMsg 40 Review.Send
+                                    , Page.ReviewSent 40 (Err Http.NetworkError)
+                                    , Page.ReviewMsg 40 (Review.Note 12 "Added since")
+                                    , Page.ReviewMsg 40 Review.Send
+                                    ]
+
+                        refused =
+                            edited |> after [ refusal ]
+
+                        said =
+                            "An earlier version of this review was already sent. Send review sends this one as a new review."
+                    in
+                    Expect.all
+                        [ \_ -> draftOf edited |> Maybe.map (\d -> ( d.id, d.sending )) |> Expect.equal (Just ( "aaaaaaaaaaaaaaaa", True ))
+
+                        -- Every mark kept, the spent id gone, not sending, the line shown.
+                        , \_ -> draftOf refused |> Maybe.map .marks |> Expect.equal (draftOf edited |> Maybe.map .marks)
+                        , \_ -> draftOf refused |> Maybe.map (\d -> ( d.id, d.sending, d.error )) |> Expect.equal (Just ( "", False, Just said ))
+
+                        -- This browser's answer names it anew; the old id never comes back.
+                        , \_ -> draftOf (refused |> after [ fresh 40 "bbbbbbbbbbbbbbbb" ]) |> Maybe.map (\d -> ( d.id, d.error )) |> Expect.equal (Just ( "bbbbbbbbbbbbbbbb", Just said ))
+
+                        -- Send review is still there, and the line is in the tray.
+                        , \_ ->
+                            draftOf refused
+                                |> Maybe.map (\d -> Review.canSend (Review.rows grid d) d)
+                                |> Expect.equal (Just True)
+                        , \_ -> draftOf refused |> Maybe.map (\d -> viewer 11 True d |> Query.find [ class "av-review-error" ] |> Query.has [ text said ]) |> Maybe.withDefault (Expect.fail "no draft")
+
+                        -- Any other refusal keeps the draft and its id, as before.
+                        , \_ ->
+                            draftOf (edited |> after [ Page.ReviewSent 40 (Err (Http.ApiError { code = "validation_failed", message = "No." })) ])
+                                |> Maybe.map (\d -> ( d.id, d.sending, d.error ))
+                                |> Expect.equal (Just ( "aaaaaaaaaaaaaaaa", False, Just "No." ))
+                        ]
+                        ()
+            , test "two tabs: a draft sent or discarded in the other is dropped here; one being written here is kept, renamed, and says so" <|
+                \_ ->
+                    let
+                        draftOf model =
+                            Dict.get 40 model.reviewDrafts
+
+                        changed value =
+                            Page.Incoming (E.object [ ( "type", E.string "stash_changed" ), ( "payload", E.object [ ( "key", E.string "av-review-u-ann-40" ), ( "value", value ) ] ) ])
+
+                        started =
+                            page "u-ann" |> after [ fresh 40 "aaaaaaaaaaaaaaaa", Page.ReviewMsg 40 (Review.Pick 11) ]
+
+                        other =
+                            Review.withId "other-tab-0001" (apply [ Review.Note 12 "From the other tab" ])
+
+                        open =
+                            started |> after [ Page.ReviewOpen 40 False ]
+                    in
+                    Expect.all
+                        [ -- The viewer shut: gone there is gone here; edited there is seen here.
+                          \_ -> draftOf (started |> after [ changed E.null ]) |> Expect.equal Nothing
+                        , \_ -> draftOf (started |> after [ changed (E.string (Review.encodeDraft other)) ]) |> Expect.equal (Just other)
+                        , \_ -> draftOf (page "u-ann" |> after [ changed (E.string (Review.encodeDraft other)) ]) |> Expect.equal (Just other)
+                        , \_ -> draftOf (started |> after [ changed (E.string "{{{") ]) |> Expect.equal Nothing
+
+                        -- After it went, the next draft never takes the id the sent one had.
+                        , \_ -> draftOf (started |> after [ changed E.null, Page.ReviewMsg 40 (Review.Pick 12) ]) |> Maybe.map .id |> Expect.equal (Just "")
+
+                        -- The viewer open on that grid: an edit there changes nothing here.
+                        , \_ -> draftOf (open |> after [ changed (E.string (Review.encodeDraft other)) ]) |> Expect.equal (draftOf open)
+
+                        -- Gone there: kept here as it is, without the spent id, with the line; then named anew.
+                        , \_ ->
+                            draftOf (open |> after [ changed E.null ])
+                                |> Maybe.map (\d -> ( d.marks, d.id, d.error ))
+                                |> Expect.equal (Just ( Dict.fromList [ ( 11, { picked = True, note = "" } ) ], "", Just "This review was sent or discarded in another tab. Send review sends what is here as a new review." ))
+                        , \_ -> draftOf (open |> after [ changed E.null, fresh 40 "cccccccccccccccc" ]) |> Maybe.map .id |> Expect.equal (Just "cccccccccccccccc")
+
+                        -- Another account's key, another grid's: nothing.
+                        , \_ ->
+                            draftOf (started |> after [ Page.Incoming (E.object [ ( "type", E.string "stash_changed" ), ( "payload", E.object [ ( "key", E.string "av-review-u-bo-40" ), ( "value", E.null ) ] ) ]) ])
+                                |> Expect.equal (draftOf started)
+                        ]
+                        ()
+            , test "a tab in a comment is a space (the server takes none)" <|
+                \_ -> (apply [ Review.Comment "a\tb\nc" ]).comment |> Expect.equal "a b\nc"
             , test "moving between cells keeps what was entered; closing the viewer keeps the draft and shuts the tray" <|
                 \_ ->
                     let
