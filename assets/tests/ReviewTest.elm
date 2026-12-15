@@ -19,6 +19,7 @@ import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, classes, containing, id, tag, text)
 import Workspace.Api as W
 import Workspace.Config as Config
+import Workspace.Http as Http
 import Workspace.Page as Page
 import Workspace.Review as Review
 import Workspace.Route as Route
@@ -127,7 +128,7 @@ sent =
 
 key : Bool -> Bool -> String -> String -> Review.Key
 key reviewing tray pressed onTag =
-    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, held = False }
+    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False }
 
 
 message : Int -> W.Message
@@ -160,6 +161,21 @@ after msgs model =
 stashed : Int -> String -> Page.Msg
 stashed gridId value =
     Page.Incoming (E.object [ ( "type", E.string "stash" ), ( "payload", E.object [ ( "key", E.string ("av-review-u-ann-" ++ String.fromInt gridId) ), ( "value", E.string value ) ] ) ])
+
+
+{-| This browser's answer about a grid's kept draft: the draft and an id
+for the next one (`workspace.js`).
+-}
+stashedWith : Int -> String -> String -> Page.Msg
+stashedWith gridId value freshId =
+    Page.Incoming (E.object [ ( "type", E.string "stash" ), ( "payload", E.object [ ( "key", E.string ("av-review-u-ann-" ++ String.fromInt gridId) ), ( "value", E.string value ), ( "fresh", E.string freshId ) ] ) ])
+
+
+{-| Its answer where nothing is kept.
+-}
+fresh : Int -> String -> Page.Msg
+fresh gridId freshId =
+    Page.Incoming (E.object [ ( "type", E.string "stash" ), ( "payload", E.object [ ( "key", E.string ("av-review-u-ann-" ++ String.fromInt gridId) ), ( "value", E.null ), ( "fresh", E.string freshId ) ] ) ])
 
 
 suite : Test
@@ -258,6 +274,60 @@ suite =
                     Review.encodeBody (marks draft) draft
                         |> E.encode 0
                         |> Expect.equal """{"items":[{"image_id":11,"picked":true,"note":"Love the header"},{"image_id":12,"picked":false,"note":"Too loud"},{"image_id":14,"picked":true}],"comment":"Calm."}"""
+            , test "the draft's id goes with it, when it has one" <|
+                \_ ->
+                    let
+                        draft =
+                            apply [ Review.Comment "Neither." ] |> Review.withId "0123456789abcdef0123456789abcdef"
+                    in
+                    Review.encodeBody (marks draft) draft
+                        |> E.encode 0
+                        |> Expect.equal """{"items":[],"comment":"Neither.","draft_id":"0123456789abcdef0123456789abcdef"}"""
+            , test "a draft takes an id once, and only one the server would take" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> (Review.withId "abcdefgh" some).id |> Expect.equal "abcdefgh"
+                        , \_ -> (some |> Review.withId "abcdefgh" |> Review.withId "another-one").id |> Expect.equal "abcdefgh"
+                        , \_ ->
+                            [ "", "short12", String.repeat 65 "a", "has space 1", "accent-é-12", "new\nline-123", "semi;colon-1" ]
+                                |> List.map (\word -> (Review.withId word some).id)
+                                |> Expect.equal (List.repeat 7 "")
+                        , \_ -> List.map Review.validId [ "abcdefgh", "A1_b2-C3", String.repeat 64 "z" ] |> Expect.equal [ True, True, True ]
+                        , \_ -> (Review.update Review.Discard (Review.withId "abcdefgh" some)).id |> Expect.equal ""
+                        ]
+                        ()
+            , test "a note and a comment are cut by whole characters: never half of one outside the basic plane" <|
+                \_ ->
+                    let
+                        -- One code point, two UTF-16 units: `String.left`
+                        -- would leave a lone surrogate.
+                        thumb =
+                            "👍"
+
+                        note words =
+                            (Review.markOf 11 (apply [ Review.Note 11 words ])).note
+
+                        comment words =
+                            (apply [ Review.Comment words ]).comment
+                    in
+                    Expect.all
+                        [ \_ -> String.length thumb |> Expect.equal 2
+                        , \_ -> note (String.repeat 499 "n" ++ thumb ++ thumb) |> Expect.equal (String.repeat 499 "n" ++ thumb)
+                        , \_ -> note (String.repeat 500 thumb) |> Expect.equal (String.repeat 500 thumb)
+                        , \_ -> note (String.repeat 501 thumb) |> Expect.equal (String.repeat 500 thumb)
+                        , \_ -> note (String.repeat 600 "n") |> Expect.equal (String.repeat 500 "n")
+                        , \_ -> comment (String.repeat 1999 "c" ++ thumb ++ thumb) |> Expect.equal (String.repeat 1999 "c" ++ thumb)
+                        , \_ -> comment (String.repeat 2001 thumb) |> Expect.equal (String.repeat 2000 thumb)
+                        , \_ -> Review.cut 3 ("a" ++ thumb ++ "b" ++ thumb) |> Expect.equal ("a" ++ thumb ++ "b")
+                        , \_ -> Review.cut 0 thumb |> Expect.equal ""
+
+                        -- And a kept draft read back is cut the same way.
+                        , \_ ->
+                            Review.decodeDraft (E.encode 0 (E.object [ ( "v", E.int 1 ), ( "marks", E.list identity [] ), ( "comment", E.string (String.repeat 1999 "c" ++ thumb ++ thumb) ) ]))
+                                |> Maybe.map .comment
+                                |> Expect.equal (Just (String.repeat 1999 "c" ++ thumb))
+                        ]
+                        ()
             , test "a comment alone sends no items" <|
                 \_ ->
                     let
@@ -274,6 +344,15 @@ suite =
                             Review.update (Review.Comment "Calm, overall.") some
                     in
                     Review.decodeDraft (Review.encodeDraft { draft | sending = True, error = Just "No." }) |> Expect.equal (Just draft)
+            , test "its id is kept with it; one that is no id (an older copy's none, another program's) is none" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Review.decodeDraft (Review.encodeDraft (Review.withId "abcdefgh-1" some)) |> Expect.equal (Just (Review.withId "abcdefgh-1" some))
+                        , \_ -> Review.decodeDraft """{"v":1,"marks":[],"comment":"x"}""" |> Maybe.map .id |> Expect.equal (Just "")
+                        , \_ -> Review.decodeDraft """{"v":1,"marks":[],"comment":"x","id":"no"}""" |> Maybe.map .id |> Expect.equal (Just "")
+                        , \_ -> Review.decodeDraft """{"v":1,"marks":[],"comment":"x","id":"<script>alert(1)</script>"}""" |> Maybe.map .id |> Expect.equal (Just "")
+                        ]
+                        ()
             , test "it is kept per account and per grid message" <|
                 \_ ->
                     Expect.all
@@ -336,12 +415,28 @@ suite =
                         , \_ -> key False False "Enter" "BUTTON" |> Expect.equal Review.NoKey
                         ]
                         ()
+            , test "and there the arrows move with Ctrl, Alt or the command key held too, as they always did; on a grid under review they do not" <|
+                \_ ->
+                    let
+                        held reviewing pressed =
+                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True }
+                    in
+                    Expect.all
+                        [ \_ -> held False "ArrowLeft" |> Expect.equal (Review.Move -1 0)
+                        , \_ -> held False "ArrowRight" |> Expect.equal (Review.Move 1 0)
+                        , \_ -> held False "ArrowUp" |> Expect.equal (Review.Move 0 -1)
+                        , \_ -> held False "ArrowDown" |> Expect.equal (Review.Move 0 1)
+                        , \_ -> held False "Escape" |> Expect.equal Review.CloseViewer
+                        , \_ -> held False "p" |> Expect.equal Review.NoKey
+                        , \_ -> List.map (held True) [ "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown" ] |> Expect.equal (List.repeat 4 Review.NoKey)
+                        ]
+                        ()
             , test "P toggles the pick, from the viewer or a button of it" <|
                 \_ ->
                     Expect.all
                         [ \_ -> key True False "p" "DIV" |> Expect.equal Review.TogglePick
                         , \_ -> key True False "P" "BUTTON" |> Expect.equal Review.TogglePick
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", held = True } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True } |> Expect.equal Review.NoKey
                         ]
                         ()
             , test "a text field keeps its keys: P is a letter, the arrows move the caret; Escape (and Enter in the note) leaves the field, the words kept" <|
@@ -353,6 +448,10 @@ suite =
                         , \_ -> key True False "Escape" "INPUT" |> Expect.equal Review.LeaveField
                         , \_ -> key True True "Escape" "TEXTAREA" |> Expect.equal Review.LeaveField
                         , \_ -> key True False "Enter" "INPUT" |> Expect.equal Review.LeaveField
+
+                        -- The note field is one line though it is drawn as a text area; the comment's Enter is a line break.
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False } |> Expect.equal Review.LeaveField
+                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False } |> Expect.equal Review.NoKey
                         , \_ -> key True True "Enter" "TEXTAREA" |> Expect.equal Review.NoKey
                         ]
                         ()
@@ -563,6 +662,49 @@ suite =
                         , \_ -> line (page "u-ann" |> after [ stashed 40 "{{{" ]) |> Query.has [ text "Open a mock to pick it or leave a note" ]
                         , \_ -> line (page "u-bo" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Open a mock to pick it or leave a note" ]
                         , \_ -> line (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 12), stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 1 picked" ]
+                        ]
+                        ()
+            , test "a draft takes this browser's fresh id as it starts and keeps it; the next draft takes the next" <|
+                \_ ->
+                    let
+                        idOf model =
+                            Dict.get 40 model.reviewDrafts |> Maybe.map .id
+
+                        started =
+                            page "u-ann" |> after [ fresh 40 "aaaaaaaaaaaaaaaa", Page.ReviewMsg 40 (Review.Pick 11) ]
+
+                        posted =
+                            { id = 41, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Review", replies = [], card = Nothing, images = [], at = 2000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+                    in
+                    Expect.all
+                        [ \_ -> idOf started |> Expect.equal (Just "aaaaaaaaaaaaaaaa")
+
+                        -- A later answer does not change a draft that has one.
+                        , \_ -> idOf (started |> after [ fresh 40 "bbbbbbbbbbbbbbbb", Page.ReviewMsg 40 (Review.Note 11 "x") ]) |> Expect.equal (Just "aaaaaaaaaaaaaaaa")
+
+                        -- A kept draft comes back with its own (another tab's is the same draft).
+                        , \_ -> idOf (page "u-ann" |> after [ stashedWith 40 (Review.encodeDraft (Review.withId "kept-kept-kept" some)) "cccccccccccccccc" ]) |> Expect.equal (Just "kept-kept-kept")
+
+                        -- One kept before drafts had ids takes the fresh one.
+                        , \_ -> idOf (page "u-ann" |> after [ stashedWith 40 (Review.encodeDraft some) "cccccccccccccccc" ]) |> Expect.equal (Just "cccccccccccccccc")
+
+                        -- Sent: the id is spent; with no new one yet the next draft has none, never the old one.
+                        , \_ -> idOf (started |> after [ Page.ReviewSent 40 (Ok posted), Page.ReviewMsg 40 (Review.Pick 11) ]) |> Expect.equal (Just "")
+                        , \_ -> idOf (started |> after [ Page.ReviewSent 40 (Ok posted), fresh 40 "dddddddddddddddd", Page.ReviewMsg 40 (Review.Pick 11) ]) |> Expect.equal (Just "dddddddddddddddd")
+
+                        -- Discarded: the next draft is another one.
+                        , \_ -> idOf (started |> after [ Page.ReviewMsg 40 Review.Discard, fresh 40 "eeeeeeeeeeeeeeee", Page.ReviewMsg 40 (Review.Pick 11) ]) |> Expect.equal (Just "eeeeeeeeeeeeeeee")
+
+                        -- A failed send keeps the draft and its id: the retry is the same review.
+                        , \_ -> idOf (started |> after [ Page.ReviewMsg 40 Review.Send, Page.ReviewSent 40 (Err Http.NetworkError) ]) |> Expect.equal (Just "aaaaaaaaaaaaaaaa")
+
+                        -- No browser answer (storage off, an old script): a draft without an id, sent as before.
+                        , \_ -> idOf (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 11) ]) |> Expect.equal (Just "")
+                        , \_ -> idOf (page "u-ann" |> after [ fresh 40 "no", Page.ReviewMsg 40 (Review.Pick 11) ]) |> Expect.equal (Just "")
+
+                        -- A draft begun before any answer (its grid came live) takes the answer's id when it comes, once.
+                        , \_ -> idOf (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 11), fresh 40 "ffffffffffffffff" ]) |> Expect.equal (Just "ffffffffffffffff")
+                        , \_ -> idOf (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 11), fresh 40 "ffffffffffffffff", fresh 40 "gggggggggggggggg" ]) |> Expect.equal (Just "ffffffffffffffff")
                         ]
                         ()
             , test "moving between cells keeps what was entered; closing the viewer keeps the draft and shuts the tray" <|

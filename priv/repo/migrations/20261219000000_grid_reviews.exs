@@ -7,8 +7,10 @@ defmodule Aveline.Repo.Migrations.GridReviews do
   structure.
 
     * `grid_reviews`: one row a review: the message that carries it
-      (`message_id`), the grid's message it is about (`grid_message_id`)
-      and the comment;
+      (`message_id`), the grid's message it is about (`grid_message_id`),
+      the comment, who sent it (`user_id`) and the draft it was sent from
+      (`draft_id`, the sender's client's own id for it: one review a
+      sender and draft, so a retry or a second tab posts nothing twice);
     * `grid_review_items`: one row a cell marked, in the order sent: the
       cell's variant and page (their indexes in the grid, and their names
       **as they were**, kept as text), the cell's image (`file_id`),
@@ -24,14 +26,29 @@ defmodule Aveline.Repo.Migrations.GridReviews do
   points at something gone. `ON DELETE SET NULL (column)` needs Postgres
   15 or newer (docs/deploy.md).
 
+  **The bounds are the rules', and the database's are looser, in bytes.**
+  `Aveline.Chat.Reviews.Rules` counts what a person counts (grapheme
+  clusters: a flag, an accented letter, an emoji with a skin tone are one
+  each, of several code points and many bytes), so no check here counts
+  characters: a `char_length` bound would refuse what the rules accept.
+  Each text column is instead held to **32,000 bytes** (`octet_length`),
+  the most a message's text may be (`Aveline.Chat.Rules.max_text_bytes/0`).
+  The arithmetic: a review is accepted only if its words fit a message
+  (8,000 characters and 32,000 bytes), and those words hold every item's
+  variant name, page name and note, and the comment, each whole (quoting
+  only adds bytes). So each of them is at most 32,000 bytes in any review
+  the rules accept, whatever it is made of, and the rules can never
+  accept what these checks refuse. They are a backstop against a write
+  that went round the rules, nothing more.
+
   Every reference to a workspace table is composite (`workspace_id` with
   the id): an item cannot name a file of another workspace, nor a review
   a message of another.
 
   The order of the locks: only new tables, each locked by nobody else.
   Their foreign keys take a short SHARE ROW EXCLUSIVE lock on the tables
-  they name, in the order a post takes them: `workspaces`, then
-  `messages`, then `files` (a message with images inserts its row, then
+  they name, in one order: `workspaces`, then `users` (as the skills'
+  migration: `workspaces`, `users`), then `messages`, then `files` (a message with images inserts its row, then
   its files), then the new tables. No existing table is altered, so this
   migration and a live post cannot wait on each other.
 
@@ -55,11 +72,17 @@ defmodule Aveline.Repo.Migrations.GridReviews do
       # The grid's message it is about (null: that message is gone).
       add :grid_message_id, :bigint
       add :comment, :text
+      # Who sent it (null: the account is gone) and their client's id for
+      # the draft it was sent from (null: none given).
+      add :user_id, references(:users, type: :binary_id, on_delete: :nilify_all)
+      add :draft_id, :text
       add :inserted_at, :utc_datetime_usec, null: false
     end
 
     create unique_index(:grid_reviews, [:workspace_id, :id])
     create unique_index(:grid_reviews, [:workspace_id, :message_id])
+    # One review a sender and draft (rows without a draft id never collide).
+    create unique_index(:grid_reviews, [:workspace_id, :user_id, :draft_id])
     create index(:grid_reviews, [:workspace_id, :grid_message_id])
 
     execute """
@@ -75,7 +98,9 @@ defmodule Aveline.Repo.Migrations.GridReviews do
     """
 
     create constraint(:grid_reviews, :grid_reviews_comment,
-             check: "comment IS NULL OR char_length(comment) BETWEEN 1 AND 2000"
+             check:
+               "(comment IS NULL OR octet_length(comment) BETWEEN 1 AND 32000) " <>
+                 "AND (draft_id IS NULL OR octet_length(draft_id) BETWEEN 8 AND 64)"
            )
 
     create table(:grid_review_items, primary_key: false) do
@@ -113,12 +138,14 @@ defmodule Aveline.Repo.Migrations.GridReviews do
       ON DELETE CASCADE
     """
 
-    # A cell is marked: picked, or noted, or both; a grid is 6 by 12 at most.
+    # A cell is marked: picked, or noted, or both; a grid is 6 by 12 at
+    # most. The text bounds are bytes, above anything the rules accept
+    # (the moduledoc's arithmetic).
     create constraint(:grid_review_items, :grid_review_items_shape,
              check:
                "position BETWEEN 0 AND 23 AND variant BETWEEN 0 AND 5 AND page BETWEEN 0 AND 11 " <>
-                 "AND char_length(variant_name) BETWEEN 1 AND 40 AND char_length(page_name) BETWEEN 1 AND 40 " <>
-                 "AND (note IS NULL OR char_length(note) BETWEEN 1 AND 500) AND (picked OR note IS NOT NULL)"
+                 "AND octet_length(variant_name) BETWEEN 1 AND 32000 AND octet_length(page_name) BETWEEN 1 AND 32000 " <>
+                 "AND (note IS NULL OR octet_length(note) BETWEEN 1 AND 32000) AND (picked OR note IS NOT NULL)"
            )
   end
 

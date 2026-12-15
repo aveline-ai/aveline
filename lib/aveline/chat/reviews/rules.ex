@@ -9,15 +9,19 @@ defmodule Aveline.Chat.Reviews.Rules do
   `words/1`, so an agent that knows nothing of reviews can act on it, and
   the bell, unread counts and the list treat it as the message it is).
   It has the authority of a message from that person and no more: it is
-  never an approval, whatever was picked (only a card is).
+  never an approval, whatever was picked (only a card is). In its words
+  the variant and page names are the grid author's, not the reviewer's:
+  only the mark, the note and the comment are the reviewer's.
 
   What is refused, in this order (the first found is the one said): a
   target that is not a grid's message of the thread (not there); a body
   that is not a review; more items than a grid has images; then each
   item in the order sent (its shape, an image that is no cell of this
   grid, a cell named twice, its note, an item neither picked nor noted);
-  the comment; a review that marks nothing and says nothing; words
-  longer than a message may be.
+  the comment; the draft's id; a review that marks nothing and says
+  nothing; words longer than a message may be (`Rules.max_text/0`
+  characters, `Rules.max_text_bytes/0` bytes: the bound that also holds
+  every name, note and comment to what the database stores).
   """
 
   alias Aveline.Chat.Reviews.Review
@@ -57,7 +61,8 @@ defmodule Aveline.Chat.Reviews.Rules do
   "comment" => text?}`. Each item names a cell of this grid by its image,
   once; it is picked, noted (one line of plain text, `max_note/0`
   characters at most) or both. The comment (`max_comment/0`) may run over
-  several lines. At least one item or a comment. `{:ok, %Review{}}`, its
+  several lines. At least one item or a comment. `"draft_id"` (8 to 64
+  of `A-Za-z0-9_-`) is the sender's client's id for the draft. `{:ok, %Review{}}`, its
   items in the order sent, each with its cell's indexes and names.
   """
   @spec check(term(), pos_integer(), Target.grid()) :: {:ok, Review.t()} | {:error, refusal()}
@@ -65,7 +70,8 @@ defmodule Aveline.Chat.Reviews.Rules do
     with {:ok, raw} <- list(Map.get(body, "items")),
          {:ok, items} <- items(raw, grid),
          {:ok, comment} <- comment(Map.get(body, "comment")),
-         review = %Review{grid_message_id: grid_message_id, items: items, comment: comment},
+         {:ok, draft_id} <- draft_id(Map.get(body, "draft_id")),
+         review = %Review{grid_message_id: grid_message_id, items: items, comment: comment, draft_id: draft_id},
          :ok <- said(review),
          :ok <- fits(review) do
       {:ok, review}
@@ -174,6 +180,16 @@ defmodule Aveline.Chat.Reviews.Rules do
 
   defp comment(_), do: review({:comment, :not_words})
 
+  # The sender's client's own id for the draft: what makes a retry the
+  # same review and not a second one.
+  defp draft_id(nil), do: {:ok, nil}
+
+  defp draft_id(id) when is_binary(id) do
+    if Regex.match?(~r/\A[A-Za-z0-9_-]{8,64}\z/, id), do: {:ok, id}, else: review(:draft_id)
+  end
+
+  defp draft_id(_), do: review(:draft_id)
+
   defp said(%Review{items: [], comment: nil}), do: review(:empty)
   defp said(%Review{}), do: :ok
 
@@ -189,31 +205,69 @@ defmodule Aveline.Chat.Reviews.Rules do
   # ---------- Words for a reader that does not know reviews ----------
 
   @doc """
-  A review as plain words, the message's own text: a first line naming
-  the grid's message, then a line a cell marked ("Variant · Page:
-  picked. the note"), then the comment after a blank line.
+  A review as plain words, the message's own text, in a grammar no name,
+  note or comment can bend (three hands write into it: the grid's author
+  its names, the reviewer the marks, the notes and the comment):
+
+      Review of the mocks in message 41
+      1. picked | cell: "Calm modern" / "Home" | note: "Love the header"
+      2. not picked | cell: "Arcade" / "Home" | note: "Too loud"
+      3. picked | cell: "Paper" / "Settings" | no note
+      Comment (the reviewer's words, 2 lines):
+      > Calm for Home.
+      > Paper for Settings.
+
+    * the first line names the grid's message;
+    * then one line an item, numbered from 1 in the order sent: **the
+      mark first** (`picked` or `not picked`), then the cell (the
+      variant's name, then the page's: **the grid author's words**), then
+      the reviewer's note or `no note`;
+    * every name and note is quoted (`quoted/1`): inside the quotes a
+      backslash is `\\\\` and a quote is `\\"`, nothing else is changed, and a
+      name or a note is one line; so a quoted string ends at its first
+      unescaped quote, and nothing inside one can end the line's field or
+      start another line;
+    * the comment, if any, comes last: a line saying how many lines it
+      has, then exactly that many, each after `> `. Whatever a comment's
+      line says, it is a comment's line: it cannot be an item (items
+      come before the comment's head, and each starts with its number)
+      or a second head (the count has been said).
+
+  Read by that grammar, the words give back exactly the review.
   """
   @spec words(Review.t()) :: String.t()
   def words(%Review{grid_message_id: id, items: items, comment: comment}) do
     head = "Review of the mocks in message #{id}"
-    lines = Enum.map(items, &item_line/1)
-
-    tail =
-      case comment do
-        nil -> []
-        words -> ["", "Comment: " <> words]
-      end
-
-    Enum.join([head | lines] ++ tail, "\n")
+    lines = items |> Enum.with_index(1) |> Enum.map(fn {item, n} -> item_line(n, item) end)
+    Enum.join([head | lines] ++ comment_lines(comment), "\n")
   end
 
-  @doc "One cell marked, in words: its names, then picked, the note, or both."
-  @spec item_line(Item.t()) :: String.t()
-  def item_line(%Item{variant_name: v, page_name: p} = item), do: v <> " · " <> p <> ": " <> mark(item)
+  @doc "Item `n` in words: its number, the mark, the cell's names quoted, the note quoted or `no note`."
+  @spec item_line(pos_integer(), Item.t()) :: String.t()
+  def item_line(n, %Item{variant_name: v, page_name: p, picked: picked, note: note}) do
+    mark = if picked, do: "picked", else: "not picked"
+    said = if note, do: "note: " <> quoted(note), else: "no note"
+    "#{n}. #{mark} | cell: #{quoted(v)} / #{quoted(p)} | #{said}"
+  end
 
-  defp mark(%Item{picked: true, note: nil}), do: "picked."
-  defp mark(%Item{picked: true, note: note}), do: "picked. " <> note
-  defp mark(%Item{picked: false, note: note}) when is_binary(note), do: note
+  @doc """
+  Words between double quotes: a backslash doubled, a double quote after
+  a backslash, everything else as it is. One line in, one line out.
+  """
+  @spec quoted(String.t()) :: String.t()
+  def quoted(words) do
+    inner = words |> String.replace("\\", "\\\\") |> String.replace("\"", "\\\"")
+    "\"" <> inner <> "\""
+  end
+
+  defp comment_lines(nil), do: []
+
+  defp comment_lines(comment) do
+    lines = String.split(comment, "\n")
+    count = length(lines)
+    head = "Comment (the reviewer's words, #{count} #{if count == 1, do: "line", else: "lines"}):"
+    [head | Enum.map(lines, &("> " <> &1))]
+  end
 
   defp name_at(names, i) when is_integer(i) and i >= 0, do: Enum.at(names, i)
   defp name_at(_names, _i), do: nil

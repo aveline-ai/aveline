@@ -61,6 +61,7 @@ defmodule Aveline.Chat.Refusal do
           | {:item, pos_integer(), :shape | :not_a_cell | :twice | :unmarked}
           | {:item, pos_integer(), :note, line()}
           | {:comment, :not_words | :nul | {:too_long, pos_integer()}}
+          | :draft_id
 
   @type release_reason ::
           :shape
@@ -255,7 +256,9 @@ defmodule Aveline.Chat.Refusal do
   defp review({:count, n}), do: "A review marks #{n} mocks at most."
 
   defp review(:too_long),
-    do: "A review is 8,000 characters in all at most: shorten a note or the comment."
+    do: "A review is 8,000 characters (32,000 bytes) in all at most: shorten a note or the comment."
+
+  defp review(:draft_id), do: "A draft id is 8 to 64 letters, digits, - or _."
 
   defp review({:item, n, :shape}), do: "Item #{n} is {image_id, picked?, note?}."
   defp review({:item, n, :not_a_cell}), do: "Item #{n}: that image is not a cell of this grid."

@@ -39,13 +39,13 @@ defmodule AvelineWeb.ReviewsTest do
     ws
   end
 
-  defp grid!(ws, key, thread) do
+  defp grid!(ws, key, thread, grid \\ @grid) do
     %{"message" => %{"id" => id}} =
       agent_post(ws, key, "/messages", %{
         "thread_id" => to_string(thread),
         "text" => "Two looks, two pages.",
-        "images" => for(_ <- 1..4, do: png_upload()),
-        "grid" => Jason.encode!(@grid)
+        "images" => for(_ <- grid["cells"], do: png_upload()),
+        "grid" => Jason.encode!(grid)
       })
       |> ok!()
 
@@ -98,10 +98,11 @@ defmodule AvelineWeb.ReviewsTest do
 
       assert said["body"] ==
                "Review of the mocks in message #{a.grid}\n" <>
-                 "Calm · Home: picked.\n" <>
-                 "Bold · Settings: Too loud for a settings page\n" <>
-                 "Calm · Settings: picked. This one\n\n" <>
-                 "Comment: Calm, overall."
+                 "1. picked | cell: \"Calm\" / \"Home\" | no note\n" <>
+                 "2. not picked | cell: \"Bold\" / \"Settings\" | note: \"Too loud for a settings page\"\n" <>
+                 "3. picked | cell: \"Calm\" / \"Settings\" | note: \"This one\"\n" <>
+                 "Comment (the reviewer's words, 1 line):\n" <>
+                 "> Calm, overall."
 
       assert %{"grid_message_id" => grid, "comment" => "Calm, overall.", "items" => [one, two, three]} = said["review"]
       assert grid == a.grid
@@ -138,7 +139,9 @@ defmodule AvelineWeb.ReviewsTest do
       %{"message" => said} = review(a, a.owner, %{"comment" => "Neither yet."}) |> ok!()
       assert said["author"]["role"] == "owner"
       assert said["review"] == %{"grid_message_id" => a.grid, "comment" => "Neither yet.", "items" => []}
-      assert said["body"] == "Review of the mocks in message #{a.grid}\n\nComment: Neither yet."
+
+      assert said["body"] ==
+               "Review of the mocks in message #{a.grid}\nComment (the reviewer's words, 1 line):\n> Neither yet."
     end
 
     test "a person may review a grid again: each review is a message of its own", %{a: a} do
@@ -363,7 +366,9 @@ defmodule AvelineWeb.ReviewsTest do
         {%{"items" => [%{"image_id" => one, "note" => String.duplicate("n", 501)}]},
          "Item 1's note is 500 characters at most."},
         {%{"items" => [pick], "comment" => 7}, "A comment is words."},
-        {%{"items" => [pick], "comment" => String.duplicate("c", 2001)}, "A comment is 2,000 characters at most."}
+        {%{"items" => [pick], "comment" => String.duplicate("c", 2001)}, "A comment is 2,000 characters at most."},
+        {%{"items" => [pick], "draft_id" => "short"}, "A draft id is 8 to 64 letters, digits, - or _."},
+        {%{"items" => [pick], "draft_id" => 12_345_678}, "A draft id is 8 to 64 letters, digits, - or _."}
       ]
 
       for {body, sentence} <- rows do
@@ -378,6 +383,196 @@ defmodule AvelineWeb.ReviewsTest do
                "comment" => String.duplicate("c", 2000)
              })
              |> ok!()
+    end
+  end
+
+  describe "characters are what a person counts, and the database never refuses what the rules accept" do
+    # e + a combining accent (2 code points, 3 bytes), a thumb with a
+    # skin tone (2 code points, 8 bytes), a flag (2 code points, 8 bytes).
+    @clusters ["e\u0301", "👍🏽", "🇨🇦"]
+
+    test "a note of 500 such characters is taken and comes back whole; 501 is refused", %{a: a} do
+      for one <- @clusters do
+        Aveline.Chat.Limiter.reset()
+        note = String.duplicate(one, 500)
+        conn = review(a, a.member, %{"items" => [%{"image_id" => a.cell.({0, 0}), "note" => note}]})
+        assert %{"message" => %{"review" => %{"items" => [%{"note" => ^note}]}}} = ok!(conn)
+
+        assert review(a, a.member, %{"items" => [%{"image_id" => a.cell.({0, 0}), "note" => note <> one}]}) |> answer() ==
+                 invalid("Item 1's note is 500 characters at most.")
+      end
+    end
+
+    test "a comment of 2,000 such characters is taken and comes back whole; 2,001 is refused", %{a: a} do
+      for one <- @clusters do
+        Aveline.Chat.Limiter.reset()
+        comment = String.duplicate(one, 2000)
+
+        assert %{"message" => %{"review" => %{"comment" => ^comment}}} =
+                 review(a, a.member, %{"comment" => comment}) |> ok!()
+
+        assert review(a, a.member, %{"comment" => comment <> one}) |> answer() ==
+                 invalid("A comment is 2,000 characters at most.")
+      end
+    end
+
+    test "a grid whose names are 40 flags each (80 code points, 320 bytes) is reviewed like any other", %{a: a} do
+      flags = String.duplicate("🇨🇦", 40)
+      pages = String.duplicate("👍🏽", 40)
+
+      grid = %{
+        "variants" => [flags, "Bold"],
+        "pages" => [pages],
+        "cells" => [
+          %{"variant" => flags, "page" => pages, "image" => 0},
+          %{"variant" => "Bold", "page" => pages, "image" => 1}
+        ]
+      }
+
+      {id, cell} = grid!(a.ws, a.key, a.thread, grid)
+
+      %{"message" => said} =
+        post(signed_in(a.owner), door(a, a.thread, id), %{
+          "items" => [%{"image_id" => cell.({0, 0}), "picked" => true, "note" => String.duplicate("🇨🇦", 500)}]
+        })
+        |> ok!()
+
+      assert [%{"variant_name" => ^flags, "page_name" => ^pages, "picked" => true}] = said["review"]["items"]
+      assert said["body"] =~ ~s(1. picked | cell: "#{flags}" / "#{pages}" | note: ")
+    end
+
+    test "the most bytes the rules accept are stored: seven notes of 500 flags; one more note is told, not raised", %{
+      a: a
+    } do
+      grid = %{
+        "variants" => for(v <- 1..4, do: "V#{v}"),
+        "pages" => ["P1", "P2"],
+        "cells" =>
+          for(v <- 1..4, p <- 1..2, do: %{"variant" => "V#{v}", "page" => "P#{p}", "image" => (v - 1) * 2 + p - 1})
+      }
+
+      {id, cell} = grid!(a.ws, a.key, a.thread, grid)
+      note = String.duplicate("🇨🇦", 500)
+      items = for v <- 0..3, p <- 0..1, do: %{"image_id" => cell.({v, p}), "note" => note}
+
+      %{"message" => said} = post(signed_in(a.owner), door(a, a.thread, id), %{"items" => Enum.take(items, 7)}) |> ok!()
+      assert byte_size(said["body"]) in 28_000..32_000
+      assert length(said["review"]["items"]) == 7
+
+      assert post(signed_in(a.owner), door(a, a.thread, id), %{"items" => items}) |> answer() ==
+               invalid("A review is 8,000 characters (32,000 bytes) in all at most: shorten a note or the comment.")
+    end
+  end
+
+  describe "a draft sent twice" do
+    test "the same draft id posts one message: the repeat is answered with it and writes, announces and marks nothing",
+         %{a: a} do
+      body = %{"items" => [%{"image_id" => a.cell.({0, 0}), "picked" => true}], "draft_id" => "draft-aaaa-0001"}
+      %{"message" => first} = review(a, a.member, body) |> ok!()
+      before = counts()
+
+      # What the thread's and the lobby's listeners are sent, the requests' own replies aside.
+      for topic <- ["w:#{a.ws.id}:t:#{a.thread}", "w:#{a.ws.id}:lobby"],
+          do: Phoenix.PubSub.subscribe(Aveline.PubSub, topic)
+
+      announced = fn ->
+        Stream.repeatedly(fn ->
+          receive do
+            {ref, {_status, _headers, _body}} when is_reference(ref) -> :reply
+            {:plug_conn, :sent} -> :reply
+            other -> other
+          after
+            50 -> nil
+          end
+        end)
+        |> Enum.take_while(& &1)
+        |> Enum.reject(&(&1 == :reply))
+      end
+
+      announced.()
+      assert %{"message" => ^first} = review(a, a.member, body) |> ok!()
+      # Whatever the repeat's body says now: the review that stands is the answer.
+      assert %{"message" => ^first} =
+               review(a, a.member, %{"comment" => "Changed.", "draft_id" => "draft-aaaa-0001"}) |> ok!()
+
+      assert counts() == before
+      assert announced.() == []
+
+      # (A new draft is announced: the listeners above do hear this door.)
+      review(a, a.member, Map.put(body, "draft_id", "draft-aaaa-0002")) |> ok!()
+      assert announced.() != []
+    end
+
+    test "different ids are two reviews; no id is never a repeat; another member's same id is their own", %{a: a} do
+      body = fn id -> %{"items" => [%{"image_id" => a.cell.({0, 0}), "picked" => true}], "draft_id" => id} end
+      %{"message" => one} = review(a, a.member, body.("draft-aaaa-0001")) |> ok!()
+      %{"message" => two} = review(a, a.member, body.("draft-aaaa-0002")) |> ok!()
+      assert two["id"] > one["id"]
+
+      %{"message" => theirs} = review(a, a.owner, body.("draft-aaaa-0001")) |> ok!()
+      assert theirs["id"] > two["id"]
+      assert theirs["author"]["id"] == a.owner.id
+
+      plain = %{"comment" => "No id."}
+      %{"message" => three} = review(a, a.member, plain) |> ok!()
+      %{"message" => four} = review(a, a.member, plain) |> ok!()
+      assert four["id"] > three["id"]
+
+      # And in another workspace the same person's same id is another review.
+      b = side("b")
+      member!(b.ws, a.member, "member")
+
+      %{"message" => elsewhere} =
+        review(b, a.member, %{"comment" => "There.", "draft_id" => "draft-aaaa-0001"}) |> ok!()
+
+      assert elsewhere["thread_id"] == b.thread
+    end
+
+    test "a repeat racing the first: the write itself posts nothing twice", %{a: a} do
+      draft = fn body ->
+        %{
+          thread_id: a.thread,
+          user_id: a.member.id,
+          kind: "text",
+          body: body,
+          replies: [],
+          card: nil,
+          answer_of: nil,
+          uploads: [],
+          tags: []
+        }
+      end
+
+      review = %Aveline.Chat.Reviews.Review{
+        grid_message_id: a.grid,
+        items: [],
+        comment: "Once.",
+        draft_id: "draft-race-0001"
+      }
+
+      post = fn body -> fn -> {:ok, Aveline.Chat.Store.Messages.post(a.ws.scope, draft.(body))} end end
+
+      {:ok, first} = Aveline.Chat.Reviews.Store.record(a.ws.scope, a.member.id, review, post.("first"))
+      before = counts()
+      assert Aveline.Chat.Reviews.Store.record(a.ws.scope, a.member.id, review, post.("second")) == {:error, :repeat}
+      assert counts() == before
+      assert Aveline.Chat.Reviews.Store.sent(a.ws.scope, a.member.id, "draft-race-0001") == first.id
+      assert Aveline.Chat.Reviews.Store.sent(a.ws.scope, a.owner.id, "draft-race-0001") == nil
+      assert Aveline.Chat.Reviews.Store.sent(a.ws.scope, a.member.id, nil) == nil
+    end
+  end
+
+  describe "an archived thread" do
+    test "takes a review exactly as it takes a message: both are posted, and the thread stays archived", %{a: a} do
+      post(signed_in(a.owner), papi(a.ws) <> "/threads/#{a.thread}/archive", %{}) |> ok!()
+
+      plain = person_post(a.ws, a.member, "/threads/#{a.thread}/messages", %{"text" => "Late thought."})
+      late = review(a, a.member, %{"comment" => "Late review."})
+      assert {plain.status, late.status} == {200, 200}
+
+      %{"thread" => thread, "messages" => messages} = person_get(a.ws, a.owner, "/threads/#{a.thread}") |> ok!()
+      assert thread["archived"] == true
+      assert Enum.map(Enum.take(messages, -2), & &1["id"]) == [ok!(plain)["message"]["id"], ok!(late)["message"]["id"]]
     end
   end
 
@@ -401,8 +596,10 @@ defmodule AvelineWeb.ReviewsTest do
         |> ok!()
 
       text =
-        "Review of the mocks in message #{a.grid}\\nBold · Home: picked. This one\\n" <>
-          "Calm · Settings: Header too tall\\n\\nComment: Bold, with Calm's settings."
+        "Review of the mocks in message #{a.grid}\\n" <>
+          ~S(1. picked | cell: \"Bold\" / \"Home\" | note: \"This one\"\n) <>
+          ~S(2. not picked | cell: \"Calm\" / \"Settings\" | note: \"Header too tall\"\n) <>
+          ~S|Comment (the reviewer's words, 1 line):\n> Bold, with Calm's settings.|
 
       assert Map.fetch!(inbox(a), said["id"]) ==
                ~s({"id":#{said["id"]},"thread_id":#{a.thread},"thread_title":"Mocks","kind":"text","author":"user",) <>
@@ -594,6 +791,7 @@ defmodule AvelineWeb.ReviewsTest do
       forged = %Aveline.Chat.Reviews.Review{
         grid_message_id: b.grid,
         comment: nil,
+        draft_id: nil,
         items: [
           %Aveline.Chat.Reviews.Review.Item{
             variant: 0,
@@ -620,7 +818,7 @@ defmodule AvelineWeb.ReviewsTest do
       }
 
       {:ok, message} =
-        Aveline.Chat.Reviews.Store.record(a.ws.scope, forged, fn ->
+        Aveline.Chat.Reviews.Store.record(a.ws.scope, a.member.id, forged, fn ->
           {:ok, Aveline.Chat.Store.Messages.post(a.ws.scope, draft)}
         end)
 

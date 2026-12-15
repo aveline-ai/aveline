@@ -294,6 +294,12 @@ type alias Model =
     -- open, and the control that opened the viewer when it was not the
     -- image's own thumbnail (the focus goes back to it).
     , reviewDrafts : Dict.Dict Int Review.Draft
+
+    -- A random id for the next draft of each grid's review, minted by
+    -- this browser (`workspace.js`, with every answer about a kept
+    -- draft): a draft takes it as it starts, and it is spent once that
+    -- draft is sent
+    , reviewIds : Dict.Dict Int String
     , reviewTray : Bool
     , viewerFrom : Maybe String
     , docsOpen : Bool
@@ -565,6 +571,7 @@ initPlain config at =
             , chat = Q.init
             , formDrafts = Dict.empty
             , reviewDrafts = Dict.empty
+            , reviewIds = Dict.empty
             , reviewTray = False
             , viewerFrom = Nothing
             , docsOpen = False
@@ -1587,6 +1594,13 @@ updatePage msg model =
             let
                 next =
                     Review.update rmsg (reviewDraft gridId model)
+                        |> (\d ->
+                                if Review.isBlank d then
+                                    d
+
+                                else
+                                    Review.withId (Dict.get gridId model.reviewIds |> Maybe.withDefault "") d
+                           )
 
                 -- Discarded with the tray open: the tray has nothing to
                 -- show, and the focus goes back to its button.
@@ -1604,6 +1618,15 @@ updatePage msg model =
               }
             , Cmd.batch
                 [ stashReview model.me gridId next
+
+                -- A draft begun with no id at hand (its grid came live,
+                -- after the thread's load asked): this browser is asked,
+                -- and its answer gives the draft one.
+                , if next.id == "" && not (Review.isBlank next) && model.me /= "" then
+                    workspaceUnstash (Review.stashKey model.me gridId)
+
+                  else
+                    Cmd.none
                 , if discarded && model.reviewTray then
                     workspaceFocus "av-viewer-tray"
 
@@ -1697,7 +1720,9 @@ updatePage msg model =
         ReviewSent gridId (Ok message) ->
             let
                 ( closed, closing, _ ) =
-                    closeViewer True { model | reviewDrafts = Dict.remove gridId model.reviewDrafts }
+                    -- The draft's id is spent with it: the next draft's is
+                    -- the one this browser answers the forgetting with.
+                    closeViewer True { model | reviewDrafts = Dict.remove gridId model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
             in
             ( addMessage message closed |> (\m -> { m | below = 0 })
             , Cmd.batch [ closing, workspaceStash { key = Review.stashKey model.me gridId, value = "" }, workspaceScroll "smooth" ]
@@ -2623,23 +2648,56 @@ incoming value model =
         -- A form half-answered, or a grid's review half-written, in this
         -- browser before, asked back.
         Ok ( "stash", payload ) ->
-            case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
-                Ok ( key, Just kept ) ->
-                    case ( Review.stashGrid model.me key, Review.decodeDraft kept ) of
-                        ( Just gridId, Just draft ) ->
-                            -- A draft already here (written since the page
-                            -- asked) is the newer one.
-                            if Dict.member gridId model.reviewDrafts then
-                                ( model, Cmd.none, NoOut )
+            case
+                D.decodeValue
+                    (D.map3 (\key kept fresh -> { key = key, value = kept, fresh = fresh })
+                        (D.field "key" D.string)
+                        (D.field "value" (D.nullable D.string))
+                        (D.oneOf [ D.field "fresh" D.string, D.succeed "" ])
+                    )
+                    payload
+            of
+                Ok stashed ->
+                    case Review.stashGrid model.me stashed.key of
+                        Just gridId ->
+                            let
+                                -- With every answer about a grid's kept
+                                -- draft, an id for its next one.
+                                withFresh =
+                                    if Review.validId stashed.fresh then
+                                        { model | reviewIds = Dict.insert gridId stashed.fresh model.reviewIds }
 
-                            else
-                                ( { model | reviewDrafts = Dict.insert gridId draft model.reviewDrafts }, Cmd.none, NoOut )
+                                    else
+                                        model
+                            in
+                            case ( Dict.get gridId model.reviewDrafts, stashed.value |> Maybe.andThen Review.decodeDraft ) of
+                                -- A draft already here (written since the
+                                -- page asked) is the newer one; one still
+                                -- without an id takes this answer's.
+                                ( Just here, _ ) ->
+                                    if here.id == "" && Review.validId stashed.fresh then
+                                        let
+                                            named =
+                                                Review.withId stashed.fresh here
+                                        in
+                                        ( { withFresh | reviewDrafts = Dict.insert gridId named model.reviewDrafts }, stashReview model.me gridId named, NoOut )
 
-                        ( Just _, Nothing ) ->
-                            ( model, Cmd.none, NoOut )
+                                    else
+                                        ( withFresh, Cmd.none, NoOut )
 
-                        ( Nothing, _ ) ->
-                            stashedForm key kept model
+                                ( Nothing, Just draft ) ->
+                                    ( { withFresh | reviewDrafts = Dict.insert gridId (Review.withId stashed.fresh draft) model.reviewDrafts }, Cmd.none, NoOut )
+
+                                ( Nothing, Nothing ) ->
+                                    ( withFresh, Cmd.none, NoOut )
+
+                        Nothing ->
+                            case stashed.value of
+                                Just kept ->
+                                    stashedForm stashed.key kept model
+
+                                Nothing ->
+                                    ( model, Cmd.none, NoOut )
 
                 _ ->
                     ( model, Cmd.none, NoOut )
@@ -3615,7 +3673,7 @@ subscriptions model =
                     )
                     |> D.andThen
                         (\pressed ->
-                            case Review.key { reviewing = viewerCell model /= Nothing, tray = model.reviewTray } { key = pressed.key, tag = pressed.tag, held = pressed.held } of
+                            case Review.key { reviewing = viewerCell model /= Nothing, tray = model.reviewTray } { key = pressed.key, tag = pressed.tag, id = pressed.target, held = pressed.held } of
                                 Review.NoKey ->
                                     D.fail "other"
 

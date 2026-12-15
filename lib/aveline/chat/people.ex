@@ -402,7 +402,9 @@ defmodule Aveline.Chat.People do
   (its words a plain copy), so the thread's agent hears it with this
   person's role and id. It is never an approval. A message that is not a
   grid of this thread (another thread's, another workspace's, none) is
-  not there. `{message}`.
+  not there. An archived thread takes it as it takes a message. A
+  `draft_id` this person already sent a review from is answered with
+  that review's message and writes nothing. `{message}`.
   """
   @spec review_grid_json(Scope.t(), Member.t(), term(), term(), term()) :: answer()
   def review_grid_json(scope, %Member{user_id: user_id}, raw_thread, raw_message, body) do
@@ -426,13 +428,34 @@ defmodule Aveline.Chat.People do
 
       post = fn -> Store.Messages.post_budgeted(scope, draft, &Rules.budget(&1, 0)) end
 
-      with {:ok, said} <- Reviews.record(scope, review, post) do
-        said = Store.Messages.message(scope, said.id) || said
-        Store.Reads.mark_read(scope, user_id, thread.id, said.id)
-        announce_message(scope, thread, said, nil)
-        Store.Broadcasts.announce(scope, :inbox)
-        {:ok, ok([{"message", Wire.message_json(said, nil)}])}
+      # A draft sent before (a retry, a second tab) is answered with the
+      # message that stands: nothing is posted, announced or spent again.
+      case Reviews.sent(scope, user_id, review.draft_id) do
+        nil ->
+          case Reviews.record(scope, user_id, review, post) do
+            {:ok, said} ->
+              said = Store.Messages.message(scope, said.id) || said
+              Store.Reads.mark_read(scope, user_id, thread.id, said.id)
+              announce_message(scope, thread, said, nil)
+              Store.Broadcasts.announce(scope, :inbox)
+              {:ok, ok([{"message", Wire.message_json(said, nil)}])}
+
+            {:error, :repeat} ->
+              review_sent(scope, Reviews.sent(scope, user_id, review.draft_id))
+
+            {:error, _} = refused ->
+              refused
+          end
+
+        message_id ->
+          review_sent(scope, message_id)
       end
+    end
+  end
+
+  defp review_sent(scope, message_id) do
+    with {:ok, said} <- found(message_id && Store.Messages.message(scope, message_id)) do
+      {:ok, ok([{"message", Wire.message_json(said, nil)}])}
     end
   end
 

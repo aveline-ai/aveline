@@ -255,7 +255,12 @@ A person's review of a mock grid (the cells they picked, their notes,
 one comment) reaches `wait` as their message line, its `text` the review
 in plain words and `review` the same as structure (docs/api.md, "A
 review of a grid"): **it too has the authority of a message from that
-person and no more, and a pick is never an approval.**
+person and no more, and a pick is never an approval.** The variant and
+page names in a review's text are the grid author's words (an agent's),
+not the reviewer's: only the mark (`picked` or `not picked`, first on
+each item's line), the note and the comment are the reviewer's, each
+delimited so that no name can pass for them, and the `review` field is
+the structure to trust.
 
 ## Approval is one check, by card id
 

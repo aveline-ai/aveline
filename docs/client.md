@@ -413,10 +413,14 @@ across variants and down pages, and a mini-map shows every cell.
 **A review of a grid.** On a grid's cell, for a signed-in member, the
 viewer carries a dock under the image: **Pick** (a toggle,
 `aria-pressed`; its two states take one box), **the note** on this cell
-(one line, 500 characters) and the **tray's button** with the number of
+(one line, 500 characters; under 600px the field grows upward to two
+lines while it has the focus, over the image's edge, so the image, Pick
+and the tray's button never move: its place in the dock is one size)
+and the **tray's button** with the number of
 cells marked (its room kept at zero). Moving between cells keeps what
-was entered. The mini-map marks a picked cell with a dot and a noted
-cell with a bar along its foot (two shapes, and each cell's name says
+was entered. The mini-map marks a picked cell with a dot (8px) and a
+noted cell with a bar along its foot (3px), as large as its 20 by 16
+cells hold (two shapes, and each cell's name says
 "picked" and "has a note"). The tray is laid over the viewer (a sheet
 from the foot on a phone, a panel at the side from 700px; the image
 never moves, and the tray's height is its own): each marked cell as a
@@ -435,9 +439,25 @@ the comment, and never over 40,000 characters stored (a longer value is
 not written). `Review.decodeDraft` reads it back when the thread loads
 (and an older page of it): anything that is not a draft is none, a mark
 that is not one is left out, and the same bounds are applied on the way
-in. Under the grid in the thread one quiet line always keeps its room:
+in. The note and the comment are cut by whole characters
+(`Review.cut`: code points, never half a surrogate pair; the server
+counts what a person counts, which is never more). **Signing out
+leaves a draft in this browser**, as it leaves a form's: both are kept
+under the account's id, so another account on this browser never reads
+them, and the same person signing in again finds theirs. Under the
+grid in the thread one quiet line always keeps its room:
 "Open a mock to pick it or leave a note", or "Review in progress: 2
 picked, 1 note", which reopens the viewer's tray.
+
+**A draft's id.** A draft carries a random id (`Draft.id`, 128 bits as
+hex, minted by `workspace.js` and handed over as `fresh` with every
+answer about a review's kept draft and every forgetting of one). The
+draft takes it as it starts, keeps it in the browser's copy and sends
+it as `draft_id`, so a retry after a lost answer, or a second tab that
+read the same kept draft, posts nothing twice (docs/api.md, "Sent twice
+is sent once"). The id is spent when the review is sent; the draft
+after a send or a discard takes the next. Where the browser gives none
+(no `crypto`), a draft has no id and is sent without one.
 
 Send posts `POST threads/:id/grids/:message_id/review` (docs/api.md, "A
 review of a grid"); the answer's message joins the thread, the draft is
@@ -455,7 +475,10 @@ then closes the tray, then the viewer; Enter in the note leaves it; the
 arrows move across the grid only while no text field has the focus and
 the tray is shut (in a field they move the caret); **P** toggles the
 open cell's pick under the same condition, never with Ctrl, Alt or the
-command key. Tab stays inside the viewer: its own controls, then the
+command key (on a grid under review the arrows do nothing with one of
+those held either; on any other image, and for a reader who may not
+review, the arrows move with or without them, as they always did). Tab
+stays inside the viewer: its own controls, then the
 dock's; while the tray is open, the tray's alone. While a phone's
 keyboard is up the viewer is the visual viewport's height (`--av-vh`),
 so the dock sits on the keyboard.

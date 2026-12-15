@@ -368,6 +368,18 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // characters (24 notes of 500 and a comment of 2,000 fit several times
   // over); a longer one is not cut (it would no longer parse) but left
   // unwritten, the copy before it staying.
+  // With every answer about a review's key goes `fresh`: a random id
+  // (128 bits, hex) for the next draft of that grid's review, which the
+  // draft keeps and sends, so a review sent twice is one message
+  // (docs/api.md, "A review of a grid"). A review's draft forgotten (sent
+  // or discarded) is answered too, with the id of the one after it.
+  const freshId = () => {
+    try {
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch (_) {
+      return "";
+    }
+  };
   const stashOk = (key) => typeof key === "string" && /^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
@@ -376,12 +388,13 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
+    if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
   });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
     let value = null;
     try { value = localStorage.getItem(key); } catch (_) {}
-    send({ type: "stash", payload: { key, value } });
+    send({ type: "stash", payload: key.startsWith("av-review-") ? { key, value, fresh: freshId() } : { key, value } });
   });
 
   app.ports.workspaceFocus?.subscribe((id) => {

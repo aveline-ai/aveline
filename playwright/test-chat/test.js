@@ -427,6 +427,21 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.press("#av-viewer-note", "Escape");
   await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
   check((await reviewer.locator(".av-viewer").count()) === 1, "Escape in the note leaves the field; the viewer stays");
+  // The note with the focus: two lines on a narrow screen, growing upward; nothing beside it moves.
+  const noteBox = (await box(reviewer, "#av-viewer-note")).split(",").map(Number);
+  await reviewer.focus("#av-viewer-note");
+  const narrow = reviewer.viewportSize().width < 600;
+  await reviewer.waitForFunction((h) => Math.round(document.querySelector("#av-viewer-note").getBoundingClientRect().height) === h, narrow ? 66 : 44);
+  const grown = (await box(reviewer, "#av-viewer-note")).split(",").map(Number);
+  check(
+    grown[0] === noteBox[0] && grown[2] === noteBox[2] && grown[1] + grown[3] === noteBox[1] + noteBox[3],
+    narrow ? "with the focus the note is two lines tall, grown upward from the same foot" : "with the focus the note keeps its one line on a wide screen",
+  );
+  check((await box(reviewer, "#av-viewer-pick")) === pickBox && (await box(reviewer, ".av-viewer-frame")) === stageBox, "and neither Pick nor the image's stage moved");
+  await reviewer.press("#av-viewer-note", "Enter");
+  await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
+  check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first screen", "Enter in the note leaves the field and writes no line break");
+  check((await box(reviewer, "#av-viewer-note")).split(",")[3] === String(noteBox[3]), "and the note is one line again");
   await reviewer.keyboard.press("p");
   await pressed(reviewer, "true");
   await reviewer.keyboard.press("p");
@@ -458,6 +473,8 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.reload();
   await reviewer.waitForSelector(`${lineSel}.is-draft`, { timeout: 8000 });
   check((await reviewer.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "after a reload the draft is still there");
+  const draftId = await reviewer.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith("av-review-")))).id);
+  check(/^[0-9a-f]{32}$/.test(draftId), "kept with an id of its own, random");
   await until("the member's page, loaded again, to be subscribed to the thread", () => member.joined.filter((t) => t === threadTopic).length >= 2);
   check((await owner.page.locator(`${lineSel}.is-draft`).count()) === 0, "the draft is the member's alone: the owner's page shows none");
   await reviewer.click(lineSel);
@@ -486,7 +503,7 @@ async function run(browser, ownerWidth, memberWidth) {
   const heard = (await agent("GET", "/inbox?after=0")).messages.find((m) => m.id === reviewId);
   check(!!heard && heard.kind === "text" && heard.author === "user" && heard.role === "member" && heard.author_id === memberId && heard.name === member.user.username, "the agent's inbox holds the review as the member's message");
   check(
-    heard.text === `Review of the mocks in message ${gridId}\nCalm \u00b7 Home: picked.\nBold \u00b7 Home: Too loud for a first screen\n\nComment: Calm, with Bold's colours toned down.`,
+    heard.text === `Review of the mocks in message ${gridId}\n1. picked | cell: "Calm" / "Home" | no note\n2. not picked | cell: "Bold" / "Home" | note: "Too loud for a first screen"\nComment (the reviewer's words, 1 line):\n> Calm, with Bold's colours toned down.`,
     "its text says the review in plain words",
   );
   check(
@@ -501,6 +518,12 @@ async function run(browser, ownerWidth, memberWidth) {
       }),
     "and its structure names each cell, its file, the pick and the note",
   );
+  // The same draft sent again (a retry, a second tab): the review that stands, and nothing new.
+  const resent = await papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { comment: "Sent twice.", draft_id: draftId });
+  check(resent.status === 200 && JSON.parse(resent.body).message.id === reviewId, "the same draft sent again is answered with the review that stands");
+  const after = (await agent("GET", "/inbox?after=0")).messages.filter((m) => m.review);
+  check(after.length === 1 && after[0].id === reviewId, "and posts nothing twice");
+  check((await owner.page.locator(".av-review-msg").count()) === 1, "the owner's page still shows one review");
   const strangerPost = await papiPost(stranger, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { comment: "Me too." });
   check(strangerPost.status === 404, "a stranger's review is refused (the unknown answer)");
   check((await stranger.page.request.get(`${base}/papi/workspaces/${wa.slug}/files/${calmHome}`)).status() === 404, "and a stranger is given none of the mocks");

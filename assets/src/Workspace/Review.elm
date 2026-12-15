@@ -5,6 +5,7 @@ module Workspace.Review exposing
     , Msg(..)
     , Row
     , canSend
+    , cut
     , decodeDraft
     , dock
     , dockIds
@@ -18,6 +19,7 @@ module Workspace.Review exposing
     , maxComment
     , maxNote
     , message
+    , noteId
     , progress
     , rows
     , stashGrid
@@ -26,6 +28,8 @@ module Workspace.Review exposing
     , trayId
     , trayIds
     , update
+    , validId
+    , withId
     )
 
 {-| A person's review of a mock grid (docs/client.md, "A review of a
@@ -65,10 +69,15 @@ type alias Mark =
 
 
 {-| A review being written: each cell's mark by its image's id, the
-comment on the whole, and whether it is being sent.
+comment on the whole, and whether it is being sent. `id` is this
+draft's own random id (`withId`; "" until it has one): it is kept with
+the draft and sent with it, so a review sent twice (a retry, a second
+tab holding the same draft) is one message. A draft started after a
+send or a discard is another draft, with another id.
 -}
 type alias Draft =
-    { marks : Dict Int Mark
+    { id : String
+    , marks : Dict Int Mark
     , comment : String
     , sending : Bool
     , error : Maybe String
@@ -77,7 +86,46 @@ type alias Draft =
 
 empty : Draft
 empty =
-    { marks = Dict.empty, comment = "", sending = False, error = Nothing }
+    { id = "", marks = Dict.empty, comment = "", sending = False, error = Nothing }
+
+
+{-| A draft that has no id yet takes this one, if it is one (`validId`).
+-}
+withId : String -> Draft -> Draft
+withId fresh draft =
+    if draft.id == "" && validId fresh then
+        { draft | id = fresh }
+
+    else
+        draft
+
+
+{-| What the server takes as a draft's id: 8 to 64 letters, digits, `-`
+or `_`.
+-}
+validId : String -> Bool
+validId word =
+    let
+        n =
+            String.length word
+    in
+    n >= 8 && n <= 64 && String.all (\c -> Char.isAlphaNum c && Char.toCode c < 128 || c == '-' || c == '_') word
+
+
+{-| The first `n` characters of some words, whole: Elm's `String.left`
+counts UTF-16 units and would cut a character outside the basic plane
+(most emoji) in half, leaving a lone surrogate the server refuses. This
+counts code points. (The server counts what a person counts, so a flag
+or an accented letter of several code points is one there: this cut is
+never the looser of the two.)
+-}
+cut : Int -> String -> String
+cut n words =
+    if String.length words <= n then
+        words
+
+    else
+        words |> String.toList |> List.take n |> String.fromList
 
 
 {-| The longest note, and the longest comment, in characters: the
@@ -155,13 +203,13 @@ update msg draft =
                     markOf imageId draft
             in
             -- One line: a pasted line break is a space.
-            set imageId { mark | note = words |> String.map oneLine |> String.left maxNote }
+            set imageId { mark | note = words |> String.map oneLine |> cut maxNote }
 
         Clear imageId ->
             { draft | marks = Dict.remove imageId draft.marks, error = Nothing }
 
         Comment words ->
-            { draft | comment = String.left maxComment words, error = Nothing }
+            { draft | comment = cut maxComment words, error = Nothing }
 
         Discard ->
             empty
@@ -284,7 +332,8 @@ progress marks draft =
 
 
 {-| What `POST /threads/:id/grids/:message_id/review` takes: each cell
-marked by its image, and the comment if it has a word.
+marked by its image, the comment if it has a word, and the draft's id
+if it has one.
 -}
 encodeBody : List Row -> Draft -> Enc.Value
 encodeBody marks draft =
@@ -309,6 +358,12 @@ encodeBody marks draft =
 
                 else
                     [ ( "comment", Enc.string (String.trim draft.comment) ) ]
+               )
+            ++ (if draft.id == "" then
+                    []
+
+                else
+                    [ ( "draft_id", Enc.string draft.id ) ]
                )
         )
 
@@ -357,6 +412,7 @@ encodeDraft draft =
                     (Dict.toList draft.marks)
               )
             , ( "comment", Enc.string draft.comment )
+            , ( "id", Enc.string draft.id )
             ]
         )
 
@@ -364,13 +420,14 @@ encodeDraft draft =
 {-| A kept draft read back. Anything that is not one (an older shape,
 another program's value, a string cut short) is no draft; a mark that is
 not one is left out; and what is read is held to the same bounds as what
-is written (24 cells, a note of 500 characters, a comment of 2,000).
+is written (24 cells, a note of 500 characters, a comment of 2,000, an
+id that is one or none).
 -}
 decodeDraft : String -> Maybe Draft
 decodeDraft text =
     let
         mark =
-            D.map3 (\imageId picked note -> ( imageId, { picked = picked, note = note |> String.map oneLine |> String.left maxNote } ))
+            D.map3 (\imageId picked note -> ( imageId, { picked = picked, note = note |> String.map oneLine |> cut maxNote } ))
                 (D.field "image" D.int)
                 (D.field "picked" D.bool)
                 (D.field "note" D.string)
@@ -379,7 +436,19 @@ decodeDraft text =
             imageId > 0 && (m.picked || m.note /= "")
     in
     D.decodeString
-        (D.map3 (\_ marks comment -> { empty | marks = marks |> List.filterMap identity |> List.filter kept |> List.take maxMarks |> Dict.fromList, comment = String.left maxComment comment })
+        (D.map4
+            (\_ marks comment draftId ->
+                { empty
+                    | marks = marks |> List.filterMap identity |> List.filter kept |> List.take maxMarks |> Dict.fromList
+                    , comment = cut maxComment comment
+                    , id =
+                        if validId draftId then
+                            draftId
+
+                        else
+                            ""
+                }
+            )
             (D.field "v" D.int
                 |> D.andThen
                     (\v ->
@@ -392,6 +461,7 @@ decodeDraft text =
             )
             (D.field "marks" (D.list (D.oneOf [ D.map Just mark, D.succeed Nothing ])))
             (D.oneOf [ D.field "comment" D.string, D.succeed "" ])
+            (D.oneOf [ D.field "id" D.string, D.succeed "" ])
         )
         text
         |> Result.toMaybe
@@ -412,9 +482,10 @@ type Key
     | NoKey
 
 
-{-| The viewer's keys (docs/client.md, "A review of a grid"). `tag` is
-the focused element's (`INPUT`, `TEXTAREA`, ...), `held` whether Ctrl,
-Alt or the command key is down.
+{-| The viewer's keys (docs/client.md, "A review of a grid"). `tag` and
+`id` are the focused element's (`INPUT`, `TEXTAREA`, ...; the note
+field's id is `noteId`), `held` whether Ctrl, Alt or the command key is
+down.
 
   - Escape leaves a text field first (the focus goes back to the
     viewer, the words stay), then closes the tray, then the viewer.
@@ -424,11 +495,12 @@ Alt or the command key is down.
   - P toggles the open cell's pick, on a grid a person may review, under
     the same condition (in a field it is a letter).
 
-Without a review (an image that is no grid's cell) this is the viewer as
-it always was: Escape closes, the arrows move.
+Without a review (an image that is no grid's cell, or a reader who may
+not review) this is the viewer as it always was: Escape closes, the
+arrows move, with or without Ctrl, Alt or the command key held.
 
 -}
-key : { reviewing : Bool, tray : Bool } -> { key : String, tag : String, held : Bool } -> Key
+key : { reviewing : Bool, tray : Bool } -> { key : String, tag : String, id : String, held : Bool } -> Key
 key state pressed =
     let
         inField =
@@ -437,8 +509,10 @@ key state pressed =
         free =
             not inField && not state.tray && not pressed.held
 
+        -- With no review, the arrows are the viewer's own, whatever is
+        -- held with them: as it always was.
         move dx dy =
-            if free then
+            if free || not state.reviewing then
                 Move dx dy
 
             else
@@ -456,7 +530,7 @@ key state pressed =
                 CloseViewer
 
         "Enter" ->
-            if pressed.tag == "INPUT" && not pressed.held then
+            if (pressed.tag == "INPUT" || pressed.id == noteId) && not pressed.held then
                 LeaveField
 
             else
@@ -491,7 +565,16 @@ viewer's own.
 -}
 dockIds : List String
 dockIds =
-    [ "av-viewer-pick", "av-viewer-note", "av-viewer-tray" ]
+    [ "av-viewer-pick", noteId, "av-viewer-tray" ]
+
+
+{-| The note field's id. It is one line (Enter leaves it), drawn as a
+text area only so that it can show two lines while it is written on a
+narrow screen.
+-}
+noteId : String
+noteId =
+    "av-viewer-note"
 
 
 {-| The tray's id: the focus goes to it when it opens.
@@ -568,19 +651,39 @@ dock cfg cell marks draft =
                     )
                 ]
             ]
-        , Html.input
-            [ A.type_ "text"
-            , class "av-review-note"
-            , id "av-viewer-note"
-            , A.value mark.note
-            , A.maxlength maxNote
-            , A.placeholder "Note on this mock"
-            , A.attribute "aria-label" ("Note on " ++ cell.name)
-            , A.attribute "autocomplete" "off"
-            , A.attribute "enterkeyhint" "done"
-            , E.onInput (\words -> cfg.toMsg (Note cell.imageId words))
+        , -- The field's place in the dock never changes size: on a narrow
+          -- screen the field itself grows upward over the image while it
+          -- has the focus (two lines), and nothing beside it moves.
+          Html.div [ class "av-review-note-box" ]
+            [ Html.textarea
+                [ class "av-review-note"
+                , id noteId
+                , A.rows 1
+                , A.value mark.note
+                , A.maxlength maxNote
+                , A.placeholder "Note on this mock"
+                , A.attribute "aria-label" ("Note on " ++ cell.name)
+                , A.attribute "aria-multiline" "false"
+                , A.attribute "autocomplete" "off"
+                , A.attribute "enterkeyhint" "done"
+                , E.onInput (\words -> cfg.toMsg (Note cell.imageId words))
+
+                -- One line: Enter leaves the field (`key`) and writes
+                -- no line break.
+                , E.preventDefaultOn "keydown"
+                    (D.field "key" D.string
+                        |> D.andThen
+                            (\pressed ->
+                                if pressed == "Enter" then
+                                    D.succeed ( cfg.toMsg (Note cell.imageId mark.note), True )
+
+                                else
+                                    D.fail "another key"
+                            )
+                    )
+                ]
+                []
             ]
-            []
         , Html.button
             [ A.type_ "button"
             , class "av-review-open"

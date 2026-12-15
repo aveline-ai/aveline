@@ -1791,10 +1791,24 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-review-pick.is-on .av-review-pick-mark { border-color: var(--surface-primary); background: var(--surface-primary); }
 .av-review-pick.is-on .av-review-pick-mark .av-ico { visibility: visible; }
 .av-review-pick-word { min-width: 6ch; text-align: left; }
+/* The note: its place in the dock is one size always (the box); the field
+   is one line there. On a narrow screen one line shows about twenty
+   characters, so while it has the focus the field grows upward to two
+   lines, over the image's edge: the image, the Pick and the Review
+   button do not move. */
+.av-review-note-box { flex: 1; min-width: 0; position: relative; height: 44px; }
 .av-review-note {
-  flex: 1; min-width: 0; box-sizing: border-box; height: 44px; padding: 0 14px; border-radius: 22px; font: inherit; font-size: 16px;
-  color: var(--fg); background: var(--av-field); border: 1px solid var(--border-strong); outline: none;
+  position: absolute; left: 0; right: 0; bottom: 0; width: 100%; margin: 0; box-sizing: border-box; height: 44px; padding: 10px 14px;
+  border-radius: 22px; font: inherit; font-size: 16px; line-height: 22px; resize: none; overflow: hidden; white-space: nowrap;
+  scrollbar-width: none; color: var(--fg); background: var(--av-field); border: 1px solid var(--border-strong); outline: none;
   user-select: text; -webkit-user-select: text;
+}
+.av-review-note::-webkit-scrollbar { display: none; }
+@media (max-width: 599px) {
+  .av-review-note:focus {
+    height: 66px; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto;
+    background: var(--surface-raised); box-shadow: var(--elev-raised);
+  }
 }
 .av-review-note::placeholder, .av-review-comment::placeholder { color: var(--av-hint); }
 .av-review-open { padding: 0 8px 0 12px; }
@@ -1812,16 +1826,19 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   .av-review-pick { width: 92px; }
   .av-review-open-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .av-review-open { padding: 0 8px; }
-  .av-review-note { padding: 0 12px; }
+  .av-review-note { padding: 10px 12px; }
 }
 
 /* The mini-map's marks: room for them only under a review. */
 .av-viewer.has-review .av-viewer-map-cell { position: relative; width: 20px; height: 16px; }
 .av-viewer-map-pick, .av-viewer-map-note { display: none; position: absolute; pointer-events: none; }
+/* As large as a 20 by 16 cell holds: the pick's dot 8px over the note's
+   bar, 3px across the cell's foot; a dot alone sits in the middle. */
 .av-viewer-map-cell.is-picked .av-viewer-map-pick {
-  display: block; left: 50%; top: 5px; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--link);
+  display: block; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--link);
 }
-.av-viewer-map-cell.has-note .av-viewer-map-note { display: block; left: 3px; right: 3px; bottom: 2px; height: 2px; border-radius: 1px; background: var(--accent); }
+.av-viewer-map-cell.is-picked.has-note .av-viewer-map-pick { top: 6px; }
+.av-viewer-map-cell.has-note .av-viewer-map-note { display: block; left: 2px; right: 2px; bottom: 2px; height: 3px; border-radius: 1.5px; background: var(--accent); }
 .av-viewer-map-cell.is-on.is-picked .av-viewer-map-pick { background: var(--surface-primary); }
 .av-viewer-map-cell.is-on.has-note .av-viewer-map-note { background: var(--fg-on-accent); }
 

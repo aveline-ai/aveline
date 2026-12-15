@@ -2,8 +2,9 @@ defmodule Aveline.Chat.Reviews.Review do
   @moduledoc """
   Pure: data in, data out. A person's review of a mock grid as decisions
   see it (`Aveline.Chat.Reviews.Rules`): the grid's message it is about,
-  the cells marked (each picked, noted or both) and one comment on the
-  whole. `Target` is what a review is aimed at, as the door loaded it: a
+  the cells marked (each picked, noted or both), one comment on the
+  whole, and the sender's client's id for the draft it was sent from
+  (nil: none given). `Target` is what a review is aimed at, as the door loaded it: a
   message of the workspace, its thread and its grid (nil: it carries
   none).
   """
@@ -38,10 +39,15 @@ defmodule Aveline.Chat.Reviews.Review do
     @type t :: %__MODULE__{message_id: pos_integer(), thread_id: pos_integer(), grid: grid() | nil}
   end
 
-  @enforce_keys [:grid_message_id, :items, :comment]
+  @enforce_keys [:grid_message_id, :items, :comment, :draft_id]
   defstruct @enforce_keys
 
-  @type t :: %__MODULE__{grid_message_id: pos_integer(), items: [Item.t()], comment: String.t() | nil}
+  @type t :: %__MODULE__{
+          grid_message_id: pos_integer(),
+          items: [Item.t()],
+          comment: String.t() | nil,
+          draft_id: String.t() | nil
+        }
 
   @doc "A message's row (`Aveline.Chat.Store.Messages.message/2`, or nil: none) as a review's target."
   @spec target(map() | nil) :: Target.t() | nil

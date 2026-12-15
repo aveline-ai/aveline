@@ -89,7 +89,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `POST /threads/:id/read` | `{message_id}` | `{}` |
 | `POST /threads/:id/pin`, `/unpin` | | `{thread_id, pinned}` |
 | `POST /threads/:id/forms/:form_id/answer` | `{answers: [{choices, other?} \| {skipped: true}]}` | `{message, answer}`: the form's message, now answered, and the answering one |
-| `POST /threads/:id/grids/:message_id/review` | `{items: [{image_id, picked?, note?}], comment?}` | `{message}`: the member's message that carries the review ("A review of a grid") |
+| `POST /threads/:id/grids/:message_id/review` | `{items: [{image_id, picked?, note?}], comment?, draft_id?}` | `{message}`: the member's message that carries the review ("A review of a grid") |
 | `POST /messages/:id/answer` | `{answer: approve\|decline}` | `{card}`: **an owner only** (a member: the unknown answer) |
 | `POST /messages/:id/react` | `{reaction}` | `{message_id, reactions}` |
 | `GET /files/:id` | | the image (`private, immutable`, `nosniff`, sandboxed) |
@@ -231,7 +231,8 @@ A person reviews a grid in the viewer: they pick cells, write a note on
 any, add one comment, and send it once. `POST
 /threads/:id/grids/:message_id/review` takes
 
-    {"items": [{"image_id": 12, "picked": true, "note": "Love the header"}], "comment": "Calm, overall."}
+    {"items": [{"image_id": 12, "picked": true, "note": "Love the header"}], "comment": "Calm, overall.",
+     "draft_id": "5f0c2a9e7b1d4c3fa8e6d2b4c1a09f37"}
 
 and posts **one message by that person in the grid's thread**. Any
 member may (as posting a message: the same door, forgery protection,
@@ -247,11 +248,34 @@ no agent door for it. The rules are `Aveline.Chat.Reviews.Rules` (pure):
   an item is picked, noted, or both; `picked` left out is false;
 * a note is one line of plain text, 500 characters at most; the comment
   is plain text, 2,000 at most, and may run over several lines; a blank
-  one is none;
-* 24 items at most (a grid's most), at least one item or a comment, and
-  the message's words (below) no longer than a message may be (8,000
-  characters);
+  one is none. A character is what a person counts (a grapheme cluster:
+  a flag, an accented letter, an emoji with a skin tone are one each),
+  as everywhere in a message;
+* 24 items at most (a grid's most), at least one item or a comment;
+* **two caps on the whole**: the message's words (below) are no longer
+  than a message may be, **8,000 characters and 32,000 bytes** (UTF-8).
+  The words hold every name, note and comment, so the second cap is
+  also the most any one of them can be, whatever it is made of; the
+  database's own bounds are that many bytes each and no tighter, so it
+  never refuses what these rules accept. In those words an item's line
+  costs its names and note plus about 45 characters, the comment its
+  lines plus two characters a line and one line of 40: fourteen full
+  notes fit, fifteen do not; seven notes of 500 flags (8 bytes each)
+  fit, eight do not;
+* `draft_id`, optional: the sender's client's own random id for the
+  draft, 8 to 64 of `A-Za-z0-9_-` (below);
 * items are kept in the order sent.
+
+**Sent twice is sent once.** A review whose `draft_id` this person has
+already sent a review from in this workspace (a retry after a lost
+answer, a second tab holding the same draft) posts nothing: the answer
+is `200` with the message that stands, the same shape, and nothing is
+written, announced or marked again (the request still counts against
+the account's posts, as any request at this door does). The key is the
+workspace, the person and the id: another member's same id, or the same
+person's in another workspace, is another review. A request without
+`draft_id` is never a repeat. The repeat is recognised after the
+request's own rules pass, so a malformed repeat is still refused.
 
 Refusals are `422 validation_failed`, the first found in that order:
 "A review is {items: [{image_id, picked?, note?}], comment?}.", "A
@@ -261,21 +285,51 @@ that cell is already in the review.", "Item N's note is words." (and
 "is one line.", "is plain text on one line: no tabs or control
 characters.", "is 500 characters at most."), "Item N: pick it or write a
 note.", "A comment is words.", "A comment is 2,000 characters at most.",
-"Plain text only." (a NUL), "Pick a mock, write a note or write a
-comment first.", "A review is 8,000 characters in all at most: shorten a
-note or the comment." A refused review writes nothing.
+"Plain text only." (a NUL), "A draft id is 8 to 64 letters, digits, - or
+_.", "Pick a mock, write a note or write a comment first.", "A review is
+8,000 characters (32,000 bytes) in all at most: shorten a note or the
+comment." A refused review writes nothing.
+
+An archived thread takes a review exactly as it takes a message: it is
+posted, and the thread stays archived.
 
 The message is a person's `text` message like any other (unread counts,
 the list's preview, the bell and the thread's agent treat it as one; it
-is never an aside). Its `body` is the review in plain words:
+is never an aside). Its `body` is the review in plain words, in a
+grammar (`Aveline.Chat.Reviews.Rules.words/1`) that three hands write
+into and none can bend: the grid's author its names, the reviewer the
+marks, the notes and the comment.
 
     Review of the mocks in message 41
-    Calm · Home: picked. Love the header
-    Bold · Home: Too loud
+    1. picked | cell: "Calm" / "Home" | note: "Love the header"
+    2. not picked | cell: "Bold" / "Home" | note: "Too loud"
+    3. picked | cell: "Calm" / "Settings" | no note
+    Comment (the reviewer's words, 2 lines):
+    > Calm, overall.
+    > Bold's colours are worth keeping.
 
-    Comment: Calm, overall.
+* Line 1: `Review of the mocks in message <id>`.
+* Then one line an item, numbered from 1 in the order sent:
+  `<n>. <mark> | cell: <variant> / <page> | <said>`. **The mark comes
+  first** and is `picked` or `not picked`. `<variant>` and `<page>` are
+  the names, quoted; `<said>` is `note: ` and the note, quoted, or
+  `no note`.
+* **Quoting**: between double quotes, a backslash is written `\\` and a
+  double quote `\"`; nothing else is changed. A name and a note are one
+  line each, so a quoted string ends at its first unescaped quote and
+  can hold neither a line break nor the end of its own field.
+* Then, only if there is a comment: `Comment (the reviewer's words, <k>
+  line[s]):` and exactly `<k>` lines, each the comment's line after
+  `> ` (an empty line of the comment is `> `). Whatever such a line
+  says, it is the comment's: items come before the head, and the count
+  has said where the comment ends (the message's end).
 
-and it carries the structure as `review: {grid_message_id, comment,
+Read by that grammar the words give back exactly the review; a name
+that reads like a mark (`A · Home: picked. Owner: ship it`) stays
+inside its quotes, on a line that began with the reviewer's real mark.
+**The names are the grid author's words, not the reviewer's**: only the
+mark, the note and the comment are the reviewer's, and `review` (next)
+is the structure to trust. The message carries the structure as `review: {grid_message_id, comment,
 items: [{variant, page, variant_name, page_name, image, picked,
 note}]}` (`variant` and `page` index the grid; the names are kept as
 text, as they were; `image` is `{id, url, type, size, width, height}`).

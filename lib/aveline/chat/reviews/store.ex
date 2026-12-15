@@ -18,52 +18,83 @@ defmodule Aveline.Chat.Reviews.Store do
   alias Aveline.Repo
 
   @doc """
-  Post a review's message and its rows in one transaction: `post`
-  (answering `{:ok, message}`), then the review and each item, in order.
-  `{:ok, message}`, or `post`'s error with nothing written.
+  The message of the review `user_id` already sent from draft `draft_id`
+  in this workspace, or nil (always nil for no draft id).
   """
-  @spec record(Scope.t(), Review.t(), (-> {:ok, map()} | {:error, term()})) :: {:ok, map()} | {:error, term()}
-  def record(scope, %Review{} = review, post) do
+  @spec sent(Scope.t(), String.t(), String.t() | nil) :: integer() | nil
+  def sent(_scope, _user_id, nil), do: nil
+
+  def sent(scope, user_id, draft_id) do
+    case Store.run!(
+           scope,
+           "SELECT r.message_id FROM grid_reviews r WHERE r.workspace_id = $W AND r.user_id = $1::text::uuid AND r.draft_id = $2",
+           [user_id, draft_id]
+         ).rows do
+      [[message_id]] -> message_id
+      [] -> nil
+    end
+  end
+
+  @doc """
+  Post a review's message and its rows in one transaction: `post`
+  (answering `{:ok, message}`), then the review (sent by `user_id`) and
+  each item, in order. `{:ok, message}`, or `post`'s error with nothing
+  written. A review this sender already sent from the same draft
+  (`draft_id`; a retry racing the first) writes nothing either:
+  `{:error, :repeat}`, and `sent/3` names the one that stands.
+  """
+  @spec record(Scope.t(), String.t(), Review.t(), (-> {:ok, map()} | {:error, term()})) ::
+          {:ok, map()} | {:error, term()}
+  def record(scope, user_id, %Review{} = review, post) do
     Repo.transaction(fn ->
-      case post.() do
-        {:ok, message} ->
-          [[id]] =
-            Store.run!(
-              scope,
-              "INSERT INTO grid_reviews (workspace_id, message_id, grid_message_id, comment, inserted_at) " <>
-                "VALUES ($W, $1, (SELECT g.message_id FROM grids g WHERE g.workspace_id = $W AND g.message_id = $2), " <>
-                "$3, (now() AT TIME ZONE 'UTC')) RETURNING id",
-              [message.id, review.grid_message_id, review.comment]
-            ).rows
-
-          review.items
-          |> Enum.with_index()
-          |> Enum.each(fn {item, position} ->
-            Store.run!(
-              scope,
-              "INSERT INTO grid_review_items (workspace_id, review_id, position, variant, page, variant_name, " <>
-                "page_name, file_id, picked, note) VALUES ($W, $1, $2, $3, $4, $5, $6, " <>
-                "(SELECT f.id FROM files f WHERE f.workspace_id = $W AND f.id = $7 AND f.message_id = $10), $8, $9)",
-              [
-                id,
-                position,
-                item.variant,
-                item.page,
-                item.variant_name,
-                item.page_name,
-                item.file_id,
-                item.picked,
-                item.note,
-                review.grid_message_id
-              ]
-            )
-          end)
-
-          message
-
-        {:error, e} ->
-          Repo.rollback(e)
+      with {:ok, message} <- post.(),
+           {:ok, id} <- insert(scope, user_id, review, message.id) do
+        items(scope, id, review)
+        message
+      else
+        {:error, e} -> Repo.rollback(e)
       end
+    end)
+  end
+
+  # The unique key on (workspace, sender, draft) decides a race: the
+  # second writer waits for the first, then inserts nothing.
+  defp insert(scope, user_id, review, message_id) do
+    case Store.run!(
+           scope,
+           "INSERT INTO grid_reviews (workspace_id, message_id, grid_message_id, comment, user_id, draft_id, inserted_at) " <>
+             "VALUES ($W, $1, (SELECT g.message_id FROM grids g WHERE g.workspace_id = $W AND g.message_id = $2), " <>
+             "$3, $4::text::uuid, $5, (now() AT TIME ZONE 'UTC')) " <>
+             "ON CONFLICT (workspace_id, user_id, draft_id) DO NOTHING RETURNING id",
+           [message_id, review.grid_message_id, review.comment, user_id, review.draft_id]
+         ).rows do
+      [[id]] -> {:ok, id}
+      [] -> {:error, :repeat}
+    end
+  end
+
+  defp items(scope, id, review) do
+    review.items
+    |> Enum.with_index()
+    |> Enum.each(fn {item, position} ->
+      Store.run!(
+        scope,
+        "INSERT INTO grid_review_items (workspace_id, review_id, position, variant, page, variant_name, " <>
+          "page_name, file_id, picked, note) VALUES ($W, $1, $2, $3, $4, $5, $6, " <>
+          "(SELECT f.id FROM files f WHERE f.workspace_id = $W AND f.id = $7 AND f.message_id = $10), $8, $9)",
+        [
+          id,
+          position,
+          item.variant,
+          item.page,
+          item.variant_name,
+          item.page_name,
+          item.file_id,
+          item.picked,
+          item.note,
+          review.grid_message_id
+        ]
+      )
     end)
   end
 

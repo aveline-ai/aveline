@@ -223,7 +223,9 @@ defmodule Aveline.ChatRefusalTest do
     {{:invalid, :review, {:count, 24}}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review marks 24 mocks at most.\"}}"},
     {{:invalid, :review, :too_long}, 422,
-     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review is 8,000 characters in all at most: shorten a note or the comment.\"}}"},
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review is 8,000 characters (32,000 bytes) in all at most: shorten a note or the comment.\"}}"},
+    {{:invalid, :review, :draft_id}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A draft id is 8 to 64 letters, digits, - or _.\"}}"},
     {{:invalid, :review, {:item, 2, :shape}}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2 is {image_id, picked?, note?}.\"}}"},
     {{:invalid, :review, {:item, 2, :not_a_cell}}, 422,
@@ -502,6 +504,7 @@ defmodule Aveline.ChatRefusalTest do
   defp review_input({:invalid, :review, :too_long}),
     do: %{"items" => for(id <- 100..123, do: %{"image_id" => id, "note" => String.duplicate("x", 500)})}
 
+  defp review_input({:invalid, :review, :draft_id}), do: Map.put(picks([100]), "draft_id", "no")
   defp review_input({:invalid, :review, {:item, 2, :shape}}), do: second(%{"picked" => true})
   defp review_input({:invalid, :review, {:item, 2, :not_a_cell}}), do: second(%{"image_id" => 99, "picked" => true})
   defp review_input({:invalid, :review, {:item, 2, :twice}}), do: second(%{"image_id" => 100, "note" => "again"})
@@ -611,6 +614,7 @@ defmodule Aveline.ChatRefusalTest do
         {:invalid, :review, :empty},
         {:invalid, :review, {:count, 24}},
         {:invalid, :review, :too_long},
+        {:invalid, :review, :draft_id},
         {:invalid, :review, {:item, 2, :shape}},
         {:invalid, :review, {:item, 2, :not_a_cell}},
         {:invalid, :review, {:item, 2, :twice}},
