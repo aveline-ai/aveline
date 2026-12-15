@@ -124,9 +124,10 @@ defmodule Aveline.Docs.Store do
   end
 
   @doc """
-  Current, undeleted docs but the orientation, newest version first,
-  carrying every tag of `tags`, older than the cursor `{at_ms, id}`, at
-  most `limit`.
+  Current, undeleted docs, newest version first, carrying every tag of
+  `tags`, older than the cursor `{at_ms, id}`, at most `limit`. With no
+  tag the orientation is left out (the door pins it first); with one it is
+  a doc like any other, there if it carries them.
   """
   @spec list(Scope.t(), [String.t()], {integer(), integer()} | nil, pos_integer()) :: [Version.t()]
   def list(scope, tags, cursor, limit) do
@@ -135,7 +136,7 @@ defmodule Aveline.Docs.Store do
     rows(
       scope,
       "SELECT #{@cols} FROM docs d WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL " <>
-        "AND NOT d.orientation AND d.tags @> $1::text[] " <>
+        "AND d.tags @> $1::text[] AND NOT (d.orientation AND cardinality($1::text[]) = 0) " <>
         "AND ($2::bigint = 0 OR (#{ms("d.inserted_at")}, d.id) < ($2::bigint, $3::bigint)) " <>
         "ORDER BY d.inserted_at DESC, d.id DESC LIMIT $4",
       [tags, before_ms, before_id, limit]

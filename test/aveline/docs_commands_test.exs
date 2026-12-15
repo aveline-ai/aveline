@@ -129,6 +129,8 @@ defmodule Aveline.DocsCommandsTest do
                Commands.parse_list(%{"q" => " gate", "tag" => "ops", "before" => "5_6", "prefix" => "1"})
 
       assert {:error, {:invalid, :search, :not_text}} = Commands.parse_list(%{"q" => ["a"]})
+      assert {:error, {:invalid, :search, :nul}} = Commands.parse_list(%{"q" => "a\0b"})
+      assert {:ok, %ListQuery{tags: ["ops", "ci"]}} = Commands.parse_list(%{"tag" => "ops,ci, ops"})
       assert {:error, {:invalid, :tag_filter, :format}} = Commands.parse_list(%{"tag" => "Bad"})
       assert {:error, {:invalid, :cursor, :format}} = Commands.parse_list(%{"before" => "5"})
       refute Commands.prefix?(%{"prefix" => "1", "q" => "gate "})

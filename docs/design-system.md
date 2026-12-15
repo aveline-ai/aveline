@@ -81,7 +81,8 @@ None opens by itself.
 Phone first: 390 and 320 portrait and 844x390 landscape, dark. Nothing moves
 when a control changes: fixed heights, reserved widths, an error line
 always laid out, menus and dialogs that float, held places while who is
-reading is not known.
+reading is not known. What filters a list stays in sight: outside its
+scroller, wrapping, never a strip that scrolls sideways (Docs' `.av-on`).
 
 A section whose rail's head holds an action that is not what the section
 is for (Skills is for reading; its Sync only asks) uses the quiet button

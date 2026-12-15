@@ -52,7 +52,7 @@ searched items answers =
         |> step (Tick (Time.millisToPosix now))
         |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
         |> step (DocsMsg (Docs.Typed "approves deploy"))
-        |> step (DocsMsg (Docs.GotList 1 False (Ok ( items, Nothing, answers ))))
+        |> step (DocsMsg (Docs.GotList 1 False (Ok { docs = items, more = Nothing, answers = answers, tally = Nothing, view = Nothing })))
         |> Page.view
         |> Query.fromHtml
 
@@ -199,7 +199,7 @@ pause =
                 Expect.all
                     [ \_ ->
                         typed
-                            |> step (DocsMsg (Docs.GotList 2 False (Ok ( [ row ], Nothing, [] ))))
+                            |> step (DocsMsg (Docs.GotList 2 False (Ok { docs = [ row ], more = Nothing, answers = [], tally = Nothing, view = Nothing })))
                             |> Page.view
                             |> Query.fromHtml
                             |> Query.findAll [ id "av-doc-row-shipping" ]
@@ -207,7 +207,7 @@ pause =
                     , \_ ->
                         typed
                             |> step (DocsMsg (Docs.Settled 3))
-                            |> step (DocsMsg (Docs.GotList 3 False (Ok ( [ row ], Nothing, [] ))))
+                            |> step (DocsMsg (Docs.GotList 3 False (Ok { docs = [ row ], more = Nothing, answers = [], tally = Nothing, view = Nothing })))
                             |> Page.view
                             |> Query.fromHtml
                             |> Query.findAll [ id "av-doc-row-shipping" ]

@@ -12,7 +12,12 @@
 // on it, runs it, and a chart of it draws in a doc and in a message: the
 // message's bubble spans the column (1280, 390, 320), its **words** bold,
 // and the thread's height the same while the chart waits and once drawn.
-// At 1280 and 390, dark. Then Skills (`skills`, below): an owner at
+// At 1280 and 390, dark. Then the rail's filters (`filters`, below), at
+// both widths, on 61 docs: two tags picked without the list closing, the
+// counts past a page, what is on still in sight with the list scrolled to
+// its end, a tag in the place of another of its scope, a view kept while a
+// doc of it is read (back and forward, and a reload), Save as view, Manage
+// tags and its way back. Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
 // through its key and the open page shows them live; one opened reads as
 // Markdown (a heading, a code block) without its frontmatter, with its
@@ -378,6 +383,254 @@ async function run(browser, width) {
   await owner.ctx.close();
 }
 
+// ---- The rail's filters (docs/client.md, "Docs"): the views menu, the
+// Filter list and what is on, on more docs than a page.
+async function filters(browser, width) {
+  const tag = `${width}`;
+  const id = Date.now().toString(36);
+  console.log(`walk filters ${tag}`);
+  const { ctx, page, errors, ...who } = await browserFor(browser, width, `docs-filter-${width}-${id}@example.com`);
+  const owner = { page, ...who };
+  const ws = (await papi(owner, "POST", "/papi/workspaces", { name: `Filter ${id}`, slug: `filter-${id}` })).workspace;
+  owner.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+  const W = `/papi/workspaces/${ws.slug}`;
+  for (const [slug, color] of [["area:web", "blue"], ["area:data", "green"], ["status:open", "amber"], ["status:done", "green"], ["decision", "violet"], ["runbook", "grey"]])
+    await papi(owner, "POST", `${W}/doc-tags`, { slug, color, description: `About ${slug}` });
+  // 60 docs: half of them web, a third open and a third done, three in five
+  // decisions. (Straight into the lane's database: a person's day has fewer.)
+  psql(
+    database,
+    `INSERT INTO docs (id, workspace_id, base_id, version, slug, title, body, tags, why, actor_kind, inserted_at)
+     SELECT nextval('docs_id_seq'), '${ws.id}', currval('docs_id_seq'), 1, 'note-' || i, 'Note ' || i || ' on tiles', 'Words about tiles.',
+       array_remove(ARRAY[CASE i % 2 WHEN 0 THEN 'area:web' ELSE 'area:data' END, CASE i % 3 WHEN 0 THEN 'status:open' WHEN 1 THEN 'status:done' END,
+         CASE WHEN i % 5 < 3 THEN 'decision' END], NULL), 'First version', 'library', now() AT TIME ZONE 'UTC' - make_interval(hours => i)
+     FROM generate_series(1, 60) i`,
+  );
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Web", tags: ["area:web"], group_by: "status", layout: "list" });
+  await papi(owner, "POST", `${W}/doc-views`, { name: "Web board", tags: ["area:web"], group_by: "status", layout: "board" });
+
+  const docs = `${base}/w/${ws.slug}/docs`;
+  const title = () => page.locator("#av-views-button").textContent();
+  const chips = () => page.locator(".av-on-chip").evaluateAll((els) => els.map((e) => e.id.replace("av-on-", "")).join(" "));
+  const count = () => page.textContent("#av-on-count");
+  const focused = () => page.evaluate(() => document.activeElement.id);
+  const option = (slug) => page.locator(`[id="av-tag-opt-${slug}"]`);
+  const settled = () => page.waitForSelector("#av-docs-rows:not(.is-settling)");
+  const pick = async (slug) => {
+    await option(slug).click();
+    await page.locator(`[id="av-on-${slug}"]`).waitFor();
+    await settled();
+  };
+
+  await page.goto(docs);
+  await page.waitForSelector("#av-docs .av-doc-row");
+  check((await title()) === "All docs", "the rail is titled by what it shows: All docs");
+
+  // Two tags, the list open all the while; nothing moves as it opens.
+  const bar = await stableBox(page, ".av-docs-bar");
+  const first = await stableBox(page, "#av-docs-rows");
+  if (width < 600) {
+    await page.tap("#av-filter");
+    await until("the focus in the list", async () => (await focused()) === "av-tagpick");
+    check(true, "a finger opens Filter without raising the keyboard");
+  } else {
+    await page.click("#av-filter");
+    await until("the focus in its box", async () => (await focused()) === "av-tag-find");
+    check(true, "Filter opens on its box");
+  }
+  const bar1 = await stableBox(page, ".av-docs-bar");
+  const first1 = await stableBox(page, "#av-docs-rows");
+  check(bar.y === bar1.y && bar.width === bar1.width && first.y === first1.y, "opening it moves nothing");
+  check((await option("decision").locator(".av-rail-count").textContent()) === "36", "a tag says how many docs it has, past a page");
+  await pick("decision");
+  await pick("status:open");
+  check((await chips()) === "decision status:open" && (await page.locator("#av-tagpick").isVisible()), "two tags picked, the list still open");
+  check((await count()) === "12 of 61 docs", `the line says how many of every doc (${await count()})`);
+  check((await page.locator("#av-filter .av-filter-n").textContent()) === "2", "Filter says two are on");
+  check((await option("status:done").locator(".av-rail-count").textContent()) === "12", "another status counts with it in that one's place");
+  check((await option("runbook").getAttribute("aria-disabled")) === "true", "a tag that would leave no doc cannot be picked");
+  await shoot(page, `${tag}-12-filter-open`);
+  await pick("status:done");
+  check((await chips()) === "decision status:done", "a second status takes the first one's place");
+  check((await option("status:open").getAttribute("aria-selected")) === "false", "and the list says so");
+
+  // By the keyboard: find one, Enter, Escape; the focus goes back.
+  await page.fill("#av-tag-find", "data");
+  await page.keyboard.press("Enter");
+  await page.locator('[id="av-on-area:data"]').waitFor();
+  await settled();
+  check((await chips()) === "decision status:done area:data", "a tag found by its name, picked with Enter");
+  await page.keyboard.press("Escape");
+  await page.locator("#av-tagpick").waitFor({ state: "detached" });
+  check((await focused()) === "av-filter", "Escape closes it, the focus back on Filter");
+  await page.locator('[id="av-on-area:data"]').click();
+  await page.locator('[id="av-on-area:data"]').waitFor({ state: "detached" });
+  await page.locator('[id="av-on-status:done"]').click();
+  await page.locator('[id="av-on-status:done"]').waitFor({ state: "detached" });
+  await settled();
+
+  // What is on stays in sight with the list at its end.
+  check((await count()) === "36 of 61 docs", `one tag left: ${await count()}`);
+  await page.locator("#av-docs").evaluate((e) => e.scrollTo(0, e.scrollHeight));
+  await until("the list at its end", () => page.locator("#av-docs").evaluate((e) => e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 1));
+  const shown = await page.locator('[id="av-on-decision"]').evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  });
+  check(shown, "the tag that is on is in sight with the list scrolled to its end");
+  check(await page.locator("#av-on").evaluate((e) => [e, ...e.querySelectorAll("*")].every((x) => x.scrollWidth <= x.clientWidth + 1 || getComputedStyle(x).overflowX !== "auto")), "and nothing there scrolls sideways");
+  await shoot(page, `${tag}-13-filter-on-scrolled`);
+
+  // A search keeps the tag; Clear takes both off. How many is not said of
+  // words that are not asked yet.
+  await page.fill("#av-docs-q", "t");
+  check((await count()) === "", "a letter typed: no number until its answer");
+  await page.fill("#av-docs-q", "tiles");
+  await page.waitForSelector("#av-docs-rows mark");
+  check((await chips()) === "decision" && (await count()) === "Best 20 of 36 docs", `a search inside the filter (${await count()})`);
+  await page.click("#av-on-clear");
+  await page.locator("#av-on").waitFor({ state: "detached" });
+  check((await page.inputValue("#av-docs-q")) === "" && (await focused()) === "av-filter", "Clear takes the tag and the words off");
+  await page.waitForSelector("#av-docs-more");
+
+  // The views, by the keyboard; a doc opened from one keeps it.
+  await page.click("#av-views-button");
+  await page.waitForSelector("#av-views-menu");
+  await until("the focus on All docs", async () => (await focused()) === "av-views-all");
+  await page.keyboard.press("ArrowDown");
+  await until("the focus on the next view", async () => (await focused()) === "av-views-view-web");
+  check((await page.textContent("#av-views-view-web .av-rail-count")) === "30", "a view says how many docs it shows");
+  check((await page.locator("#av-views-view-web-board .av-rail-board").count()) === 1 && (await page.locator("#av-views-view-web .av-rail-board").count()) === 0, "a board is marked as one");
+  await shoot(page, `${tag}-14-views`);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(`${docs}?view=web`);
+  await until("the view's docs", async () => (await count()) === "30 docs");
+  check((await title()) === "Web" && (await page.locator("#av-views-menu").count()) === 0, "picking a view names the rail by it");
+  await until("the focus back on the title", async () => (await focused()) === "av-views-button");
+  check(true, "picked by the keyboard, the focus is back on the title");
+  const back = async (to) => {
+    // A phone reads one pane at a time: the rail again by the doc's arrow.
+    if (width < 1024) {
+      await page.click("#av-doc-back");
+      await page.waitForURL(to);
+    }
+  };
+  await page.click("#av-doc-row-note-2");
+  await page.waitForSelector("#av-doc-page");
+  if (width >= 1024) check((await title()) === "Web" && (await count()) === "30 docs", "a doc opened from a view: the rail still says the view");
+  await back(`${docs}?view=web`);
+  check((await title()) === "Web" && (await page.locator("#av-docs-rows").count()) === 1, "the doc's way back is the view");
+  await page.click("#av-views-button");
+  check((await page.locator("#av-view-edit").getAttribute("href")).endsWith("/docs/views/web/edit"), "and its menu has Edit view");
+  await page.keyboard.press("Escape");
+  await until("the focus back on the title", async () => (await focused()) === "av-views-button");
+
+  // Back and forward, then a reload on a doc's own address.
+  await page.goto(docs);
+  await page.waitForSelector("#av-docs-more");
+  await page.click("#av-views-button");
+  await page.click("#av-views-view-web");
+  await until("the view", async () => (await title()) === "Web");
+  await page.goBack();
+  await until("All docs again", async () => (await title()) === "All docs" && (await page.locator("#av-on").count()) === 0);
+  await page.goForward();
+  await until("the view again", async () => (await title()) === "Web" && (await count()) === "30 docs");
+  check(true, "back and forward: the title and the docs go together");
+
+  // A tag on top of the view, saved as a view of its own.
+  await page.click("#av-filter");
+  check((await option("area:web").getAttribute("aria-selected")) === "true" && (await option("area:web").getAttribute("aria-disabled")) === "true", "the view's own tag is on, and stays on");
+  await pick("decision");
+  await page.keyboard.press("Escape");
+  check((await count()) === "18 of 30 docs", `a tag on a view narrows it (${await count()})`);
+  const chipsRow = page.locator("#av-on .av-on-chips");
+  check((await chipsRow.locator(".av-doc-tag").allTextContents()).join() === "area:web" && (await chips()) === "decision", "the view's own tag stays in sight beside it, plain");
+  await shoot(page, `${tag}-14b-on-a-view`);
+  await page.click("#av-on-save");
+  await page.waitForSelector("#av-view-name");
+  const on = await page.locator(".av-view-tags .is-on").allTextContents();
+  check(on.sort().join(" ") === "area:web decision", `Save as view starts with the view's tags and the one added (${on.join(", ")})`);
+  await until("the focus on its name", async () => (await focused()) === "av-view-name");
+  await page.fill("#av-view-name", "Web decisions");
+  await page.click("#av-view-save");
+  await until("the new view", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
+  check((await chips()) === "", "the new view is on, nothing over it");
+
+  // While the page is open: a tag used for the first time, then the view
+  // changed, then deleted, each from elsewhere.
+  await page.click("#av-views-button");
+  await page.click("#av-views-view-web");
+  await until("the view", async () => (await title()) === "Web" && (await count()) === "30 docs");
+  await papi(owner, "POST", `${W}/docs`, { title: "How to", body: "Words.", tags: ["area:web", "runbook"], why: "First version" });
+  await page.click("#av-filter");
+  await until("the new count", async () => (await option("runbook").locator(".av-rail-count").textContent()) === "1");
+  await pick("runbook");
+  check((await count()) === "1 of 31 docs", `a tag first used since can be picked (${await count()})`);
+  await page.click("#av-tagpick-clear");
+  await settled();
+  await page.keyboard.press("Escape");
+  await papi(owner, "POST", `${W}/doc-views/web`, { tags: ["area:data"] });
+  await page.click("#av-views-button");
+  await until("the docs of the view as it is now", async () => (await count()) === "30 docs" && (await page.locator(".av-on-view .av-doc-tag").textContent()) === "area:data");
+  const tagged = await page.locator("#av-docs-rows .av-doc-row").evaluateAll((els) => els.every((e) => e.textContent.includes("area:data")));
+  check(tagged, "a view changed elsewhere: its new tag over its new docs");
+  await page.keyboard.press("Escape");
+  await papi(owner, "POST", `${W}/doc-views/web/delete`, {});
+  await page.click("#av-views-button");
+  await page.waitForSelector("#av-docs-none");
+  check((await title()) === "No such view" && (await page.locator("#av-docs-rows").count()) === 0, "a view deleted elsewhere: No such view, and no docs under it");
+
+  // From the menu by the keyboard: a board, then a new view's form. What
+  // is typed there outlives a doc.
+  await until("the focus in the menu", async () => (await focused()).startsWith("av-views-"));
+  await page.keyboard.press("w");
+  while ((await focused()) !== "av-views-view-web-board") {
+    const from = await focused();
+    await page.keyboard.press("ArrowDown");
+    await until("the next row", async () => (await focused()) !== from);
+  }
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-board");
+  await until("the focus on the board's title", async () => (await focused()) === "av-views-button");
+  check(true, "a board picked by the keyboard: the focus on its title");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-views-menu");
+  await page.click("#av-view-new");
+  await until("the focus on the form", async () => (await focused()) === "av-view-name");
+  await page.keyboard.type("Half typed");
+  await page.goBack();
+  await page.waitForSelector("#av-board");
+  await page.click("#av-views-button");
+  await page.click("#av-view-new");
+  await page.waitForSelector("#av-view-name");
+  check((await page.inputValue("#av-view-name")) === "Half typed", "a new view half typed is there again");
+  await page.goto(docs);
+  await page.waitForSelector("#av-docs-more");
+  await page.click("#av-views-button");
+  await page.click("#av-views-view-web-decisions");
+  await until("the view", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
+
+  // Manage tags, and the way back to the same docs.
+  await page.click("#av-filter");
+  await page.click("#av-tags-manage");
+  await page.waitForSelector("#av-tags-rows");
+  check(page.url() === `${docs}/tags`, "Manage tags is the tags' own page");
+  await shoot(page, `${tag}-15-tags`);
+  await page.click("#av-tags-back");
+  await until("the view again", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
+  check(true, "its way back is the view it was opened from");
+
+  // A doc's own address, loaded: it names no view, and the rail says so.
+  await page.goto(`${docs}/note-2`);
+  await page.waitForSelector("#av-doc-page");
+  await back(docs);
+  await page.waitForSelector("#av-docs-more");
+  check((await title()) === "All docs", "a doc's address loaded afresh: All docs, and every doc");
+
+  check(errors.length === 0, `no page errors (${errors.join(" | ")})`);
+  await ctx.close();
+}
+
 // ---- Skills (docs/api.md, "Skills"): what the repository holds under
 // .claude/skills, sent by the deployer through its key (the CLI's `aveline
 // skills sync` does the same over these doors), read in the page.
@@ -541,6 +794,8 @@ async function skills(browser) {
   try {
     await run(browser, 1280);
     await run(browser, 390);
+    await filters(browser, 1280);
+    await filters(browser, 390);
     await skills(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {

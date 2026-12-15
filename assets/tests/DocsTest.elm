@@ -119,11 +119,16 @@ theTags =
     ]
 
 
+found : List Docs.Item -> Docs.Page
+found items =
+    { docs = items, more = Nothing, answers = [], tally = Nothing, view = Nothing }
+
+
 withList : Page.Model -> Page.Model
 withList model =
     model
         |> step (DocsMsg (Docs.GotTags (Ok theTags)))
-        |> step (DocsMsg (Docs.GotList 0 False (Ok ( [ orientation, item "deploys" "Deploys" ], Nothing, [] ))))
+        |> step (DocsMsg (Docs.GotList 0 False (Ok (found [ orientation, item "deploys" "Deploys" ]))))
 
 
 onDoc : Docs.Doc -> DocsAt -> Page.Model
@@ -187,8 +192,8 @@ list =
                     [ \_ -> h |> Query.findAll [ class "av-doc-row" ] |> Query.first |> Query.has [ id "av-doc-row-orientation", text "Agents read this first" ]
                     , \_ -> h |> Query.find [ id "av-doc-row-deploys" ] |> Query.has [ attribute (Html.Attributes.href "/workspace/docs/deploys"), text "Deploys", text "area:ci", text "Ann, 2 h ago" ]
                     , \_ -> h |> Query.find [ id "av-doc-new" ] |> Query.has [ attribute (Html.Attributes.href "/workspace/docs/new"), text "New doc" ]
-                    , \_ -> h |> Query.find [ id "av-docs-docs" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
-                    , \_ -> h |> Query.findAll [ class "av-doc-filter" ] |> Query.count (Expect.equal 3)
+                    , \_ -> h |> Query.find [ id "av-views-button" ] |> Query.has [ text "All docs" ]
+                    , \_ -> h |> Query.findAll [ id "av-on" ] |> Query.count (Expect.equal 0)
                     , \_ -> h |> Query.find [ id "av-docs-pick" ] |> Query.has [ text "Pick a doc to read it" ]
                     ]
                     ()
@@ -201,22 +206,22 @@ list =
                 Expect.all
                     [ \_ ->
                         typed
-                            |> step (DocsMsg (Docs.GotList 0 False (Ok ( [], Nothing, [] ))))
+                            |> step (DocsMsg (Docs.GotList 0 False (Ok (found []))))
                             |> html
                             |> Query.findAll [ class "av-doc-row" ]
                             |> Query.count (Expect.equal 2)
                     , \_ ->
                         typed
-                            |> step (DocsMsg (Docs.GotList 1 False (Ok ( [], Nothing, [] ))))
+                            |> step (DocsMsg (Docs.GotList 1 False (Ok (found []))))
                             |> html
                             |> Query.find [ id "av-docs-none" ]
                             |> Query.has [ text "No doc matches." ]
                     , \_ ->
                         start DocList
                             |> withList
+                            |> step (DocsMsg (Docs.OpenFilter False))
                             |> html
-                            |> Query.findAll [ class "av-doc-filter" ]
-                            |> Query.first
+                            |> Query.find [ id "av-tag-opt-area:ci" ]
                             |> Event.simulate Event.click
                             |> Event.expect (DocsMsg (Docs.Filter "area:ci"))
                     ]
@@ -389,7 +394,7 @@ tags =
                         start DocTags |> withList
                 in
                 Expect.all
-                    [ \_ -> m |> html |> Query.find [ id "av-docs-tags" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-current" "page") ]
+                    [ \_ -> m |> html |> Query.find [ id "av-tags-back" ] |> Query.has [ attribute (Html.Attributes.href "/workspace/docs") ]
                     , \_ -> m |> html |> Query.find [ id "av-tag-new" ] |> Query.has [ text "New tag" ]
                     , \_ -> m |> html |> Query.findAll [ class "av-tags-group" ] |> Query.count (Expect.equal 2)
                     , \_ -> m |> html |> Query.find [ id "av-tag-row-area:ci" ] |> Query.has [ text "The build.", text "1 doc" ]

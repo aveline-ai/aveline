@@ -25,7 +25,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
-| `assets/src/Workspace/DocsPane.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs and Queries; the camera, not wired |
+| `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus; what filters it, as plain functions) and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
 | `assets/js/workspace/workspace_viewer.js`, `workspace_chart.js`, `workspace_camera.js`, `workspace_camera_size.js` | `<av-zoom>` (the viewer's stage), `<av-chart>` (ECharts, on demand), the composer's paste |
@@ -205,7 +205,7 @@ section's items and the **content** beside it.
   rule in the sheet (05-workspace, "The frame's heads"); neither says its
   own, so the two lines are one line across the page. A head is never
   taller than that: a title and its status line both sit inside it, and a
-  second row (Docs' search and views, a thread's pinned line) goes under
+  second row (Docs' search and filters, a thread's pinned line) goes under
   the line. A content with no head (nothing picked, Team's history, a list
   still loading) gets a blank head from the frame, so the line crosses the
   page there too. Under 1024px, one pane at a time, there is no line to
@@ -228,10 +228,11 @@ On it:
 - **Releases**: versions, newest first, the live one marked | the
   release's words, its threads, who recorded it.
 - **Docs** (`Workspace.DocsPane`, `Views`, `Found`, `Chart`, the lifted
-  modules reshaped onto the frame, their logic unchanged): the rail's head
-  holds Docs | Tags and New doc, then the search, the saved views as a
-  compact switch (All docs, each view, + view) and the tags as filter
-  chips; the rows are the docs, the orientation first ("Agents read this
+  modules reshaped onto the frame): the rail's head is titled by what the
+  list shows, All docs or a saved view, and the title is the views' menu;
+  beside it New doc. Under the line, outside the list's scroller, the
+  search and Filter, then what is on ("What filters the docs", below); the
+  rows are the docs, the orientation first ("Agents read this
   first"); a search's rows put the matched question first, then the title
   and the snippets, the matched words in `<mark>`. The content: the doc
   (its title, tags, version line: who wrote this version, PERSON with
@@ -240,7 +241,9 @@ On it:
   the history (every version's why, its writer and when), the editor (the
   source beside its preview from 1024px, Write | Preview tabs under it, the
   questions one a line, the why before Save). A view drawn as a board
-  takes the whole width, its List | Board switch the way back.
+  takes the whole width under the same title and menu, its List | Board
+  switch the way back. The tags have a page of their own (Filter's Manage
+  tags) in the rail's place, with a way back to the docs it came from.
 - **Queries** (`Workspace.QueriesPane`): the rail's head New query; the
   rows the saved queries (name, what it answers, its connection, when it
   last ran, how many docs chart it). The content: the query (what it
@@ -289,6 +292,65 @@ Outside a workspace (home, a new workspace, the sign-in pages, the
 unknown page) the frame is a plain bar: the mark and the account menu.
 - `/papi/me`, a sign-in or a log-out settles the page: the newest CSRF
   token, or the unknown page if the reader is no longer a member.
+
+
+### What filters the docs (`Workspace.DocsPane`, `DocsMenus`, `TagFilter`)
+
+The rail says the truth about its list: the title, the chips and the
+counts are read from the model (`viewSlug`, `filter`, `query`), never from
+the address, so a doc opened from a view still has the view's name over
+the list. Only an address that names a view (`/docs?view=<slug>`) or All
+docs (`/docs`) changes the view, and a change starts clean: no tag, no
+search. Views are in the address, the tags added on top are not; a doc's
+address loaded afresh is All docs.
+
+The rail and its rows are always of one filter. A view's list names the
+view as it is now (`view`), and the rail goes by that; when the views are
+asked again (their menu opened, a view or a tag saved) and the one shown
+has changed, or is gone, its list is asked again too, the rows dimmed
+until it answers. A view that is gone is "No such view".
+
+- **The views** (`#av-views-button`): All docs and each view with its
+  count, a board marked, New view, and Edit view on one. A `menu`: the
+  arrows, Home, End and a first letter move, Enter or Space goes, Escape
+  and Tab close. The view shown, picked again, drops what was added. A
+  view picked gives the focus back to the title; New view and Edit view
+  give it to the form's name.
+- **Filter** (`#av-filter`, its number the tags on): a box to find a tag
+  over the tags by scope, "Other" last, each with how many docs there
+  would be with it on. What was on when it opened leads ("On"); a tag
+  picked since keeps its place, and the list stays open. Opening it asks
+  the tags and the counts again. A tag that would leave no doc is drawn
+  faint and cannot be picked, but only by a count of what is on now
+  (`counted`): with none, or while it is asked, every tag can be. A search
+  has no counts by tag (docs/api.md, "Counts"), so nothing is refused
+  then. A view's own tags are on and stay on. A doc carries one tag a scope, so a tag takes the place
+  of another of its scope (`TagFilter.toggle`, the editor's and a view's
+  settings' too); every other tag adds up, all of them asked. A finger
+  that opens it leaves the box, and so the keyboard, alone.
+- **What is on**: a chip a tag, wrapping, a press takes it off; then
+  "5 of 30 docs", Save as view and Clear (the tags and the search). A
+  view's own tags and "edited within 30 days" stay in sight before them,
+  plain, as nothing here takes them off; with nothing added, they, how
+  many docs, and List | Board when it groups. A search of every doc shows
+  its best 20, so with a tag on it says "Best 20 of 36 docs"; from a key
+  typed until its answer there is no number.
+- **Save as view** is always a new view: its form starts with the view's
+  settings (its layout too) and the tags added on top. Changing the view
+  itself is Edit view. Left as it came, the form is dropped; once anything
+  in it is changed it is kept, as every view's form half typed is, until
+  it is saved or the page is loaded again. Save as view then never writes
+  over it: the form says "You had started this view." and offers to start
+  from what filters the docs now.
+- A menu closes on a press outside (a clear layer over everything),
+  Escape, the focus leaving it, or another address, and the focus goes
+  back to its button. Each hangs over the list, so opening one moves
+  nothing; where the rail is short (a phone on its side, its keyboard up)
+  the tags slide up over the head.
+
+The counts are the server's (`counts=1`, docs/api.md), so they hold past
+the page of 50; without them (an older server, or a count that failed) the
+rail leaves them out.
 
 ## The config (`Workspace.Config`)
 
