@@ -94,6 +94,9 @@ defmodule Aveline.Docs do
 
   defp written(_scope, {:error, reason}, _who), do: {:error, reason}
 
+  # A tag or a view written: the open pages hear that, not which.
+  defp told(scope), do: ChatStore.Broadcasts.announce(scope, {:lobby, %{"kind" => "docs"}})
+
   # ---------- Reads ----------
 
   @doc """
@@ -427,6 +430,7 @@ defmodule Aveline.Docs do
          :ok <- may_tag(who),
          {:ok, f} <- Docs.check_view(body, Tags.tag_slugs(scope)),
          {:ok, v} <- Views.create(scope, f, actor(who)) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"view", Json.view(v)}])}
     end
   end
@@ -440,6 +444,7 @@ defmodule Aveline.Docs do
          known = Tags.tag_slugs(scope) |> MapSet.union(MapSet.new(view.tags)),
          {:ok, f} <- Docs.check_view(body, known, Map.from_struct(view)),
          {:ok, v} <- Views.update(scope, slug, f, actor(who)) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"view", Json.view(v)}])}
     end
   end
@@ -450,6 +455,7 @@ defmodule Aveline.Docs do
     with :ok <- may_tag(who),
          true <- Docs.view_slug?(slug) || {:error, :not_found},
          :ok <- Views.delete(scope, slug) do
+      told(scope)
       {:ok, ok(note(who))}
     end
   end
@@ -757,6 +763,7 @@ defmodule Aveline.Docs do
          :ok <- may_tag(who),
          {:ok, t} <- Commands.parse_new_tag(body),
          {:ok, tag} <- Tags.create_tag(scope, t.slug, t.description, t.color, actor(who), t.position) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"tag", Json.tag(tag)}])}
     end
   end
@@ -774,6 +781,7 @@ defmodule Aveline.Docs do
          %{} = tag <- Tags.tag(scope, slug) || {:error, :not_found},
          {:ok, t} <- Commands.parse_tag_change(body, tag),
          {:ok, tag} <- Tags.update_tag(scope, slug, t.slug, t.description, t.color, t.position, actor(who)) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"tag", Json.tag(tag)}])}
     end
   end
@@ -783,6 +791,7 @@ defmodule Aveline.Docs do
   def delete_tag_json(scope, who, slug) do
     with :ok <- may_tag(who),
          :ok <- Tags.delete_tag(scope, slug) do
+      told(scope)
       {:ok, ok(note(who))}
     end
   end

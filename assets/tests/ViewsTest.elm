@@ -18,6 +18,7 @@ import Url
 import Workspace.Board as Board
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
+import Workspace.Follow as Follow
 import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.QueriesPane as Q
@@ -231,7 +232,7 @@ board =
                         asked |> views (V.Hand (Board.Press "doc-1")) |> views (V.Hand Board.Lift) |> views (V.Hand (Board.Over (Just "status:review"))) |> views (V.Hand Board.Drop)
 
                     answered =
-                        dropped |> page 0 |> views (V.Moved "doc-1" (Ok (card 1)))
+                        dropped |> page 0 |> views (V.Moved "doc-1" (Ok ( card 1, 2 )))
 
                     asking m =
                         m.docs |> Maybe.andThen (.views >> .paging >> Dict.get "status:todo")
@@ -244,7 +245,7 @@ board =
                     , \_ -> dropped |> page 0 |> has 0
                     , \_ -> answered |> has 0
                     , \_ -> answered |> page 1 |> has 1
-                    , \_ -> dropped |> views (V.Moved "doc-1" (Ok (card 1))) |> page 0 |> has 0
+                    , \_ -> dropped |> views (V.Moved "doc-1" (Ok ( card 1, 2 ))) |> page 0 |> has 0
 
                     -- Asked again once the move is answered, not while it is out.
                     , \_ -> dropped |> page 0 |> asking |> Expect.equal (Just False)
@@ -342,6 +343,121 @@ board =
                     , \_ -> at_ (Route.Docs (DocEdit "doc-1")) |> refuses
                     , \_ -> at_ Route.Releases |> refuses
                     , \_ -> at_ Route.Settings |> refuses
+                    ]
+                    ()
+        , test "what others write: the board is asked for again, held while anything is going on at it" <|
+            \_ ->
+                let
+                    views msg =
+                        step (DocsMsg (Docs.ViewsMsg msg))
+
+                    lobby kind more =
+                        step (Incoming (Enc.object [ ( "type", Enc.string "activity" ), ( "payload", Enc.object (( "kind", Enc.string kind ) :: more) ) ]))
+
+                    wrote slug version =
+                        lobby "doc" [ ( "slug", Enc.string slug ), ( "version", Enc.int version ) ]
+
+                    joined =
+                        step (Incoming (Enc.object [ ( "type", Enc.string "lobby" ), ( "payload", Enc.object [] ) ]))
+
+                    the f model =
+                        model.docs |> Maybe.map (.views >> f)
+
+                    desk f =
+                        the (.desk >> f)
+
+                    -- Asked for now, or to be once it can.
+                    state =
+                        desk (\d -> ( d.asking, d.stale ))
+
+                    asked =
+                        Expect.equal (Just ( True, False ))
+
+                    held =
+                        Expect.equal (Just ( False, True ))
+
+                    none =
+                        Expect.equal (Just ( False, False ))
+
+                    answer layout model =
+                        views (V.BoardAgain "work-board" (desk .turn model |> Maybe.withDefault 0) (Ok layout)) model
+
+                    -- Doc 1 in review, by someone else.
+                    theirs =
+                        { slug = "work-board"
+                        , columns =
+                            [ { tag = "status:todo", count = 1, docs = [ card 2 ], more = Nothing }
+                            , { tag = "status:review", count = 1, docs = [ card 1 ], more = Nothing }
+                            ]
+                        , inScope = 2
+                        }
+
+                    in_ tag model =
+                        model |> Page.view |> Query.fromHtml |> Query.find [ id ("av-board-col-" ++ tag) ] |> Query.has [ text "Doc 1" ]
+
+                    press =
+                        views (V.Hand (Board.Press "doc-1"))
+
+                    lifted =
+                        press >> views (V.Hand Board.Lift)
+
+                    moved =
+                        lifted >> views (V.Hand (Board.Over (Just "status:review"))) >> views (V.Hand Board.Drop)
+
+                    box =
+                        { x = 0, y = 0, width = 800, height = 600 }
+
+                    menuUp =
+                        views (V.MoveAt "doc-2" (Ok ( { scene = { width = 800, height = 600 }, viewport = box, element = box }, { scene = { width = 800, height = 600 }, viewport = box } )))
+
+                    again name =
+                        views (V.GotViews (Ok ( [ { workBoard | name = name, sort = "title" } ], Just 16 )))
+
+                    name_ =
+                        the (\v -> V.current v "work-board" |> Maybe.map .name) >> Maybe.withDefault Nothing
+                in
+                Expect.all
+                    [ \_ -> withBoard |> wrote "doc-1" 2 |> state |> none
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> views V.Due |> state |> asked
+                    , \_ -> withBoard |> lobby "docs" [] |> views V.Due |> state |> asked
+                    , \_ -> withBoard |> joined |> views V.Due |> state |> asked
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> views V.Due |> answer theirs |> Expect.all [ in_ "status:review", state >> none ]
+
+                    -- Under the hand, a menu, a move: after it.
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> press |> views V.Due |> state |> held
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> lifted |> views V.Due |> state |> held
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> lifted |> views V.Due |> views (V.Hand Board.Cancel) |> state |> asked
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> menuUp |> views V.Due |> state |> held
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> menuUp |> views V.Due |> views V.CloseMove |> state |> asked
+                    , \_ -> withBoard |> wrote "doc-9" 2 |> moved |> views V.Due |> state |> held
+                    , \_ -> withBoard |> wrote "doc-9" 2 |> moved |> views V.Due |> views (V.Moved "doc-1" (Ok ( card 1, 2 ))) |> state |> asked
+
+                    -- Lifted after it was asked for: the answer is not drawn.
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> views V.Due |> lifted |> answer theirs |> Expect.all [ in_ "status:todo", state >> held ]
+
+                    -- One's own move is on the board already.
+                    , \_ -> withBoard |> moved |> wrote "doc-1" 2 |> views (V.Moved "doc-1" (Ok ( card 1, 2 ))) |> views V.Due |> state |> none
+                    , \_ -> withBoard |> moved |> wrote "doc-1" 3 |> views (V.Moved "doc-1" (Ok ( card 1, 2 ))) |> views V.Due |> state |> asked
+
+                    -- One at a time, and one that fails is over.
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> views V.Due |> wrote "doc-1" 3 |> views V.Due |> state |> Expect.equal (Just ( True, True ))
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> views V.Due |> wrote "doc-1" 3 |> views V.Due |> answer theirs |> state |> asked
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> views V.Due |> views (V.BoardAgain "work-board" 0 (Err Api.NetworkError)) |> Expect.all [ state >> none, in_ "status:todo" ]
+
+                    -- Before the first board is here: after it.
+                    , \_ -> start (DocView "work-board" Nothing) |> wrote "doc-1" 2 |> views V.Due |> views (V.GotBoard "work-board" (Ok theirs)) |> state |> asked
+
+                    -- The view changed: the board stays up, asked for again;
+                    -- under the hand, the view as it was stays too.
+                    , \_ -> withBoard |> again "Renamed" |> Expect.all [ state >> asked, name_ >> Expect.equal (Just "Renamed"), in_ "status:todo" ]
+                    , \_ -> withBoard |> lifted |> again "Renamed" |> Expect.all [ name_ >> Expect.equal (Just "Work board"), the .later >> Expect.equal (Just True) ]
+                    , \_ -> withBoard |> lifted |> again "Renamed" |> views (V.Hand Board.Cancel) |> the .later |> Expect.equal (Just False)
+
+                    -- No board up, nothing to follow; the list behind one is
+                    -- asked for when it is back.
+                    , \_ -> start DocList |> wrote "doc-1" 2 |> the (.follow >> .phase) |> Expect.equal (Just Follow.Quiet)
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> .docs |> Maybe.map .old |> Expect.equal (Just True)
+                    , \_ -> withBoard |> wrote "doc-1" 2 |> Page.open (Route.Docs (DocPage "doc-1")) |> Tuple.first |> .docs |> Maybe.map .old |> Expect.equal (Just False)
                     ]
                     ()
         , test "the list layout of the same view shows no board" <|

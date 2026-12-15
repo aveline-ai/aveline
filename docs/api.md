@@ -925,8 +925,9 @@ One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
-`activity` (among its kinds: `logo`, `doc`, and `skills` when a sync
-lands or is asked for), and to the reader's own lobby `read`, `pinned`, `note`; every
+`activity` (among its kinds: `logo`; `doc` `{slug, version, deleted}`, a
+doc written, by any door; `docs`, a tag or a view written, and not which;
+and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `note`; every
 channel of a person whose role here changed hears `role` `{role}` (or,
 removed, leaves at once: `Aveline.Workspaces.Live`). The
 only event sent up is `typing`. Joining asks a live session, a membership

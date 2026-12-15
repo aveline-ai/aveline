@@ -343,9 +343,12 @@ Then a board's cards moved (`moves`, by mouse at 1280, by emulated touch at
 one somebody else was ahead of, quick moves, one card moved on two views'
 boards, a column of more than a page (and a move while it is loading),
 Move to by the keyboard, a view a move leaves and a click still a click.
-Then `guards`: the tab asks before it closes
-for a move not answered and for words not saved, and for neither once the
-reader went straight on to another workspace. Then `drops`: a file dragged
+Then `live`, two people on one board at both widths: a move by one is on
+the other's, the scroll, the pages and the focus kept; docs, a tag and the
+view written; an agent's twenty docs in a read or two; nothing moved
+under a held card or an open menu; the socket cut, and caught up.
+Then `guards`: the tab asks before it closes for a move not answered and
+for words not saved, and for neither once the reader went straight on to another workspace. Then `drops`: a file dragged
 and dropped on every section, taken by a thread being written alone.
 Then Skills (its own walk, `skills`: an owner at 1280, a member at 390, a
 stranger), the skills put there as the CLI would, by `POST

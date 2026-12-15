@@ -15,8 +15,10 @@ module Workspace.DocsPane exposing
     , detailView
     , docChanged
     , editing
+    , heard
     , init
     , itemDecoder
+    , looked
     , searchPause
     , show
     , unsaved
@@ -62,6 +64,7 @@ import Task
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.DocsMenus as Menus exposing (Menu(..))
+import Workspace.Follow as Follow
 import Workspace.Found as Found
 import Workspace.Http as Api
 import Workspace.Icon as Icon
@@ -225,6 +228,9 @@ type alias Model =
     , filter : List String
     , asked : Int
 
+    -- Written to since it was asked for, with a board up in its place.
+    , old : Bool
+
     -- How many docs there are, as the rows shown were answered; whether a
     -- change to the filter is still being asked (the rows are the last ones).
     , tally : Maybe Tally
@@ -330,6 +336,7 @@ init ctx at =
             , query = ""
             , filter = []
             , asked = 0
+            , old = False
             , tally = Nothing
             , settling = False
             , menu = Closed
@@ -389,7 +396,12 @@ show ctx at model00 =
 
         ( model0, listCmd ) =
             if wanted == model00.viewSlug then
-                ( kept, Cmd.none )
+                if kept.old && not (boardShown { kept | at = at }) then
+                    -- The list comes back from behind a board.
+                    refetch ctx kept
+
+                else
+                    ( kept, Cmd.none )
 
             else
                 refetch ctx
@@ -428,7 +440,7 @@ refetch ctx model =
                     model.list
 
         next =
-            { model | asked = model.asked + 1, loadingMore = False, list = waiting }
+            { model | asked = model.asked + 1, old = False, loadingMore = False, list = waiting }
     in
     ( next, fetchList ctx next False )
 
@@ -1527,6 +1539,11 @@ update ctx msg model =
             , Cmd.batch
                 [ Cmd.map ViewsMsg cmd
                 , more
+                , if V.behind model.views views then
+                    fetchTags ctx
+
+                  else
+                    Cmd.none
                 , if unsaved model == unsaved done then
                     Cmd.none
 
@@ -1592,6 +1609,28 @@ docChanged change model =
 
         _ ->
             model
+
+
+{-| The lobby said something was written. A board up is asked for again
+(`Workspace.Follow`), and the list behind it once it is back; a list in
+sight stays as it is, as its rows would move under a finger.
+-}
+heard : Context -> Follow.Heard -> Model -> ( Model, Cmd Msg )
+heard ctx what model =
+    if boardShown model then
+        V.hear (vctx ctx) what model.views
+            |> (\( views, cmd ) -> ( { model | views = views, old = True }, Cmd.map ViewsMsg cmd ))
+
+    else
+        ( model, Cmd.none )
+
+
+{-| The page is seen again, or is not seen.
+-}
+looked : Context -> Bool -> Model -> ( Model, Cmd Msg )
+looked ctx seen model =
+    V.look (vctx ctx) seen model.views
+        |> (\( views, cmd ) -> ( { model | views = views }, Cmd.map ViewsMsg cmd ))
 
 
 {-| The tags on are now these: the list asked again, the rows shown

@@ -397,9 +397,45 @@ docs/:doc/move`, docs/api.md, "Moving a doc").
 - A view that itself asks for tags of the scope loses a doc moved to a
   column it does not ask for: that column says "not in this view" in the
   menu and in the hand, and the line says the doc left.
-- A board does not follow what others change; it is asked for again after
-  a move that failed, and never while a card is in the hand, a menu is
-  open or a move is unanswered.
+
+### A board follows (`Workspace.Follow`)
+
+A board up follows what anyone writes, a person or an agent, within about
+a second: a doc made, edited, moved, retagged, deleted or restored, a tag,
+or the view itself. Nobody is told; the cards glide.
+
+- **The signal** is the lobby's `activity`, `doc` or `docs` (docs/api.md,
+  "Live"). Nothing it says is drawn: the board is read again.
+- **How often.** What is heard is gathered for 250 to 750 ms (by the
+  reader's name, so a workspace's pages do not ask in one moment), then the
+  board is read once, then not again for 3 s; what was heard meanwhile is
+  one more read. So twenty docs in a burst are one or two reads, and a
+  board is read 20 times a minute at most, however much is written. One
+  read at a time; a tab nobody sees reads nothing until it is looked at.
+  A read is a list query a column and a count: 4 columns of a workspace
+  of 2,000 docs take under 10 ms of the server, the most there can be (50
+  columns, 20 cards each) 50 to 75. A tag or a view written reads the tags
+  and the views too.
+- **Never under the hand.** While a card is pressed or held, its menu is
+  open or a move is unanswered, nothing is asked for, and an answer already
+  on its way is not drawn: it is asked for after.
+- **One's own move** is on the board already: its version is known from its
+  answer, and hearing of it asks nothing.
+- **What stays**: the board's element and so where it is scrolled to, the
+  columns opened, the pages loaded by More, and the focus, which goes with
+  its card. A view changed (its name, order, tags) keeps its board up; one
+  grouped by another scope now is another board, and one deleted says so.
+- **After a drop.** The lobby joined again (a lost connection, a laptop
+  woken) counts as something heard, as what was said meanwhile was said to
+  nobody. A laptop's dead socket is noticed by its heartbeat, every 30 s,
+  or sooner when the tab is looked at.
+- **The docs list does not follow**: it is in sight beside what is read,
+  and its rows would move under the pointer, with the pages loaded by More
+  to lose. It is asked again when it comes back from behind a board that
+  heard something, and by a search, a filter or a view picked, as ever; its
+  "5 of 31 docs" is of the rows shown, so it stays with them. The views
+  menu and the filter's tags read their counts each time they open. A doc
+  open says a newer version exists, as before, and nothing else.
 
 A dragged file is taken only where an image can be sent: in a thread, or
 a new one being written, the pane says "Drop images". Everywhere else it
@@ -807,7 +843,7 @@ Images are fetched by the `url` each message carries.
 
 The socket: `/socket` with `_csrf_token` as its connect param; topics
 `w:<workspace uuid>:lobby` (`activity`, whose `kind` may be `skills`,
-`members`, `agents`, `logo`, `doc`, `release`; and the reader's own `read`,
+`members`, `agents`, `logo`, `doc`, `docs`, `release`; and the reader's own `read`,
 `note`, `pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
 `card`, `status`, `thread`, `reactions`, `typing`, `doc_event`); the page
 sends `typing` up the thread's channel. `workspace.js` joins only a topic

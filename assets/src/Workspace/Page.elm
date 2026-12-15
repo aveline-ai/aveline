@@ -70,6 +70,7 @@ import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
+import Workspace.Follow as Follow
 import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
@@ -906,6 +907,7 @@ type Msg
     | MentionShut
     | Ignore
     | DocsMsg Docs.Msg
+    | Looked Browser.Events.Visibility
     | ChatMsg Q.Msg
     | FormMsg Int Int Form.Msg
     | FormSent Int (Result Api.Error Message)
@@ -2103,6 +2105,11 @@ updatePage msg model =
             in
             ( { model | chat = next }, Cmd.map ChatMsg cmd, NoOut )
 
+        Looked visibility ->
+            model.docs
+                |> Maybe.map (Docs.looked (docsContext model) (visibility == Browser.Events.Visible))
+                |> docsTold model
+
         DocsMsg m ->
             case model.docs of
                 Just d ->
@@ -3068,13 +3075,17 @@ incoming value model =
 
             else if D.decodeValue (D.field "kind" D.string) payload == Ok "doc" then
                 -- A doc saved (docs/workspace.md, "Docs"): the doc open
-                -- says a newer version exists; nothing else moves.
+                -- says a newer version exists, and a board follows.
                 case D.decodeValue (D.map2 (\sl v -> { slug = sl, version = v }) (D.field "slug" D.string) (D.field "version" D.int)) payload of
                     Ok change ->
-                        ( { model | docs = Maybe.map (Docs.docChanged change) model.docs }, Cmd.none, NoOut )
+                        docsHeard (Follow.Doc change.slug change.version) { model | docs = Maybe.map (Docs.docChanged change) model.docs }
 
                     Err _ ->
                         ( model, Cmd.none, NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "docs" then
+                -- A tag or a view written: a board goes by them.
+                docsHeard Follow.Other model
 
             else if D.decodeValue (D.field "kind" D.string) payload == Ok "skills" then
                 -- A sync landed, or someone asked for one (docs/api.md,
@@ -3137,6 +3148,11 @@ incoming value model =
         -- read is the unknown answer, the reader is no longer in here.
         Ok ( "left", _ ) ->
             ( { model | leaving = True }, W.fetchThreads model.config Nothing GotListing, NoOut )
+
+        -- The lobby joined, or joined again after a drop (a laptop woken):
+        -- whatever was said meanwhile was said to nobody.
+        Ok ( "lobby", _ ) ->
+            docsHeard Follow.Other model
 
         Ok ( "joined", _ ) ->
             -- After a drop: anything missed while away. Also on the first
@@ -3464,6 +3480,21 @@ typingWords names =
 
 {-| A lobby line about a thread: a status, or a message anywhere.
 -}
+docsHeard : Follow.Heard -> Model -> ( Model, Cmd Msg, Out )
+docsHeard what model =
+    Maybe.map (Docs.heard (docsContext model) what) model.docs |> docsTold model
+
+
+docsTold : Model -> Maybe ( Docs.Model, Cmd Docs.Msg ) -> ( Model, Cmd Msg, Out )
+docsTold model told =
+    case told of
+        Just ( docs, cmd ) ->
+            ( { model | docs = Just docs }, Cmd.map DocsMsg cmd, NoOut )
+
+        Nothing ->
+            ( model, Cmd.none, NoOut )
+
+
 activityLine : D.Value -> Model -> ( Model, Cmd Msg, Out )
 activityLine payload model =
     case ( D.decodeValue W.activityDecoder payload, D.decodeValue W.statusEventDecoder payload ) of
@@ -3849,6 +3880,7 @@ subscriptions model =
     Sub.batch
         [ workspaceIn Incoming
         , Time.every 30000 Tick
+        , Browser.Events.onVisibilityChange Looked
         , if model.typing /= [] then
             Time.every 1000 TypingTick
 

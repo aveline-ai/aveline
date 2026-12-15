@@ -18,7 +18,8 @@
 // its end, a view of two of a scope narrowed to one, a view kept while a
 // doc of it is read (back and forward, and a reload), Save as view, Manage
 // tags and its way back. Then a board's cards moved (`moves`, below), by
-// mouse at 1280 and by finger at 390. Then what the tab asks before it
+// mouse at 1280 and by finger at 390, and a board that follows another
+// person and an agent (`live`). Then what the tab asks before it
 // closes for (`guards`, below), and where a file can be dropped (`drops`).
 // Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
@@ -767,6 +768,8 @@ async function moves(browser, width) {
   };
   const lift = async (doc) => {
     const card = page.locator(`[data-card="${doc}"]`);
+    // Not while it glides from where it was.
+    await until("the cards at rest", () => page.evaluate(() => !document.getAnimations().some((a) => a.effect.target?.dataset?.card && a.effect.getTiming().duration < 1000)));
     await card.scrollIntoViewIfNeeded();
     const [x, y] = await middle(card);
     await down(x, y);
@@ -850,9 +853,13 @@ async function moves(browser, width) {
   await page.locator("#av-board-said-close").click();
   await page.waitForSelector("#av-board-said-close", { state: "detached" });
 
-  // Somebody was there first.
+  // Somebody was there first, while it was in the hand (the board follows
+  // what others move, but not then).
+  await lift("first");
   await papi(owner, "POST", `${W}/docs/first/move`, { from: "stage:todo", to: "stage:doing" });
-  await drag("first", "review");
+  await over("review");
+  await up();
+  await page.waitForSelector(".av-board-ghost, .is-gap", { state: "detached" });
   await until("the card where it is", async () => (await cards("doing")) === "first,second,busy");
   check((await said()).includes("Someone moved it to stage:doing meanwhile.") && now("first").startsWith("2|"), "one moved by somebody else meanwhile is not moved over them, and is shown where it is");
 
@@ -1076,6 +1083,192 @@ async function guards(browser) {
   await owner.ctx.close();
 }
 
+// A board that follows what others write, with two people on it, at 1280
+// (mouse) or 390 (finger): a move by one is the other's too, the focus
+// and what is open kept; a tag, a view, a doc made, retagged and deleted;
+// an agent's burst is a few reads of the board; nothing moves under the
+// hand or an open menu; after a drop it catches up. No toast says any.
+async function live(browser, width) {
+  console.log(`walk live ${width}`);
+  const touch = width < 600;
+  const id = `${Date.now().toString(36)}${width}`;
+  const owner = await browserFor(browser, width, `live-${id}@example.test`, touch);
+  const W = `/papi/workspaces/${(await papi(owner, "POST", "/papi/workspaces", { name: `Live ${id}` })).workspace.slug}`;
+  const slug = W.split("/").pop();
+  owner.csrf = (await (await owner.page.request.get(`${base}/papi/me`)).json()).csrf;
+  const other = await browserFor(browser, width, `live-b-${id}@example.test`, touch);
+  psql(database, `INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) SELECT w.id, u.id, 'member', now(), now() FROM workspaces w, users u WHERE w.slug = '${slug}' AND u.email = 'live-b-${id}@example.test'`);
+  const post = (pathname, body) => papi(owner, "POST", W + pathname, body);
+  for (const [i, v] of ["todo", "doing", "done"].entries()) await post("/doc-tags", { slug: `stage:${v}`, description: v, position: i + 1 });
+  for (const title of ["Three", "Two", "One"]) await post("/docs", { title, body: "b", why: "w", tags: ["stage:todo"] });
+  psql(
+    database,
+    `INSERT INTO docs (id, workspace_id, base_id, version, slug, title, body, tags, why, actor_kind, inserted_at)
+     SELECT nextval('docs_id_seq'), w.id, currval('docs_id_seq'), 1, 'old-' || g, 'Old ' || g, 'b', '{stage:done}', 'w', 'library', now() AT TIME ZONE 'UTC' - make_interval(hours => g)
+     FROM workspaces w, generate_series(1, 25) g WHERE w.slug = '${slug}'`,
+  );
+  await post("/doc-views", { name: "Stages", tags: [], group_by: "stage", layout: "board" });
+
+  const { page } = other;
+  // Every read of the board, and the socket, which can be cut.
+  let reads = 0;
+  let cut = false;
+  const sockets = new Set();
+  page.on("request", (r) => r.url().includes("/docs-board") && (reads += 1));
+  await page.routeWebSocket(/\/socket\//, (ws) => {
+    if (cut) return ws.close();
+    ws.connectToServer();
+    sockets.add(ws);
+  });
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    window.glides = [];
+    Element.prototype.animate = function (frames, how) {
+      if (this.dataset.card) window.glides.push(`${this.dataset.card} ${Object.keys(frames[0])[0]}`);
+      return animate.call(this, frames, how);
+    };
+  });
+  const address = `${base}/w/${slug}/docs?view=stages`;
+  for (const who of [owner, other]) {
+    await who.page.goto(address);
+    await who.page.waitForSelector(".av-board-card");
+  }
+  const column = (v, on = page) => on.locator(`[data-column="stage:${v}"]`);
+  const cards = async (v) => (await column(v).locator("[data-card]").evaluateAll((els) => els.map((el) => el.dataset.card))).join(",");
+  const count = async (v) => Number(await column(v).locator(".av-board-count").textContent());
+  const settled = async () => {
+    // A board on the screen and nothing asked for a whole rest.
+    let last = -1;
+    await page.waitForLoadState("networkidle");
+    while (last !== reads) {
+      last = reads;
+      await page.waitForResponse((r) => r.url().includes("/docs-board"), { timeout: 3600 }).catch(() => {});
+    }
+  };
+  await settled();
+
+  // Of the other's: a column grown by More, the page scrolled, a card with
+  // the focus, and what is on screen the same element after.
+  if (touch) await column("done").locator(".av-board-all").click();
+  else await column("done").locator(".av-board-more").click();
+  await until("the whole column", async () => (await column("done").locator("[data-card]").count()) === 25);
+  await page.locator('[data-card="two"] a').focus();
+  await page.evaluate(() => {
+    const p = document.querySelector("#av-board-page");
+    p.scrollTop = 60;
+    window.kept = [p.scrollTop, document.querySelector("#av-board")];
+  });
+
+  const menuMove = async (doc, v) => {
+    await owner.page.locator(`#av-move-${doc}`).click();
+    await owner.page.locator(".av-board-menu [role^=menuitem]", { hasText: `stage:${v}` }).click();
+  };
+  let ownReads = 0;
+  owner.page.on("request", (r) => r.url().includes("/docs-board") && (ownReads += 1));
+  const began = Date.now();
+  await menuMove("three", "doing");
+  await until("the other's board to follow", async () => (await cards("doing")) === "three");
+  check(Date.now() - began < 3000 && (await cards("todo")) === "one,two", `a move by one is on the other's board (${Date.now() - began} ms after the click)`);
+  check(await page.evaluate(() => document.querySelector("#av-board-page").scrollTop === window.kept[0] && document.querySelector("#av-board") === window.kept[1]), "where they were scrolled to is kept");
+  check((await page.evaluate(() => window.glides)).includes("three transform"), "the card glides there");
+  check((await column("done").locator("[data-card]").count()) === 25, "and the pages loaded");
+  check((await page.evaluate(() => document.activeElement.closest("[data-card]")?.dataset.card)) === "two", "and the focus");
+  check(((await page.locator("#av-board-said").textContent()) || "").trim() === "", "nothing is said of it");
+  await menuMove("two", "doing");
+  await until("the focused card moved", async () => (await cards("doing")) === "two,three");
+  check((await page.evaluate(() => document.activeElement.closest("[data-card]")?.dataset.card)) === "two", "a card moved by another keeps the focus");
+  const mine = await owner.page.locator('[data-column="stage:doing"] [data-card]').evaluateAll((els) => els.map((el) => el.dataset.card).join(","));
+  check(mine === "two,three" && ownReads === 0, `the mover's own board has each once, and is not read again (${ownReads})`);
+
+  // Made, retagged, deleted, restored; a tag and the view.
+  await post("/docs", { title: "New one", body: "b", why: "w", tags: ["stage:doing"] });
+  await until("a doc made", async () => (await cards("doing")) === "new-one,two,three" && (await count("doing")) === 3);
+  check((await page.evaluate(() => window.glides)).includes("new-one opacity"), "a new card fades in");
+  await post("/docs/new-one/delete", { why: "w" });
+  await until("a doc deleted", async () => (await cards("doing")) === "two,three");
+  await post("/docs/new-one/undelete", { why: "w" });
+  await until("a doc restored", async () => (await cards("doing")).split(",").includes("new-one"));
+  await post("/doc-tags", { slug: "stage:later", description: "later", position: 4 });
+  await until("a tag made is a column", async () => (await column("later").count()) === 1);
+  await post("/doc-views/stages", { name: "Our stages" });
+  await until("the view renamed", async () => (await page.locator(".av-pane").innerText()).includes("Our stages"));
+  check(await page.evaluate(() => document.querySelector("#av-board") === window.kept[1]), "the board stayed up through all of it");
+  await shoot(page, `${width}-35-board-live`);
+
+  // An agent's twenty docs.
+  await settled();
+  const before = reads;
+  const burst = Date.now();
+  const { key } = await papi(owner, "POST", `${W}/agents/deployer`, {});
+  for (let i = 1; i <= 20; i++) {
+    const res = await owner.page.request.fetch(`${base}/api/workspaces/${slug}/agent/docs`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      data: JSON.stringify({ title: `Burst ${i}`, body: "b", why: "w", tags: ["stage:later"] }),
+    });
+    if (!res.ok()) throw new Error(`the agent's doc ${i}: ${res.status()} ${await res.text()}`);
+  }
+  await until("the burst on the board", async () => (await count("later")) === 20);
+  const lasted = Date.now() - burst;
+  await settled();
+  // One soon, then one in three seconds at most.
+  check(reads - before <= 2 + lasted / 3000, `twenty docs in ${lasted} ms: ${reads - before} reads of the board`);
+
+  // Under the hand, and under a menu.
+  const cdp = await other.ctx.newCDPSession(page);
+  const finger = (type, at) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+  const card = page.locator('[data-card="one"]');
+  await card.scrollIntoViewIfNeeded();
+  const b = await card.boundingBox();
+  const at = { x: b.x + 60, y: b.y + 20 };
+  if (touch) await finger("touchStart", at);
+  else {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 12, at.y + 4);
+  }
+  await page.waitForSelector(".av-board-ghost");
+  const held = reads;
+  await post("/docs/two/move", { from: "stage:doing", to: "stage:todo" });
+  await page.waitForResponse((r) => r.url().includes("/docs-board"), { timeout: 2500 }).catch(() => {});
+  check(reads === held && (await cards("todo")) === "one", "with a card in the hand, nothing moves");
+  if (touch) await finger("touchEnd");
+  else await page.mouse.up();
+  await until("the board after the hand", async () => (await cards("todo")) === "two,one");
+  check(true, "let go, the board follows");
+  await page.locator("#av-move-one").click();
+  await page.waitForSelector(".av-board-menu");
+  await post("/docs/two/move", { from: "stage:todo", to: "stage:doing" });
+  await page.waitForResponse((r) => r.url().includes("/docs-board"), { timeout: 4000 }).catch(() => {});
+  check((await cards("todo")) === "two,one" && (await page.locator(".av-board-menu").count()) === 1, "with a menu open, nothing moves");
+  await page.keyboard.press("Escape");
+  await until("the board after the menu", async () => (await cards("todo")) === "one");
+
+  // The socket drops, something is written, it returns.
+  cut = true;
+  for (const ws of sockets) ws.close();
+  await post("/docs/one/move", { from: "stage:todo", to: "stage:doing" });
+  check((await cards("todo")) === "one", "cut off, it hears nothing");
+  cut = false;
+  await until("the board to catch up", async () => (await cards("todo")) === "" && (await cards("doing")).split(",").includes("one"));
+  check(true, "back, it catches up by itself");
+
+  // The list behind it is as new as the board was.
+  await page.goto(address);
+  await page.waitForSelector(".av-board-card");
+  await post("/docs", { title: "Behind", body: "b", why: "w", tags: ["stage:todo"] });
+  await until("the board", async () => (await cards("todo")) === "behind");
+  await page.locator('[data-card="behind"] a').click();
+  if (!touch) {
+    await page.waitForSelector(".av-list .av-doc-row");
+    await until("the list beside a doc opened from the board", async () => (await page.locator(".av-list").innerText()).includes("Behind"));
+  }
+  for (const who of [owner, other]) {
+    check(who.errors.length === 0, `no page errors (${who.errors.join(" | ")})`);
+    await who.ctx.close();
+  }
+}
+
 // A file dragged over the page, and dropped, as the browser does it (a file
 // of this machine): a thread being written takes it; everywhere else there
 // is no "Drop images", and the page is still there after.
@@ -1290,6 +1483,8 @@ async function skills(browser) {
     await filters(browser, 390);
     await moves(browser, 1280);
     await moves(browser, 390);
+    await live(browser, 1280);
+    await live(browser, 390);
     await guards(browser);
     await drops(browser);
     await skills(browser);

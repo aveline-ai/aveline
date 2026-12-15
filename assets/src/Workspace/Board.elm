@@ -104,16 +104,16 @@ type alias Said =
 
 {-| Everything going on at a board. `landed`: the cards put somewhere here
 since the server last said what is there. `stale`: it is to be asked
-again once nothing is in the hand, open or unanswered. `turn` counts the
-answers, so a board asked for before one is known to be older.
+again once nothing is in the hand, open or unanswered; `asking`, it is.
+`turn` counts the answers, so a board asked for before one is known to be older.
 -}
 type alias Desk =
-    { hand : Hand, moves : List Move, landed : Set String, said : Maybe Said, stale : Bool, turn : Int }
+    { hand : Hand, moves : List Move, landed : Set String, said : Maybe Said, stale : Bool, asking : Bool, turn : Int }
 
 
 desk : Desk
 desk =
-    { hand = Still, moves = [], landed = Set.empty, said = Nothing, stale = False, turn = 0 }
+    { hand = Still, moves = [], landed = Set.empty, said = Nothing, stale = False, asking = False, turn = 0 }
 
 
 

@@ -326,6 +326,10 @@ heard value =
                 Ok "doc" ->
                     False
 
+                -- Nor a tag or a view of them.
+                Ok "docs" ->
+                    False
+
                 -- Nor does the workspace's logo.
                 Ok "logo" ->
                     False
