@@ -99,6 +99,11 @@ type alias Form =
 
     -- Whether anything in it was changed by hand.
     , touched : Bool
+
+    -- The save of it not answered yet, by its number: set aside, it is
+    -- still that answer's. Whether it was changed since it was sent.
+    , sent : Maybe Int
+    , newer : Bool
     }
 
 
@@ -116,6 +121,7 @@ type alias Model =
     -- view would have filled in, where a new view was begun already.
     , kept : List Form
     , offered : Maybe Form
+    , saves : Int
     }
 
 
@@ -132,15 +138,15 @@ type Msg
     | Sort String
     | Replace
     | Save
-    | Saved (Result Api.Error View)
+    | Saved Int (Result Api.Error View)
     | AskDelete Bool
     | Delete
-    | Deleted (Result Api.Error ())
+    | Deleted String (Result Api.Error ())
 
 
 init : Context -> ( Model, Cmd Msg )
 init ctx =
-    ( { views = Waiting, total = Nothing, board = Waiting, open = Set.empty, paging = Set.empty, form = Nothing, kept = [], offered = Nothing }, refresh ctx )
+    ( { views = Waiting, total = Nothing, board = Waiting, open = Set.empty, paging = Set.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
 
 
 {-| The views and their counts, asked again.
@@ -295,7 +301,7 @@ begun : Maybe Form -> Maybe Form
 begun =
     Maybe.andThen
         (\f ->
-            if f.original == Nothing && not f.touched then
+            if f.original == Nothing && not (worthKeeping f) then
                 Nothing
 
             else
@@ -303,8 +309,16 @@ begun =
         )
 
 
+{-| Half typed, or being saved (its answer may be a refusal to show).
+-}
+worthKeeping : Form -> Bool
+worthKeeping f =
+    f.touched || f.sent /= Nothing
+
+
 {-| The form of the view named (none: a new one's): the one begun, else
-`fresh`. Another that was half typed is set aside, not lost.
+`fresh`. Another that was half typed is set aside, not lost, and can be
+saved again when it is back.
 -}
 turnTo : Maybe String -> Maybe Form -> Model -> Model
 turnTo original fresh model =
@@ -320,7 +334,7 @@ turnTo original fresh model =
 
                 [] ->
                     fresh
-        , kept = List.filter .touched others
+        , kept = List.filter worthKeeping others |> List.map (\f -> { f | busy = False })
     }
 
 
@@ -350,7 +364,7 @@ saveAs on extra model =
             { turned
                 | offered =
                     -- The same but for its name: nothing else to start from.
-                    if { f | name = "", touched = False, busy = False, error = Nothing, deleting = False } == filled then
+                    if { f | name = "", touched = False, busy = False, error = Nothing, deleting = False, sent = Nothing, newer = False } == filled then
                         Nothing
 
                     else
@@ -365,10 +379,10 @@ formOf : Maybe View -> Form
 formOf view =
     case view of
         Just v ->
-            { original = Just v.slug, name = v.name, tags = v.tags, editedDays = v.editedDays, groupBy = v.groupBy, layout = v.layout, sort = v.sort, busy = False, error = Nothing, deleting = False, touched = False }
+            { original = Just v.slug, name = v.name, tags = v.tags, editedDays = v.editedDays, groupBy = v.groupBy, layout = v.layout, sort = v.sort, busy = False, error = Nothing, deleting = False, touched = False, sent = Nothing, newer = False }
 
         Nothing ->
-            { original = Nothing, name = "", tags = [], editedDays = Nothing, groupBy = Nothing, layout = "list", sort = "recent", busy = False, error = Nothing, deleting = False, touched = False }
+            { original = Nothing, name = "", tags = [], editedDays = Nothing, groupBy = Nothing, layout = "list", sort = "recent", busy = False, error = Nothing, deleting = False, touched = False, sent = Nothing, newer = False }
 
 
 {-| The views as they are now (`next`). An address that came before them
@@ -390,6 +404,21 @@ arrived ctx at next model =
                     show ctx at next
     in
     ( shown, cmd, Nothing )
+
+
+{-| Whether the address is a view's form.
+-}
+formAt : DocsAt -> Bool
+formAt at =
+    case at of
+        ViewNew ->
+            True
+
+        ViewEdit _ ->
+            True
+
+        _ ->
+            False
 
 
 {-| Whether the view named is the same in both, whatever its count.
@@ -472,7 +501,7 @@ update ctx at msg model =
             ( { model | form = Maybe.map f model.form }, Cmd.none, Nothing )
 
         typed f =
-            form (f >> (\g -> { g | touched = True }))
+            form (f >> (\g -> { g | touched = True, newer = True }))
     in
     case msg of
         GotViews result ->
@@ -625,21 +654,67 @@ update ctx at msg model =
                                                 ""
                                        )
                         in
-                        ( { model | form = Just { f | busy = True, error = Nothing } }
-                        , Api.post ctx.config url body (D.field "view" viewDecoder) Saved
+                        ( { model | form = Just { f | busy = True, error = Nothing, sent = Just (model.saves + 1), newer = False }, saves = model.saves + 1 }
+                        , Api.post ctx.config url body (D.field "view" viewDecoder) (Saved (model.saves + 1))
                         , Nothing
                         )
 
                 Nothing ->
                     ( model, Cmd.none, Nothing )
 
-        Saved result ->
+        Saved n result ->
+            -- The form open may be another by now: the answer is for the
+            -- one it was sent from, wherever that is.
+            let
+                its f =
+                    f.sent == Just n
+
+                each change =
+                    { model | form = Maybe.andThen change model.form, kept = List.filterMap change model.kept }
+            in
             case result of
                 Ok v ->
-                    ( { model | form = Nothing, offered = Nothing, views = put v model.views }, refresh ctx, path (DocView v.slug Nothing) )
+                    let
+                        -- Changed while it was saved: kept, an edit of the
+                        -- view it is now.
+                        saved f =
+                            if not (its f) then
+                                Just f
+
+                            else if f.newer then
+                                Just { f | original = Just v.slug, busy = False, sent = Nothing }
+
+                            else
+                                Nothing
+
+                        next =
+                            each saved
+                    in
+                    ( { next | views = put v model.views }
+                    , refresh ctx
+                    , if Maybe.map its model.form == Just True && formAt at then
+                        if next.form == Nothing then
+                            path (DocView v.slug Nothing)
+
+                        else
+                            path (ViewEdit v.slug)
+
+                      else
+                        Nothing
+                    )
 
                 Err e ->
-                    form (\f -> { f | busy = False, error = Just (Api.errorMessage e) })
+                    ( each
+                        (\f ->
+                            if its f then
+                                Just { f | busy = False, sent = Nothing, error = Just (Api.errorMessage e) }
+
+                            else
+                                Just f
+                        )
+                    , Cmd.none
+                    , Nothing
+                    )
 
         AskDelete on ->
             form (\f -> { f | deleting = on })
@@ -647,18 +722,50 @@ update ctx at msg model =
         Delete ->
             case model.form |> Maybe.andThen .original of
                 Just slug ->
-                    ( model, Api.post ctx.config (ctx.config.apiBase ++ "/doc-views/" ++ slug ++ "/delete") (Enc.object []) (D.succeed ()) Deleted, Nothing )
+                    ( model, Api.post ctx.config (ctx.config.apiBase ++ "/doc-views/" ++ slug ++ "/delete") (Enc.object []) (D.succeed ()) (Deleted slug), Nothing )
 
                 Nothing ->
                     ( model, Cmd.none, Nothing )
 
-        Deleted result ->
+        Deleted slug result ->
+            let
+                its f =
+                    f.original == Just slug
+
+                eachForm change =
+                    { model | form = Maybe.map change model.form, kept = List.map change model.kept }
+            in
             case result of
                 Ok () ->
-                    ( { model | form = Nothing }, refresh ctx, path DocList )
+                    ( { model
+                        | form =
+                            if Maybe.map its model.form == Just True then
+                                Nothing
+
+                            else
+                                model.form
+                        , kept = List.filter (its >> not) model.kept
+                      }
+                    , refresh ctx
+                    , if at == ViewEdit slug then
+                        path DocList
+
+                      else
+                        Nothing
+                    )
 
                 Err e ->
-                    form (\f -> { f | error = Just (Api.errorMessage e) })
+                    ( eachForm
+                        (\f ->
+                            if its f then
+                                { f | error = Just (Api.errorMessage e) }
+
+                            else
+                                f
+                        )
+                    , Cmd.none
+                    , Nothing
+                    )
 
 
 

@@ -32,6 +32,8 @@ suite =
         , filterMenu
         , viewsMenu
         , saving
+        , saves
+        , again
         ]
 
 
@@ -541,4 +543,116 @@ saving =
                     , visit ViewNew >> visit (ViewEdit "runs") >> form >> Maybe.map .name >> Expect.equal (Just "Run books")
                     ]
                     edited
+        ]
+
+
+{-| Edit a view, Save, and another form before the answer.
+-}
+saves : Test
+saves =
+    let
+        typed name =
+            step (ViewsMsg (V.Name name))
+
+        sent =
+            start (ViewEdit "runs") |> typed "Run books" |> step (ViewsMsg V.Save)
+
+        n =
+            sent.views.saves
+
+        aside =
+            sent |> visit ViewNew |> typed "Mine"
+
+        form =
+            .views >> .form >> Maybe.map (\f -> ( f.name, f.busy, f.error ))
+
+        ok =
+            ViewsMsg (V.Saved n (Ok (view "runs" "Run books" [ "runbook" ])))
+
+        refused =
+            ViewsMsg (V.Saved n (Err (Api.ApiError { code = "taken", message = "Taken." })))
+    in
+    describe "a save answered after another form is opened"
+        [ test "saved: the form open keeps its words and can be saved, nobody is moved, and the saved one is done" <|
+            \_ ->
+                Expect.all
+                    [ form >> Expect.equal (Just ( "Mine", False, Nothing ))
+                    , step ok >> form >> Expect.equal (Just ( "Mine", False, Nothing ))
+                    , goes ok >> Expect.equal Nothing
+                    , step ok >> .views >> .kept >> Expect.equal []
+                    ]
+                    aside
+        , test "set aside, it is not stuck saving" <|
+            \_ -> aside |> visit (ViewEdit "runs") |> form |> Expect.equal (Just ( "Run books", False, Nothing ))
+        , test "refused: said on its own form, not the one open" <|
+            \_ ->
+                Expect.all
+                    [ step refused >> form >> Expect.equal (Just ( "Mine", False, Nothing ))
+                    , step refused >> visit (ViewEdit "runs") >> form >> Expect.equal (Just ( "Run books", False, Just "Taken." ))
+                    ]
+                    aside
+        , test "with its own form still open it goes to the view; changed meanwhile, the words stay" <|
+            \_ ->
+                Expect.all
+                    [ goes ok >> Expect.equal (Just "/workspace/docs?view=runs")
+                    , step ok >> form >> Expect.equal Nothing
+                    , typed "Run books 2" >> goes ok >> Expect.equal (Just "/workspace/docs/views/runs/edit")
+                    , typed "Run books 2" >> step ok >> form >> Expect.equal (Just ( "Run books 2", False, Nothing ))
+                    , step refused >> form >> Expect.equal (Just ( "Run books", False, Just "Taken." ))
+                    ]
+                    sent
+        , test "answered while a doc is read, it moves nobody" <|
+            \_ -> sent |> visit (DocPage "deploys") |> Expect.all [ goes ok >> Expect.equal Nothing, step ok >> form >> Expect.equal Nothing ]
+        , test "a view deleted takes its own form alone" <|
+            \_ ->
+                Expect.all
+                    [ step (ViewsMsg (V.Deleted "runs" (Ok ()))) >> form >> Expect.equal (Just ( "Mine", False, Nothing ))
+                    , goes (ViewsMsg (V.Deleted "runs" (Ok ()))) >> Expect.equal Nothing
+                    , step (ViewsMsg (V.Deleted "runs" (Ok ()))) >> .views >> .kept >> Expect.equal []
+                    ]
+                    aside
+        ]
+
+
+again : Test
+again =
+    let
+        failed at =
+            start at |> (\m -> step (GotList m.asked False (Err Api.NetworkError)) m)
+    in
+    describe "asked again"
+        [ test "a list that did not come has Retry, and waits again once pressed" <|
+            \_ ->
+                let
+                    model =
+                        failed DocList
+                in
+                Expect.all
+                    [ \_ -> model |> rail |> Query.find [ id "av-docs-retry" ] |> Event.simulate Event.click |> Event.expect Retry
+                    , \_ -> model |> step Retry |> .asked |> Expect.equal (model.asked + 1)
+                    , \_ -> model |> step Retry |> missing "av-docs-error"
+                    ]
+                    ()
+        , test "the view shown, picked again when its docs did not come, asks; when they did, it does not" <|
+            \_ ->
+                let
+                    pick m =
+                        Menus.choices m.views m.viewSlug |> List.filter .current |> List.head |> Maybe.map (\c -> (step (PickView c) m).asked - m.asked)
+                in
+                Expect.all
+                    [ \_ -> failed (DocView "api" Nothing) |> pick |> Expect.equal (Just 1)
+                    , \_ -> start (DocView "api" Nothing) |> answer [ item ] (counts 1 1 []) |> pick |> Expect.equal (Just 0)
+                    ]
+                    ()
+        , test "the line's number is the rows' own: newer counts are Filter's" <|
+            \_ ->
+                let
+                    open =
+                        start (DocView "api" Nothing) |> answer [ item, item ] (counts 2 2 [ ( "decision", 1 ) ]) |> step (OpenFilter False) |> recounted (counts 3 3 [ ( "decision", 2 ) ])
+                in
+                Expect.all
+                    [ rail >> Query.find [ id "av-on-count" ] >> Query.has [ text "2 docs" ]
+                    , rail >> Query.find [ id "av-tag-opt-decision" ] >> Query.has [ text "2" ]
+                    ]
+                    open
         ]

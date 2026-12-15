@@ -309,6 +309,8 @@ view as it is now (`view`), and the rail goes by that; when the views are
 asked again (their menu opened, a view or a tag saved) and the one shown
 has changed, or is gone, its list is asked again too, the rows dimmed
 until it answers. A view that is gone is "No such view".
+A list that did not come says why, with Retry; the view shown, picked
+again, asks it again too.
 
 - **The views** (`#av-views-button`): All docs and each view with its
   count, a board marked, New view, and Edit view on one. A `menu`: the
@@ -329,7 +331,9 @@ until it answers. A view that is gone is "No such view".
   settings' too); every other tag adds up, all of them asked. A finger
   that opens it leaves the box, and so the keyboard, alone.
 - **What is on**: a chip a tag, wrapping, a press takes it off; then
-  "5 of 30 docs", Save as view and Clear (the tags and the search). A
+  "5 of 30 docs", Save as view and Clear (the tags and the search). The
+  number came with the rows under it; the newer counts that opening Filter
+  asks for are its list's alone. A
   view's own tags and "edited within 30 days" stay in sight before them,
   plain, as nothing here takes them off; with nothing added, they, how
   many docs, and List | Board when it groups. A search of every doc shows
@@ -341,7 +345,8 @@ until it answers. A view that is gone is "No such view".
   in it is changed it is kept, as every view's form half typed is, until
   it is saved or the page is loaded again. Save as view then never writes
   over it: the form says "You had started this view." and offers to start
-  from what filters the docs now.
+  from what filters the docs now. A save answered after another form is
+  opened is for its own form: the one open keeps its words.
 - A menu closes on a press outside (a clear layer over everything),
   Escape, the focus leaving it, or another address, and the focus goes
   back to its button. Each hangs over the list, so opening one moves

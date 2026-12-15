@@ -610,6 +610,19 @@ async function filters(browser, width) {
   await page.click("#av-views-view-web-decisions");
   await until("the view", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
 
+  // A list that does not come has Retry; the number over the rows is theirs.
+  await page.route(/\/docs\?.*counts=1/, (r) => r.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+  await page.click("#av-views-button");
+  await page.click("#av-views-all");
+  await page.waitForSelector("#av-docs-retry");
+  await page.unroute(/\/docs\?.*counts=1/);
+  await page.click("#av-docs-retry");
+  await page.waitForSelector("#av-docs-more");
+  check((await focused()) === "av-filter", "a list that failed, asked again by its Retry");
+  await page.click("#av-views-button");
+  await page.click("#av-views-view-web-decisions");
+  await until("the view", async () => (await title()) === "Web decisions" && (await count()) === "18 docs");
+
   // Manage tags, and the way back to the same docs.
   await page.click("#av-filter");
   await page.click("#av-tags-manage");
