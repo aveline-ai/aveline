@@ -145,8 +145,8 @@ is the unknown answer, as one that names nothing.
 
 | door | body | answer |
 |---|---|---|
-| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total, tag_counts}` ("Counts", below); with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
-| `GET docs?view=&column=&offset=&q=&tag=&counts=` | | a view's docs: `{docs, more, count}`, with `counts=1` (and no `column`) also `{total, tag_counts}` |
+| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total}` and, without `q`, `tag_counts` ("Counts", below); with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
+| `GET docs?view=&column=&offset=&q=&tag=&counts=` | | a view's docs: `{docs, more, view, count}` (`view` as it is now), with `counts=1` (and no `column`) also `total` and, without `q`, `tag_counts` |
 | `GET docs/:doc?v=&section=` | | `{doc}` (people: with `mentions` and `links`), or `{section}` |
 | `GET docs/:doc/history?before=` | | `{doc: {slug, title, latest, orientation, deleted}, versions, more}` |
 | `POST docs` | `{title, body, summary?, tags?, questions?, why, thread?}` | `{doc}` (`thread`: an agent's quiet line) |
@@ -169,7 +169,8 @@ it; or `library`, the starter orientation), `why` and `at_ms`; a tag and
 a view return who changed them last (`by`, and a view's `who`). The
 orientation is seeded per workspace on its first read. Search runs with
 the Workshop's limits: 60 a minute a caller, two at a time a node
-(`search_busy`), a 2 s statement timeout (`search_slow`), 200 characters.
+(`search_busy`), a 2 s statement timeout (`search_slow`), 200 characters,
+no NUL byte (422).
 
 **Counts.** A list asked with `counts=1` says how many docs there are,
 whatever its page shows: `total` before the search and the tags (every
@@ -180,8 +181,13 @@ place (a doc carries one a scope); a tag missing from the map would leave
 none. The orientation counts as the doc it is. All of it is one statement
 (`Aveline.Docs.Tallies`) over the rows the list itself reads, this
 workspace's current, undeleted docs, so a count never speaks of a doc its
-reader could not list. Without `counts` no answer changes; `GET
-doc-views` always has its counts.
+reader could not list. A search has no `tag_counts`: it asks for every
+word, or for any word when no doc has them all, by the tags that are on,
+so one more tag can change which and its count would not be its list's.
+A count is an extra: one that fails or takes more than a second is left
+out (`count`, `total` and `tag_counts` all absent), and the docs stand.
+Without `counts` no answer changes; `GET doc-views` always has its counts
+(absent, with `total`, when they could not be had).
 
 A list narrowed by tags holds the orientation when it carries them, as a
 search and a view always did.

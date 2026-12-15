@@ -34,7 +34,7 @@ suite =
             , ( ( [], "zzz" ), [] )
             ]
         , table "the line: how many of how many"
-            (\( narrowed, best, ( count, total ) ) -> T.line { narrowed = narrowed, best = best } { count = count, total = total, tags = Dict.empty })
+            (\( narrowed, best, ( count, total ) ) -> T.line { narrowed = narrowed, best = best } { count = count, total = total, tags = Nothing })
             [ ( ( True, Nothing, ( 5, 30 ) ), "5 of 30 docs" )
             , ( ( True, Nothing, ( 1, 1 ) ), "1 of 1 doc" )
             , ( ( False, Nothing, ( 6, 6 ) ), "6 docs" )
@@ -48,7 +48,7 @@ suite =
                     , fixed = [ "area:api" ]
                     , tally =
                         if counted then
-                            Just { count = 2, total = 9, tags = Dict.fromList [ ( "decision", 1 ), ( "area:api", 2 ) ] }
+                            Just { count = 2, total = 9, tags = Just (Dict.fromList [ ( "decision", 1 ), ( "area:api", 2 ) ]) }
 
                         else
                             Nothing
@@ -83,8 +83,9 @@ suite =
             (D.decodeString T.tallyDecoder >> Result.toMaybe)
             [ ( "{\"docs\":[]}", Just Nothing )
             , ( "{\"count\":4}", Just Nothing )
-            , ( "{\"count\":4,\"total\":9,\"tag_counts\":{\"decision\":4}}", Just (Just { count = 4, total = 9, tags = Dict.fromList [ ( "decision", 4 ) ] }) )
-            , ( "{\"tag_counts\":{\"decision\":4}}", Nothing )
+            , ( "{\"count\":4,\"total\":9,\"tag_counts\":{\"decision\":4}}", Just (Just { count = 4, total = 9, tags = Just (Dict.fromList [ ( "decision", 4 ) ]) }) )
+            , ( "{\"count\":4,\"total\":9}", Just (Just { count = 4, total = 9, tags = Nothing }) )
+            , ( "{\"total\":9}", Nothing )
             , ( "{\"count\":4,\"total\":9,\"tag_counts\":[]}", Nothing )
             ]
         ]

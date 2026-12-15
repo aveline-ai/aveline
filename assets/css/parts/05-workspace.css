@@ -1221,14 +1221,18 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-on-count { font-variant-numeric: tabular-nums; }
 .av-on-line .av-link-btn { position: relative; font-size: var(--fs-sm); font-weight: 600; }
 .av-on-view { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.av-on-view .av-doc-tag { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); }
+.av-on-view .av-doc-tag, .av-on-chips .av-doc-tag { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); }
+/* A view's own, beside what was added on top: plain, with nothing to press. */
+.av-on-chips { align-items: center; }
+.av-on-chips .av-doc-tag, .av-on-days { margin-right: 4px; }
+.av-on-days { font-size: var(--fs-sm); color: var(--fg-muted); }
 .av-on-line .av-seg { height: 30px; padding: 2px; }
 .av-on-line .av-layout-seg .av-seg-btn { height: 26px; padding: 0 10px; }
 .av-rail-title:focus-visible, .av-filter:focus-visible, .av-on-chip:focus-visible, .av-on-line .av-link-btn:focus-visible, .av-tagpick-foot .av-link-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* A change to the filter still being asked: the last rows, dimmed once it
    takes longer than a moment. */
-#av-docs-rows { transition: opacity var(--motion-fast) var(--motion-ease); }
-#av-docs-rows.is-settling { opacity: 0.5; transition-delay: 150ms; }
+#av-docs-rows, .av-on-count { transition: opacity var(--motion-fast) var(--motion-ease); }
+#av-docs-rows.is-settling, .av-on-count.is-settling { opacity: 0.5; transition-delay: 150ms; }
 /* The tags to filter by. It hangs under Filter; where the rail is short (a
    phone on its side, the keyboard up) it slides up over the head, so a few
    tags always show. */

@@ -304,27 +304,44 @@ docs (`/docs`) changes the view, and a change starts clean: no tag, no
 search. Views are in the address, the tags added on top are not; a doc's
 address loaded afresh is All docs.
 
+The rail and its rows are always of one filter. A view's list names the
+view as it is now (`view`), and the rail goes by that; when the views are
+asked again (their menu opened, a view or a tag saved) and the one shown
+has changed, or is gone, its list is asked again too, the rows dimmed
+until it answers. A view that is gone is "No such view".
+
 - **The views** (`#av-views-button`): All docs and each view with its
   count, a board marked, New view, and Edit view on one. A `menu`: the
   arrows, Home, End and a first letter move, Enter or Space goes, Escape
-  and Tab close. The view shown, picked again, drops what was added.
+  and Tab close. The view shown, picked again, drops what was added. A
+  view picked gives the focus back to the title; New view and Edit view
+  give it to the form's name.
 - **Filter** (`#av-filter`, its number the tags on): a box to find a tag
   over the tags by scope, "Other" last, each with how many docs there
   would be with it on. What was on when it opened leads ("On"); a tag
-  picked since keeps its place, and the list stays open. A tag that would
-  leave no doc is drawn faint and cannot be picked; a view's own tags are
-  on and stay on. A doc carries one tag a scope, so a tag takes the place
+  picked since keeps its place, and the list stays open. Opening it asks
+  the tags and the counts again. A tag that would leave no doc is drawn
+  faint and cannot be picked, but only by a count of what is on now
+  (`counted`): with none, or while it is asked, every tag can be. A search
+  has no counts by tag (docs/api.md, "Counts"), so nothing is refused
+  then. A view's own tags are on and stay on. A doc carries one tag a scope, so a tag takes the place
   of another of its scope (`TagFilter.toggle`, the editor's and a view's
   settings' too); every other tag adds up, all of them asked. A finger
   that opens it leaves the box, and so the keyboard, alone.
 - **What is on**: a chip a tag, wrapping, a press takes it off; then
-  "5 of 30 docs", Save as view and Clear (the tags and the search). On a
-  view with nothing added: its own tags, plain, how many docs, and
-  List | Board when it groups. A search of every doc shows its best 20, so
-  with a tag on it says "Best 20 of 36 docs".
+  "5 of 30 docs", Save as view and Clear (the tags and the search). A
+  view's own tags and "edited within 30 days" stay in sight before them,
+  plain, as nothing here takes them off; with nothing added, they, how
+  many docs, and List | Board when it groups. A search of every doc shows
+  its best 20, so with a tag on it says "Best 20 of 36 docs"; from a key
+  typed until its answer there is no number.
 - **Save as view** is always a new view: its form starts with the view's
-  tags and the rest of its settings, plus the tags added. Changing the
-  view itself is Edit view.
+  settings (its layout too) and the tags added on top. Changing the view
+  itself is Edit view. Left as it came, the form is dropped; once anything
+  in it is changed it is kept, as every view's form half typed is, until
+  it is saved or the page is loaded again. Save as view then never writes
+  over it: the form says "You had started this view." and offers to start
+  from what filters the docs now.
 - A menu closes on a press outside (a clear layer over everything),
   Escape, the focus leaving it, or another address, and the focus goes
   back to its button. Each hangs over the list, so opening one moves
@@ -332,7 +349,8 @@ address loaded afresh is All docs.
   the tags slide up over the head.
 
 The counts are the server's (`counts=1`, docs/api.md), so they hold past
-the page of 50; without them (an older server) the rail leaves them out.
+the page of 50; without them (an older server, or a count that failed) the
+rail leaves them out.
 
 ## The config (`Workspace.Config`)
 

@@ -5,6 +5,7 @@ module Workspace.TagFilter exposing
     , groups
     , line
     , move
+    , optional
     , pickable
     , scope
     , scopes
@@ -25,24 +26,41 @@ import Json.Decode as D
 
 {-| A list's counts (docs/api.md, "Counts"): every doc before anything
 narrows it, how many there are now, and how many there would be with each
-tag on too (a tag left out: none).
+tag on too (a tag left out: none). A search has none by tag: one more tag
+can change whether every word or any word is asked for.
 -}
 type alias Tally =
-    { count : Int, total : Int, tags : Dict String Int }
+    { count : Int, total : Int, tags : Maybe (Dict String Int) }
 
 
 {-| The counts in a list's answer; none when it has none (an older
-server). A view's answer has always had a `count`, so `tag_counts` says
-the rest is there.
+server, or they could not be had). A view's answer has always had a
+`count`, so `total` says they are there.
 -}
 tallyDecoder : D.Decoder (Maybe Tally)
 tallyDecoder =
-    D.maybe (D.field "tag_counts" D.value)
+    optional "total" D.int
+        |> D.andThen
+            (\present ->
+                case present of
+                    Just total ->
+                        D.map Just (D.map2 (\count each -> { count = count, total = total, tags = each }) (D.field "count" D.int) (optional "tag_counts" (D.dict D.int)))
+
+                    Nothing ->
+                        D.succeed Nothing
+            )
+
+
+{-| A field a newer server adds: none when absent, refused when wrong.
+-}
+optional : String -> D.Decoder a -> D.Decoder (Maybe a)
+optional name decoder =
+    D.maybe (D.field name D.value)
         |> D.andThen
             (\present ->
                 case present of
                     Just _ ->
-                        D.map Just (D.map3 Tally (D.field "count" D.int) (D.field "total" D.int) (D.field "tag_counts" (D.dict D.int)))
+                        D.map Just (D.field name decoder)
 
                     Nothing ->
                         D.succeed Nothing
@@ -138,7 +156,8 @@ groups { pinned, find } tags =
 
 
 {-| Whether a tag can be picked in the Filter list: one that is on can
-(off); a view's own cannot, nor one that would leave no doc.
+(off); a view's own cannot, nor one that would leave no doc by a count of
+what is on now (`tally`: none when that is not known).
 -}
 pickable : { on : List String, fixed : List String, tally : Maybe Tally } -> String -> Bool
 pickable { on, fixed, tally } tag =
@@ -146,7 +165,7 @@ pickable { on, fixed, tally } tag =
         False
 
     else
-        List.member tag on || Maybe.map (.tags >> Dict.member tag) tally /= Just False
+        List.member tag on || Maybe.map (Dict.member tag) (Maybe.andThen .tags tally) /= Just False
 
 
 {-| How many, said once: "5 of 30 docs" when something narrows the list,

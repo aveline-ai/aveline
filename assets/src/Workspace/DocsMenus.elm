@@ -5,6 +5,7 @@ module Workspace.DocsMenus exposing
     , choices
     , filterButton
     , filterPanel
+    , known
     , picked
     , scrim
     , viewsButton
@@ -346,12 +347,13 @@ filterButton b =
 
 {-| The tags to filter by: a box to find one, the tags in their groups
 with how many docs each would leave, Manage tags and Clear. A view's own
-tags (`fixed`) are on and stay on.
+tags (`fixed`) are on and stay on. `counted`: `tally` is of what is on now.
 -}
 filterPanel :
     { on : List String
     , fixed : List String
     , tally : Maybe Tally
+    , counted : Bool
     , pick : String -> msg
     , find : String -> msg
     , key : Key -> msg
@@ -452,7 +454,7 @@ filterPanel c picker tags =
 
 
 groupView :
-    { c | on : List String, fixed : List String, tally : Maybe Tally, pick : String -> msg, idle : msg }
+    { c | on : List String, fixed : List String, tally : Maybe Tally, counted : Bool, pick : String -> msg, idle : msg }
     -> Maybe String
     -> TagFilter.Group { a | slug : String, color : String, description : String }
     -> Html msg
@@ -467,8 +469,19 @@ groupView c atSlug group =
         )
 
 
+{-| The counts a tag may be refused by: none while they are asked again.
+-}
+known : { c | tally : Maybe Tally, counted : Bool } -> Maybe Tally
+known c =
+    if c.counted then
+        c.tally
+
+    else
+        Nothing
+
+
 optionView :
-    { c | on : List String, fixed : List String, tally : Maybe Tally, pick : String -> msg, idle : msg }
+    { c | on : List String, fixed : List String, tally : Maybe Tally, counted : Bool, pick : String -> msg, idle : msg }
     -> Maybe String
     -> { a | slug : String, color : String, description : String }
     -> Html msg
@@ -481,15 +494,20 @@ optionView c atSlug tag =
             fixed || List.member tag.slug c.on
 
         count =
-            Maybe.map (.tags >> Dict.get tag.slug >> Maybe.withDefault 0) c.tally
+            c.tally |> Maybe.andThen .tags |> Maybe.map (Dict.get tag.slug >> Maybe.withDefault 0)
 
+        -- What it looks like is the last count's; what it refuses, only a
+        -- count of what is on now: nothing flickers while that is asked.
         open =
-            TagFilter.pickable { on = c.on, fixed = c.fixed, tally = c.tally } tag.slug
+            TagFilter.pickable { on = c.on, fixed = c.fixed, tally = known c } tag.slug
+
+        none =
+            not on && count == Just 0
     in
     Html.button
         [ A.type_ "button"
         , class "av-tagpick-opt"
-        , classList [ ( "is-on", on ), ( "is-none", not open && not fixed ), ( "is-at", atSlug == Just tag.slug ) ]
+        , classList [ ( "is-on", on ), ( "is-none", none ), ( "is-at", atSlug == Just tag.slug ) ]
         , id ("av-tag-opt-" ++ tag.slug)
         , A.attribute "role" "option"
         , A.attribute "tabindex" "-1"

@@ -149,10 +149,11 @@ type alias Answer =
 
 
 {-| An answer to the list: its rows, where the next page starts, the docs
-whose questions match, and how many there are (a first page's alone).
+whose questions match, how many there are (a first page's alone), and the
+view they are the docs of, as it is now.
 -}
 type alias Page =
-    { docs : List Item, more : Maybe String, answers : List Answer, tally : Maybe Tally }
+    { docs : List Item, more : Maybe String, answers : List Answer, tally : Maybe Tally, view : Maybe V.View }
 
 
 type alias Version =
@@ -224,10 +225,12 @@ type alias Model =
     , filter : List String
     , asked : Int
 
-    -- How many docs there are, and what each tag would leave; whether a
-    -- change to the filter is still being asked (the rows shown are the
-    -- last ones).
+    -- How many docs there are, and what each tag would leave; whether
+    -- that is of what is on now (`counted`: not while it is asked again);
+    -- whether a change to the filter is still being asked (the rows shown
+    -- are the last ones).
     , tally : Maybe Tally
+    , counted : Bool
     , settling : Bool
     , menu : Menu
     , list : Load (List Item)
@@ -259,6 +262,7 @@ type alias Model =
 
 type Msg
     = GotList Int Bool (Result Api.Error Page)
+    | GotCounts Int (Result Api.Error Page)
     | GotTags (Result Api.Error (List Tag))
     | GotDoc ( String, Maybe Int ) (Result Api.Error Doc)
     | GotHistory String (Result Api.Error History)
@@ -327,6 +331,7 @@ init ctx at =
             , filter = []
             , asked = 0
             , tally = Nothing
+            , counted = False
             , settling = False
             , menu = Closed
             , list = Waiting
@@ -412,7 +417,7 @@ refetch : Context -> Model -> ( Model, Cmd Msg )
 refetch ctx model =
     let
         next =
-            { model | asked = model.asked + 1, loadingMore = False }
+            { model | asked = model.asked + 1, loadingMore = False, counted = False }
     in
     ( next, fetchList ctx next False )
 
@@ -580,6 +585,23 @@ detailOpen model =
 
 fetchList : Context -> Model -> Bool -> Cmd Msg
 fetchList ctx model more =
+    askList ctx model more (GotList model.asked more)
+
+
+{-| How many docs there are now, the rows left as they are. A search has
+no count a tag to ask for.
+-}
+fetchCounts : Context -> Model -> Cmd Msg
+fetchCounts ctx model =
+    if String.trim model.query == "" then
+        askList ctx model False (GotCounts model.asked)
+
+    else
+        Cmd.none
+
+
+askList : Context -> Model -> Bool -> (Result Api.Error Page -> Msg) -> Cmd Msg
+askList ctx model more toMsg =
     let
         q =
             [ if String.trim model.query == "" then
@@ -620,7 +642,7 @@ fetchList ctx model more =
                     "?" ++ q
                )
         )
-        (D.map4 Page
+        (D.map5 Page
             (D.field "docs" (D.list itemDecoder))
             (D.field "more" (D.nullable D.string))
             (D.oneOf
@@ -629,8 +651,9 @@ fetchList ctx model more =
                 ]
             )
             TagFilter.tallyDecoder
+            (TagFilter.optional "view" V.viewDecoder)
         )
-        (GotList model.asked more)
+        toMsg
 
 
 {-| How long the search box waits after the last key before it asks, in
@@ -880,34 +903,38 @@ update ctx msg model =
             else
                 case result of
                     Ok found ->
-                        ( { model
-                            | answers =
-                                if more then
-                                    model.answers
+                        -- An older page of a view that has changed since is
+                        -- of other docs than the rows over it.
+                        told ctx
+                            more
+                            found.view
+                            model
+                            { model
+                                | answers =
+                                    if more then
+                                        model.answers
 
-                                else
-                                    found.answers
-                            , tally =
-                                if more then
-                                    model.tally
+                                    else
+                                        found.answers
+                                , tally =
+                                    if more then
+                                        model.tally
 
-                                else
-                                    found.tally
-                            , list =
-                                case ( more, model.list ) of
-                                    ( True, Got old ) ->
-                                        Got (old ++ found.docs)
+                                    else
+                                        found.tally
+                                , counted = not more || model.counted
+                                , list =
+                                    case ( more, model.list ) of
+                                        ( True, Got old ) ->
+                                            Got (old ++ found.docs)
 
-                                    _ ->
-                                        Got found.docs
-                            , more = found.more
-                            , loadingMore = False
-                            , settling = False
-                            , viewGone = False
-                          }
-                        , Cmd.none
-                        , Nothing
-                        )
+                                        _ ->
+                                            Got found.docs
+                                , more = found.more
+                                , loadingMore = False
+                                , settling = False
+                                , viewGone = False
+                            }
 
                     Err e ->
                         ( { model
@@ -921,6 +948,22 @@ update ctx msg model =
                         , Cmd.none
                         , Nothing
                         )
+
+        GotCounts asked result ->
+            if asked /= model.asked then
+                ( model, Cmd.none, Nothing )
+
+            else
+                case result of
+                    Ok found ->
+                        told ctx True found.view model { model | tally = found.tally, counted = True }
+
+                    Err e ->
+                        if model.viewSlug /= Nothing && Api.errorCode e == "not_found" then
+                            again ctx model
+
+                        else
+                            ( model, Cmd.none, Nothing )
 
         GotTags result ->
             ( { model
@@ -993,8 +1036,9 @@ update ctx msg model =
 
         Typed words ->
             let
+                -- How many is of the words before: not said of these.
                 next =
-                    { model | query = words, asked = model.asked + 1 }
+                    { model | query = words, asked = model.asked + 1, tally = Nothing, counted = False }
             in
             if String.trim words == "" then
                 ( next, fetchList ctx next False, Nothing )
@@ -1017,7 +1061,7 @@ update ctx msg model =
                 |> alongside (ctx.focus "av-filter")
 
         ClearFilter ->
-            filtered ctx [] { model | query = "" }
+            cleared ctx model
                 |> alongside
                     (ctx.focus
                         (case model.menu of
@@ -1047,7 +1091,9 @@ update ctx msg model =
             )
 
         OpenFilter byTouch ->
-            ( { model | menu = FilterOpen { find = "", at = Nothing, pinned = model.filter } }
+            -- The tags and their counts are asked again: they may be old,
+            -- and until they come no tag is refused by them.
+            ( { model | menu = FilterOpen { find = "", at = Nothing, pinned = model.filter }, counted = False }
             , Cmd.batch
                 [ ctx.focus
                     (if byTouch then
@@ -1057,6 +1103,7 @@ update ctx msg model =
                         "av-tag-find"
                     )
                 , fetchTags ctx
+                , fetchCounts ctx model
                 ]
             , Nothing
             )
@@ -1112,17 +1159,28 @@ update ctx msg model =
             let
                 closed =
                     { model | menu = Closed }
+
+                -- The row goes with the menu: back to its button, or on to
+                -- the form it opens.
+                focus =
+                    ctx.focus
+                        (if choice.act then
+                            "av-view-name"
+
+                         else
+                            "av-views-button"
+                        )
             in
             -- The one shown already: its own docs again, nothing on top.
             -- (Any other is its address's, `show`.)
             if choice.current && (model.filter /= [] || model.query /= "") then
-                filtered ctx [] { closed | query = "" }
+                cleared ctx closed |> alongside focus
 
             else
-                ( closed, Cmd.none, Nothing )
+                ( closed, focus, Nothing )
 
         SaveAsView ->
-            ( { model | views = V.saveAs (model.viewSlug |> Maybe.andThen (V.current model.views)) model.filter model.views }
+            ( { model | views = V.saveAs (viewShown model) model.filter model.views }
             , ctx.focus "av-view-name"
             , go ViewNew
             )
@@ -1228,12 +1286,12 @@ update ctx msg model =
                         drafts =
                             Dict.remove key model.drafts
 
-                        next =
-                            { model | drafts = drafts, doc = Got d, docKey = Just ( d.slug, Nothing ), newer = Nothing, asked = model.asked + 1 }
+                        ( next, cmd ) =
+                            refetch ctx { model | drafts = drafts, doc = Got d, docKey = Just ( d.slug, Nothing ), newer = Nothing }
                     in
                     ( next
                     , Cmd.batch
-                        [ fetchList ctx next False
+                        [ cmd
                         , fetchTags ctx
                         , if unsaved next then
                             Cmd.none
@@ -1338,11 +1396,11 @@ update ctx msg model =
             case result of
                 Ok d ->
                     let
-                        next =
-                            { model | doc = Got d, docKey = Just ( d.slug, Nothing ), deleting = Nothing, acting = False, newer = Nothing, asked = model.asked + 1 }
+                        ( next, cmd ) =
+                            refetch ctx { model | doc = Got d, docKey = Just ( d.slug, Nothing ), deleting = Nothing, acting = False, newer = Nothing }
                     in
                     ( next
-                    , fetchList ctx next False
+                    , cmd
                     , case model.at of
                         DocPage _ ->
                             Nothing
@@ -1442,10 +1500,10 @@ update ctx msg model =
                             else
                                 t
 
-                        next =
-                            { model | filter = List.map renamed model.filter, tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False }, asked = model.asked + 1 }
+                        ( next, cmd ) =
+                            refetch ctx { model | filter = List.map renamed model.filter, tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False } }
                     in
-                    ( next, Cmd.batch [ fetchTags ctx, fetchList ctx next False ], Nothing )
+                    ( next, Cmd.batch [ fetchTags ctx, Cmd.map ViewsMsg (V.refresh (vctx ctx)), cmd ], Nothing )
 
                 Err e ->
                     ( { model | tagForm = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.tagForm }, Cmd.none, Nothing )
@@ -1458,20 +1516,16 @@ update ctx msg model =
                 next =
                     { model | views = views }
 
-                -- The view the list shows was changed: its docs again.
-                ( done, again ) =
-                    case m of
-                        V.Saved (Ok v) ->
-                            if Just v.slug == model.viewSlug then
-                                refetch ctx next
+                ( done, more, _ ) =
+                    -- The view the list shows is another now, changed here
+                    -- or elsewhere, or is gone: its docs again.
+                    if viewMoved model next then
+                        again ctx { next | viewGone = viewShown { next | viewGone = False } == Nothing }
 
-                            else
-                                ( next, Cmd.none )
-
-                        _ ->
-                            ( next, Cmd.none )
+                    else
+                        ( next, Cmd.none, Nothing )
             in
-            ( done, Cmd.batch [ Cmd.map ViewsMsg cmd, again ], to )
+            ( done, Cmd.batch [ Cmd.map ViewsMsg cmd, more ], to )
 
         QueriesMsg m ->
             let
@@ -1504,10 +1558,10 @@ update ctx msg model =
                         gone =
                             Maybe.andThen .original model.tagForm |> Maybe.map .slug
 
-                        next =
-                            { model | tagForm = Nothing, filter = List.filter (\t -> Just t /= gone) model.filter, asked = model.asked + 1 }
+                        ( next, cmd ) =
+                            refetch ctx { model | tagForm = Nothing, filter = List.filter (\t -> Just t /= gone) model.filter }
                     in
-                    ( next, Cmd.batch [ fetchTags ctx, fetchList ctx next False ], Nothing )
+                    ( next, Cmd.batch [ fetchTags ctx, Cmd.map ViewsMsg (V.refresh (vctx ctx)), cmd ], Nothing )
 
                 Err e ->
                     ( { model | tagForm = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.tagForm }, Cmd.none, Nothing )
@@ -1536,11 +1590,74 @@ dimmed until it answers.
 -}
 filtered : Context -> List String -> Model -> ( Model, Cmd Msg, Maybe String )
 filtered ctx tags model =
+    again ctx { model | filter = tags }
+
+
+{-| No tag and no words on. How many the words found is not said of the
+list without them.
+-}
+cleared : Context -> Model -> ( Model, Cmd Msg, Maybe String )
+cleared ctx model =
+    filtered ctx
+        []
+        { model
+            | query = ""
+            , tally =
+                if String.trim model.query == "" then
+                    model.tally
+
+                else
+                    Nothing
+        }
+
+
+{-| The list asked again, the rows shown dimmed until it answers.
+-}
+again : Context -> Model -> ( Model, Cmd Msg, Maybe String )
+again ctx model =
     let
         ( next, cmd ) =
-            refetch ctx { model | filter = tags, settling = True }
+            refetch ctx { model | settling = True }
     in
     ( next, cmd, Nothing )
+
+
+{-| Whether the view the list shows is another now than it was (changed, or
+gone), so its rows are of another filter than the rail says.
+-}
+viewMoved : Model -> Model -> Bool
+viewMoved before now =
+    case now.viewSlug of
+        Just slug ->
+            V.moved slug before.views now.views
+
+        Nothing ->
+            False
+
+
+{-| A list's answer names its view as it is now, and the rail goes by that.
+`stale`: rows shown with it are older, so when the view has changed they
+are asked again.
+-}
+told : Context -> Bool -> Maybe V.View -> Model -> Model -> ( Model, Cmd Msg, Maybe String )
+told ctx stale view before model =
+    case view of
+        Just v ->
+            let
+                ( views, cmd ) =
+                    V.learn (vctx ctx) model.at v model.views
+
+                next =
+                    { model | views = views }
+            in
+            if stale && viewMoved before next then
+                again ctx next |> alongside (Cmd.map ViewsMsg cmd)
+
+            else
+                ( next, Cmd.map ViewsMsg cmd, Nothing )
+
+        Nothing ->
+            ( model, Cmd.none, Nothing )
 
 
 alongside : Cmd Msg -> ( Model, Cmd Msg, Maybe String ) -> ( Model, Cmd Msg, Maybe String )
@@ -1642,7 +1759,7 @@ filterKey ctx key picker model =
         Press ->
             case picker.at |> Maybe.andThen (\i -> List.head (List.drop i rows)) of
                 Just tag ->
-                    if TagFilter.pickable { on = model.filter, fixed = viewTags model, tally = model.tally } tag.slug then
+                    if TagFilter.pickable { on = model.filter, fixed = viewTags model, tally = Menus.known model } tag.slug then
                         update ctx (Filter tag.slug) model
 
                     else
@@ -1713,7 +1830,19 @@ known model =
 -}
 viewTags : Model -> List String
 viewTags model =
-    model.viewSlug |> Maybe.andThen (V.current model.views) |> Maybe.map .tags |> Maybe.withDefault []
+    viewShown model |> Maybe.map .tags |> Maybe.withDefault []
+
+
+{-| The view the list shows, as the views say it; none once its list said
+there is no such view.
+-}
+viewShown : Model -> Maybe V.View
+viewShown model =
+    if model.viewGone then
+        Nothing
+
+    else
+        model.viewSlug |> Maybe.andThen (V.current model.views)
 
 
 
@@ -1729,15 +1858,11 @@ title model =
             "All docs"
 
         Just slug ->
-            case ( V.current model.views slug, model.viewGone ) of
-                ( Just v, _ ) ->
-                    v.name
+            if model.viewGone then
+                "No such view"
 
-                ( Nothing, True ) ->
-                    "No such view"
-
-                ( Nothing, False ) ->
-                    "View"
+            else
+                V.current model.views slug |> Maybe.map .name |> Maybe.withDefault "View"
 
 
 newDoc : Context -> Html Msg
@@ -1845,6 +1970,7 @@ openMenu ctx model =
                 { on = model.filter
                 , fixed = viewTags model
                 , tally = model.tally
+                , counted = model.counted
                 , pick = Filter
                 , find = FindTag
                 , key = MenuKey
@@ -1963,8 +2089,8 @@ layoutSwitch ids ctx model =
 
 
 {-| Over the list: the search and Filter on one row, then what is on (the
-tags, each taken off by a press; or the view's own, plain), then how many
-docs that leaves.
+view's own tags and days, plain; the tags added, each taken off by a
+press), then how many docs that leaves.
 -}
 docsTop : Context -> Model -> Html Msg
 docsTop ctx model =
@@ -2014,7 +2140,23 @@ docsTop ctx model =
                     ""
 
         number =
-            Html.span [ class "av-on-count", id "av-on-count" ] [ Html.text count ]
+            Html.span [ class "av-on-count", classList [ ( "is-settling", model.settling ) ], id "av-on-count" ] [ Html.text count ]
+
+        -- What the view shown asks for itself, plain.
+        own =
+            case viewShown model of
+                Just v ->
+                    List.map (tagChip model) v.tags
+                        ++ (case v.editedDays of
+                                Just n ->
+                                    [ Html.span [ class "av-on-days" ] [ Html.text (within n) ] ]
+
+                                Nothing ->
+                                    []
+                           )
+
+                Nothing ->
+                    []
     in
     Html.div [ class "av-docs-top" ]
         [ Html.div [ class "av-docs-bar" ]
@@ -2046,7 +2188,7 @@ docsTop ctx model =
             ]
         , if model.filter /= [] then
             Html.div [ class "av-on", id "av-on" ]
-                [ Html.div [ class "av-on-chips", A.attribute "role" "group", A.attribute "aria-label" "Filtered by" ] (List.map (onChip model) model.filter)
+                [ Html.div [ class "av-on-chips", A.attribute "role" "group", A.attribute "aria-label" "Filtered by" ] (own ++ List.map (onChip model) model.filter)
                 , Html.div [ class "av-on-line" ]
                     [ number
                     , Html.button [ A.type_ "button", class "av-link-btn", id "av-on-save", E.onClick SaveAsView ] [ Html.text "Save as view" ]
@@ -2055,21 +2197,11 @@ docsTop ctx model =
                 ]
 
           else
-            case model.viewSlug |> Maybe.andThen (V.current model.views) of
-                Just v ->
+            case viewShown model of
+                Just _ ->
                     Html.div [ class "av-on", id "av-on" ]
                         [ Html.div [ class "av-on-line" ]
-                            [ Html.div [ class "av-on-view" ]
-                                (List.map (tagChip model) v.tags
-                                    ++ (case v.editedDays of
-                                            Just n ->
-                                                [ Html.span [] [ Html.text (within n) ] ]
-
-                                            Nothing ->
-                                                []
-                                       )
-                                    ++ [ number ]
-                                )
+                            [ Html.div [ class "av-on-view" ] (own ++ [ number ])
                             , layoutSwitch True ctx model
                             ]
                         ]

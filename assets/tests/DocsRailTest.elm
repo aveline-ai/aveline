@@ -27,6 +27,7 @@ suite : Test
 suite =
     describe "The Docs rail"
         [ truth
+        , oneFilter
         , tags
         , filterMenu
         , viewsMenu
@@ -95,12 +96,19 @@ item =
 -}
 answer : List Docs.Item -> Maybe Tally -> Docs.Model -> Docs.Model
 answer items tally model =
-    step (GotList model.asked False (Ok { docs = items, more = Nothing, answers = [], tally = tally })) model
+    step (GotList model.asked False (Ok { docs = items, more = Nothing, answers = [], tally = tally, view = Nothing })) model
+
+
+{-| The answer to what opening Filter asks: how many now.
+-}
+recounted : Maybe Tally -> Docs.Model -> Docs.Model
+recounted tally model =
+    step (GotCounts model.asked (Ok { docs = [], more = Nothing, answers = [], tally = tally, view = Nothing })) model
 
 
 counts : Int -> Int -> List ( String, Int ) -> Maybe Tally
 counts n total each =
-    Just { count = n, total = total, tags = Dict.fromList each }
+    Just { count = n, total = total, tags = Just (Dict.fromList each) }
 
 
 rail : Docs.Model -> Query.Single Msg
@@ -171,6 +179,70 @@ truth =
         ]
 
 
+{-| The same two views as `start`, but the API view asks for other tags
+now, or is gone: what another page's edit leaves.
+-}
+viewsNow : List V.View -> Docs.Model -> Docs.Model
+viewsNow views =
+    step (ViewsMsg (V.GotViews (Ok ( views, Just 30 ))))
+
+
+oneFilter : Test
+oneFilter =
+    let
+        on =
+            start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 []) |> step OpenViews
+
+        runs =
+            view "runs" "Runbooks" [ "runbook" ]
+
+        api =
+            view "api" "API" [ "area:api" ]
+    in
+    describe "the rail and the rows come from one filter"
+        [ test "a view changed elsewhere: its docs are asked again, the rows dimmed until they come" <|
+            \_ ->
+                [ { api | tags = [ "area:web" ] }, { api | editedDays = Nothing }, { api | sort = "recent" } ]
+                    |> List.map (\v -> on |> viewsNow [ v, runs ] |> (\m -> ( m.asked - on.asked, m.settling )))
+                    |> Expect.equal [ ( 1, True ), ( 1, True ), ( 1, True ) ]
+        , test "the same view, whatever its count: nothing is asked" <|
+            \_ -> on |> viewsNow [ { api | count = Just 9 }, { runs | tags = [] } ] |> (\m -> ( m.asked - on.asked, m.settling )) |> Expect.equal ( 0, False )
+        , test "a view deleted elsewhere is No such view, with no docs of another list under it" <|
+            \_ ->
+                let
+                    gone =
+                        on |> viewsNow [ runs ]
+                in
+                Expect.all
+                    [ \_ -> gone.asked - on.asked |> Expect.equal 1
+                    , \_ -> gone |> named "No such view"
+                    , \_ ->
+                        step (GotList gone.asked False (Err (Api.ApiError { code = "not_found", message = "No." }))) gone
+                            |> Expect.all [ named "No such view", missing "av-docs-rows" ]
+                    ]
+                    ()
+        , test "a view its own list says is gone is No such view, though the menu has it still" <|
+            \_ ->
+                on
+                    |> step (Filter "decision")
+                    |> (\m -> step (GotList m.asked False (Err (Api.ApiError { code = "not_found", message = "No." }))) m)
+                    |> Expect.all [ named "No such view", rail >> Query.find [ id "av-on" ] >> Query.hasNot [ text "area:api" ] ]
+        , test "a docs list that names its view as it is now renames the rail; its count stays, and nothing more is asked" <|
+            \_ ->
+                let
+                    told =
+                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, answers = [], tally = counts 2 2 [], view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
+                in
+                Expect.all
+                    [ named "The API"
+                    , rail >> Query.find [ id "av-on" ] >> Query.has [ text "area:web", text "2 docs" ]
+                    , rail >> Query.find [ id "av-views-view-api" ] >> Query.has [ text "6" ]
+                    , .asked >> Expect.equal on.asked
+                    ]
+                    told
+        ]
+
+
 tags : Test
 tags =
     describe "the tags on"
@@ -189,6 +261,35 @@ tags =
                     , \_ -> on |> step (Typed "x") |> step ClearFilter |> (\m -> ( m.filter, m.query )) |> Expect.equal ( [], "" )
                     ]
                     ()
+        , test "the tags and the days of the view they are on top of stay in sight, with nothing to take them off" <|
+            \_ ->
+                let
+                    chips =
+                        start (DocView "api" Nothing) |> step (Filter "decision") |> answer [ item ] (counts 2 6 []) |> rail |> Query.find [ id "av-on" ]
+                in
+                Expect.all
+                    [ Query.has [ text "area:api", text "edited within 30 days", text "decision", text "2 of 6 docs" ]
+                    , Query.findAll [ id "av-on-area:api" ] >> Query.count (Expect.equal 0)
+                    , Query.findAll [ id "av-on-decision" ] >> Query.count (Expect.equal 1)
+                    ]
+                    chips
+        , test "a number is never said of words it was not counted for" <|
+            \_ ->
+                let
+                    on =
+                        start DocList |> step (Filter "decision") |> answer (List.repeat 50 item) (counts 60 121 [])
+
+                    said =
+                        rail >> Query.find [ id "av-on-count" ]
+                in
+                Expect.all
+                    [ said >> Query.has [ text "60 of 121 docs" ]
+                    , step (Typed "c") >> said >> Query.has [ text "" ]
+                    , step (Typed "c") >> rail >> Query.hasNot [ text "Best 50 of 60 docs" ]
+                    , step (Typed "cache") >> answer (List.repeat 20 item) (Just { count = 36, total = 121, tags = Nothing }) >> said >> Query.has [ text "Best 20 of 36 docs" ]
+                    , step (Typed "cache") >> answer [ item ] (Just { count = 1, total = 121, tags = Nothing }) >> step ClearFilter >> rail >> Query.hasNot [ text "1 of 121 docs" ]
+                    ]
+                    on
         , test "while a change is asked the rows stay, marked busy; an older answer is dropped" <|
             \_ ->
                 let
@@ -197,7 +298,7 @@ tags =
                 in
                 Expect.all
                     [ rail >> Query.find [ id "av-docs-rows" ] >> Query.has [ aria "busy" "true", text "Deploys" ]
-                    , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, answers = [], tally = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
+                    , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, answers = [], tally = Nothing, view = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
                     , answer [] (counts 0 30 []) >> rail >> Query.find [ id "av-docs-none" ] >> Query.has [ text "No doc matches." ]
                     ]
                     asked
@@ -227,7 +328,7 @@ filterMenu =
             \_ ->
                 let
                     open =
-                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 [ ( "area:api", 6 ), ( "decision", 2 ) ]) |> step (OpenFilter False)
+                        start (DocView "api" Nothing) |> step (OpenFilter False) |> recounted (counts 6 6 [ ( "area:api", 6 ), ( "decision", 2 ) ])
 
                     option slug =
                         rail >> Query.find [ id ("av-tag-opt-" ++ slug) ]
@@ -240,6 +341,51 @@ filterMenu =
                     , option "area:api" >> Query.has [ aria "selected" "true", aria "disabled" "true" ]
                     ]
                     open
+        , test "a tag is refused on a count for what is on now alone: not one from before the list was opened, nor one missing" <|
+            \_ ->
+                let
+                    before =
+                        start DocList |> answer [ item ] (counts 30 30 [ ( "decision", 5 ) ])
+
+                    open =
+                        before |> step (OpenFilter False)
+
+                    disabled slug is =
+                        rail >> Query.find [ id ("av-tag-opt-" ++ slug) ] >> Query.has [ aria "disabled" is ]
+                in
+                Expect.all
+                    [ \_ -> open |> disabled "runbook" "false"
+                    , \_ -> open |> step (FindTag "runbook") |> step (MenuKey Press) |> .filter |> Expect.equal [ "runbook" ]
+                    , \_ -> open |> recounted (counts 31 31 [ ( "decision", 5 ), ( "runbook", 1 ) ]) |> Expect.all [ disabled "runbook" "false", disabled "area:web" "true", rail >> Query.find [ id "av-tag-opt-runbook" ] >> Query.has [ text "1" ] ]
+                    , \_ -> open |> recounted (counts 30 30 [ ( "decision", 5 ) ]) |> Expect.all [ disabled "runbook" "true", step (Filter "decision") >> disabled "runbook" "false" ]
+                    , \_ -> open |> recounted Nothing |> Expect.all [ disabled "runbook" "false", .tally >> Expect.equal Nothing ]
+                    , \_ -> open |> (\m -> step (GotCounts m.asked (Err Api.NetworkError)) m) |> disabled "runbook" "false"
+                    , \_ -> open |> step (Filter "decision") |> (\m -> step (GotCounts (m.asked - 1) (Ok { docs = [], more = Nothing, answers = [], tally = Nothing, view = Nothing })) m) |> .tally |> Expect.equal (counts 30 30 [ ( "decision", 5 ) ])
+                    ]
+                    ()
+        , test "a search has no count a tag, and every tag can be picked" <|
+            \_ ->
+                start DocList
+                    |> step (Typed "cache")
+                    |> answer [ item ] (Just { count = 1, total = 30, tags = Nothing })
+                    |> step (OpenFilter False)
+                    |> rail
+                    |> Query.find [ id "av-tag-opt-runbook" ]
+                    |> Expect.all [ Query.has [ aria "disabled" "false" ], Query.hasNot [ text "0" ] ]
+        , test "opened on a view changed elsewhere, its docs are asked again" <|
+            \_ ->
+                let
+                    open =
+                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6 []) |> step (OpenFilter False)
+
+                    api =
+                        view "api" "API" [ "area:web" ]
+                in
+                Expect.all
+                    [ \_ -> open |> step (GotCounts open.asked (Ok { docs = [], more = Nothing, answers = [], tally = counts 2 2 [], view = Just api })) |> (\m -> ( m.asked - open.asked, m.settling )) |> Expect.equal ( 1, True )
+                    , \_ -> open |> step (GotCounts open.asked (Err (Api.ApiError { code = "not_found", message = "No." }))) |> (\m -> ( m.asked - open.asked, m.settling )) |> Expect.equal ( 1, True )
+                    ]
+                    ()
         , test "words find a tag; Enter picks the first; the list stays open and nothing in it moves" <|
             \_ ->
                 let
@@ -326,20 +472,73 @@ viewsMenu =
 
 saving : Test
 saving =
-    describe "Save as view"
-        [ test "a new view from the view's tags and the added ones; left, the next New view is blank" <|
-            \_ ->
-                let
-                    asked =
-                        start (DocView "api" Nothing) |> step (Filter "decision")
+    let
+        asked =
+            start (DocView "api" Nothing) |> step (Filter "decision")
 
-                    form =
-                        .views >> .form >> Maybe.map (\f -> { name = f.name, tags = f.tags, days = f.editedDays, group = f.groupBy, sort = f.sort })
-                in
+        form =
+            .views >> .form >> Maybe.map (\f -> { name = f.name, tags = f.tags, days = f.editedDays, group = f.groupBy, sort = f.sort, layout = f.layout })
+
+        prefilled =
+            { name = "", tags = [ "area:api", "decision" ], days = Just 30, group = Just "status", sort = "title", layout = "list" }
+
+        blank =
+            { name = "", tags = [], days = Nothing, group = Nothing, sort = "recent", layout = "list" }
+
+        typed name =
+            step (ViewsMsg (V.Name name))
+
+        pane =
+            Docs.detailView context >> Html.div [] >> Query.fromHtml
+    in
+    describe "Save as view"
+        [ test "a new view from the view's own settings and the added tags; left as it came, the next New view is blank" <|
+            \_ ->
                 Expect.all
                     [ goes SaveAsView >> Expect.equal (Just "/workspace/docs/views/new")
-                    , step SaveAsView >> visit ViewNew >> form >> Expect.equal (Just { name = "", tags = [ "area:api", "decision" ], days = Just 30, group = Just "status", sort = "title" })
-                    , step SaveAsView >> visit ViewNew >> visit DocList >> visit ViewNew >> form >> Expect.equal (Just { name = "", tags = [], days = Nothing, group = Nothing, sort = "recent" })
+                    , step SaveAsView >> visit ViewNew >> form >> Expect.equal (Just prefilled)
+                    , step SaveAsView >> visit ViewNew >> visit DocList >> visit ViewNew >> form >> Expect.equal (Just blank)
                     ]
                     asked
+        , test "a board's copy is a board" <|
+            \_ ->
+                let
+                    api =
+                        view "api" "API" [ "area:api" ]
+                in
+                asked |> viewsNow [ { api | layout = "board" } ] |> step SaveAsView |> form |> Maybe.map .layout |> Expect.equal (Just "board")
+        , test "a new view half typed is there again after a doc, prefilled or not" <|
+            \_ ->
+                Expect.all
+                    [ visit ViewNew >> typed "Mine" >> visit (DocPage "deploys") >> visit ViewNew >> form >> Expect.equal (Just { blank | name = "Mine" })
+                    , step SaveAsView >> visit ViewNew >> typed "Mine" >> visit (DocPage "deploys") >> visit ViewNew >> form >> Expect.equal (Just { prefilled | name = "Mine" })
+                    ]
+                    asked
+        , test "Save as view never writes over an edited one: it stays, says so, and gives way when told" <|
+            \_ ->
+                let
+                    kept =
+                        asked |> visit ViewNew |> typed "Mine" |> visit (DocPage "deploys") |> step SaveAsView |> visit ViewNew
+                in
+                Expect.all
+                    [ form >> Expect.equal (Just { blank | name = "Mine" })
+                    , pane >> Query.find [ id "av-view-kept" ] >> Query.has [ text "You had started this view." ]
+                    , pane >> Query.find [ id "av-view-replace" ] >> Event.simulate Event.click >> Event.expect (ViewsMsg V.Replace)
+                    , step (ViewsMsg V.Replace) >> form >> Expect.equal (Just prefilled)
+                    , step (ViewsMsg V.Replace) >> typed "Named" >> visit DocList >> visit (DocView "api" Nothing) >> step (Filter "decision") >> step SaveAsView >> pane >> Query.findAll [ id "av-view-kept" ] >> Query.count (Expect.equal 0)
+                    , step (ViewsMsg V.Replace) >> pane >> Query.findAll [ id "av-view-kept" ] >> Query.count (Expect.equal 0)
+                    ]
+                    kept
+        , test "an edit of a saved view half typed outlives Save as view and New view" <|
+            \_ ->
+                let
+                    edited =
+                        asked |> visit (ViewEdit "runs") |> typed "Run books"
+                in
+                Expect.all
+                    [ step SaveAsView >> visit ViewNew >> form >> Expect.equal (Just prefilled)
+                    , step SaveAsView >> visit ViewNew >> visit (ViewEdit "runs") >> form >> Maybe.map .name >> Expect.equal (Just "Run books")
+                    , visit ViewNew >> visit (ViewEdit "runs") >> form >> Maybe.map .name >> Expect.equal (Just "Run books")
+                    ]
+                    edited
         ]
