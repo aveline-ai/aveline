@@ -1,0 +1,102 @@
+module Ui.Person exposing (Shown, Size(..), hue, initial, view)
+
+{-| A person, wherever one is shown (the chat, the thread list, the `@`
+picker, Team, the bar, the account menu, the drawer): a small rounded
+square holding their photo, else the first letter of their name now on a
+colour of their own. (An agent keeps its own mark, a round one: it is not
+a person.)
+
+The box is one fixed size whatever is in it. Under a photo it is a plain
+tile with the letter there unseen; a photo that fails to load gives way to
+the letter on its colour (`data-lost`, set by `assets/js/photo/photo.js`),
+and nothing moves in either case. A screen reader passes over it: the
+name stands beside it, or names the group it is in.
+
+-}
+
+import Html exposing (Html)
+import Html.Attributes exposing (alt, attribute, class, height, src, width)
+
+
+{-| Who, and where their photo is read (Nothing: they have none, or are no
+longer in the workspace).
+-}
+type alias Shown =
+    { id : String
+    , name : String
+    , src : Maybe String
+    }
+
+
+{-| By its side in pixels: 18 in the thread list, 20 in the `@` picker, 24
+in the chat and the bar, 32 in Team's list, 40 in the account menu, 96 on a
+member's page.
+-}
+type Size
+    = S18
+    | S20
+    | S24
+    | S32
+    | S40
+    | S96
+
+
+view : Size -> Shown -> Html msg
+view size person =
+    let
+        px =
+            side size
+
+        box kind =
+            Html.span
+                [ class ("av-av is-person is-hue-" ++ String.fromInt (hue person.id) ++ " is-" ++ String.fromInt px ++ kind)
+                , attribute "data-person" person.id
+                , attribute "aria-hidden" "true"
+                ]
+    in
+    case person.src of
+        Just url ->
+            box " has-photo"
+                [ Html.text (initial person.name)
+                , Html.img [ src url, alt "", width px, height px, class "av-av-photo", attribute "data-photo" "" ] []
+                ]
+
+        Nothing ->
+            box "" [ Html.text (initial person.name) ]
+
+
+side : Size -> Int
+side size =
+    case size of
+        S18 ->
+            18
+
+        S20 ->
+            20
+
+        S24 ->
+            24
+
+        S32 ->
+            32
+
+        S40 ->
+            40
+
+        S96 ->
+            96
+
+
+{-| The letter: the first of the name, in capitals.
+-}
+initial : String -> String
+initial name =
+    String.left 1 (String.trim name) |> String.toUpper
+
+
+{-| One of the six colours, 0 to 5, by the account's id alone: the same in
+every workspace, whoever comes or goes, and whatever they are called now.
+-}
+hue : String -> Int
+hue id =
+    String.foldl (\c acc -> modBy 1000003 (acc * 31 + Char.toCode c)) 7 id |> modBy 6

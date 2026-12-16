@@ -1,0 +1,512 @@
+// The photos smoke (playwright/lanes.txt, lane 1): a person's photo
+// against the real server (docs/client.md, "A person's photo"). First the
+// pure half, `assets/js/photo/picture.js`, in Node: what a file is by its
+// first bytes. Then in the browser: ann (1280) opens the account menu, Add
+// a photo opens the file chooser at once; a picture taken sideways (its
+// EXIF says so) is the right way up; it is framed with the mouse, the
+// wheel, the slider and the keys, and the photo saved is that square, a
+// 512 JPEG with nothing of the file it came from; it is on her account
+// button, and bo (390), in a thread of hers, sees it with no reload, in
+// another workspace they share too. She changes it (a see-through PNG
+// comes out on white), a save refused keeps the picture and is tried
+// again, one answered after a change heard live does not bring the old one
+// back, a photo that will not load shows the initial and moves nothing.
+// What is no picture, too many bytes, too many pixels, cut short, or HEIC
+// is refused, each said. On bo's phone: the drawer, a finger, two fingers,
+// and 320 and 844x390. Removed, it is the initial again, live; ann leaves
+// and bo sees her initial. A stranger is refused both doors. It throws on
+// the first thing that is wrong.
+//
+//   bin/check --smokes                  # or --browser: the lane, made fresh
+//   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-photos/test.js
+//
+// Screenshots go to playwright/screenshots/test-photos (or $SHOTS).
+const { BASE: base, launch, serverUp } = require("../lib/browser");
+const fs = require("fs");
+const path = require("path");
+
+const shots = process.env.SHOTS || path.join(__dirname, "..", "screenshots", "test-photos");
+fs.mkdirSync(shots, { recursive: true });
+
+function check(ok, what) {
+  if (!ok) throw new Error(`FAILED: ${what}`);
+  console.log(`  ok  ${what}`);
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Polls a condition (no fixed sleep): resolves when it holds, throws after 8 s.
+async function until(what, holds) {
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    if (await holds()) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`FAILED: waited for ${what}`);
+}
+
+async function shoot(page, name) {
+  await page.waitForTimeout(200); // lint-ok: lets a transition settle before a still, asserts nothing
+  await page.screenshot({ path: `${shots}/${name}.png` });
+}
+
+async function contextFor(browser, width, height) {
+  const phone = width < 600;
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: "dark", hasTouch: phone, isMobile: phone });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  return { ctx, page, errors };
+}
+
+async function signIn(who, name) {
+  await who.page.goto(`${base}/dev/login-as/${encodeURIComponent(`${name}@example.com`)}?to=/`);
+  await who.page.waitForSelector("#home");
+  const me = await (await who.page.request.get(`${base}/papi/me`)).json();
+  who.csrf = me.csrf;
+  who.user = me.user;
+}
+
+async function papi(who, method, pathname, body) {
+  const res = await who.page.request.fetch(`${base}${pathname}`, {
+    method,
+    headers: { "x-csrf-token": who.csrf, "content-type": "application/json" },
+    data: body,
+  });
+  return { status: res.status(), json: await res.json().catch(() => null) };
+}
+
+// ---- Files, drawn here: quarters of red, green, blue and yellow, so where
+// a photo was taken from is in its colours.
+
+const draw = (page, { width, height, type, hole }) =>
+  page
+    .evaluate(
+      async ({ width, height, type, hole }) => {
+        const c = Object.assign(document.createElement("canvas"), { width, height });
+        const ink = c.getContext("2d");
+        ["#d02020", "#20a020", "#2020d0", "#d0c020"].forEach((colour, i) => {
+          ink.fillStyle = colour;
+          ink.fillRect((i % 2) * (width / 2), Math.floor(i / 2) * (height / 2), width / 2, height / 2);
+        });
+        if (hole) ink.clearRect(width / 4, height / 4, width / 2, height / 2);
+        const blob = await new Promise((done) => c.toBlob(done, type, 0.95));
+        return [...new Uint8Array(await blob.arrayBuffer())];
+      },
+      { width, height, type, hole }
+    )
+    .then((bytes) => Buffer.from(bytes));
+
+// A JPEG as a phone held upright writes it: its EXIF says to turn it, and
+// says where it was taken; a large part before its frame.
+function phoned(jpeg, orientation) {
+  const tiff = Buffer.from([0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]);
+  const part = (marker, body) => {
+    const head = Buffer.from([0xff, marker, 0, 0]);
+    head.writeUInt16BE(body.length + 2, 2);
+    return Buffer.concat([head, body]);
+  };
+  const exif = part(0xe1, Buffer.concat([Buffer.from("Exif\0\0"), tiff, Buffer.from("GPS 49.28,-123.12")]));
+  const thumbs = [1, 2].map(() => part(0xe2, Buffer.alloc(60_000, 7)));
+  return Buffer.concat([jpeg.subarray(0, 2), exif, ...thumbs, jpeg.subarray(2)]);
+}
+
+const file = (name, mimeType, buffer) => ({ name, mimeType, buffer });
+
+// A PNG that says it is this large, with nothing in it.
+const pngHeader = (width, height) => {
+  const b = Buffer.alloc(64);
+  Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").copy(b);
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  return b;
+};
+const heicHeader = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypheic"), Buffer.alloc(40)]);
+
+// ---- The pure half.
+async function headers(page) {
+  const source = fs.readFileSync(path.join(__dirname, "../../assets/js/photo/picture.js"), "utf8");
+  const picture = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  const read = (buffer, n = buffer.length) => picture.read(new Uint8Array(buffer.subarray(0, n)));
+  const jpeg = await draw(page, { width: 120, height: 80, type: "image/jpeg" });
+  const webp = await draw(page, { width: 120, height: 80, type: "image/webp" });
+  const webpClear = await draw(page, { width: 121, height: 83, type: "image/webp", hole: true });
+  const png = await draw(page, { width: 120, height: 80, type: "image/png" });
+  check(
+    same([png, jpeg, webp, webpClear].map((b) => read(b)), [
+      { type: "png", width: 120, height: 80 },
+      { type: "jpeg", width: 120, height: 80 },
+      { type: "webp", width: 120, height: 80 },
+      { type: "webp", width: 121, height: 83 },
+    ]),
+    "a PNG, a JPEG and WebPs: what they are and how large, by their first bytes"
+  );
+  const lossless = Buffer.alloc(30);
+  lossless.write("RIFF", 0);
+  lossless.write("WEBPVP8L", 8);
+  lossless[20] = 0x2f;
+  lossless.writeUInt32LE((1000 - 1) | ((600 - 1) << 14), 21);
+  check(same(read(lossless), { type: "webp", width: 1000, height: 600 }), "a lossless WebP");
+  const late = phoned(jpeg, 6);
+  const looks = [65_536];
+  while (read(late, looks.at(-1)).more) looks.push(read(late, looks.at(-1)).more);
+  check(looks[1] > 120_000 && looks.every((n, i) => i === 0 || n > looks[i - 1]) && read(late, looks.at(-1)).width === 120, "a JPEG whose size is further in says how far, each look further");
+  check(read(heicHeader).type === "heic", "a HEIC is known for one");
+  const others = ["GIF89a and more of the file after it", "%PDF-1.7 and more of the file after it", "<svg xmlns='http://www.w3.org/2000/svg'/>", "", "\xff\xd8\xff"];
+  check(others.every((s) => read(Buffer.from(s, "latin1")) === null), "a GIF, a PDF, an SVG, nothing at all: no picture");
+  const cuts = [png, jpeg, webp, late].every((b) => {
+    for (let n = 0; n < Math.min(b.length, 400); n += 1) {
+      const found = read(b, n);
+      if (found && !found.more && !(found.width > 0 && found.height > 0)) return false;
+    }
+    return true;
+  });
+  check(cuts, "cut anywhere, a header is read or is not, never thrown on");
+  check(
+    same([picture.tooLarge(8000, 5000), picture.tooLarge(8000, 5001), picture.tooLarge(0, 9)], [null, "pixels", "unreadable"]),
+    "40 megapixels are opened, one row more is not"
+  );
+  const sizes = [[4032, 3024], [3024, 4032], [500, 300], [30_000, 1000], [1, 1]].map(([w, h]) => picture.workSize(w, h));
+  check(
+    same(sizes, [
+      { width: 2731, height: 2048 },
+      { width: 2048, height: 2731 },
+      { width: 500, height: 300 },
+      { width: 4096, height: 137 },
+      { width: 1, height: 1 },
+    ]),
+    "a large picture is drawn down to what is worked on, a small one left as it is"
+  );
+}
+
+// ---- In the page.
+
+const openMenu = async (page) => {
+  if (await page.locator("#account-menu").count()) return;
+  if ((await page.locator("#nav-open").isVisible()) && !(await page.locator("#drawer").count())) await page.click("#nav-open");
+  await page.click("#account-button");
+  await page.waitForSelector("#account-menu");
+};
+
+// Pressed in the menu, the chooser is there at once; `given` is chosen.
+const choose = async (page, given, button = "#account-photo") => {
+  if (button === "#account-photo") await openMenu(page);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click(button)]);
+  await chooser.setFiles(given);
+};
+
+const framing = async (page, given) => {
+  await choose(page, given);
+  await page.waitForSelector("#photo-stage");
+  await until("the picture", () => page.$eval("#photo-stage img", (i) => i.complete && i.naturalWidth > 0));
+};
+
+// Where the square is, read off the stage: the picture's corner and width
+// in frames (the same numbers the previews are drawn from).
+const square = (page) =>
+  page.$eval("#photo-stage .ph-at", async (at) => {
+    // Two frames: what was done last is drawn.
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const box = at.getBoundingClientRect();
+    const img = at.querySelector("img").getBoundingClientRect();
+    const r = (n) => Math.round(n * 1000) / 1000;
+    return { x: r((box.x - img.x) / box.width), y: r((box.y - img.y) / box.width), width: r(img.width / box.width), height: r(img.height / box.width) };
+  });
+
+const save = async (page) => {
+  const [res] = await Promise.all([page.waitForResponse((r) => r.url() === `${base}/papi/me/photo` && r.request().method() === "POST"), page.click("#photo-yes")]);
+  const body = await res.json();
+  if (res.status() !== 200) throw new Error(`FAILED: a save was answered ${res.status()} ${JSON.stringify(body)}`);
+  await page.waitForSelector("#photo-dialog", { state: "detached" });
+  return body.photo;
+};
+
+// The photo as it is served, and its colours at a point (0 to 1).
+async function served(page, version) {
+  const res = await page.request.get(`${base}/papi/me/photo/${version}`);
+  const bytes = await res.body();
+  const at = await page.evaluate(async (version) => {
+    const img = new Image();
+    img.src = `/papi/me/photo/${version}`;
+    await img.decode();
+    const c = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight });
+    const ink = c.getContext("2d");
+    ink.drawImage(img, 0, 0);
+    const name = ([r, g, b]) => {
+      if (r > 225 && g > 225 && b > 225) return "white";
+      if (r > 160 && g > 150) return "yellow";
+      return r > g && r > b ? "red" : g > b ? "green" : "blue";
+    };
+    const colour = (x, y) => name(ink.getImageData(Math.round(x * (c.width - 1)), Math.round(y * (c.height - 1)), 1, 1).data);
+    return { size: [c.width, c.height], corners: [colour(0.05, 0.05), colour(0.95, 0.05), colour(0.05, 0.95), colour(0.95, 0.95)], middle: colour(0.5, 0.5) };
+  }, version);
+  return { ...at, type: res.headers()["content-type"], bytes };
+}
+
+const photoOf = (page, id, size = 24) =>
+  page.evaluate(
+    ([id, size]) => {
+      const av = document.querySelector(`.av-av.is-${size}[data-person="${id}"]`);
+      const img = av?.querySelector("img");
+      return av ? { version: img ? Number(img.src.split("/").pop()) : null, drawn: !!img && img.complete && img.naturalWidth > 0, lost: av.hasAttribute("data-lost") } : null;
+    },
+    [id, size]
+  );
+const shows = (page, id, version, size) =>
+  until(`${version ? `photo ${version}` : "the initial"} at ${size || 24}`, async () => {
+    const now = await photoOf(page, id, size);
+    return now && now.version === version && (version === null || now.drawn);
+  });
+
+const focusIs = (page, id) => until(`the focus on ${id}`, () => page.evaluate((id) => document.activeElement?.id === id, id));
+const fitsAcross = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+async function main() {
+  await serverUp();
+  const browser = await launch();
+  const id = Date.now().toString(36);
+  try {
+    const ann = await contextFor(browser, 1280, 800);
+    const bo = await contextFor(browser, 390, 844);
+    await signIn(ann, `ann-${id}`);
+    await signIn(bo, `bo-${id}`);
+    await headers(ann.page);
+
+    // ---- Two workspaces both are in, a thread of ann's in the first.
+    const made = [];
+    for (const n of [1, 2]) {
+      const ws = (await papi(ann, "POST", "/papi/workspaces", { name: `Photos ${n}`, slug: `photos-${n}-${id}` })).json.workspace;
+      const invite = await papi(ann, "POST", `/papi/workspaces/${ws.slug}/invites`, {});
+      const joined = await papi(bo, "POST", `/papi/invites/${invite.json.token}/accept`, {});
+      if (joined.status !== 200) throw new Error(`FAILED: bo joins: ${joined.status} ${JSON.stringify(joined.json)}`);
+      made.push(ws);
+    }
+    const [first, second] = made;
+    const said = await papi(ann, "POST", `/papi/workspaces/${first.slug}/threads`, { text: "Who is who here?" });
+    const thread = said.json.message.thread_id;
+    await ann.page.goto(`${base}/w/${first.slug}/t/${thread}`);
+    await bo.page.goto(`${base}/w/${first.slug}/t/${thread}`);
+    await Promise.all([ann, bo].map((who) => who.page.waitForSelector(`[data-msg-id='${said.json.message.id}']`)));
+    const boElsewhere = await bo.ctx.newPage();
+    await boElsewhere.setViewportSize({ width: 1100, height: 800 });
+    await boElsewhere.goto(`${base}/w/${second.slug}/team/${ann.user.id}`);
+    await boElsewhere.waitForSelector("#av-member-page");
+    await shows(bo.page, ann.user.id, null);
+    check(true, "with no photo ann is her initial, in bo's thread");
+
+    // ---- Added: the chooser at once, a picture taken sideways.
+    const wide = await draw(ann.page, { width: 1600, height: 1200, type: "image/jpeg" });
+    await openMenu(ann.page);
+    check((await ann.page.textContent("#account-photo")) === "Add a photo" && !(await ann.page.locator("#account-photo-remove").count()), "the account menu: Add a photo, and nothing to remove");
+    // Turned a quarter: what was left and top is at the top right.
+    await framing(ann.page, file("IMG_1.JPG", "image/jpeg", phoned(wide, 6)));
+    check(true, "Add a photo opens the file chooser, and the picture chosen opens to be framed");
+    check(same(await square(ann.page), { x: 0, y: 0.167, width: 1, height: 1.333 }), "it opens upright, the largest square in the middle");
+    await focusIs(ann.page, "photo-stage");
+    await until("the keys to be said", async () => /Arrow keys/.test(await ann.page.textContent("#photo-line")));
+    check(true, "the keys are its own, and said");
+    await shoot(ann.page, "01-crop-desktop");
+
+    // The keys, the slider, the wheel, the mouse.
+    await ann.page.keyboard.press("ArrowDown");
+    check((await square(ann.page)).y === 0.117, "an arrow moves the picture its way");
+    await ann.page.keyboard.press("+");
+    check((await square(ann.page)).width === 1.1, "+ zooms");
+    await ann.page.keyboard.press("-");
+    check((await square(ann.page)).width === 1, "- comes back");
+    await ann.page.locator("#photo-zoom").fill("200");
+    check((await square(ann.page)).width === 2, "the slider zooms");
+    const stage = await ann.page.locator("#photo-stage").boundingBox();
+    const mid = { x: stage.x + stage.width / 2, y: stage.y + stage.height / 2 };
+    const before = await square(ann.page);
+    await ann.page.mouse.move(mid.x, mid.y);
+    await ann.page.mouse.down();
+    await ann.page.mouse.move(mid.x + 60, mid.y + 30, { steps: 4 });
+    // Out past the stage: still held.
+    await ann.page.mouse.move(stage.x + stage.width + 200, mid.y + 30, { steps: 4 });
+    const held = await square(ann.page);
+    await ann.page.mouse.up();
+    await ann.page.mouse.move(mid.x, mid.y - 90);
+    check(held.x === 0 && held.y < before.y && same(await square(ann.page), held), "the mouse carries it, outside the stage too, to its edge and no further; let go, it stays");
+    await ann.page.mouse.move(mid.x, mid.y);
+    await ann.page.mouse.wheel(0, -200);
+    check((await square(ann.page)).width > held.width, "the wheel zooms");
+    const look = await ann.page.$$eval(".ph-small", (all) => all.map((s) => Math.round((1000 * s.querySelector("img").getBoundingClientRect().width) / s.getBoundingClientRect().width) / 1000));
+    check(look.length === 2 && look.every((w) => Math.abs(w - 2 * 1.65) < 0.02), "how it will look, at both sizes, is the same square");
+
+    // To the top left corner, close: one colour alone, which turned is blue.
+    await ann.page.locator("#photo-zoom").fill("400");
+    await ann.page.locator("#photo-stage").focus();
+    for (let i = 0; i < 160; i += 1) await ann.page.keyboard.press(i % 2 ? "ArrowRight" : "ArrowDown");
+    const corner = await square(ann.page);
+    check(corner.x === 0 && corner.y === 0 && corner.width === 4, "in the corner, as close as it goes");
+    const one = await save(ann.page);
+    const photo = await served(ann.page, one);
+    check(same(photo.size, [512, 512]) && photo.type === "image/jpeg" && photo.bytes.length <= 200_000, `saved: a 512 square JPEG (${photo.bytes.length} bytes)`);
+    check(photo.corners.every((c) => c === "blue") && photo.middle === "blue", "it is the square that was framed, of the picture the right way up");
+    check(!photo.bytes.includes("Exif") && !photo.bytes.includes("GPS"), "with nothing of the file it came from");
+    await focusIs(ann.page, "account-button");
+    await until("ann's button", () => ann.page.$eval("#account-button img", (i, v) => i.naturalWidth > 0 && i.src.endsWith(`/papi/me/photo/${v}`), one));
+    check(true, "it is on her account button, and the focus is back there");
+    await shows(bo.page, ann.user.id, one);
+    await shows(boElsewhere, ann.user.id, one, 96);
+    await shows(boElsewhere, ann.user.id, one, 32);
+    check(true, "bo sees it with no reload: in the thread, and on Team in another workspace");
+    await shoot(bo.page, "02-seen-live-phone");
+    await shoot(boElsewhere, "03-team-member");
+
+    // ---- A photo moves nothing, come or not come.
+    const place = () => bo.page.$eval(`.av-group-head .av-av[data-person="${ann.user.id}"]`, (av) => { const b = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }; return [b(av), b(av.nextElementSibling), b(av.closest(".av-group"))]; });
+    const withPhoto = await place();
+    await bo.page.route("**/people/**", (route) => route.abort());
+    await bo.page.evaluate((id) => document.querySelectorAll(`[data-person="${id}"] img`).forEach((img) => (img.src = img.src.replace(/\d+$/, "999999"))), ann.user.id);
+    await until("the photo lost", async () => (await photoOf(bo.page, ann.user.id)).lost);
+    const letter = await bo.page.$eval(`.av-group-head .av-av[data-person="${ann.user.id}"]`, (av) => ({ text: av.textContent, colour: getComputedStyle(av).color, ground: getComputedStyle(av).backgroundColor, img: getComputedStyle(av.querySelector("img")).visibility }));
+    check(letter.text === ann.user.username[0].toUpperCase() && letter.colour !== "rgba(0, 0, 0, 0)" && letter.img === "hidden", "a photo that does not load is the initial on its colour");
+    check(same(await place(), withPhoto), "and nothing moved");
+    await bo.page.unroute("**/people/**");
+
+    // ---- Changed: a see-through PNG; a save refused, then again.
+    await openMenu(ann.page);
+    check((await ann.page.textContent("#account-photo")) === "Change photo" && (await ann.page.locator("#account-photo-remove").count()) === 1, "the menu: Change photo and Remove photo");
+    await shoot(ann.page, "04-menu");
+    await framing(ann.page, file("logo.png", "image/png", await draw(ann.page, { width: 300, height: 300, type: "image/png", hole: true })));
+    await ann.page.route(`${base}/papi/me/photo`, (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{}" }));
+    await ann.page.click("#photo-yes");
+    await ann.page.waitForSelector("#photo-line.is-error");
+    check((await ann.page.textContent("#photo-line")) === "Couldn't save your photo. Try again." && (await ann.page.locator("#photo-stage").count()) === 1, "a save that fails says so and keeps the picture");
+    await shoot(ann.page, "05-save-failed");
+    await ann.page.unroute(`${base}/papi/me/photo`);
+    const two = await save(ann.page);
+    const clear = await served(ann.page, two);
+    check(two > one && clear.middle === "white" && same(clear.corners, ["red", "green", "blue", "yellow"]), "tried again it is saved; what was see-through is white");
+    await shows(bo.page, ann.user.id, two);
+    check((await ann.page.request.get(`${base}/papi/me/photo/${one}`)).status() === 404, "the one before is served no more");
+
+    // ---- An answer older than what was heard: ann changes it in two tabs.
+    const other = await ann.ctx.newPage();
+    await other.goto(`${base}/w/${first.slug}`);
+    await other.waitForSelector("#av-inbox");
+    let letGo;
+    const gate = new Promise((done) => (letGo = done));
+    await ann.page.route(`${base}/papi/me/photo`, async (route) => {
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
+    await framing(ann.page, file("a.jpg", "image/jpeg", wide));
+    await ann.page.click("#photo-yes");
+    await until("the first tab's, live", async () => (await photoOf(other, ann.user.id))?.version > two);
+    await framing(other, file("b.jpg", "image/jpeg", wide));
+    const four = await save(other);
+    await shows(ann.page, ann.user.id, four);
+    letGo();
+    await ann.page.waitForSelector("#photo-dialog", { state: "detached" });
+    await shows(ann.page, ann.user.id, four);
+    check((await ann.page.getAttribute("#account-button img", "src")).endsWith(`/${four}`), "a save answered after a newer one was heard does not bring the older back");
+    await ann.page.unroute(`${base}/papi/me/photo`);
+    await other.close();
+
+    // ---- Refused, each with its reason, nothing sent.
+    let sent = 0;
+    ann.page.on("request", (r) => r.url() === `${base}/papi/me/photo` && (sent += 1));
+    const refusals = [
+      [file("notes.png", "image/png", Buffer.from("not a picture at all, whatever its name says")), "That file is not a picture", "Choose a PNG, JPEG or WebP."],
+      [file("big.jpg", "image/jpeg", Buffer.alloc(33_500_000)), "That picture is too big", "It is 34 MB. Choose one of 20 MB or less."],
+      [file("bomb.png", "image/png", pngHeader(50_000, 50_000)), "That picture is too big", "Choose one of 40 megapixels or less."],
+      [file("cut.jpg", "image/jpeg", wide.subarray(0, 700)), "That picture can't be opened", "It may be damaged. Choose another."],
+      [file("IMG_2.HEIC", "image/heic", heicHeader), "This browser can't open HEIC", "Choose a PNG, JPEG or WebP."],
+    ];
+    for (const [i, [given, title, note]] of refusals.entries()) {
+      if (i === 0) await choose(ann.page, given);
+      else await choose(ann.page, given, "#photo-yes");
+      await until(`"${title}"`, async () => (await ann.page.locator("#photo-refused").allInnerTexts()).join("").includes(note));
+      check((await ann.page.innerText("#photo-refused")).includes(title), `${given.name}: ${title}. ${note}`);
+      if (i === 0) await shoot(ann.page, "06-refused");
+    }
+    check((await ann.page.textContent("#photo-yes")) === "Choose another" && sent === 0, "Choose another each time, and nothing was sent");
+    await ann.page.keyboard.press("Escape");
+    await ann.page.waitForSelector("#photo-dialog", { state: "detached" });
+    await focusIs(ann.page, "account-button");
+    check(true, "Escape closes it, the focus back on the account button");
+
+    // ---- A phone: the drawer, a finger, two.
+    await framing(bo.page, file("IMG_3.JPG", "image/jpeg", wide));
+    const area = await bo.page.locator("#photo-stage").boundingBox();
+    const c = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+    const touch = await bo.ctx.newCDPSession(bo.page);
+    const fingers = (type, points) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], i) => ({ x, y, id: i })) });
+    const start = await square(bo.page);
+    await fingers("touchStart", [[c.x, c.y]]);
+    for (const d of [10, 20, 30]) await fingers("touchMove", [[c.x + d, c.y]]);
+    await fingers("touchEnd", []);
+    await until("the finger to carry it", async () => (await square(bo.page)).x < start.x);
+    check((await square(bo.page)).width === start.width, "a finger carries the picture");
+    await fingers("touchStart", [[c.x - 30, c.y], [c.x + 30, c.y]]);
+    for (const d of [40, 50, 60]) await fingers("touchMove", [[c.x - d, c.y], [c.x + d, c.y]]);
+    await fingers("touchEnd", []);
+    await until("two fingers to zoom", async () => Math.abs((await square(bo.page)).width - 2 * start.width) < 0.1);
+    check(true, "two fingers zoom it");
+    const whole = () => bo.page.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(); return b("#photo-yes").bottom <= innerHeight && b("#photo-close").top >= 0; });
+    check((await whole()) && (await fitsAcross(bo.page)), "all of it is on a phone's screen");
+    await shoot(bo.page, "07-crop-phone");
+    await bo.page.setViewportSize({ width: 320, height: 568 });
+    check(await fitsAcross(bo.page), "320 wide: nothing runs off the side");
+    await shoot(bo.page, "08-crop-320");
+    await bo.page.setViewportSize({ width: 844, height: 390 });
+    check((await whole()) && (await fitsAcross(bo.page)), "on its side all of it is on the screen too");
+    await shoot(bo.page, "09-crop-844x390");
+    await bo.page.setViewportSize({ width: 390, height: 844 });
+    const bos = await save(bo.page);
+    check((await bo.page.locator("#drawer").count()) === 1, "saved, the drawer is there under it");
+    await until("bo's, in the drawer", () => bo.page.$eval("#account-button img", (i, v) => i.naturalWidth > 0 && i.src.endsWith(`/${v}`), bos));
+    await shoot(bo.page, "10-drawer-phone");
+    await bo.page.keyboard.press("Escape");
+
+    // ---- Where else: the @ picker.
+    await ann.page.fill("#av-input", `@${bo.user.username.slice(0, -1)}`);
+    await until("bo in the @ picker", async () => (await photoOf(ann.page, bo.user.id, 20))?.drawn);
+    check(true, "the @ picker shows bo's photo");
+    await shoot(ann.page, "11-picker");
+    await ann.page.fill("#av-input", "");
+
+    // ---- Removed: asked once, then the initial, live.
+    await openMenu(ann.page);
+    await ann.page.click("#account-photo-remove");
+    await ann.page.waitForSelector("#photo-dialog");
+    check((await ann.page.textContent("#photo-dialog .ph-note")) === "Your initial shows instead, in every workspace.", "Remove photo asks first");
+    await shoot(ann.page, "12-remove");
+    await ann.page.click("#photo-no");
+    await ann.page.waitForSelector("#photo-dialog", { state: "detached" });
+    check((await ann.page.locator("#account-button img").count()) === 1, "kept, it stays");
+    await openMenu(ann.page);
+    await ann.page.click("#account-photo-remove");
+    await ann.page.click("#photo-yes");
+    await ann.page.waitForSelector("#photo-dialog", { state: "detached" });
+    await shows(bo.page, ann.user.id, null);
+    await shows(boElsewhere, ann.user.id, null, 96);
+    check((await ann.page.locator("#account-button img").count()) === 0, "removed: the initial on her button, and live wherever bo sees her");
+
+    // ---- A stranger, and someone who left.
+    const again = await framing(ann.page, file("c.jpg", "image/jpeg", wide)).then(() => save(ann.page));
+    await shows(bo.page, ann.user.id, again);
+    const door = `/papi/workspaces/${first.slug}/people/${bo.user.id}/photo/${bos}`;
+    check((await ann.page.request.get(base + door)).status() === 200, "a member reads another's photo");
+    const eve = await contextFor(browser, 1280, 800);
+    const signedOut = (await eve.page.request.get(base + door)).status();
+    await signIn(eve, `eve-${id}`);
+    check(signedOut === 404 && (await eve.page.request.get(base + door)).status() === 404, "a stranger, signed in or out, is told nothing is there");
+    check((await papi(bo, "POST", `/papi/workspaces/${first.slug}/leave`, {})).status === 200, "bo leaves the first workspace");
+    await until("bo's initial on ann's list", async () => (await ann.page.locator(`img[src$="/${bos}"]`).count()) === 0);
+    check((await ann.page.request.get(base + door)).status() === 404, "and his photo is read through it no more");
+
+    for (const who of [ann, bo, eve]) check(same(who.errors, []), "no script error");
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((e) => {
+  console.error(e.stack || e.message);
+  process.exit(1);
+});

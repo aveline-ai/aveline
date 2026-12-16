@@ -1,9 +1,11 @@
 module Api exposing
     ( Error(..)
+    , delete
     , errorCode
     , errorMessage
     , get
     , post
+    , postFile
     , refusedAsForged
     )
 
@@ -20,6 +22,7 @@ page's CSRF token in `x-csrf-token`.
 
 -}
 
+import File exposing (File)
 import Http
 import Json.Decode as D exposing (Decoder)
 import Json.Encode as E
@@ -66,12 +69,25 @@ errorCode err =
 
 get : Session -> String -> Decoder a -> (Result Error a -> msg) -> Cmd msg
 get session path decoder toMsg =
-    send session "GET" path Nothing decoder toMsg
+    send session "GET" path Http.emptyBody decoder toMsg
 
 
 post : Session -> String -> E.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
 post session path body decoder toMsg =
-    send session "POST" path (Just body) decoder toMsg
+    send session "POST" path (Http.jsonBody body) decoder toMsg
+
+
+{-| A file as the whole body, under its own type (a photo: the server reads
+it, no parser).
+-}
+postFile : Session -> String -> File -> Decoder a -> (Result Error a -> msg) -> Cmd msg
+postFile session path file decoder toMsg =
+    send session "POST" path (Http.fileBody file) decoder toMsg
+
+
+delete : Session -> String -> Decoder a -> (Result Error a -> msg) -> Cmd msg
+delete session path decoder toMsg =
+    send session "DELETE" path Http.emptyBody decoder toMsg
 
 
 {-| A request with the session's CSRF token and the usual timeout.
@@ -84,14 +100,14 @@ The shell's next `/papi/me` puts that token in the session for every write
 after.
 
 -}
-send : Session -> String -> String -> Maybe E.Value -> Decoder a -> (Result Error a -> msg) -> Cmd msg
-send session method path maybeBody decoder toMsg =
-    attempt session.csrf method path maybeBody
+send : Session -> String -> String -> Http.Body -> Decoder a -> (Result Error a -> msg) -> Cmd msg
+send session method path body decoder toMsg =
+    attempt session.csrf method path body
         |> Task.andThen
             (\response ->
                 if refusedAsForged response then
                     currentCsrf session.csrf
-                        |> Task.andThen (\csrf -> attempt csrf method path maybeBody)
+                        |> Task.andThen (\csrf -> attempt csrf method path body)
 
                 else
                     Task.succeed response
@@ -99,19 +115,13 @@ send session method path maybeBody decoder toMsg =
         |> Task.perform (readEnvelope decoder >> toMsg)
 
 
-attempt : String -> String -> String -> Maybe E.Value -> Task Never (Http.Response String)
-attempt csrf method path maybeBody =
+attempt : String -> String -> String -> Http.Body -> Task Never (Http.Response String)
+attempt csrf method path body =
     Http.task
         { method = method
         , headers = [ Http.header "x-csrf-token" csrf, Http.header "accept" "application/json" ]
         , url = path
-        , body =
-            case maybeBody of
-                Just value ->
-                    Http.jsonBody value
-
-                Nothing ->
-                    Http.emptyBody
+        , body = body
         , resolver = Http.stringResolver Ok
         , timeout = Just 30000
         }

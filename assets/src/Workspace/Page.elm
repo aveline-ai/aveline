@@ -14,6 +14,9 @@ port module Workspace.Page exposing
     , mentionChoices
     , open
     , outgoing
+    , ownPhoto
+    , photoAsk
+    , photoIs
     , receive
     , refChoices
     , rows
@@ -67,6 +70,7 @@ import Json.Encode as Enc
 import Set exposing (Set)
 import Task
 import Time
+import Ui.Person as Person
 import Ui.Pin as Pin
 import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
@@ -292,7 +296,7 @@ type alias Model =
     -- is typing in the open thread, when the reader last said they were,
     -- the message whose reactions are open, and the `@` picker's choice
     -- (and whether Escape put it away until the words change)
-    , people : List W.Named
+    , people : List W.Someone
     , reactionKinds : List W.ReactionKind
     , typing : List Typist
     , typedAt : Int
@@ -931,7 +935,7 @@ type
     | CloseReactions
     | React Int String
     | Reacted (Result Api.Error W.Reactions)
-    | Mention W.Named
+    | Mention W.Someone
     | TogglePin Int Bool
     | PinSaid Bool (Result Api.Error ())
     | CloseSaid
@@ -1162,7 +1166,7 @@ updatePage msg model =
                                 , role = roleOf at page.role model
                                 , me = page.me
                                 , shortcuts = page.shortcuts
-                                , people = page.people
+                                , people = Since.people at since page.people
                                 , reactionKinds = page.reactionKinds
                                 , current = Just { thread = page.thread, messages = keepNewer model.current page, more = page.more, loadingOlder = False, docEvents = page.docEvents }
                                 , threads =
@@ -2323,6 +2327,62 @@ changed what model =
     { model | since = Since.heard what model.since }
 
 
+{-| Someone's photo is another now, or none: everywhere this page shows them.
+-}
+photoNow : String -> Maybe Int -> Model -> Model
+photoNow id version model =
+    let
+        next =
+            { model | since = Since.photo id version model.since }
+    in
+    { next | people = Since.people (Since.now model.since) next.since model.people }
+
+
+{-| The reader's own photo as this page has it, for the shell's account
+button: what was heard live and what was read here, in their right order.
+Nothing while the people have not been read.
+-}
+ownPhoto : Model -> Maybe ( String, Maybe Int )
+ownPhoto model =
+    model.people
+        |> List.filter (\p -> p.id == model.me)
+        |> List.head
+        |> Maybe.map (\p -> ( p.id, p.photo ))
+
+
+{-| What a save (or a removal) of the reader's photo sent now carries, and the
+answer to one: theirs is `version` now, unless one was heard live since it
+was sent.
+-}
+photoAsk : Model -> Config.Asked
+photoAsk model =
+    { visit = model.config.visit, at = Since.now model.since }
+
+
+photoIs : Config.Asked -> String -> Maybe Int -> Model -> Model
+photoIs asked id version model =
+    if asked.visit == model.config.visit && Since.newer asked.at (Since.Photo id) model.since then
+        model
+
+    else
+        photoNow id version model
+
+
+{-| Where a person's photo is read, if they are here now and have one; someone
+no longer here has none. `known`: what a fresher list of them says.
+-}
+photoSrc : Model -> { a | id : String, photo : Maybe Int } -> Maybe String
+photoSrc model known =
+    (case List.filter (\p -> p.id == known.id) model.people of
+        p :: _ ->
+            p.photo
+
+        [] ->
+            known.photo
+    )
+        |> Maybe.map (\version -> model.config.apiBase ++ "/people/" ++ known.id ++ "/photo/" ++ String.fromInt version)
+
+
 {-| The reader's role as a read has it, unless it changed since.
 -}
 roleOf : Int -> String -> Model -> String
@@ -2616,7 +2676,7 @@ listed at listing model =
                 model.people
 
             else
-                listing.people
+                Since.people at model.since listing.people
         , threads =
             if model.listPaged then
                 -- Pins all come on the first page (either list): one not
@@ -3358,6 +3418,15 @@ incoming value model =
                     Err _ ->
                         ( model, Cmd.none, NoOut )
 
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "photo" then
+                -- Someone here has another photo now, or none.
+                case D.decodeValue (D.map2 Tuple.pair (D.field "user_id" D.string) (D.field "photo" (D.nullable D.int))) payload of
+                    Ok ( id, version ) ->
+                        ( photoNow id version model, Cmd.none, NoOut )
+
+                    Err _ ->
+                        ( model, Cmd.none, NoOut )
+
             else
                 activityLine payload model
 
@@ -3543,7 +3612,7 @@ words (and Escape has not put the picker away), the Workspace's people but
 the reader whose names start with what follows the `@`, five at most; a
 name typed in full is not offered again.
 -}
-mentionChoices : Model -> List W.Named
+mentionChoices : Model -> List W.Someone
 mentionChoices model =
     if model.mentionShut then
         []
@@ -3629,7 +3698,7 @@ refChoices model =
 (`#`).
 -}
 type Choice
-    = ChoosePerson W.Named
+    = ChoosePerson W.Someone
     | ChooseThread Thread
     | ChooseLink ( String, String, String )
 
@@ -3872,9 +3941,17 @@ activity a model =
                     ( model, Cmd.none, NoOut )
 
         "members" ->
-            -- Someone joined, left or changed role: Team, when open, reads
-            -- itself again.
-            refreshTeam model
+            -- Someone joined, left or changed role: who is here now comes
+            -- with the list (whom `@` offers, whose photo is shown), and
+            -- Team, when open, reads itself again.
+            let
+                ( withTeam, teamCmd, _ ) =
+                    refreshTeam model
+
+                ( next, listCmd, out ) =
+                    relist withTeam
+            in
+            ( next, Cmd.batch [ teamCmd, listCmd ], out )
 
         kind ->
             let
@@ -4447,7 +4524,7 @@ railView model =
     if onTeam model then
         case model.team of
             Just team ->
-                Team.railView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
+                Team.railView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, photo = photoSrc model } team |> List.map (Html.map TeamMsg)
 
             Nothing ->
                 []
@@ -4586,7 +4663,7 @@ threadItem model thread =
 
                     Nothing ->
                         Html.text ""
-                , facts model.people thread
+                , facts model thread
                 , Html.span [ class "av-badge", classList [ ( "is-on", thread.unread > 0 ) ] ]
                     [ Html.text
                         (if thread.unread > 9 then
@@ -4650,8 +4727,8 @@ written (their discs, four at most, then "+N"; the names in the tip),
 how many messages, and how many releases named it (its room kept while
 there are none). Nothing wraps: a narrow list drops the discs (the CSS).
 -}
-facts : List W.Named -> Thread -> Html msg
-facts people thread =
+facts : Model -> Thread -> Html msg
+facts model thread =
     let
         shown =
             List.take 4 thread.participants
@@ -4677,7 +4754,7 @@ facts people thread =
 
           else
             Html.span [ class "av-facts-people", A.attribute "data-tip" names, A.attribute "aria-label" names ]
-                (List.map (personAv people) shown
+                (List.map (personAv Person.S18 model) shown
                     ++ (if more > 0 then
                             [ Html.span [ class "av-facts-more" ] [ Html.text ("+" ++ String.fromInt more) ] ]
 
@@ -4964,7 +5041,7 @@ contentView model =
                     Settings.view { owner = isOwner model, slug = model.config.slug, username = model.config.reader.name, now = model.now, zone = model.zone } panel |> List.map (Html.map SettingsMsg)
 
                 ( ( Nothing, Just team ), _ ) ->
-                    Team.contentView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase } team |> List.map (Html.map TeamMsg)
+                    Team.contentView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, photo = photoSrc model } team |> List.map (Html.map TeamMsg)
 
                 ( ( Nothing, Nothing ), ( True, Just d ) ) ->
                     Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
@@ -5329,7 +5406,7 @@ rowView model row =
                         [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
 
                      else
-                        [ avatar model.people g.author
+                        [ avatar model g.author
                         ]
                             ++ (case g.author of
                                     -- The AGENT chip comes from the author's
@@ -5366,49 +5443,22 @@ rowView model row =
                 ]
 
 
-avatar : List W.Named -> Author -> Html msg
-avatar people author =
+avatar : Model -> Author -> Html msg
+avatar model author =
     case author of
         Agent _ ->
             Html.span [ class "av-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
 
         Person p ->
-            personAv people p
+            personAv Person.S24 model p
 
 
-{-| A person's disc: the first letter of their name now, in their own
-colour, the same everywhere (the thread, the `@` picker, the list): one of
-six, picked by account id (never the name, which changes).
+{-| A person as they are shown everywhere (`Ui.Person`): someone no longer
+here by their initial.
 -}
-personAv : List W.Named -> { a | id : String, name : String } -> Html msg
-personAv people p =
-    Html.span [ class ("av-av is-person is-hue-" ++ String.fromInt (hue people p.id)), A.attribute "aria-hidden" "true" ]
-        [ Html.text (String.left 1 p.name |> String.toUpper) ]
-
-
-{-| 0 to 5 for an account id: its place among the Workspace's people in
-the order of their ids (so up to six people never share a colour, and
-each keeps theirs while the roles stay as they are), else, for someone
-no longer among them, a hash of the id.
--}
-hue : List W.Named -> String -> Int
-hue people id =
-    let
-        place =
-            people
-                |> List.map .id
-                |> List.sort
-                |> List.indexedMap Tuple.pair
-                |> List.filter (\( _, i ) -> i == id)
-                |> List.head
-                |> Maybe.map Tuple.first
-    in
-    case place of
-        Just i ->
-            modBy 6 i
-
-        Nothing ->
-            String.foldl (\c acc -> modBy 1000003 (acc * 31 + Char.toCode c)) 7 id |> modBy 6
+personAv : Person.Size -> Model -> { a | id : String, name : String } -> Html msg
+personAv size model p =
+    Person.view size { id = p.id, name = p.name, src = photoSrc model { id = p.id, photo = Nothing } }
 
 
 {-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).
@@ -6534,7 +6584,7 @@ mentionView model =
                                 ]
                                 (case c of
                                     ChoosePerson p ->
-                                        [ personAv model.people p
+                                        [ personAv Person.S20 model p
                                         , Html.span [ class "av-mention-name" ] [ Html.text p.name ]
                                         ]
 

@@ -1,4 +1,4 @@
-module Workspace.Since exposing (Fact(..), Since, archived, ask, counted, have, heard, landed, line, messages, missed, newer, now, page, quiet, read, rows, start, thread)
+module Workspace.Since exposing (Fact(..), Since, archived, ask, counted, have, heard, landed, line, messages, missed, newer, now, page, people, photo, quiet, read, rows, start, thread)
 
 {-| What changed since a read was sent. Pure: data in, data out.
 
@@ -11,11 +11,12 @@ docs and the views is kept the same way: `Workspace.Pins`.)
 -}
 
 import Dict exposing (Dict)
-import Workspace.Api exposing (Message, Thread)
+import Workspace.Api exposing (Message, Someone, Thread)
 
 
 {-| What can change under a read: the reader's role here, a thread's parts
-by its id, a message (its card, its reactions) by its own.
+by its id, a message (its card, its reactions) by its own, a person's
+photo by theirs.
 -}
 type Fact
     = Role
@@ -27,20 +28,23 @@ type Fact
     | Written Int
     | Owner Int
     | Words Int
+    | Photo String
 
 
 {-| `lists` and `threads`: the number of the newest read landed, of the list
 and of an open thread. One sent before it says nothing any more.
-`away`: whether a thread heard of was archived or brought back. `lines`: the
+`away`: whether a thread heard of was archived or brought back. `photos`:
+what was last heard of each person's (its version, or none). `lines`: the
 messages heard in each, so a read's counts go on from its newest; `counted`:
 that newest, so a line heard after the list that has it is not counted twice.
 -}
 type alias Since =
     { count : Int
-    , changed : Dict ( String, Int ) Int
+    , changed : Dict ( String, String ) Int
     , lists : Int
     , threads : Int
     , away : Dict Int Bool
+    , photos : Dict String (Maybe Int)
     , lines : Dict Int (List Line)
     , counted : Dict Int Int
     }
@@ -55,7 +59,7 @@ type alias Line =
 
 start : Since
 start =
-    { count = 0, changed = Dict.empty, lists = 0, threads = 0, away = Dict.empty, lines = Dict.empty, counted = Dict.empty }
+    { count = 0, changed = Dict.empty, lists = 0, threads = 0, away = Dict.empty, photos = Dict.empty, lines = Dict.empty, counted = Dict.empty }
 
 
 {-| The number a read sent now carries.
@@ -85,6 +89,28 @@ heard facts since =
 archived : Int -> Bool -> Since -> Since
 archived id on since =
     heard [ Archived id ] { since | away = Dict.insert id on since.away }
+
+
+{-| Someone's photo is another now, or none.
+-}
+photo : String -> Maybe Int -> Since -> Since
+photo id version since =
+    heard [ Photo id ] { since | photos = Dict.insert id version since.photos }
+
+
+{-| The workspace's people as a read has them, but for the photos that changed
+since it was sent.
+-}
+people : Int -> Since -> List Someone -> List Someone
+people at since =
+    List.map
+        (\p ->
+            if newer at (Photo p.id) since then
+                { p | photo = Dict.get p.id since.photos |> Maybe.withDefault p.photo }
+
+            else
+                p
+        )
 
 
 {-| A text or a card heard in a thread, `unread` or not.
@@ -158,35 +184,38 @@ page at since =
         Just { since | threads = at }
 
 
-key : Fact -> ( String, Int )
+key : Fact -> ( String, String )
 key fact =
     case fact of
         Role ->
-            ( "role", 0 )
+            ( "role", "" )
 
         Title id ->
-            ( "title", id )
+            ( "title", String.fromInt id )
 
         Status id ->
-            ( "status", id )
+            ( "status", String.fromInt id )
 
         Pinned id ->
-            ( "pinned", id )
+            ( "pinned", String.fromInt id )
 
         Archived id ->
-            ( "archived", id )
+            ( "archived", String.fromInt id )
 
         Unread id ->
-            ( "unread", id )
+            ( "unread", String.fromInt id )
 
         Written id ->
-            ( "written", id )
+            ( "written", String.fromInt id )
 
         Owner id ->
-            ( "owner", id )
+            ( "owner", String.fromInt id )
 
         Words id ->
-            ( "words", id )
+            ( "words", String.fromInt id )
+
+        Photo id ->
+            ( "photo", id )
 
 
 {-| The lines heard that a read of the thread has not got.
