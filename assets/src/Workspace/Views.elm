@@ -17,6 +17,7 @@ module Workspace.Views exposing
     , look
     , moved
     , moving
+    , opening
     , orderOf
     , overBoard
     , refresh
@@ -434,6 +435,21 @@ sight ctx at model =
     , seen = ctx.seen && (board || wanted)
     , asking = model.desk.asking || (board && model.board == Waiting)
     }
+
+
+{-| Whether what is in sight has not come yet: the views, or the board.
+-}
+opening : DocsAt -> Model -> Bool
+opening at model =
+    case ( model.views, at ) of
+        ( Waiting, _ ) ->
+            True
+
+        ( _, DocView slug layout ) ->
+            isBoard model slug layout && model.board == Waiting
+
+        _ ->
+            False
 
 
 {-| Something was written in the workspace: a board up is asked for again,

@@ -1,4 +1,4 @@
-module Workspace.Follow exposing (At, Follow, Heard(..), Phase(..), due, failed, hear, own, read, start, wake)
+module Workspace.Follow exposing (At, Follow, Heard(..), Phase(..), counts, due, failed, hear, own, read, start, wake)
 
 {-| Pure: data in, data out. When a board that follows what others write
 is asked for again (docs/client.md, "A board follows").
@@ -18,12 +18,14 @@ import Dict exposing (Dict)
 
 
 {-| What the lobby says: this doc has this version now; anything else a
-board goes by (a tag or a view); or that it is joined, so whatever was
-said before was said to nobody, and the server answers.
+board goes by (a tag or a view); that it is joined for the first time
+since the page began; or that it is joined again, so whatever was said
+before was said to nobody, and the server answers.
 -}
 type Heard
     = Doc String Int
     | Other
+    | Opened
     | Joined
 
 
@@ -88,6 +90,14 @@ waiting phase ms f =
     ( { f | phase = phase, turn = f.turn + 1 }, Just ms )
 
 
+{-| Whether what is heard is news. The first join is not while what the
+page asked for as it began is still out (`opening`): that answer is as new.
+-}
+counts : Bool -> Heard -> Bool
+counts opening heard =
+    not (opening && heard == Opened)
+
+
 hear : At -> Heard -> Follow -> ( Follow, Maybe Float )
 hear at heard f =
     wake at
@@ -96,6 +106,9 @@ hear at heard f =
                 { f | docs = Dict.insert slug (max version (Dict.get slug f.docs |> Maybe.withDefault 0)) f.docs }
 
             Other ->
+                { f | other = True }
+
+            Opened ->
                 { f | other = True }
 
             Joined ->

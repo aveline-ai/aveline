@@ -1133,6 +1133,9 @@ async function live(browser, width) {
   let cut = false;
   const sockets = new Set();
   page.on("request", (r) => r.url().includes("/docs-board") && (reads += 1));
+  // What the page asks for as it opens: each once.
+  const opening = [];
+  page.on("request", (r) => /\/(doc-views|doc-tags|docs-board|docs)(\?|$)/.test(r.url()) && r.url().includes("/papi/") && opening.push(r.url().split("/").pop().split("?")[0]));
   await page.routeWebSocket(/\/socket\//, (ws) => {
     if (cut) return ws.close();
     ws.connectToServer();
@@ -1164,6 +1167,7 @@ async function live(browser, width) {
     }
   };
   await settled();
+  check([...opening].sort().join() === "doc-tags,doc-views,docs,docs-board", `opening a board reads the views, the tags, the list and the board once each (${opening.join()})`);
 
   // Of the other's: a column grown by More, the page scrolled, a card with
   // the focus, and what is on screen the same element after.

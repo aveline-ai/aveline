@@ -30,6 +30,7 @@ suite =
             , ( "a burst: one ask", List.map (\n -> Hear (Doc ("d" ++ String.fromInt n) 1)) (List.range 1 20) ++ [ Due, Due ], "wait" :: List.repeat 19 "" ++ [ "ask, rest 3", "" ] )
             , ( "a burst that goes on after the ask: one more, after the rest", [ Hear (Doc "a" 2), Due, Hear (Doc "b" 1), Hear (Doc "c" 1), Due, Due ], [ "wait", "ask, rest 3", "", "", "ask, rest 3", "" ] )
             , ( "a tag, a view, or a drop", [ Hear Other, Due, Due, Hear Joined, Due ], [ "wait", "ask, rest 3", "", "wait", "ask, rest 3" ] )
+            , ( "joined for the first time, once the reads are in", [ Hear Opened, Due, Due ], [ "wait", "ask, rest 3", "" ] )
             , ( "one's own move, answered first: nothing", [ Own "a" 2, Hear (Doc "a" 2), Due ], [ "", "wait", "" ] )
             , ( "one's own move, heard first: nothing", [ Hear (Doc "a" 2), Own "a" 2, Due ], [ "wait", "", "" ] )
             , ( "one's own, and somebody's after it", [ Own "a" 2, Hear (Doc "a" 2), Hear (Doc "a" 3), Due ], [ "", "wait", "", "ask, rest 3" ] )
@@ -51,7 +52,12 @@ suite =
             , ( "the lobby is back while it waits out a failure: soon, and the old wait is nothing", [ Hear Other, Due, Fail, Hear Joined, Late, Due, Due ], [ "wait", "ask, rest 3", "", "wait", "", "ask, rest 3", "" ] )
             , ( "the lobby is back while it rests: after the rest", [ Hear Other, Due, Hear Joined, Due ], [ "wait", "ask, rest 3", "", "ask, rest 3" ] )
             ]
-            ++ [ test "the first ask is under a second after, and not everyone's at once; nor is one after a failure" <|
+            ++ [ test "the first join is no news while the page's first reads are out; everything else is" <|
+                    \_ ->
+                        [ Opened, Joined, Other, Doc "a" 2 ]
+                            |> List.map (\heard -> ( Follow.counts True heard, Follow.counts False heard ))
+                            |> Expect.equal [ ( False, True ), ( True, True ), ( True, True ), ( True, True ) ]
+               , test "the first ask is under a second after, and not everyone's at once; nor is one after a failure" <|
                     \_ ->
                         let
                             as_ reader =

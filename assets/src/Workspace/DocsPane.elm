@@ -368,7 +368,19 @@ init ctx at =
         ( shown, cmd ) =
             show ctx at model
     in
-    ( shown, Cmd.batch [ fetchList ctx shown False, fetchTags ctx, cmd, Cmd.map ViewsMsg (Tuple.second (V.init (vctx ctx))) ] )
+    ( shown
+    , Cmd.batch
+        [ if shown.asked == 0 then
+            fetchList ctx shown False
+
+          else
+            -- A view's address asked for its own list.
+            Cmd.none
+        , fetchTags ctx
+        , cmd
+        , Cmd.map ViewsMsg (Tuple.second (V.init (vctx ctx)))
+        ]
+    )
 
 
 {-| Another docs address while the pane is up: the list and the drafts
@@ -1632,8 +1644,12 @@ as it is, as its rows would move under a finger.
 -}
 heard : Context -> Follow.Heard -> Model -> ( Model, Cmd Msg )
 heard ctx what model =
-    V.hear (vctx ctx) model.at what model.views
-        |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
+    if Follow.counts (V.opening model.at model.views) what then
+        V.hear (vctx ctx) model.at what model.views
+            |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
+
+    else
+        ( model, Cmd.none )
 
 
 {-| The page is seen again.

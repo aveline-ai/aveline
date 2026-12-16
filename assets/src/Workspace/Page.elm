@@ -258,6 +258,9 @@ type alias Model =
 
     -- Whether the tab shows.
     , visible : Bool
+
+    -- Whether the lobby was joined since the page began.
+    , joined : Bool
     , notice : Maybe String
 
     -- Where the bar's camera took its picture ("Page: /games/123456 ·
@@ -574,6 +577,7 @@ initPlain config at =
             , zone = Time.utc
             , dragging = False
             , visible = True
+            , joined = False
             , notice = Nothing
             , context = Nothing
             , people = []
@@ -3156,7 +3160,14 @@ incoming value model =
         -- The lobby joined, or joined again after a drop (a laptop woken):
         -- whatever was said meanwhile was said to nobody.
         Ok ( "lobby", _ ) ->
-            docsHeard Follow.Joined model
+            docsHeard
+                (if model.joined then
+                    Follow.Joined
+
+                 else
+                    Follow.Opened
+                )
+                { model | joined = True }
 
         -- As the page begins: a tab may be opened behind another.
         Ok ( "visible", payload ) ->
