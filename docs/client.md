@@ -791,8 +791,8 @@ look, so which look it is stays in one place in large type: the bar's
 middle from 1024px (who and when at its left), its left under that; under
 it "1 of 3", the page's name and "page 2 of 5" (a count of one is not
 said). The bar's height is the grid's, not the open name's
-(`Viewer.nameRoom`): on a phone a grid with a name over 22 characters
-(over 15 under 360px) has a taller bar, two lines of name, for every one
+(`Viewer.nameRoom`): on a phone a grid with a name over 17 characters
+(over 13 under 360px) has a taller bar, two lines of name, for every one
 of its variants, so nothing moves from a short name to a long one. A
 name longer than its room ends with an ellipsis.
 
@@ -805,7 +805,9 @@ Left and Right stop only at the first and the last variant.
 **The mini-map on a phone** (under 600px, and on its side) would cover a
 corner of the mock, so there it is small and only shows; a tap on it
 draws it at a finger's size over the mock (`Page`'s `viewerMap`), and a
-tap on a cell (which goes there) or beside it puts it back.
+tap on a cell (which goes there), one beside it, or Escape puts it back.
+The browser's Back closes the viewer, as it does with the tray open. On
+its side the small map stands left of the right arrow's column.
 
 **A review of a grid.** A signed-in member picks whole variants, or
 single pages, and may note any page. **A variant picked whole is not
@@ -921,13 +923,14 @@ gone." Notes and comments are drawn as text, never Markdown or HTML.
 **Keys** (`Review.key`, the review's part of the viewer's table: "The
 image viewer", above): Escape leaves a text
 field first (the words stay, the focus goes to the viewer or the tray),
-then closes the tray, then the viewer; Enter in the note leaves it
+then closes the tray, then a phone's opened map, then the viewer; Enter in the note leaves it
 (never while an input method is composing: `isComposing`, or key code
 229, and then no key in a field is the viewer's); the
 arrows move across the grid only while no text field has the focus and
 the tray is shut (in a field they move the caret); **P** picks the whole
 variant or clears its picks, and **Shift+P** just the open page, under
-the same condition (Shift is the key held: Caps Lock changes nothing),
+the same condition (Shift is the key held: Caps Lock changes nothing;
+P held down is one press),
 never with Ctrl, Alt or the command key (on a grid under review the arrows do nothing with one of
 those held either; on any other image, and for a reader who may not
 review, the arrows move with or without them, as they always did). Tab

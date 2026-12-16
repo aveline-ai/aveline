@@ -16,6 +16,7 @@ module Workspace.Viewer exposing
     , indexOf
     , key
     , look
+    , mapRows
     , neighbour
     , noStages
     , scrollTo
@@ -286,12 +287,13 @@ scrollTo scroll at =
 
 {-| What a key is to the viewer: one of the review's (`Review.key`:
 Escape, Enter in the note, the arrows, P, Shift and P), a scroll of the open image,
-its mode's toggle, or nothing.
+its mode's toggle, the phone's opened map put back, or nothing.
 -}
 type Key
     = Shared Review.Key
     | ScrollBy Scroll
     | ToggleMode
+    | FoldMap
     | NoKey
 
 
@@ -302,6 +304,8 @@ grid's variants; Up and Down move down a grid's pages, scrollable or
 not). The viewer's own keys are never a text field's, never the tray's,
 and never taken with Ctrl, Alt or the command key held:
 
+  - Escape, where it would close the viewer, puts the phone's map back
+    while that is open (`map`).
   - F changes the open image's mode, where the two modes differ.
   - On an image that scrolls: PageDown and Space a screen down, PageUp
     and Shift with Space a screen up, Home and End to the ends; off a
@@ -311,7 +315,7 @@ and never taken with Ctrl, Alt or the command key held:
     (it scrolls what has the focus), and are not taken twice.
 
 -}
-key : { reviewing : Bool, tray : Bool, grid : Bool, look : Maybe Look } -> Review.Pressed -> Key
+key : { reviewing : Bool, tray : Bool, grid : Bool, map : Bool, look : Maybe Look } -> Review.Pressed -> Key
 key state pressed =
     let
         free =
@@ -344,6 +348,13 @@ key state pressed =
 
             else
                 scroll (Lines dy)
+
+        Review.CloseViewer ->
+            if state.map then
+                FoldMap
+
+            else
+                Shared Review.CloseViewer
 
         Review.NoKey ->
             case pressed.key of
@@ -930,8 +941,8 @@ gridName g =
 
 {-| The room a grid's names take in the bar: by the longest of them, not
 the open one, so the bar is one height from one variant to the next
-(05-workspace.css: on a phone a name over 22 characters takes two lines,
-on the narrowest one over 15).
+(05-workspace.css: on a phone a name over 17 characters takes two lines,
+on the narrowest one over 13: what fits on one in wide capitals).
 -}
 nameRoom : GridAt -> List ( String, Bool )
 nameRoom g =
@@ -939,7 +950,29 @@ nameRoom g =
         longest =
             g.variants |> List.map String.length |> List.maximum |> Maybe.withDefault 0
     in
-    [ ( "is-named", True ), ( "has-mid", longest > 15 ), ( "has-long", longest > 22 ) ]
+    [ ( "is-named", True ), ( "has-mid", longest > 13 ), ( "has-long", longest > 17 ) ]
+
+
+{-| The opened map's rows: 32px, or less where this many pages would not
+fit between the bar and the dock (the map's own edges and the gaps
+between rows taken off), and never under 16px.
+-}
+mapRows : Int -> String
+mapRows pages =
+    let
+        n =
+            max 1 pages
+
+        edges =
+            String.fromInt (46 + 3 * (n - 1)) ++ "px"
+    in
+    "repeat("
+        ++ String.fromInt n
+        ++ ", clamp(16px, (100dvh - var(--av-bar-h) - var(--av-dock-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - "
+        ++ edges
+        ++ ") / "
+        ++ String.fromInt n
+        ++ ", 32px))"
 
 
 {-| A grid's controls: across the variants (left, right), across the
@@ -1017,6 +1050,13 @@ gridControls config g draft =
             , A.attribute "role" "grid"
             , A.attribute "aria-label" "The grid"
             , A.style "grid-template-columns" ("repeat(" ++ String.fromInt (List.length g.variants) ++ ", 1fr)")
+            , A.style "grid-template-rows"
+                (if config.mapOpen then
+                    mapRows (List.length g.pages)
+
+                 else
+                    "none"
+                )
             ]
             (List.concatMap
                 (\p ->

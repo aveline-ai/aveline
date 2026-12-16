@@ -261,6 +261,13 @@ async function wholeWalk(reader, tag, { gridId, files, owner, agent, where }) {
   await whole("false");
   await bar(0);
   check(true, "P again clears its picks");
+  await reader.keyboard.down("p");
+  await whole("true");
+  for (let i = 0; i < 3; i++) await reader.keyboard.down("p");
+  await reader.keyboard.up("p");
+  check((await reader.getAttribute("#av-viewer-whole", "aria-pressed")) === "true", "held down, P is one press: its repeats change nothing");
+  await reader.keyboard.press("p");
+  await whole("false");
   await reader.keyboard.press("Shift+P");
   await whole("mixed");
   check((await reader.textContent(".av-pick-whole-state")) === "1 of 2 pages picked", "with just this page picked, the large button says how many");
@@ -281,6 +288,29 @@ async function wholeWalk(reader, tag, { gridId, files, owner, agent, where }) {
     await reader.tap(".av-viewer-map-away");
     await reader.waitForSelector("#av-viewer-map:not(.is-open)");
     check((await reader.locator(".av-viewer").count()) === 1, "a tap beside it puts it back, and the viewer stays");
+    await reader.tap("#av-viewer-map-open");
+    await reader.waitForSelector("#av-viewer-map.is-open");
+    await reader.keyboard.press("Escape");
+    await reader.waitForSelector("#av-viewer-map:not(.is-open)");
+    check((await reader.locator(".av-viewer").count()) === 1, "and so does Escape");
+    // On its side: the rows as tall as this grid's own pages leave room
+    // for, and the small map clear of the right arrow.
+    const upright = reader.viewportSize();
+    await reader.setViewportSize({ width: 844, height: 390 });
+    const aside = await stableBox(reader, "#av-viewer-map-open");
+    const arrow = await stableBox(reader, "#av-viewer-next");
+    check(aside.x + aside.width <= arrow.x, "on its side the map stands clear of the right arrow");
+    await reader.tap("#av-viewer-map-open");
+    await reader.waitForSelector("#av-viewer-map.is-open");
+    const row = await stableBox(reader, "#av-viewer-map .av-viewer-map-cell.is-on");
+    check(row.height >= 24, `there too a cell is a finger's size (${Math.round(row.width)} by ${Math.round(row.height)})`);
+    // Back is the viewer's, as it is with the tray open: it closes whole.
+    await reader.goBack();
+    await reader.waitForSelector(".av-viewer", { state: "detached" });
+    await reader.setViewportSize(upright);
+    await press(`#av-thumb-${calmHome}`);
+    await where(reader, "Calm \u00b7 Home");
+    check((await reader.locator("#av-viewer-map.is-open").count()) === 0, "Back closes the viewer, the map with it");
     await reader.tap("#av-viewer-map-open");
     await reader.tap('#av-viewer-map [aria-label^="Bold, Settings"]');
     await reader.waitForSelector("#av-viewer-map:not(.is-open)");

@@ -1710,7 +1710,8 @@ updatePage msg model =
             ( { model | viewer = Just imageId, viewerMap = False }, Cmd.none, NoOut )
 
         ViewerMap large ->
-            ( { model | viewerMap = large }, Cmd.none, NoOut )
+            -- What was pressed is gone with either: the focus to the dialog.
+            ( { model | viewerMap = large }, workspaceFocus Viewer.dialogId, NoOut )
 
         ViewerLoaded imageId ->
             ( { model | viewerLoaded = Set.insert imageId model.viewerLoaded }, Cmd.none, NoOut )
@@ -1897,7 +1898,7 @@ updatePage msg model =
             )
 
         ReviewTray shown ->
-            ( { model | reviewTray = shown && viewerCell model /= Nothing }
+            ( { model | reviewTray = shown && viewerCell model /= Nothing, viewerMap = False }
             , workspaceFocus
                 (if shown then
                     Review.trayId
@@ -4204,6 +4205,7 @@ subscriptions model =
                                     { reviewing = viewerCell model /= Nothing
                                     , tray = model.reviewTray
                                     , grid = viewerOnGrid model
+                                    , map = model.viewerMap
                                     , look = viewerLook model
                                     }
                                     event
@@ -4216,6 +4218,9 @@ subscriptions model =
 
                                 Viewer.ToggleMode ->
                                     D.succeed (ViewerToggleMode event.id)
+
+                                Viewer.FoldMap ->
+                                    D.succeed (ViewerMap False)
 
                                 Viewer.Shared Review.NoKey ->
                                     D.fail "other"

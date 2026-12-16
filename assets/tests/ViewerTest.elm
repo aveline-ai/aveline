@@ -204,17 +204,17 @@ plain =
 
 
 type alias On =
-    { reviewing : Bool, tray : Bool, grid : Bool, look : Maybe Viewer.Look }
+    { reviewing : Bool, tray : Bool, grid : Bool, map : Bool, look : Maybe Viewer.Look }
 
 
 image : On
 image =
-    { reviewing = False, tray = False, grid = False, look = scrolling }
+    { reviewing = False, tray = False, grid = False, map = False, look = scrolling }
 
 
 cell : On
 cell =
-    { reviewing = True, tray = False, grid = True, look = scrolling }
+    { reviewing = True, tray = False, grid = True, map = False, look = scrolling }
 
 
 press : On -> String -> Key
@@ -224,7 +224,7 @@ press on k =
 
 pressOn : On -> String -> String -> String -> Key
 pressOn on k tag elementId =
-    Viewer.key on { key = k, tag = tag, id = elementId, held = False, shift = False, composing = False }
+    Viewer.key on { key = k, tag = tag, id = elementId, held = False, shift = False, composing = False, repeat = False }
 
 
 keys : Test
@@ -236,7 +236,7 @@ keys =
                     [ \_ -> press image "PageDown" |> Expect.equal (ScrollBy (Screens 1))
                     , \_ -> press image "PageUp" |> Expect.equal (ScrollBy (Screens -1))
                     , \_ -> press image " " |> Expect.equal (ScrollBy (Screens 1))
-                    , \_ -> Viewer.key image { key = " ", tag = "DIV", id = "", held = False, shift = True, composing = False } |> Expect.equal (ScrollBy (Screens -1))
+                    , \_ -> Viewer.key image { key = " ", tag = "DIV", id = "", held = False, shift = True, composing = False, repeat = False } |> Expect.equal (ScrollBy (Screens -1))
                     , \_ -> press image "Home" |> Expect.equal (ScrollBy ToTop)
                     , \_ -> press image "End" |> Expect.equal (ScrollBy ToBottom)
                     , \_ -> press image "ArrowDown" |> Expect.equal (ScrollBy (Lines 1))
@@ -250,6 +250,17 @@ keys =
                     , \_ -> press image "ArrowRight" |> Expect.equal (Shared (Review.Move 1 0))
                     , \_ -> press image "Escape" |> Expect.equal (Shared Review.CloseViewer)
                     , \_ -> press { image | look = plain } "ArrowRight" |> Expect.equal (Shared (Review.Move 1 0))
+                    ]
+                    ()
+        , test "while the phone's map is open Escape puts it back, not the viewer away; a field and the tray still come first" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> press { cell | map = True } "Escape" |> Expect.equal FoldMap
+                    , \_ -> press { cell | map = True, reviewing = False } "Escape" |> Expect.equal FoldMap
+                    , \_ -> press cell "Escape" |> Expect.equal (Shared Review.CloseViewer)
+                    , \_ -> pressOn { cell | map = True } "Escape" "TEXTAREA" Review.noteId |> Expect.equal (Shared Review.LeaveField)
+                    , \_ -> press { cell | map = True, tray = True } "Escape" |> Expect.equal (Shared Review.CloseTray)
+                    , \_ -> press { cell | map = True } "ArrowDown" |> Expect.equal (Shared (Review.Move 0 1))
                     ]
                     ()
         , test "on a grid Up and Down are its pages', never the scroll's; the other keys scroll a cell that scrolls" <|
@@ -276,7 +287,7 @@ keys =
             \_ ->
                 let
                     held k =
-                        Viewer.key image { key = k, tag = "DIV", id = "", held = True, shift = False, composing = False }
+                        Viewer.key image { key = k, tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False }
                 in
                 Expect.all
                     [ \_ -> [ " ", "Home", "End", "PageDown", "f" ] |> List.map (\k -> pressOn cell k "TEXTAREA" Review.noteId) |> List.filter (\got -> got /= NoKey) |> Expect.equal []

@@ -144,6 +144,15 @@ suite =
                 ]
                     |> List.map (\( from, ( dx, dy ), to ) -> \_ -> Viewer.gridTarget from dx dy |> Expect.equal to)
                     |> (\all -> Expect.all all ())
+        , test "the opened map's rows share the room by the grid's own count of pages, not the most there may be" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> Viewer.mapRows 5 |> String.startsWith "repeat(5, clamp(16px, " |> Expect.equal True
+                    , \_ -> Viewer.mapRows 5 |> String.endsWith " - 58px) / 5, 32px))" |> Expect.equal True
+                    , \_ -> Viewer.mapRows 12 |> String.endsWith " - 79px) / 12, 32px))" |> Expect.equal True
+                    , \_ -> Viewer.mapRows 0 |> Expect.equal (Viewer.mapRows 1)
+                    ]
+                    ()
         , test "the bar's name has one room for the whole grid, by its longest name; a count of one is not said" <|
             \_ ->
                 let
@@ -152,7 +161,8 @@ suite =
                 in
                 Expect.all
                     [ \_ -> named [ "Ink", String.repeat 40 "n" ] 0 |> Query.has [ classes [ "av-viewer", "is-named", "has-mid", "has-long" ] ]
-                    , \_ -> named [ "Ink", String.repeat 16 "n" ] 0 |> Query.hasNot [ class "has-long" ]
+                    , \_ -> named [ "Ink", String.repeat 17 "N" ] 0 |> Query.hasNot [ class "has-long" ]
+                    , \_ -> named [ "Ink", String.repeat 18 "N" ] 0 |> Query.has [ class "has-long" ]
                     , \_ -> named [ "Ink", "Paper" ] 0 |> Query.hasNot [ class "has-mid" ]
                     , \_ -> named [ "Ink", "Paper" ] 1 |> Query.find [ id "av-viewer-count" ] |> Query.has [ text "Paper", text "2 of 2", text "Only" ]
                     , \_ -> named [ "Ink", "Paper" ] 1 |> Query.hasNot [ text "page 1 of 1" ]

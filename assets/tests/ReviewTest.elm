@@ -9,6 +9,7 @@ review as everyone reads it (its image gone included).
 
 import Dict
 import Expect
+import Html
 import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
@@ -168,7 +169,7 @@ sentOn on said =
 
 key : Bool -> Bool -> String -> String -> Review.Key
 key reviewing tray pressed onTag =
-    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False, shift = False, composing = False }
+    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False, shift = False, composing = False, repeat = False }
 
 
 message : Int -> W.Message
@@ -559,7 +560,7 @@ suite =
                 \_ ->
                     let
                         held reviewing pressed =
-                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True, shift = False, composing = False }
+                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False }
                     in
                     Expect.all
                         [ \_ -> held False "ArrowLeft" |> Expect.equal (Review.Move -1 0)
@@ -604,20 +605,24 @@ suite =
                         , \_ -> read [ ( "key", E.string "ArrowLeft" ), ( "isComposing", E.bool True ) ] |> Expect.equal (Ok Review.NoKey)
                         , \_ -> read [ ( "key", E.string "Escape" ), ( "isComposing", E.bool False ) ] |> Expect.equal (Ok Review.LeaveField)
 
-                        -- What the decoder reads: the tag, the id, the keys held.
+                        -- What the decoder reads: the tag, the id, the keys held, a held key's repeat.
+                        , \_ ->
+                            D.decodeValue Review.pressedDecoder (E.object [ ( "key", E.string "p" ), ( "repeat", E.bool True ) ])
+                                |> Result.map (\p -> ( p, Review.key { reviewing = True, tray = False } p ))
+                                |> Expect.equal (Ok ( { key = "p", tag = "", id = "", held = False, shift = False, composing = False, repeat = True }, Review.NoKey ))
                         , \_ ->
                             D.decodeValue Review.pressedDecoder (event [ ( "key", E.string "p" ), ( "metaKey", E.bool True ), ( "shiftKey", E.bool True ) ])
-                                |> Expect.equal (Ok { key = "p", tag = "TEXTAREA", id = Review.noteId, held = True, shift = True, composing = False })
+                                |> Expect.equal (Ok { key = "p", tag = "TEXTAREA", id = Review.noteId, held = True, shift = True, composing = False, repeat = False })
                         , \_ ->
                             D.decodeValue Review.pressedDecoder (E.object [ ( "key", E.string "ArrowUp" ) ])
-                                |> Expect.equal (Ok { key = "ArrowUp", tag = "", id = "", held = False, shift = False, composing = False })
+                                |> Expect.equal (Ok { key = "ArrowUp", tag = "", id = "", held = False, shift = False, composing = False, repeat = False })
                         ]
                         ()
             , test "P picks the variant, Shift and P just the page, from the viewer or a button of it; the letter's case (Caps Lock) is nothing" <|
                 \_ ->
                     let
                         pressed shift letter tag tray =
-                            Review.key { reviewing = True, tray = tray } { key = letter, tag = tag, id = "", held = False, shift = shift, composing = False }
+                            Review.key { reviewing = True, tray = tray } { key = letter, tag = tag, id = "", held = False, shift = shift, composing = False, repeat = False }
                     in
                     Expect.all
                         [ \_ -> pressed False "p" "DIV" False |> Expect.equal Review.PickWhole
@@ -625,12 +630,19 @@ suite =
                         , \_ -> pressed True "P" "DIV" False |> Expect.equal Review.TogglePick
                         , \_ -> pressed True "p" "BUTTON" False |> Expect.equal Review.TogglePick
 
+                        -- Held down, it is one press; the arrows still repeat.
+                        , \_ ->
+                            [ ( False, "p" ), ( True, "P" ) ]
+                                |> List.map (\( shift, letter ) -> Review.key { reviewing = True, tray = False } { key = letter, tag = "DIV", id = "", held = False, shift = shift, composing = False, repeat = True })
+                                |> Expect.equal [ Review.NoKey, Review.NoKey ]
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "ArrowDown", tag = "DIV", id = "", held = False, shift = False, composing = False, repeat = True } |> Expect.equal (Review.Move 0 1)
+
                         -- Never while typing, nor under the tray.
                         , \_ -> pressed True "P" "TEXTAREA" False |> Expect.equal Review.NoKey
                         , \_ -> pressed True "P" "INPUT" False |> Expect.equal Review.NoKey
                         , \_ -> pressed False "p" "TEXTAREA" False |> Expect.equal Review.NoKey
                         , \_ -> pressed True "P" "DIV" True |> Expect.equal Review.NoKey
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True, shift = False, composing = False } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False } |> Expect.equal Review.NoKey
                         ]
                         ()
             , test "a text field keeps its keys: P is a letter, the arrows move the caret; Escape (and Enter in the note) leaves the field, the words kept" <|
@@ -644,8 +656,8 @@ suite =
                         , \_ -> key True False "Enter" "INPUT" |> Expect.equal Review.LeaveField
 
                         -- The note field is one line though it is drawn as a text area; the comment's Enter is a line break.
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, shift = False, composing = False } |> Expect.equal Review.LeaveField
-                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, shift = False, composing = False } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, shift = False, composing = False, repeat = False } |> Expect.equal Review.LeaveField
+                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, shift = False, composing = False, repeat = False } |> Expect.equal Review.NoKey
                         , \_ -> key True True "Enter" "TEXTAREA" |> Expect.equal Review.NoKey
                         ]
                         ()
@@ -1122,6 +1134,22 @@ suite =
                         , \_ -> whole (page "") |> Query.findAll [ class "av-grid-name" ] |> Query.count (Expect.equal 2)
                         ]
                         ()
+            , test "a variant with no page at all offers no pick, its room kept" <|
+                \_ ->
+                    let
+                        bare =
+                            { grid | variants = grid.variants ++ [ "Nothing yet" ] }
+
+                        at v =
+                            Html.div [] [ Review.gridPick identity 40 bare Review.empty v ] |> Query.fromHtml
+                    in
+                    Expect.all
+                        [ \_ -> at 2 |> Query.hasNot [ tag "button" ]
+                        , \_ -> at 2 |> Query.hasNot [ text "Pick all 0" ]
+                        , \_ -> at 2 |> Query.has [ class "is-none", attribute (Html.Attributes.attribute "aria-hidden" "true") ]
+                        , \_ -> at 1 |> Query.has [ tag "button", text "Pick all 2" ]
+                        ]
+                        ()
             , test "on a phone the mini-map opens by a tap, and a cell tapped (or the viewer closed) puts it back" <|
                 \_ ->
                     let
@@ -1133,6 +1161,7 @@ suite =
                         , \_ -> opened |> after [ Page.ViewerMap False ] |> .viewerMap |> Expect.equal False
                         , \_ -> opened |> after [ Page.ViewerJump 14 ] |> (\m -> ( m.viewerMap, m.viewer )) |> Expect.equal ( False, Just 14 )
                         , \_ -> opened |> after [ Page.CloseImage ] |> .viewerMap |> Expect.equal False
+                        , \_ -> opened |> after [ Page.ReviewTray True ] |> .viewerMap |> Expect.equal False
                         ]
                         ()
             , test "the grid's line opens the viewer: on the first cell with no draft, on the first marked cell with the tray on one" <|

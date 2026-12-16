@@ -708,6 +708,7 @@ down.
     (`pickAll`); Shift and P, just the open page. On a grid a person may
     review, under the same condition (in a field it is a letter). Shift
     is the key held, not the letter's case: Caps Lock changes nothing.
+    P held down is one press: its repeats do nothing.
 
 Without a review (an image that is no grid's cell, or a reader who may
 not review) this is the viewer as it always was: Escape closes, the
@@ -773,7 +774,7 @@ key state event =
             move 0 1
 
         _ ->
-            if (pressed.key == "p" || pressed.key == "P") && state.reviewing && free then
+            if (pressed.key == "p" || pressed.key == "P") && state.reviewing && free && not pressed.repeat then
                 if pressed.shift then
                     TogglePick
 
@@ -791,17 +792,17 @@ key state event =
 {-| A key pressed, as the viewer reads it.
 -}
 type alias Pressed =
-    { key : String, tag : String, id : String, held : Bool, shift : Bool, composing : Bool }
+    { key : String, tag : String, id : String, held : Bool, shift : Bool, composing : Bool, repeat : Bool }
 
 
 {-| A `keydown` event read: the key, the focused element's tag and id,
-whether Ctrl, Alt or the command key is held, whether Shift is, and
+whether Ctrl, Alt or the command key is held, whether Shift is,
 whether an input method is composing (`isComposing`, or the key code 229 some browsers
-give in its place).
+give in its place), and whether it is a held key's repeat.
 -}
 pressedDecoder : D.Decoder Pressed
 pressedDecoder =
-    D.map6 Pressed
+    D.map7 Pressed
         (D.field "key" D.string)
         (D.oneOf [ D.at [ "target", "tagName" ] D.string, D.succeed "" ])
         (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
@@ -815,6 +816,7 @@ pressedDecoder =
             (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
             (D.oneOf [ D.field "keyCode" D.int |> D.map ((==) 229), D.succeed False ])
         )
+        (D.oneOf [ D.field "repeat" D.bool, D.succeed False ])
 
 
 {-| On the note field's own `keydown`: succeeds only for an Enter that
@@ -1287,34 +1289,38 @@ gridPick toMsg gridMessageId grid draft variant =
         whole =
             wholeOf grid draft variant
     in
-    Html.button
-        [ A.type_ "button"
-        , class "av-grid-pick"
-        , classList [ ( "is-on", whole == AllOf ) ]
-        , id ("av-grid-pick-" ++ String.fromInt gridMessageId ++ "-" ++ String.fromInt variant)
-        , A.attribute "aria-pressed" (pressedOf whole)
-        , A.attribute "aria-label" ("Pick " ++ nameAt grid.variants variant ++ ", " ++ pagesOf total)
-        , E.onClick (toMsg (pickAll grid variant))
-        ]
-        [ pickCircle whole
-        , Html.span []
-            [ Html.text
-                (case whole of
-                    AllOf ->
-                        "Picked"
+    if total == 0 then
+        Html.span [ class "av-grid-pick is-none", A.attribute "aria-hidden" "true" ] []
 
-                    SomeOf n ->
-                        String.fromInt n ++ " of " ++ String.fromInt total
-
-                    NoneOf ->
-                        if total == 1 then
-                            "Pick"
-
-                        else
-                            "Pick all " ++ String.fromInt total
-                )
+    else
+        Html.button
+            [ A.type_ "button"
+            , class "av-grid-pick"
+            , classList [ ( "is-on", whole == AllOf ) ]
+            , id ("av-grid-pick-" ++ String.fromInt gridMessageId ++ "-" ++ String.fromInt variant)
+            , A.attribute "aria-pressed" (pressedOf whole)
+            , A.attribute "aria-label" ("Pick " ++ nameAt grid.variants variant ++ ", " ++ pagesOf total)
+            , E.onClick (toMsg (pickAll grid variant))
             ]
-        ]
+            [ pickCircle whole
+            , Html.span []
+                [ Html.text
+                    (case whole of
+                        AllOf ->
+                            "Picked"
+
+                        SomeOf n ->
+                            String.fromInt n ++ " of " ++ String.fromInt total
+
+                        NoneOf ->
+                            if total == 1 then
+                                "Pick"
+
+                            else
+                                "Pick all " ++ String.fromInt total
+                    )
+                ]
+            ]
 
 
 {-| Under a grid in the thread, one quiet line whose room is always
