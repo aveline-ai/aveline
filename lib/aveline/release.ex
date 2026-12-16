@@ -265,7 +265,11 @@ defmodule Aveline.Release do
           line = "#{user.username} in #{slug}: #{role_word(from)} -> #{role_word(after_role)} (#{effect})"
 
           if write?(opts) do
-            if effect != :unchanged, do: Aveline.Workspaces.Live.tell_role_changed(scope.workspace_id, user.id)
+            if effect != :unchanged do
+              Aveline.Workspaces.Live.tell_role_changed(scope.workspace_id, user.id)
+              Aveline.Workspaces.Live.tell_members(scope)
+            end
+
             say("Done: " <> line)
           else
             dry(line)

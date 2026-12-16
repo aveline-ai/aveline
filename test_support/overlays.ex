@@ -28,6 +28,8 @@ defmodule AvelineWeb.Overlays do
        "the bell's panel and the clear layer under it: a tap on the bar's bell"},
       {"assets/src/Workspace/Page.elm:reactPicker", :tapped,
        "the reactions over the composer and the clear layer under them: a tap on a message's react control"},
+      {"assets/src/Workspace/PersonCard.elm:view", :tapped,
+       "a person's card and the layer under it: a tap on their picture or their name in a thread"},
       {"assets/src/Workspace/DocsMenus.elm:scrim", :tapped,
        "the clear layer under the Docs menus: a tap on the rail's title (the views), on Filter (the tags) or on a board card's Move to"}
     ]

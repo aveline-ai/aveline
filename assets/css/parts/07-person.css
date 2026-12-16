@@ -22,13 +22,70 @@
 .av-av.is-20 { width: 20px; height: 20px; border-radius: var(--round-sm); }
 .av-av.is-24 { font-size: var(--fs-sm); }
 .av-av.is-32 { width: 32px; height: 32px; font-size: var(--fs-md); border-radius: var(--round-md); }
+.av-av.is-34 { width: 34px; height: 34px; font-size: var(--fs-md); border-radius: var(--round-md); }
 .av-av.is-40 { width: 40px; height: 40px; font-size: var(--fs-xl); border-radius: var(--round-md); }
 .av-av.is-96 { width: 96px; height: 96px; font-size: 40px; border-radius: var(--round-xl); }
+/* As wide as the card it is in. */
+.av-av.is-240 { width: 100%; height: auto; aspect-ratio: 1; font-size: 96px; border-radius: var(--round-lg); }
+.av-av.is-agent.is-20 { border-radius: 50%; }
 /* With a photo: a plain tile until it has come, the letter there unseen;
    one that does not load gives way to it (`data-lost`, photo.js). */
 .av-av.has-photo:not([data-lost]) { background: var(--surface-idle); color: transparent; }
 .av-av-photo { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .av-av[data-lost] > .av-av-photo { visibility: hidden; }
+
+/* At the head of their messages: the picture and the name, one button, its
+   press as tall as a finger wants without taking any room. */
+.av-person-btn {
+  position: relative; display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 0; border: 0; border-radius: 6px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+/* A long name gives way to the role and the time beside it; the card has it whole. */
+.av-person-btn .av-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-group-head > .av-role, .av-group-head > .av-time { flex: none; white-space: nowrap; }
+.av-person-btn:hover .av-name { text-decoration: underline; }
+.av-person-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (pointer: coarse) { .av-person-btn::after { content: ""; position: absolute; inset: -13px -6px -7px; } }
+
+/* Their card (`Workspace.PersonCard`): beside the picture, pushed there by
+   two rooms that shrink where the screen ends; a layer under it takes a
+   press anywhere else. */
+.av-person-scrim { position: fixed; inset: 0; z-index: var(--z-sheet); background: transparent; }
+.av-person-spot { position: fixed; inset: 12px; z-index: var(--z-sheet); display: flex; pointer-events: none; }
+.av-person-room { flex: 0 1 auto; min-width: 0; min-height: 0; }
+.av-person-column { flex: none; display: flex; flex-direction: column; width: 264px; min-height: 0; }
+.av-person-card {
+  position: relative; flex: none; box-sizing: border-box; width: 100%; padding: 12px; pointer-events: auto;
+  background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-float); color: var(--fg);
+}
+.av-person-card:focus { outline: none; }
+.av-person-words { min-width: 0; padding: 0 2px; }
+.av-person-title { margin: 12px 0 0; overflow-wrap: anywhere; line-height: 1.3; font-size: var(--fs-xl); font-weight: 600; color: var(--fg-strong); }
+.av-person-name { margin-right: 8px; }
+.av-person-title .av-role { display: inline-block; white-space: nowrap; vertical-align: 2px; }
+.av-person-fact { margin: 4px 0 0; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.45; color: var(--fg-muted); }
+.av-person-fact + .av-person-fact { margin-top: 0; }
+.av-person-link { display: inline-flex; align-items: center; height: 32px; margin-top: 6px; font-size: var(--fs-body); font-weight: 600; color: var(--link); text-decoration: none; }
+.av-person-link:hover { text-decoration: underline; }
+.av-person-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
+/* A phone, upright or on its side: a sheet at the foot of the screen. */
+@media (max-width: 599.98px), (max-height: 500px) {
+  .av-person-scrim { background: var(--surface-scrim); }
+  .av-person-spot { inset: auto 0 0; }
+  .av-person-room { display: none; }
+  .av-person-column { flex: 1; width: auto; min-width: 0; }
+  .av-person-card {
+    display: grid; grid-template-columns: 128px minmax(0, 1fr); column-gap: 16px; align-items: center;
+    padding: 16px calc(16px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    border-width: 1px 0 0; border-radius: var(--round-xl) var(--round-xl) 0 0;
+  }
+  .av-person-card .av-av.is-240 { font-size: 56px; }
+  .av-person-title { margin-top: 0; }
+  .av-person-link { height: 44px; margin-top: 0; }
+}
+
+/* A doc's history: who wrote a version, their picture before their name. */
+.av-writer.is-seen { gap: 6px; flex-wrap: nowrap; vertical-align: middle; }
 
 /* The dialog. The picture fills the stage, dimmed but for the square in
    the frame. */

@@ -3,8 +3,10 @@ defmodule Aveline.Chat.Reviews.Review do
   Pure: data in, data out. A person's review of a mock grid as decisions
   see it (`Aveline.Chat.Reviews.Rules`): the grid's message it is about,
   the cells marked (each picked, noted or both), one comment on the
-  whole, and the sender's client's id for the draft it was sent from
-  (nil: none given). `Target` is what a review is aimed at, as the door loaded it: a
+  whole, the sender's client's id for the draft it was sent from (nil:
+  none given), and `whole`: the variants picked on every page they have
+  (two pages or more), by index, which only the words say
+  (`Rules.words/1`; nothing stores or sends it). `Target` is what a review is aimed at, as the door loaded it: a
   message of the workspace, its thread and its grid (nil: it carries
   none).
   """
@@ -39,12 +41,13 @@ defmodule Aveline.Chat.Reviews.Review do
     @type t :: %__MODULE__{message_id: pos_integer(), thread_id: pos_integer(), grid: grid() | nil}
   end
 
-  @enforce_keys [:grid_message_id, :items, :comment, :draft_id]
+  @enforce_keys [:grid_message_id, :items, :comment, :draft_id, :whole]
   defstruct @enforce_keys
 
   @type t :: %__MODULE__{
           grid_message_id: pos_integer(),
           items: [Item.t()],
+          whole: [non_neg_integer()],
           comment: String.t() | nil,
           draft_id: String.t() | nil
         }

@@ -171,7 +171,7 @@ offError =
 
 aQuery : Q.Query
 aQuery =
-    { name = "by-day", description = "Three days.", sql = "SELECT g FROM generate_series(1, 3) g", version = 2, latest = 2, deleted = False, why = "Newest first.", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 1795000000000 - 120000, connection = "app", connectionGone = False }
+    { name = "by-day", description = "Three days.", sql = "SELECT g FROM generate_series(1, 3) g", version = 2, latest = 2, deleted = False, why = "Newest first.", by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 1795000000000 - 120000, connection = "app", connectionGone = False }
 
 
 pages : Test
@@ -250,7 +250,7 @@ pages =
             \_ ->
                 let
                     doc =
-                        { slug = "feeding", title = "Feeding", body = "```chart\nquery: by-day\n```\n\n```chart\nquery: by-day\ndraw: bar\nx: g\ny: g\n```", tags = [], version = 1, latest = 1, orientation = False, deleted = False, why = "w", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Nothing }
+                        { slug = "feeding", title = "Feeding", body = "```chart\nquery: by-day\n```\n\n```chart\nquery: by-day\ndraw: bar\nx: g\ny: g\n```", tags = [], version = 1, latest = 1, orientation = False, deleted = False, why = "w", by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Nothing }
                 in
                 start (DocPage "feeding")
                     |> step (DocsMsg (Docs.GotDoc ( "feeding", Nothing ) (Ok doc)))

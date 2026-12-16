@@ -1,7 +1,8 @@
 module Ui.Person exposing (Shown, Size(..), hue, initial, view)
 
 {-| A person, wherever one is shown (the chat, the thread list, the `@`
-picker, Team, the bar, the account menu, the drawer): a small rounded
+picker, their card, Team, the bell, a doc's history, the bar, the account
+menu, the drawer): a small rounded
 square holding their photo, else the first letter of their name now on a
 colour of their own. (An agent keeps its own mark, a round one: it is not
 a person.)
@@ -32,16 +33,18 @@ type alias Shown =
 
 
 {-| By its side in pixels: 18 in the thread list, 20 in the `@` picker, 24
-in the chat and the bar, 32 in Team's list, 40 in the account menu, 96 on a
-member's page.
+in the chat and the bar, 32 in Team's list, 34 in the bell, 40 in the account
+menu, 96 on a member's page. `Large` fills a person's card.
 -}
 type Size
     = S18
     | S20
     | S24
     | S32
+    | S34
     | S40
     | S96
+    | Large
 
 
 view : Size -> Shown -> Html msg
@@ -86,11 +89,17 @@ side size =
         S32 ->
             32
 
+        S34 ->
+            34
+
         S40 ->
             40
 
         S96 ->
             96
+
+        Large ->
+            240
 
 
 {-| The letter: the first of the name, in capitals.

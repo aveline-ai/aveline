@@ -51,6 +51,7 @@ defmodule Aveline.Chat.People do
   alias Aveline.Chat.Reviews.Rules, as: ReviewRules
   alias Aveline.Chat.Reviews.Store, as: Reviews
   alias Aveline.Chat.{Commands, Facts, Limiter, Member, Refusal, Rules, Scope, Store, Uploads, Wire}
+  alias Aveline.Workspaces.MemberDoors
 
   @typedoc "A door's answer: the JSON, or a refusal as data."
   @type answer :: {:ok, String.t()} | {:error, Refusal.t()}
@@ -140,7 +141,7 @@ defmodule Aveline.Chat.People do
   @doc """
   `GET /?before=`: `{role, me, shortcuts, threads, more, people, skills,
   workspace}`, a page of the list; `more` is the next page's cursor or
-  null; `people` the members a message may tag (`[{id, name}]`). Every
+  null; `people` everyone here now, as `GET /members` says them. Every
   owner's first page leads with the threads whose card waits for an owner
   (`needs_you`). `workspace` (`{id, slug, name, role}`) is v2's: the
   workspace overview.
@@ -288,7 +289,7 @@ defmodule Aveline.Chat.People do
   defp listed(rows, now_ms, owner?), do: Enum.map(rows, &Wire.listed_json(&1, now_ms, owner?))
 
   defp people_json(scope) do
-    Enum.map(Store.people(scope), fn p -> object([{"id", p.id}, {"name", p.name}, {"photo", p.photo}]) end)
+    Enum.map(Aveline.Workspaces.Members.list(scope), &MemberDoors.member_json/1)
   end
 
   @doc "The composer's chips for a role: `[{label, action}]`, `action` `send` or `attach`."
@@ -805,6 +806,7 @@ defmodule Aveline.Chat.People do
       {"kind", note.kind},
       {"subject", note.subject},
       {"note", note.note},
+      {"by", (by = Map.get(note, :by)) && object([{"id", by.id}, {"name", by.name}])},
       {"line", note.line},
       {"excerpt", note.excerpt},
       {"sub", note.sub},

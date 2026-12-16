@@ -71,7 +71,13 @@ defmodule Aveline.Chat.Reviews.Rules do
          {:ok, items} <- items(raw, grid),
          {:ok, comment} <- comment(Map.get(body, "comment")),
          {:ok, draft_id} <- draft_id(Map.get(body, "draft_id")),
-         review = %Review{grid_message_id: grid_message_id, items: items, comment: comment, draft_id: draft_id},
+         review = %Review{
+           grid_message_id: grid_message_id,
+           items: items,
+           comment: comment,
+           draft_id: draft_id,
+           whole: whole(grid, items)
+         },
          :ok <- said(review),
          :ok <- fits(review) do
       {:ok, review}
@@ -79,6 +85,21 @@ defmodule Aveline.Chat.Reviews.Rules do
   end
 
   def check(_body, _grid_message_id, _grid), do: review(:shape)
+
+  @doc """
+  The variants picked whole, by index, in the grid's order: every page
+  the variant has (a missing cell is no page of it) is among `items` and
+  picked. One of a single page is not one of them: its cell's own line
+  says as much, and which page.
+  """
+  @spec whole(Target.grid(), [Item.t()]) :: [non_neg_integer()]
+  def whole(grid, items) do
+    picked = for %Item{picked: true, file_id: id} <- items, into: MapSet.new(), do: id
+
+    for {v, [_, _ | _] = ids} <- grid.cells |> Enum.group_by(& &1.variant, & &1.file_id) |> Enum.sort(),
+        Enum.all?(ids, &MapSet.member?(picked, &1)),
+        do: v
+  end
 
   defp review(reason), do: {:error, {:invalid, :review, reason}}
 
@@ -245,37 +266,60 @@ defmodule Aveline.Chat.Reviews.Rules do
   its names, the reviewer the marks, the notes and the comment):
 
       Review of the mocks in message 41
-      1. picked | cell: "Calm modern" / "Home" | note: "Love the header"
-      2. not picked | cell: "Arcade" / "Home" | note: "Too loud"
-      3. picked | cell: "Paper" / "Settings" | no note
+      1. picked | variant: "Calm modern" | all 10 pages
+      2. picked | cell: "Calm modern" / "Home" | note: "Love the header"
+      3. not picked | cell: "Arcade" / "Home" | note: "Too loud"
+      4. picked | cell: "Paper" / "Settings" | no note
       Comment (the reviewer's words, 2 lines):
-      > Calm for Home.
-      > Paper for Settings.
+      > Calm, and this one page of Paper.
+      > Nothing of Arcade.
 
     * the first line names the grid's message;
-    * then one line an item, numbered from 1 in the order sent: **the
-      mark first** (`picked` or `not picked`), then the cell (the
-      variant's name, then the page's: **the grid author's words**), then
-      the reviewer's note or `no note`;
-    * every name and note is quoted (`quoted/1`): inside the quotes a
-      backslash is `\\\\` and a quote is `\\"`, nothing else is changed, and a
-      name or a note is one line; so a quoted string ends at its first
-      unescaped quote, and nothing inside one can end the line's field or
-      start another line;
+    * then the numbered lines, from 1, **the mark first** (`picked` or
+      `not picked`), each of one of two kinds:
+        * `variant:`, a variant picked whole (`whole/2`): its name, then
+          `all N pages`, N being how many pages it has. These come first,
+          in the grid's order. Its pages have no line of their own, but
+          for those with a note;
+        * `cell:`, one cell: the variant's name, then the page's, then the
+          reviewer's note or `no note`. In the order sent. One of a variant
+          picked whole is there for its note (and says `picked`, as it is);
+    * the names are **the grid author's words**; every name and note is
+      quoted (`quoted/1`): inside the quotes a backslash is `\\\\` and a
+      quote is `\\"`, nothing else is changed, and a name or a note is one
+      line; so a quoted string ends at its first unescaped quote, and
+      nothing inside one can end the line's field, pass for the other
+      kind of line, or start another line;
     * the comment, if any, comes last: a line saying how many lines it
       has, then exactly that many, each after `> `. Whatever a comment's
-      line says, it is a comment's line: it cannot be an item (items
-      come before the comment's head, and each starts with its number)
-      or a second head (the count has been said).
+      line says, it is a comment's line: it cannot be a numbered line
+      (they come before the comment's head, and each starts with its
+      number) or a second head (the count has been said).
 
-  Read by that grammar, the words give back exactly the review.
+  Read by that grammar beside the grid, the words give back exactly the
+  picks, the notes and the comment. Alone they do not name the pages of
+  a variant picked whole: the `review` field lists every cell.
   """
   @spec words(Review.t()) :: String.t()
-  def words(%Review{grid_message_id: id, items: items, comment: comment}) do
+  def words(%Review{grid_message_id: id, items: items, comment: comment, whole: whole}) do
     head = "Review of the mocks in message #{id}"
-    lines = items |> Enum.with_index(1) |> Enum.map(fn {item, n} -> item_line(n, item) end)
+    said = Enum.reject(items, &(&1.variant in whole and &1.note == nil))
+    wholes = Enum.map(whole, fn v -> Enum.filter(items, &(&1.variant == v)) end)
+
+    lines =
+      Enum.with_index(wholes ++ said, 1)
+      |> Enum.map(fn
+        {%Item{} = item, n} -> item_line(n, item)
+        {[_ | _] = cells, n} -> whole_line(n, cells)
+      end)
+
     Enum.join([head | lines] ++ comment_lines(comment), "\n")
   end
+
+  @doc "A variant picked whole, in words, from its cells: the number, the mark, its name quoted, how many pages."
+  @spec whole_line(pos_integer(), [Item.t()]) :: String.t()
+  def whole_line(n, [%Item{variant_name: v} | _] = cells),
+    do: "#{n}. picked | variant: #{quoted(v)} | all #{length(cells)} pages"
 
   @doc "Item `n` in words: its number, the mark, the cell's names quoted, the note quoted or `no note`."
   @spec item_line(pos_integer(), Item.t()) :: String.t()

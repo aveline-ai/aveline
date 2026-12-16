@@ -79,12 +79,12 @@ html model =
 
 by : Docs.By
 by =
-    { kind = "user", name = "Ann", role = Nothing, for = Nothing }
+    { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }
 
 
 orientation : Docs.Item
 orientation =
-    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", name = "The library", role = Nothing, for = Nothing }, atMs = now - 3600000, matchedQuestions = [], snippets = [] }
+    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", id = Nothing, name = "The library", role = Nothing, for = Nothing }, atMs = now - 3600000, matchedQuestions = [], snippets = [] }
 
 
 item : String -> String -> Docs.Item
@@ -310,7 +310,7 @@ page =
                                             , title = "Deploys"
                                             , latest = 2
                                             , versions =
-                                                [ { version = 2, deleted = False, why = "The flag.", by = { kind = "builder", name = "Bo's agent", role = Nothing, for = Nothing }, atMs = now - 60000 }
+                                                [ { version = 2, deleted = False, why = "The flag.", by = { kind = "builder", id = Nothing, name = "Bo's agent", role = Nothing, for = Nothing }, atMs = now - 60000 }
                                                 , { version = 1, deleted = False, why = "A start.", by = by, atMs = now - 120000 }
                                                 ]
                                             , more = Nothing

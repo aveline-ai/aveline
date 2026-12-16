@@ -10,6 +10,7 @@ defmodule AvelineWeb.SmallBodyTest do
 
       case {piece, rest} do
         {:cut, _} -> {:error, :closed}
+        {:gone, _} -> raise Bandit.TransportError, message: "closed", error: :closed
         {_, []} -> {:ok, piece, {test, []}}
         _ -> {:more, piece, {test, rest}}
       end
@@ -46,9 +47,12 @@ defmodule AvelineWeb.SmallBodyTest do
   end
 
   test "cut off; and one that does not say its length, whose every byte could take its time" do
-    assert SmallBody.read(conn(["a", :cut]), 3) == {:error, :cut_off}
-    assert_received {:asked, _}
-    assert_received {:asked, _}
+    for how <- [:cut, :gone] do
+      assert SmallBody.read(conn(["a", how]), 3) == {:error, :cut_off}
+      assert_received {:asked, _}
+      assert_received {:asked, _}
+    end
+
     assert SmallBody.read(conn(["a"], [{"transfer-encoding", "chunked"}]), 3) == {:error, :no_length}
     refute_received {:asked, _}
   end

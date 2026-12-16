@@ -63,6 +63,7 @@ import Json.Encode as E
 import Task
 import Time
 import Ui.Count as Count
+import Ui.Person as Person
 import Workspace.Config exposing (Config)
 import Workspace.Http as W
 import Workspace.Icon as Icon
@@ -98,6 +99,9 @@ type alias Item =
     , card : Bool
     , note : Bool
     , excerpt : String
+
+    -- Whose note it is
+    , by : Maybe { id : String, name : String }
     }
 
 
@@ -513,9 +517,14 @@ itemDecoder =
         (D.oneOf [ D.field "card" D.bool, D.succeed False ])
         |> D.andThen
             (\item ->
-                D.map2 item
+                D.map3 item
                     (D.oneOf [ D.field "note" D.bool, D.succeed False ])
                     (D.oneOf [ D.field "excerpt" D.string, D.succeed "" ])
+                    (D.oneOf
+                        [ D.field "by" (D.map2 (\i n -> Just { id = i, name = n }) (D.field "id" D.string) (D.field "name" D.string))
+                        , D.succeed Nothing
+                        ]
+                    )
             )
 
 
@@ -550,10 +559,11 @@ subscriptions model =
 
 
 {-| The bell, in its slot in the host's bar, and while open the panel and a
-layer under it over the page (a tap beside the panel closes it).
+layer under it over the page (a tap beside the panel closes it). `photo`:
+where a person's is read (`Workspace.Page.photoSrc`).
 -}
-view : Model -> Html Msg
-view model =
+view : Photo -> Model -> Html Msg
+view photo model =
     Html.div [ class "av-bell" ]
         [ Html.button
             [ type_ "button"
@@ -581,15 +591,19 @@ view model =
           else
             Html.text ""
         , if model.open then
-            panel model
+            panel photo model
 
           else
             Html.text ""
         ]
 
 
-panel : Model -> Html Msg
-panel model =
+type alias Photo =
+    { id : String, photo : Maybe Int } -> Maybe String
+
+
+panel : Photo -> Model -> Html Msg
+panel photo model =
     Html.div [ id "av-bell-panel", class "av-bell-panel", attribute "role" "dialog", attribute "aria-label" "Notifications" ]
         [ case model.entries of
             Loading ->
@@ -603,15 +617,15 @@ panel model =
                     Html.p [ class "av-bell-quiet", id "av-bell-empty" ] [ Html.text "No new activity" ]
 
                 else
-                    entriesView model.now entries
+                    entriesView photo model.now entries
         ]
 
 
 {-| The entries, unread ones first under NEW, the rest under EARLIER, then
 "Older". With nothing new the list is one run with no eyebrows.
 -}
-entriesView : Int -> { items : List Item, first : Int, more : Bool, older : Bool } -> Html Msg
-entriesView now entries =
+entriesView : Photo -> Int -> { items : List Item, first : Int, more : Bool, older : Bool } -> Html Msg
+entriesView photo now entries =
     let
         ( fresh, earlier ) =
             groups entries
@@ -622,7 +636,7 @@ entriesView now entries =
 
             else
                 Html.div [ class "av-bell-group", id key ]
-                    (Html.p [ class "av-bell-eyebrow" ] [ Html.text words ] :: List.map (itemView now) items)
+                    (Html.p [ class "av-bell-eyebrow" ] [ Html.text words ] :: List.map (itemView photo now) items)
 
         older =
             if entries.more then
@@ -633,7 +647,7 @@ entriesView now entries =
     in
     Html.div [ class "av-bell-entries", id "av-bell-entries" ]
         (if List.isEmpty fresh then
-            List.map (itemView now) earlier ++ [ older ]
+            List.map (itemView photo now) earlier ++ [ older ]
 
          else
             [ group "av-bell-new" "NEW" fresh, group "av-bell-earlier" "EARLIER" earlier, older ]
@@ -653,7 +667,7 @@ groups entries =
     ( fresh, read ++ List.drop entries.first entries.items )
 
 
-{-| An entry's disc: speech bubbles for a note someone left the reader, a
+{-| An entry's disc: speech bubbles for a note of nobody known, a
 rocket for a card waiting, else the agent's sparkles.
 -}
 avatarIcon : Item -> String
@@ -668,13 +682,13 @@ avatarIcon item =
         "sparkles"
 
 
-{-| One entry: the agent's disc (a rocket for a card waiting; speech
-bubbles for a note someone left the reader), the line,
+{-| One entry: whose it is (the person who left the reader a note; the
+agent's disc, a rocket for a card waiting), the line,
 then when and the thread's title; while unread the row is tinted, its line
 bold and a red dot at its end. Every row is one height, read or not.
 -}
-itemView : Int -> Item -> Html Msg
-itemView now item =
+itemView : Photo -> Int -> Item -> Html Msg
+itemView photo now item =
     Html.a
         [ class "av-bell-item"
         , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ) ]
@@ -682,8 +696,13 @@ itemView now item =
         , attribute "data-kind" item.kind
         , attribute "data-subject" item.subject
         ]
-        [ Html.span [ class "av-bell-av", attribute "aria-hidden" "true" ]
-            [ Icon.icon (avatarIcon item) Icon.S16 ]
+        [ case item.by of
+            Just p ->
+                Person.view Person.S34 { id = p.id, name = p.name, src = photo { id = p.id, photo = Nothing } }
+
+            Nothing ->
+                Html.span [ class "av-bell-av", attribute "aria-hidden" "true" ]
+                    [ Icon.icon (avatarIcon item) Icon.S16 ]
         , Html.span [ class "av-bell-words" ]
             [ Html.span [ class "av-bell-line" ] [ Html.text item.line ]
 

@@ -11,10 +11,12 @@ module Workspace.Viewer exposing
     , Stages
     , controls
     , dialogId
+    , gridControlIds
     , gridTarget
     , indexOf
     , key
     , look
+    , mapRows
     , neighbour
     , noStages
     , scrollTo
@@ -30,7 +32,9 @@ module Workspace.Viewer exposing
 a message's and a card's alike: one at a time, fitted to the screen on a
 dark ground, with
 the count ("3 / 8"), who posted it and when, its first words, the
-original in a new tab, and arrows that stop at the ends.
+original in a new tab, and arrows that stop at the ends. On a mock grid's
+cell the bar says the variant's name instead, large and always in one
+place, so a person skimming the pages sees which look they are in.
 
 Elm owns which image is open (`Workspace.Page`'s `viewer`, by image id).
 The zoom and the pan, the pinch, the wheel and the swipe are the
@@ -46,7 +50,7 @@ its full width and scrolling down inside the stage. One button in the
 bar (and F) changes the open image's mode; `key` is the viewer's key map.
 
 On a grid's cell a person may review (`Config`'s `review`), the viewer
-also carries the review's dock (Pick, the note, the tray's button), its
+also carries the review's dock (the picks, the note, the tray's button), its
 marks on the mini-map and, when it is open, the tray
 (`Workspace.Review`). An image that is no grid's cell is as it always
 was.
@@ -89,39 +93,35 @@ type alias GridAt =
     }
 
 
-{-| The image a grid move lands on: `dx` across the variants on the same
-page, `dy` across the pages in the same variant, stepping over a missing
-cell; Nothing at an edge.
+{-| The image a grid move lands on; Nothing at an edge.
+
+  - `dy`: the next page down (or up) that this variant has.
+  - `dx`: the next variant across, on this page; where it lacks the page,
+    its nearest one (of two as near, the one above), so a person going
+    across always sees the next look. Only a variant with no cell at all
+    is stepped over.
+
 -}
 gridTarget : GridAt -> Int -> Int -> Maybe Int
 gridTarget g dx dy =
     let
-        nv =
-            List.length g.variants
+        dv c =
+            c.variant - g.variant
 
-        np =
-            List.length g.pages
+        dp c =
+            c.page - g.page
 
-        at v p =
-            g.cells |> List.filter (\c -> c.variant == v && c.page == p) |> List.head |> Maybe.map .imageId
-
-        go v p =
-            if v < 0 || p < 0 || v >= nv || p >= np then
-                Nothing
+        ahead c =
+            if dx /= 0 then
+                dv c * dx > 0
 
             else
-                case at v p of
-                    Just id ->
-                        Just id
+                dv c == 0 && dp c * dy > 0
 
-                    Nothing ->
-                        go (v + dx) (p + dy)
+        far c =
+            ( abs (dv c), abs (dp c), dp c )
     in
-    if dx == 0 && dy == 0 then
-        Nothing
-
-    else
-        go (g.variant + dx) (g.page + dy)
+    g.cells |> List.filter ahead |> List.sortBy far |> List.head |> Maybe.map .imageId
 
 
 {-| How the open image is laid out in the stage: fitted whole (and then
@@ -286,13 +286,14 @@ scrollTo scroll at =
 
 
 {-| What a key is to the viewer: one of the review's (`Review.key`:
-Escape, Enter in the note, the arrows, P), a scroll of the open image,
-its mode's toggle, or nothing.
+Escape, Enter in the note, the arrows, P, Shift and P), a scroll of the open image,
+its mode's toggle, the phone's opened map put back, or nothing.
 -}
 type Key
     = Shared Review.Key
     | ScrollBy Scroll
     | ToggleMode
+    | FoldMap
     | NoKey
 
 
@@ -303,6 +304,8 @@ grid's variants; Up and Down move down a grid's pages, scrollable or
 not). The viewer's own keys are never a text field's, never the tray's,
 and never taken with Ctrl, Alt or the command key held:
 
+  - Escape, where it would close the viewer, puts the phone's map back
+    while that is open (`map`).
   - F changes the open image's mode, where the two modes differ.
   - On an image that scrolls: PageDown and Space a screen down, PageUp
     and Shift with Space a screen up, Home and End to the ends; off a
@@ -312,12 +315,9 @@ and never taken with Ctrl, Alt or the command key held:
     (it scrolls what has the focus), and are not taken twice.
 
 -}
-key : { reviewing : Bool, tray : Bool, grid : Bool, look : Maybe Look } -> { pressed : Review.Pressed, shift : Bool } -> Key
-key state event =
+key : { reviewing : Bool, tray : Bool, grid : Bool, map : Bool, look : Maybe Look } -> Review.Pressed -> Key
+key state pressed =
     let
-        pressed =
-            event.pressed
-
         free =
             not (pressed.tag == "INPUT" || pressed.tag == "TEXTAREA") && not state.tray && not pressed.held
 
@@ -349,6 +349,13 @@ key state event =
             else
                 scroll (Lines dy)
 
+        Review.CloseViewer ->
+            if state.map then
+                FoldMap
+
+            else
+                Shared Review.CloseViewer
+
         Review.NoKey ->
             case pressed.key of
                 "PageDown" ->
@@ -367,7 +374,7 @@ key state event =
                     if onControl then
                         NoKey
 
-                    else if event.shift then
+                    else if pressed.shift then
                         scroll (Screens -1)
 
                     else
@@ -405,6 +412,10 @@ type alias Config msg =
     -- A grid's moves (across variants, across pages) and a jump to a cell.
     , move : Int -> Int -> Maybe String -> msg
     , jump : Int -> msg
+
+    -- On a phone the mini-map is small until it is tapped (`mapOpen`).
+    , mapOpen : Bool
+    , openMap : Bool -> msg
 
     -- The reader's review of the open grid (`Workspace.Review`), where
     -- they may write one: Nothing leaves the viewer as it is without.
@@ -468,13 +479,30 @@ controls at count =
            )
 
 
-{-| The controls Tab walks: the viewer's own and, on a grid under review,
-the dock's after them; while the tray is open, the tray's alone. Where
+{-| The same on a grid's cell: its four arrows, each only while it leads
+somewhere.
+-}
+gridControlIds : GridAt -> List String
+gridControlIds g =
+    [ "av-viewer-orig", "av-viewer-x" ]
+        ++ List.filterMap
+            (\( name, dx, dy ) ->
+                if gridTarget g dx dy == Nothing then
+                    Nothing
+
+                else
+                    Just ("av-viewer-" ++ name)
+            )
+            [ ( "prev", -1, 0 ), ( "next", 1, 0 ), ( "up", 0, -1 ), ( "down", 0, 1 ) ]
+
+
+{-| The controls Tab walks: the viewer's own (`controls`, or
+`gridControlIds`) and, on a grid under review, the dock's after them; while the tray is open, the tray's alone. Where
 the image has two modes (`toggles`) the mode's button comes first, as
 it does in the bar; while the image scrolls in the stage (`scrolls`)
 the stage itself comes after the bar's.
 -}
-tabIds : { at : Int, count : Int, reviewing : Bool, toggles : Bool, scrolls : Bool, tray : Maybe (List String) } -> List String
+tabIds : { own : List String, dock : List String, toggles : Bool, scrolls : Bool, tray : Maybe (List String) } -> List String
 tabIds state =
     case state.tray of
         Just ids ->
@@ -495,13 +523,8 @@ tabIds state =
                         else
                             [ control ]
                     )
-                    (controls state.at state.count)
-                ++ (if state.reviewing then
-                        Review.dockIds
-
-                    else
-                        []
-                   )
+                    state.own
+                ++ state.dock
 
 
 {-| Tab inside the viewer: the next control (Shift: the one before),
@@ -579,11 +602,7 @@ view config =
                 reviewing =
                     case ( current.grid, config.review ) of
                         ( Just g, Just r ) ->
-                            let
-                                draft =
-                                    r.draft g.messageId
-                            in
-                            Just { grid = g, with = r, draft = draft, marks = Review.rows g draft }
+                            Just { grid = g, with = r, draft = r.draft g.messageId }
 
                         _ ->
                             Nothing
@@ -608,16 +627,15 @@ view config =
 
                 ids =
                     tabIds
-                        { at = config.at
-                        , count = count
-                        , reviewing = reviewing /= Nothing
+                        { own = current.grid |> Maybe.map gridControlIds |> Maybe.withDefault (controls config.at count)
+                        , dock = reviewing |> Maybe.map (.grid >> Review.dockIds) |> Maybe.withDefault []
                         , toggles = differ
                         , scrolls = scrolls
                         , tray =
                             case reviewing of
                                 Just r ->
                                     if r.with.tray then
-                                        Just (Review.trayIds r.marks r.draft)
+                                        Just (Review.trayIds (Review.trayRows r.grid r.draft) r.draft)
 
                                     else
                                         Nothing
@@ -672,7 +690,11 @@ view config =
             in
             Html.div
                 [ class "av-viewer"
-                , classList [ ( "has-review", reviewing /= Nothing ), ( "is-tray", trayOpen ) ]
+                , classList
+                    (( "has-review", reviewing /= Nothing )
+                        :: ( "is-tray", trayOpen )
+                        :: (current.grid |> Maybe.map nameRoom |> Maybe.withDefault [])
+                    )
                 , id dialogId
                 , A.attribute "role" "dialog"
                 , A.attribute "aria-modal" "true"
@@ -685,21 +707,7 @@ view config =
                 [ Html.div [ class "av-viewer-bar" ]
                     [ case current.grid of
                         Just g ->
-                            Html.p [ class "av-viewer-count av-viewer-where", id "av-viewer-count", A.attribute "aria-live" "polite" ]
-                                [ Html.span [ class "av-viewer-where-names" ] [ Html.text (nameAt g.variants g.variant ++ " · " ++ nameAt g.pages g.page) ]
-                                , Html.span [ class "av-viewer-where-count" ]
-                                    [ Html.text
-                                        ("variant "
-                                            ++ String.fromInt (g.variant + 1)
-                                            ++ " of "
-                                            ++ String.fromInt (List.length g.variants)
-                                            ++ " · page "
-                                            ++ String.fromInt (g.page + 1)
-                                            ++ " of "
-                                            ++ String.fromInt (List.length g.pages)
-                                        )
-                                    ]
-                                ]
+                            gridName g
 
                         Nothing ->
                             Html.p [ class "av-viewer-count", id "av-viewer-count", A.attribute "aria-live" "polite" ]
@@ -866,8 +874,8 @@ view config =
                     Just r ->
                         Review.dock
                             { toMsg = r.with.toMsg r.grid.messageId, openTray = r.with.openTray, trayOpen = r.with.tray }
-                            { imageId = img.id, name = nameAt r.grid.variants r.grid.variant ++ " · " ++ nameAt r.grid.pages r.grid.page }
-                            r.marks
+                            r.grid
+                            img.id
                             r.draft
 
                     Nothing ->
@@ -881,7 +889,7 @@ view config =
                                 , go = r.with.go
                                 , thumb = \imageId -> config.shown |> List.filter (\s -> s.image.id == imageId) |> List.head |> Maybe.map (\s -> s.image.url)
                                 }
-                                r.marks
+                                r.grid
                                 r.draft
 
                         else
@@ -907,12 +915,78 @@ nameAt names i =
     List.drop i names |> List.head |> Maybe.withDefault ""
 
 
+{-| Where the open cell is: the variant's name, large, and under it which
+variant of how many, the page's name, and which page of how many. A
+count of one says nothing and is left out.
+-}
+gridName : GridAt -> Html msg
+gridName g =
+    let
+        place said n names =
+            if List.length names > 1 then
+                Html.span [ class "av-viewer-name-of" ] [ Html.text (said ++ String.fromInt (n + 1) ++ " of " ++ String.fromInt (List.length names)) ]
+
+            else
+                Html.text ""
+    in
+    Html.div [ class "av-viewer-name", id "av-viewer-count", A.attribute "aria-live" "polite" ]
+        [ Html.p [ class "av-viewer-name-variant" ] [ Html.text (nameAt g.variants g.variant) ]
+        , Html.p [ class "av-viewer-name-page" ]
+            [ place "" g.variant g.variants
+            , Html.span [ class "av-viewer-name-pagename" ] [ Html.text (nameAt g.pages g.page) ]
+            , place "page " g.page g.pages
+            ]
+        ]
+
+
+{-| The room a grid's names take in the bar: by the longest of them, not
+the open one, so the bar is one height from one variant to the next
+(05-workspace.css: on a phone a name over 17 characters takes two lines,
+on the narrowest one over 13: what fits on one in wide capitals).
+-}
+nameRoom : GridAt -> List ( String, Bool )
+nameRoom g =
+    let
+        longest =
+            g.variants |> List.map String.length |> List.maximum |> Maybe.withDefault 0
+    in
+    [ ( "is-named", True ), ( "has-mid", longest > 13 ), ( "has-long", longest > 17 ) ]
+
+
+{-| The opened map's rows: 32px, or less where this many pages would not
+fit between the bar and the dock (the map's own edges and the gaps
+between rows taken off), and never under 16px.
+-}
+mapRows : Int -> String
+mapRows pages =
+    let
+        n =
+            max 1 pages
+
+        edges =
+            String.fromInt (46 + 3 * (n - 1)) ++ "px"
+    in
+    "repeat("
+        ++ String.fromInt n
+        ++ ", clamp(16px, (100dvh - var(--av-bar-h) - var(--av-dock-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - "
+        ++ edges
+        ++ ") / "
+        ++ String.fromInt n
+        ++ ", 32px))"
+
+
 {-| A grid's controls: across the variants (left, right), across the
 pages (up, down), each only while it leads somewhere, and the mini-map:
 every cell, the current one marked, a missing one empty; a tap jumps.
 Under a review each cell also shows what the draft holds on it: a dot in
 its middle for picked, a bar along its foot for a note (two shapes, and
-the cell's name says both).
+the cell's name says both), and a variant picked whole is one solid bar
+down its column.
+
+On a phone the map would cover a corner of the mock, so it is small and
+only shows; a tap on it (`openMap`) draws it at a finger's size, until a
+cell is tapped or anything beside it.
+
 -}
 gridControls : Config msg -> GridAt -> Maybe Review.Draft -> Html msg
 gridControls config g draft =
@@ -934,6 +1008,12 @@ gridControls config g draft =
                         ""
                    )
 
+        wholeAt v =
+            draft |> Maybe.map (\d -> Review.wholeOf g d v == Review.AllOf) |> Maybe.withDefault False
+
+        firstOf v =
+            g.cells |> List.filter (\c -> c.variant == v) |> List.map .page |> List.minimum
+
         nav dx dy name label icon =
             Html.button
                 [ A.type_ "button"
@@ -954,12 +1034,29 @@ gridControls config g draft =
         , nav 1 0 "next" "Next variant" "chevron-right"
         , nav 0 -1 "up" "Previous page" "arrow-up"
         , nav 0 1 "down" "Next page" "arrow-down"
+        , Html.button
+            [ A.type_ "button"
+            , class "av-viewer-map-away"
+            , classList [ ( "is-open", config.mapOpen ) ]
+            , A.tabindex -1
+            , A.attribute "aria-label" "Close the map"
+            , E.onClick (config.openMap False)
+            ]
+            []
         , Html.div
             [ class "av-viewer-map"
+            , classList [ ( "is-open", config.mapOpen ) ]
             , id "av-viewer-map"
             , A.attribute "role" "grid"
             , A.attribute "aria-label" "The grid"
             , A.style "grid-template-columns" ("repeat(" ++ String.fromInt (List.length g.variants) ++ ", 1fr)")
+            , A.style "grid-template-rows"
+                (if config.mapOpen then
+                    mapRows (List.length g.pages)
+
+                 else
+                    "none"
+                )
             ]
             (List.concatMap
                 (\p ->
@@ -977,7 +1074,7 @@ gridControls config g draft =
                                     Html.button
                                         [ A.type_ "button"
                                         , class "av-viewer-map-cell"
-                                        , classList [ ( "is-on", v == g.variant && p == g.page ), ( "is-picked", mark.picked ), ( "has-note", noted ) ]
+                                        , classList [ ( "is-on", v == g.variant && p == g.page ), ( "is-picked", mark.picked ), ( "has-note", noted ), ( "is-whole", wholeAt v ), ( "is-first", firstOf v == Just p ) ]
                                         , A.attribute "aria-label" (nameAt g.variants v ++ ", " ++ nameAt g.pages p ++ said mark)
                                         , A.attribute "data-tip" (nameAt g.variants v ++ " · " ++ nameAt g.pages p ++ said mark)
                                         , E.onClick (config.jump c.imageId)
@@ -992,5 +1089,15 @@ gridControls config g draft =
                         g.variants
                 )
                 (List.range 0 (List.length g.pages - 1))
+                ++ [ Html.button
+                        [ A.type_ "button"
+                        , class "av-viewer-map-open"
+                        , id "av-viewer-map-open"
+                        , A.tabindex -1
+                        , A.attribute "aria-label" "Open the map of the grid"
+                        , E.onClick (config.openMap True)
+                        ]
+                        []
+                   ]
             )
         ]

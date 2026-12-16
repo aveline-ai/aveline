@@ -82,6 +82,10 @@ word is read. In the chat a person is 24px, beside the name (the owner's
 pick). The radius grows with the size (4 to 20px, 6 at 24, 8 to 40, 14 at
 96); nothing is drawn around it.
 
+A person's card (`.av-person-card`, 264px) is a floating surface like a
+menu's, the photo as wide as it; on a phone a sheet (`--z-sheet`) with the
+photo at 128 beside the words.
+
 ## Overlays
 
 Every overlay over the page (a `Ui.Dialog` call, a class that is
@@ -114,6 +118,23 @@ where it is with a thin thumb the layer draws over it
 (`.av-viewer-pos`); it takes the focus, with a name, so the keys reach
 it. What floats over its ends is cleared by room at the ends of what
 scrolls, not by moving the floating thing.
+
+A large choice with a small one beside it (a review's dock: pick the
+whole variant, or just this page) is one filled, bordered button in two
+lines, what it does and how much that is, and one plain one; the filled
+one says its part-way state with a dash in its ring and the count in its
+second line (`.av-pick-circle`, `.av-pick-whole`: a ring, a check, a
+dash, never colour alone). Both are one box in every state, and a name
+someone else wrote is cut inside it. Where the two would do the same thing
+the small one is not offered and its room stays.
+
+A name that has to hold still while what is under it changes (a mock
+grid's variant, in the viewer's bar) has room for the longest it will
+hold, decided once for the set, not for the one on show.
+
+What floats over a person's content on a phone and is mostly looked at
+(the grid's mini-map) is drawn small there and opens to a finger's size
+by a tap; a control too small to press is never left as a control.
 
 The skeleton is sized once: a number that two parts of the page must
 agree on (the rail's width for the frame and the top bar; the head's

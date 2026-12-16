@@ -1,4 +1,4 @@
-module Workspace.Time exposing (ago, clock, month, monthNumber, weekday)
+module Workspace.Time exposing (ago, clock, date, month, monthNumber, weekday)
 
 {-| The Workspace's time words, shared by the thread and the releases:
 "3:15 pm", "Mon", "Nov", and the bell's "2 h ago".
@@ -139,6 +139,55 @@ month m =
 
         Time.Dec ->
             "Dec"
+
+
+{-| A whole date: "5 November 2026".
+-}
+date : Time.Zone -> Int -> String
+date zone at =
+    let
+        p =
+            Time.millisToPosix at
+
+        name =
+            case Time.toMonth zone p of
+                Time.Jan ->
+                    "January"
+
+                Time.Feb ->
+                    "February"
+
+                Time.Mar ->
+                    "March"
+
+                Time.Apr ->
+                    "April"
+
+                Time.May ->
+                    "May"
+
+                Time.Jun ->
+                    "June"
+
+                Time.Jul ->
+                    "July"
+
+                Time.Aug ->
+                    "August"
+
+                Time.Sep ->
+                    "September"
+
+                Time.Oct ->
+                    "October"
+
+                Time.Nov ->
+                    "November"
+
+                Time.Dec ->
+                    "December"
+    in
+    String.fromInt (Time.toDay zone p) ++ " " ++ name ++ " " ++ String.fromInt (Time.toYear zone p)
 
 
 {-| How long ago, in the bell's words: "just now" under a minute, "5 min
