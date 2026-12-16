@@ -1,7 +1,7 @@
 defmodule Aveline.Photos.Jpeg do
   @moduledoc """
-  Pure: data in, data out. A JPEG taken apart and written again with
-  nothing in it but what drawing needs (docs/security.md, "A person's
+  Pure: data in, data out. A JPEG taken apart and written again from
+  the parts one is drawn from, and no others (docs/api.md, "A person's
   photo"). Written against hostile input: anything it does not know is a
   refusal, never passed along.
 
@@ -25,10 +25,12 @@ defmodule Aveline.Photos.Jpeg do
   scan needs but nobody wrote, a marker that does not belong, or more
   tables or scans than any encoder writes, is refused.
 
-  What it cannot know: whether the coded data decodes to a picture (it
-  does not decode it). A browser that cannot draw the result shows the
-  person's initial instead (`Ui.Person`). The coded data is carried as it
-  is: it is the picture.
+  What it cannot know, as it decodes nothing: whether the coded data is a
+  picture (one that is nonsense is drawn grey or blank), nor whether every
+  byte of it is drawn. It is carried as it is, so someone who means to can
+  hide bytes in it, after its last block or in a table no component uses:
+  harmless as it is served (an image, never run), and theirs to put there.
+  What a camera or an editor adds by itself is in none of those places.
   """
 
   import Bitwise
@@ -55,7 +57,7 @@ defmodule Aveline.Photos.Jpeg do
   @enforce_keys [:frame, :quant, :huffman, :restart, :drawn, :tables, :scans, :out]
   defstruct @enforce_keys
 
-  @doc "The file again, holding only what drawing needs, and its size; or why it is not a JPEG to keep."
+  @doc "The file again, holding only the parts it is drawn from, and its size; or why it is not a JPEG to keep."
   @spec rebuild(binary()) :: {:ok, %{bytes: binary(), size: size()}} | {:error, reason()}
   def rebuild(<<0xFF, 0xD8, rest::binary>>) do
     with {:ok, %__MODULE__{frame: frame, out: out}} <- segments(rest, nothing_yet()) do

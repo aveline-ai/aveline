@@ -226,6 +226,10 @@ type alias Model =
     -- longer in this workspace (removed, or left in another tab)
     , leaving : Bool
 
+    -- The last read asked because who is here changed: the unknown answer
+    -- to it says the reader is who left
+    , membersAsked : Maybe Int
+
     -- The workspace's settings (`Workspace.Settings`), while their address
     -- is open: the deployer's key lives here, shown once
     , settings : Maybe Settings.Model
@@ -561,6 +565,7 @@ initPlain config at =
             , team = Nothing
             , skills = Nothing
             , leaving = False
+            , membersAsked = Nothing
             , settings = Nothing
             , moving = False
             , releases = Nothing
@@ -1055,8 +1060,8 @@ updatePage msg model =
             else
                 landList at listing model
 
-        GotListing _ (Err err) ->
-            refused err { model | listLoad = Failed }
+        GotListing at (Err err) ->
+            listRefused at err model
 
         GotAll at (Ok listing) ->
             if model.showArchived then
@@ -1065,8 +1070,8 @@ updatePage msg model =
             else
                 ( model, Cmd.none, NoOut )
 
-        GotAll _ (Err err) ->
-            refused err { model | listLoad = Failed }
+        GotAll at (Err err) ->
+            listRefused at err model
 
         -- The Inbox tab: always the page as a fresh landing shows it (the
         -- link itself goes to /workspace): a new thread left unsent is
@@ -2734,6 +2739,23 @@ refetch model =
             Cmd.none
 
 
+{-| A read of the list refused. One asked since the page was told that who is
+here changed is answered as after `left`, which may come after it: not here
+any more, it was the reader who left.
+-}
+listRefused : Int -> Api.Error -> Model -> ( Model, Cmd Msg, Out )
+listRefused at err model =
+    let
+        toldFirst =
+            model.membersAsked |> Maybe.map (\asked -> at >= asked) |> Maybe.withDefault False
+    in
+    if toldFirst && Api.errorCode err == "not_found" then
+        refused err { model | leaving = True }
+
+    else
+        refused err { model | listLoad = Failed }
+
+
 refused : Api.Error -> Model -> ( Model, Cmd Msg, Out )
 refused err model =
     if Api.errorCode err == "not_found" && model.leaving then
@@ -3427,6 +3449,19 @@ incoming value model =
                     Err _ ->
                         ( model, Cmd.none, NoOut )
 
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "members" then
+                -- Someone joined, left or changed role: who is here now comes
+                -- with the list (whom `@` offers, whose photo is shown), and
+                -- Team, when open, reads itself again.
+                let
+                    ( withTeam, teamCmd, _ ) =
+                        refreshTeam model
+
+                    ( next, listCmd, out ) =
+                        relist withTeam
+                in
+                ( { next | membersAsked = Just (Since.now next.since) }, Cmd.batch [ teamCmd, listCmd ], out )
+
             else
                 activityLine payload model
 
@@ -3939,19 +3974,6 @@ activity a model =
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
-
-        "members" ->
-            -- Someone joined, left or changed role: who is here now comes
-            -- with the list (whom `@` offers, whose photo is shown), and
-            -- Team, when open, reads itself again.
-            let
-                ( withTeam, teamCmd, _ ) =
-                    refreshTeam model
-
-                ( next, listCmd, out ) =
-                    relist withTeam
-            in
-            ( next, Cmd.batch [ teamCmd, listCmd ], out )
 
         kind ->
             let

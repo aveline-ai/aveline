@@ -459,7 +459,8 @@ updateApp msg model =
                     { model | photo = photo }
 
                 -- As the dialog opens the focus goes in, as there is a
-                -- picture to frame onto it, and as it closes, back.
+                -- picture to frame onto it, and as it closes, back. A save
+                -- that failed gives it back to the button that was held.
                 focus =
                     if Photo.isOpen model.photo && not (Photo.isOpen photo) then
                         Focus.after "account-button" Focused
@@ -469,6 +470,9 @@ updateApp msg model =
 
                     else if Photo.isOpen photo && not (Photo.isOpen model.photo) then
                         Focus.after "photo-no" Focused
+
+                    else if Photo.isOpen photo && Photo.isBusy model.photo && not (Photo.isBusy photo) then
+                        Focus.after "photo-yes" Focused
 
                     else
                         Cmd.none

@@ -235,13 +235,18 @@ stands beside it, or names the group.
 
 With a photo the letter lies under the image, unseen, on a plain tile;
 an image that does not load is marked `data-lost` (a capture-phase
-listener in `photo.js`) and the letter on its colour shows. The box is
-the same either way, so nothing moves.
+listener in `photo.js`) and the letter on its colour shows; it is asked
+for once more, 3 to 7 seconds on. The box is the same either way, so
+nothing moves. Each photo is an image of its own, keyed by its address,
+as a logo is: an image given another address would show the last person's
+face beside the next one's name until theirs had come.
 
 Whose photo is which comes from the workspace's people (`people`, with
 every list and thread: `Page.photoSrc`): someone no longer among them has
 their initial, on messages they wrote too. Heard live as well: a lobby
-`members` activity reads the list again.
+`members` activity reads the list again. It may come before the reader's
+own `left` when it is they who are out, so the unknown answer to that read
+is taken as `left`'s is: home, with the one line.
 
 **Live.** `activity`, `kind: "photo"` changes the person everywhere on
 the page at once. It is a fact like the others (`Since.Photo`): a list or
@@ -271,7 +276,7 @@ are, the slider, and the keys while the stage has the focus, which it is
 given (arrows, a fifth as far with Shift; `+`, `-`). Save draws the square
 at 512 by 512 and sends it as a JPEG, the quality stepped down until it is
 under 200 KB. While it is sent nothing in it moves; one that fails says so
-and keeps the picture; closed by then, it still counts when it is done.
+and keeps the picture, the focus back on Save; closed by then, it still counts when it is done.
 Escape closes the dialog and nothing under it (a phone's drawer stays);
 the focus goes back to the account button.
 

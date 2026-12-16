@@ -321,7 +321,7 @@ lib/aveline/photos.ex, photos/   a person's photo (docs/api.md): its doors; rule
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
 lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connections' passwords
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
-lib/aveline_web/                 envelope, unknown, shell, title, who, session_cookie, doors, client_source, endpoint,
+lib/aveline_web/                 envelope, unknown, shell, title, who, small_body, session_cookie, doors, client_source, endpoint,
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads,sync_json,owners_only}, source_key, controllers/ (api/chat, api/agent,
                                  api/skills, ...)

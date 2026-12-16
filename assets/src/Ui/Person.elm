@@ -9,13 +9,16 @@ a person.)
 The box is one fixed size whatever is in it. Under a photo it is a plain
 tile with the letter there unseen; a photo that fails to load gives way to
 the letter on its colour (`data-lost`, set by `assets/js/photo/photo.js`),
-and nothing moves in either case. A screen reader passes over it: the
+and nothing moves in either case. Each photo is an
+image of its own (keyed by its address): one image given another address
+would go on showing the last person's face until the next had loaded. A screen reader passes over it: the
 name stands beside it, or names the group it is in.
 
 -}
 
 import Html exposing (Html)
 import Html.Attributes exposing (alt, attribute, class, height, src, width)
+import Html.Keyed as Keyed
 
 
 {-| Who, and where their photo is read (Nothing: they have none, or are no
@@ -47,8 +50,11 @@ view size person =
         px =
             side size
 
+        letter =
+            ( "letter", Html.text (initial person.name) )
+
         box kind =
-            Html.span
+            Keyed.node "span"
                 [ class ("av-av is-person is-hue-" ++ String.fromInt (hue person.id) ++ " is-" ++ String.fromInt px ++ kind)
                 , attribute "data-person" person.id
                 , attribute "aria-hidden" "true"
@@ -57,12 +63,12 @@ view size person =
     case person.src of
         Just url ->
             box " has-photo"
-                [ Html.text (initial person.name)
-                , Html.img [ src url, alt "", width px, height px, class "av-av-photo", attribute "data-photo" "" ] []
+                [ letter
+                , ( url, Html.img [ src url, alt "", width px, height px, class "av-av-photo", attribute "data-photo" "" ] [] )
                 ]
 
         Nothing ->
-            box "" [ Html.text (initial person.name) ]
+            box "" [ letter ]
 
 
 side : Size -> Int

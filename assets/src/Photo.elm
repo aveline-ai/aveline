@@ -1,4 +1,4 @@
-port module Photo exposing (At(..), Model, Msg(..), Out(..), ask, close, init, isFraming, isOpen, pick, subscriptions, update, view)
+port module Photo exposing (At(..), Model, Msg(..), Out(..), ask, close, init, isBusy, isFraming, isOpen, pick, subscriptions, update, view)
 
 {-| The reader's own photo, from the account menu: "Add a photo" opens the
 file chooser at once, and the picture chosen opens in a dialog to be framed
@@ -104,6 +104,11 @@ isOpen model =
 
 {-| Whether there is a picture in it to frame.
 -}
+isBusy : Model -> Bool
+isBusy model =
+    Maybe.andThen .busy model.dialog /= Nothing
+
+
 isFraming : Model -> Bool
 isFraming model =
     case Maybe.map .at model.dialog of

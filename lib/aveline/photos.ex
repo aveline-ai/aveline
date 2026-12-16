@@ -16,6 +16,8 @@ defmodule Aveline.Photos do
   person is in (the lobby's `activity`, `kind: "photo"`).
   """
 
+  require Logger
+
   import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Accounts.Reader
@@ -77,7 +79,7 @@ defmodule Aveline.Photos do
   def own_image(%Reader{user_id: user_id}, raw_version, %Setting{} = setting) do
     with {:ok, version} <- Rules.parse_version(raw_version),
          :ok <- may_read(user_id) do
-      load(setting, Store.own(user_id, version))
+      load(setting, fn -> Store.own(user_id, version) end)
     end
   end
 
@@ -87,22 +89,34 @@ defmodule Aveline.Photos do
     with {:ok, person} <- Rules.parse_person(raw_person),
          {:ok, version} <- Rules.parse_version(raw_version),
          :ok <- may_read(reader) do
-      load(setting, Store.in_workspace(scope, person, version))
+      load(setting, fn -> Store.in_workspace(scope, person, version) end)
     end
   end
 
-  # The photo's bytes. A change that lands between the row's read and the
-  # bucket's deletes the object: the bucket has none, and that is a
-  # version that is the photo no longer (the unknown answer), not a
-  # fault. Anything else the bucket says is the operator's to see
-  # (`Aveline.Files.load/2` raises).
-  defp load(_setting, nil), do: {:error, :not_found}
+  # The photo's bytes, its row found by `find`. A change that lands between
+  # the row's read and the bucket's deletes the object: the bucket has
+  # none, and that is a version that is the photo no longer (the unknown
+  # answer), not a fault. When the row is there still, the bucket has lost
+  # it: the same answer, and the operator is told. Anything else the bucket
+  # says raises (`Aveline.Files.load/2`).
+  defp load(setting, find) do
+    case find.() do
+      nil -> {:error, :not_found}
+      stored -> fetched(setting, stored, find)
+    end
+  end
 
-  defp load(setting, stored) do
+  defp fetched(setting, stored, find) do
     case Aveline.Files.fetch(setting, stored) do
-      {:ok, loaded} -> {:ok, loaded}
-      {:error, :not_found} -> {:error, :not_found}
-      {:error, _} -> {:ok, Aveline.Files.load(setting, stored)}
+      {:ok, loaded} ->
+        {:ok, loaded}
+
+      {:error, :not_found} ->
+        if find.() != nil, do: Logger.warning("photos: #{stored.object_key} is not in the bucket, and its row names it")
+        {:error, :not_found}
+
+      {:error, _} ->
+        {:ok, Aveline.Files.load(setting, stored)}
     end
   end
 

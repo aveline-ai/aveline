@@ -149,13 +149,18 @@ const pen = (c) => {
 const jpeg = (c, quality) => new Promise((done) => c.toBlob(done, "image/jpeg", quality));
 
 // A photo that does not load (`Ui.Person`) gives way to the person's
-// initial under it; one that does, after it, takes its place again. Image
-// events do not bubble: heard on the way down.
+// initial under it, and is asked for once more a few seconds on (not all
+// at one moment, nor again after that); one that does load takes its place
+// again. Image events do not bubble: heard on the way down.
 const installFallback = () => {
+  const retried = new WeakSet();
   const lost = (is) => (event) => {
     const img = event.target;
-    if (img instanceof HTMLImageElement && img.dataset.photo !== undefined && img.parentElement)
-      img.parentElement.toggleAttribute("data-lost", is);
+    if (!(img instanceof HTMLImageElement) || img.dataset.photo === undefined || !img.parentElement) return;
+    img.parentElement.toggleAttribute("data-lost", is);
+    if (!is || retried.has(img)) return;
+    retried.add(img);
+    setTimeout(() => img.isConnected && (img.src = img.src), 3000 + Math.random() * 4000);
   };
   document.addEventListener("error", lost(true), true);
   document.addEventListener("load", lost(false), true);

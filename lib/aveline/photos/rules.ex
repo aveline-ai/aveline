@@ -7,8 +7,8 @@ defmodule Aveline.Photos.Rules do
       `max_bytes/0` at most, judged by its length before anything is
       parsed. The page sends it so (it crops and draws it again); no
       other size or kind is a photo. What is kept is not the file sent
-      but the one `Aveline.Photos.Jpeg.rebuild/1` writes from it, with
-      nothing in it but what drawing needs;
+      but the one `Aveline.Photos.Jpeg.rebuild/1` writes from it, made
+      of the parts a JPEG is drawn from and no others;
     * **which**: an account has one photo at most, served only under the
       version it has now;
     * **whose**: one's own, or someone's who is in a workspace with the
@@ -20,7 +20,7 @@ defmodule Aveline.Photos.Rules do
   @side 512
   @max_bytes 200_000
 
-  @type invalid :: {:invalid, :photo, :missing | :too_big | :not_a_jpeg | :wrong_size}
+  @type invalid :: {:invalid, :photo, :missing | :too_big | :too_slow | :no_length | :not_a_jpeg | :wrong_size}
   @type refusal :: :not_found | invalid()
 
   @typedoc "A photo as the store writes it."

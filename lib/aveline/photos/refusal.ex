@@ -19,6 +19,8 @@ defmodule Aveline.Photos.Refusal do
   def render({:rate_limited, _} = r), do: Refusal.render(r)
   def render({:invalid, :photo, :missing}), do: Refusal.invalid("Choose a photo first.")
   def render({:invalid, :photo, :too_big}), do: Refusal.invalid("A photo is 200 KB at most.")
+  def render({:invalid, :photo, :too_slow}), do: Refusal.invalid("The photo took too long to arrive. Try again.")
+  def render({:invalid, :photo, :no_length}), do: Refusal.invalid("A photo is sent with its length.")
   def render({:invalid, :photo, :not_a_jpeg}), do: Refusal.invalid("A photo is sent as a JPEG.")
   def render({:invalid, :photo, :wrong_size}), do: Refusal.invalid("A photo is 512 by 512 pixels.")
 

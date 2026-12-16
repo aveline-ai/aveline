@@ -628,16 +628,20 @@ read as a JPEG from its first byte to its last and written again
 needs are carried over (its tables, its frame, its scans), so what a
 camera or an editor adds (where it was taken, when, with what, a
 thumbnail, a comment, a colour profile) and anything put after the end is
-not stored, and cannot be served. A PNG, a GIF, an SVG, HTML, a JPEG cut
+not stored, and cannot be served. (Someone who means to can still hide
+bytes of their own in the coded picture or in a table nothing uses: they
+are served as an image and never run.) A PNG, a GIF, an SVG, HTML, a JPEG cut
 short or with a part that is malformed, misplaced, too many or of a kind
 browsers do not draw (arithmetic coding, lossless, 12 bits, four
 colours), another size: `422`, in a sentence, nothing written. The coded
 picture itself is carried as it came: a JPEG whose parts are in order and
-whose coded data is nonsense is stored, and shows as the person's initial.
+whose coded data is nonsense is stored, and drawn grey or blank.
 
 **What it costs.** A set or a remove spends one of the account's 10 a
 minute, after the session and the page's token and before a byte of the
-body is read; the body is read no further than 200 KB. The reads have 600
+body is read; the body is read no further than 200 KB, in pieces of 16 KB
+that have 15 seconds each and 60 together, so a slow line gets there and
+one that drips is let go; a chunked body is refused unread. The reads have 600
 a minute of their own. Both over are `429`.
 
 **Where it lives.** `user_photos`, one row an account, gone with the
@@ -646,7 +650,8 @@ storage"), in a bucket under `u/<account id>/<random uuid>`. A set puts
 the object first, then changes the row under the account's row lock, then
 deletes the object it replaced: a put that fails (`429
 images_unavailable`) leaves the photo as it was, and two sets at once
-leave one photo and one object.
+leave one photo and one object. An object the bucket has lost while its row
+names it is the unknown answer too, and a warning in the log.
 
 **How it is served.** Under the version it has now alone (the row's id,
 never used again), as `image/jpeg`, with `nosniff`, a policy that runs

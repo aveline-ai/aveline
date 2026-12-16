@@ -47,8 +47,18 @@ defmodule Aveline.PhotosRulesTest do
   test "every reason is said" do
     reasons =
       [:not_found, {:rate_limited, 3}, :images_unavailable] ++
-        for(r <- [:missing, :too_big, :not_a_jpeg, :wrong_size], do: {:invalid, :photo, r})
+        for(r <- [:missing, :too_big, :too_slow, :no_length, :not_a_jpeg, :wrong_size], do: {:invalid, :photo, r})
 
-    assert Enum.map(reasons, &Aveline.Chat.Json.status(Refusal.render(&1))) == [404, 429, 429, 422, 422, 422, 422]
+    assert Enum.map(reasons, &Aveline.Chat.Json.status(Refusal.render(&1))) == [
+             404,
+             429,
+             429,
+             422,
+             422,
+             422,
+             422,
+             422,
+             422
+           ]
   end
 end

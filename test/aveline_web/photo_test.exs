@@ -159,6 +159,7 @@ defmodule AvelineWeb.PhotoTest do
         {"a PNG called a JPEG", set(ctx.ann, png()), jpeg},
         {"cut short", set(ctx.ann, binary_part(@photo, 0, 2_000)), jpeg},
         {"another type", ctx.ann |> signed_in() |> send_photo(@photo, "image/png"), jpeg},
+        {"a type that only begins so", ctx.ann |> signed_in() |> send_photo(@photo, "image/jpeg2000"), jpeg},
         {"JSON", ctx.ann |> signed_in() |> post("/papi/me/photo", %{"photo" => "x"}), jpeg},
         {"another size", set(ctx.ann, Jpegs.photo(side: 256)), said(422, "A photo is 512 by 512 pixels.")}
       ]
@@ -171,6 +172,11 @@ defmodule AvelineWeb.PhotoTest do
       assert own(ctx.ann, v).status == 200
       assert [[_, "s3", key, true]] = rows()
       assert keys(ctx.server) == [key]
+    end
+
+    test "its type in any case, with parameters", ctx do
+      for type <- ["IMAGE/JPEG", "image/jpeg; q=1"],
+          do: assert((ctx.ann |> signed_in() |> send_photo(@photo, type)).status == 200, type)
     end
 
     test "as large as a photo may be", ctx do
@@ -326,9 +332,15 @@ defmodule AvelineWeb.PhotoTest do
 
     test "a read that finds the object gone (a change landed first) is the unknown answer, not a fault", ctx do
       v = set!(ctx.ann)
+      [key] = keys(ctx.server)
       Agent.update(ctx.server.state, &%{&1 | objects: %{}})
-      assert own(ctx.ann, v) |> unknown?()
-      assert see(ctx.ws, ctx.ben, ctx.ann, v) |> unknown?()
+
+      # Its row names it still: the bucket has lost it, and the log says so.
+      for read <- [fn -> own(ctx.ann, v) end, fn -> see(ctx.ws, ctx.ben, ctx.ann, v) end] do
+        {conn, log} = with_log(read)
+        assert unknown?(conn)
+        assert log =~ "photos: #{key} is not in the bucket, and its row names it"
+      end
 
       # Any other answer of the bucket's is the operator's to see; bytes
       # that come back wrong are never served.

@@ -5,7 +5,7 @@ defmodule AvelineWeb.Api.PhotoController do
   body is the JPEG itself (`content-type: image/jpeg`), which no parser
   reads: it is read here, once the reader is someone, the page's token
   has passed and one of the account's minute is spent, and no further
-  than a photo's own length. Signed out, a write is the 401 the account's
+  than a photo's own length (`AvelineWeb.SmallBody`). Signed out, a write is the 401 the account's
   other doors give; a read is the unknown answer.
   """
   use AvelineWeb, :controller
@@ -53,14 +53,15 @@ defmodule AvelineWeb.Api.PhotoController do
 
   defp with_reader(conn, door), do: door.(conn.assigns.reader)
 
-  # The body, read no further than one byte past a photo's length.
+  # The body, of a JPEG as the request calls it.
   defp body(conn) do
-    with ["image/jpeg" <> _] <- get_req_header(conn, "content-type"),
-         {:ok, bytes, conn} <- read_body(conn, length: Rules.max_bytes() + 1) do
+    with [type] <- get_req_header(conn, "content-type"),
+         {:ok, "image", "jpeg", _params} <- Plug.Conn.Utils.content_type(type),
+         {:ok, bytes, conn} <- AvelineWeb.SmallBody.read(conn, Rules.max_bytes()) do
       {:ok, bytes, conn}
     else
-      {:more, _part, _conn} -> {:error, {:invalid, :photo, :too_big}}
-      {:error, _cut_off} -> {:error, {:invalid, :photo, :missing}}
+      {:error, :cut_off} -> {:error, {:invalid, :photo, :missing}}
+      {:error, reason} -> {:error, {:invalid, :photo, reason}}
       _another_type -> {:error, {:invalid, :photo, :not_a_jpeg}}
     end
   end

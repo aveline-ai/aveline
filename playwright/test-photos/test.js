@@ -364,12 +364,25 @@ async function main() {
     // ---- A photo moves nothing, come or not come.
     const place = () => bo.page.$eval(`.av-group-head .av-av[data-person="${ann.user.id}"]`, (av) => { const b = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }; return [b(av), b(av.nextElementSibling), b(av.closest(".av-group"))]; });
     const withPhoto = await place();
-    await bo.page.route("**/people/**", (route) => route.abort());
-    await bo.page.evaluate((id) => document.querySelectorAll(`[data-person="${id}"] img`).forEach((img) => (img.src = img.src.replace(/\d+$/, "999999"))), ann.user.id);
+    // Each image's first request fails; the next waits to be let through.
+    const tried = [];
+    let letBack;
+    const back = new Promise((done) => (letBack = done));
+    await bo.page.route("**/people/**", async (route) => {
+      const url = route.request().url();
+      tried.push(url);
+      if (tried.filter((u) => u === url).length === 1) return route.abort();
+      await back;
+      return route.continue();
+    });
+    await bo.page.evaluate((id) => document.querySelectorAll(`[data-person="${id}"] img`).forEach((img, i) => (img.src = `${img.src}?try=${i}`)), ann.user.id);
     await until("the photo lost", async () => (await photoOf(bo.page, ann.user.id)).lost);
     const letter = await bo.page.$eval(`.av-group-head .av-av[data-person="${ann.user.id}"]`, (av) => ({ text: av.textContent, colour: getComputedStyle(av).color, ground: getComputedStyle(av).backgroundColor, img: getComputedStyle(av.querySelector("img")).visibility }));
     check(letter.text === ann.user.username[0].toUpperCase() && letter.colour !== "rgba(0, 0, 0, 0)" && letter.img === "hidden", "a photo that does not load is the initial on its colour");
     check(same(await place(), withPhoto), "and nothing moved");
+    letBack();
+    await until("the photo again, everywhere", async () => (await bo.page.locator(`[data-person="${ann.user.id}"][data-lost]`).count()) === 0);
+    check(tried.length > 0 && new Set(tried).size * 2 === tried.length, "asked for once more by itself, it is there again");
     await bo.page.unroute("**/people/**");
 
     // ---- Changed: a see-through PNG; a save refused, then again.
@@ -381,6 +394,7 @@ async function main() {
     await ann.page.click("#photo-yes");
     await ann.page.waitForSelector("#photo-line.is-error");
     check((await ann.page.textContent("#photo-line")) === "Couldn't save your photo. Try again." && (await ann.page.locator("#photo-stage").count()) === 1, "a save that fails says so and keeps the picture");
+    await focusIs(ann.page, "photo-yes");
     await shoot(ann.page, "05-save-failed");
     await ann.page.unroute(`${base}/papi/me/photo`);
     const two = await save(ann.page);
@@ -507,17 +521,49 @@ async function main() {
     // ---- A stranger, and someone who left.
     const again = await framing(ann.page, file("c.jpg", "image/jpeg", wide)).then(() => save(ann.page));
     await shows(bo.page, ann.user.id, again);
+
+    // ---- One photo never stands by another's name: bo's is held.
+    await shows(boElsewhere, ann.user.id, again, 96);
+    let letBos;
+    const held2 = new Promise((done) => (letBos = done));
+    await boElsewhere.route(`**/people/${bo.user.id}/photo/*`, async (route) => (await held2, route.continue()));
+    await boElsewhere.reload({ waitUntil: "domcontentloaded" });
+    await shows(boElsewhere, ann.user.id, again, 96);
+    const large = boElsewhere.locator("#av-member-page .av-av.is-96");
+    const hers = await large.screenshot();
+    await boElsewhere.click(`#av-team a[href$="/team/${bo.user.id}"]`);
+    await boElsewhere.waitForSelector(`#av-member-page .av-av.is-96[data-person="${bo.user.id}"]`);
+    check(!(await large.screenshot()).equals(hers) && !(await photoOf(boElsewhere, bo.user.id, 96)).drawn, "from ann's page to bo's, his photo still on its way: hers is not shown for his");
+    letBos();
+    await shows(boElsewhere, bo.user.id, bos, 96);
+    check(true, "and his comes");
     const door = `/papi/workspaces/${first.slug}/people/${bo.user.id}/photo/${bos}`;
     check((await ann.page.request.get(base + door)).status() === 200, "a member reads another's photo");
     const eve = await contextFor(browser, 1280, 800);
     const signedOut = (await eve.page.request.get(base + door)).status();
     await signIn(eve, `eve-${id}`);
     check(signedOut === 404 && (await eve.page.request.get(base + door)).status() === 404, "a stranger, signed in or out, is told nothing is there");
+
+    // ---- Who is here, live: eve joins with a photo and writes; bo leaves.
+    const eves = await eve.page.request.fetch(`${base}/papi/me/photo`, { method: "POST", headers: { "x-csrf-token": eve.csrf, "content-type": "image/jpeg" }, data: photo.bytes });
+    const evesPhoto = (await eves.json()).photo;
+    const annTeam = await ann.ctx.newPage();
+    await annTeam.goto(`${base}/w/${first.slug}/team`);
+    await shows(annTeam, bo.user.id, bos, 32);
+    const asked = await papi(ann, "POST", `/papi/workspaces/${first.slug}/invites`, {});
+    check((await papi(eve, "POST", `/papi/invites/${asked.json.token}/accept`, {})).status === 200, "eve joins");
+    await papi(eve, "POST", `/papi/workspaces/${first.slug}/threads/${thread}/messages`, { text: "Hello." });
+    await shows(ann.page, eve.user.id, evesPhoto);
+    await shows(annTeam, eve.user.id, evesPhoto, 32);
+    check(true, "her photo is beside what she writes, and on Team, on pages open since before");
     await papi(bo, "POST", `/papi/workspaces/${first.slug}/threads/${thread}/messages`, { text: "Bye then." });
     await shows(ann.page, bo.user.id, bos);
     check((await papi(bo, "POST", `/papi/workspaces/${first.slug}/leave`, {})).status === 200, "bo leaves the first workspace");
     await shows(ann.page, bo.user.id, null);
     check((await ann.page.locator(`img[src$="/${bos}"]`).count()) === 0, "on ann's page, live, his message has his initial, and nothing his photo");
+    await until("bo off Team", async () => (await annTeam.locator(`[data-person="${bo.user.id}"]`).count()) === 0);
+    await until("bo home", () => bo.page.locator("#home-notice").count());
+    check((await bo.page.textContent("#home-notice")) === "You're no longer a member of that workspace.", "he is off Team too, and his own page goes home with one line");
     check((await ann.page.request.get(base + door)).status() === 404, "and his photo is read through it no more");
 
     for (const who of [ann, bo, eve]) check(same(who.errors, []), "no script error");

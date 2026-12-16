@@ -21,6 +21,7 @@ import Test.Html.Selector exposing (attribute, class, id, tag, text)
 import Ui.Person as Person
 import Workspace.Api as W
 import Workspace.Config as Config
+import Workspace.Http as Http
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.Route as Route
 import Workspace.Since as Since
@@ -476,6 +477,30 @@ live =
                     |> Query.fromHtml
                     |> Query.find [ attribute (Html.Attributes.attribute "data-person" "gone") ]
                     |> Expect.all [ Query.has [ text "G" ], Query.hasNot [ class "has-photo" ] ]
+        , test "told who is here changed, the list is read again, and an unknown answer to that is the reader's own leaving" <|
+            \_ ->
+                let
+                    hearing : String -> Page.Model -> Page.Model
+                    hearing kind =
+                        step (Incoming (E.object [ ( "type", E.string "activity" ), ( "payload", E.object [ ( "kind", E.string kind ), ( "thread_id", E.int 0 ) ] ) ]))
+
+                    heard =
+                        hearing "members" page
+
+                    readAt =
+                        Since.now heard.since
+
+                    unknown at model =
+                        Page.update (GotListing at (Err (Http.ApiError { code = "not_found", message = "" }))) model |> (\( _, _, out ) -> out)
+                in
+                Expect.all
+                    [ \_ -> (readAt > Since.now page.since) |> Expect.equal True
+                    , \_ -> heard |> unknown readAt |> Expect.equal Page.Gone
+                    , \_ -> heard |> unknown (readAt - 1) |> Expect.equal Page.NotFound
+                    , \_ -> page |> unknown (Since.now page.since) |> Expect.equal Page.NotFound
+                    , \_ -> heard |> step (GotListing readAt (Err Http.NetworkError)) |> .leaving |> Expect.equal False
+                    ]
+                    ()
         , test "Team shows what the page has heard, over its own older list" <|
             \_ ->
                 let

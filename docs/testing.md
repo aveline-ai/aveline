@@ -63,7 +63,8 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   waits on a lock), each held in place by a lock the test holds and
   checked in `pg_stat_activity`, its rows removed after.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
-  `test/aveline_web/photo_test.exs` and `photo_race_test.exs`: a person's
+  `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
+  `small_body_test.exs`: a person's
   photo (docs/api.md): the JPEG rebuilt, on files made part by part
   (`Aveline.Jpegs`) and on broken ones drawn at random, its work growing
   with its length and no faster; every caller at every door; the bucket
@@ -420,13 +421,15 @@ taken from is in its pixels: one whose EXIF turns it is the right way up;
 framed with the keys, the slider, the wheel and the mouse, the photo
 served is that square, 512 by 512, with no EXIF; another member (390) sees
 it in an open thread and on Team in another workspace with no reload; a
-photo that does not load is the initial and moves nothing; a see-through
+photo that does not load is the initial, moves nothing and is asked for
+once more; one still on its way never shows the last person's; a see-through
 PNG comes out on white; a save that fails keeps the picture; noise, the
 worst there is, still fits; a save answered after a newer one was heard
 does not bring the older back; five files refused, each in its words, and
 nothing sent; on the phone a finger, two, the drawer, 320 and 844x390;
 the `@` picker; removed, live; a stranger's unknown answer, and someone
-who left shown by their initial. `bin/smokes-for` picks it when
+who left shown by their initial, live, as one who joined is by their
+photo. `bin/smokes-for` picks it when
 `lib/aveline/{photos,files}`, `lib/aveline_web/` or `assets/` change.
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
