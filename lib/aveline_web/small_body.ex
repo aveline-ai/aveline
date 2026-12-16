@@ -39,6 +39,9 @@ defmodule AvelineWeb.SmallBody do
           {state, piece, conn} -> piece(state, conn, max, piece_ms, until, [read, piece])
         end
     end
+  rescue
+    # Whoever was sending has gone: nothing here failed.
+    Bandit.TransportError -> {:error, :cut_off}
   end
 
   defp piece(state, conn, max, piece_ms, until, read) do
