@@ -9,9 +9,11 @@ port module Workspace.Page exposing
     , init
     , leave
     , liveVersion
+    , lost
     , mentionChoices
     , open
     , outgoing
+    , receive
     , refChoices
     , rows
     , subscriptions
@@ -263,8 +265,9 @@ type alias Model =
     -- Whether the lobby was joined since the page began.
     , joined : Bool
 
-    -- Why the last pin pressed is back as it was.
-    , pinSaid : Maybe String
+    -- Why the last pin pressed is back as it was, or what was not done in
+    -- the workspace before this one.
+    , said : Maybe String
     , notice : Maybe String
 
     -- Where the bar's camera took its picture ("Page: /games/123456 ·
@@ -582,7 +585,7 @@ initPlain config at =
             , dragging = False
             , visible = True
             , joined = False
-            , pinSaid = Nothing
+            , said = Nothing
             , notice = Nothing
             , context = Nothing
             , people = []
@@ -644,7 +647,7 @@ open at model =
             docsFor at opened
     in
     -- A file dragged over the last one is over no thread now.
-    ( { withDocs | dragging = False, pinSaid = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    ( { withDocs | dragging = False, said = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -782,7 +785,7 @@ liveVersion model =
 
 withConfig : Config -> Model -> Model
 withConfig config model =
-    { model | config = config }
+    { model | config = { config | visit = model.config.visit } }
 
 
 {-| Which tab is up: Releases only while nothing of the Inbox's is open
@@ -914,7 +917,7 @@ type Msg
     | Mention W.Named
     | TogglePin Int Bool
     | PinSaid Bool (Result Api.Error ())
-    | ClosePinSaid
+    | CloseSaid
     | Refer Thread
     | GotRefThreads (Result Api.Error W.Listing)
     | GotRefLinks (Result Api.Error (List ( String, String, String )))
@@ -940,6 +943,25 @@ type Msg
     | ViewerToggleMode String
     | ViewerScroll Viewer.Scroll
     | ViewerScrolled
+
+
+{-| What the page of `from` asked for or heard, come here. This page's own
+is an `update`. Another's (the reader went on to another workspace, or left
+and came back, before it was answered) is dropped: it is nothing of this
+page's. Only something they asked to be changed and that was not is said.
+-}
+receive : Config.From -> Msg -> Model -> ( Model, Cmd Msg, Out )
+receive from msg model =
+    if from.visit == model.config.visit then
+        update msg model
+
+    else
+        case lost msg of
+            Just ( what, err ) ->
+                ( { model | said = Just ("In " ++ from.slug ++ ", " ++ what ++ ". " ++ Api.errorMessage err) }, Cmd.none, NoOut )
+
+            Nothing ->
+                ( model, Cmd.none, NoOut )
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -1287,7 +1309,7 @@ updatePage msg model =
 
         TogglePin threadId on ->
             -- At once in this tab; the server says so to the reader's others.
-            ( setPinned threadId on { model | pinSaid = Nothing }
+            ( setPinned threadId on { model | said = Nothing }
             , W.pin model.config threadId on (PinSaid on)
             , NoOut
             )
@@ -1295,14 +1317,14 @@ updatePage msg model =
         PinSaid _ (Ok ()) ->
             ( model, Cmd.none, NoOut )
 
-        ClosePinSaid ->
-            ( { model | pinSaid = Nothing }, Cmd.none, NoOut )
+        CloseSaid ->
+            ( { model | said = Nothing }, Cmd.none, NoOut )
 
         PinSaid on (Err err) ->
             -- Refused or lost: the list as the server has it.
             refused err
                 { model
-                    | pinSaid =
+                    | said =
                         Just
                             ((if on then
                                 "Not pinned. "
@@ -2149,7 +2171,7 @@ updatePage msg model =
                     in
                     ( { model
                         | docs = Just next
-                        , pinSaid =
+                        , said =
                             case ( m, Docs.pinRefused m ) of
                                 ( Docs.Pin _ _ _ _, _ ) ->
                                     Nothing
@@ -2158,7 +2180,7 @@ updatePage msg model =
                                     Just words
 
                                 ( _, Nothing ) ->
-                                    model.pinSaid
+                                    model.said
                       }
                     , Cmd.map DocsMsg cmd
                     , case go of
@@ -4058,7 +4080,7 @@ view model =
             else
                 []
         , content = contentView model
-        , over = [ whoView model, viewerView model, pinSaidView model.pinSaid ]
+        , over = [ whoView model, viewerView model, saidView model.said ]
         }
 
 
@@ -4066,15 +4088,15 @@ view model =
 line at the foot of the page, said aloud, until it is closed or another
 pin is pressed.
 -}
-pinSaidView : Maybe String -> Html Msg
-pinSaidView said =
+saidView : Maybe String -> Html Msg
+saidView said =
     Html.div [ class "av-board-said av-pin-said", classList [ ( "is-loud", said /= Nothing ) ], id "av-pin-said" ]
         [ Html.p [ A.attribute "role" "status" ] [ Html.text (Maybe.withDefault "" said) ]
         , if said == Nothing then
             Html.text ""
 
           else
-            Html.button [ A.type_ "button", class "av-board-said-close", id "av-pin-said-close", A.attribute "aria-label" "Close", E.onClick ClosePinSaid ]
+            Html.button [ A.type_ "button", class "av-board-said-close", id "av-pin-said-close", A.attribute "aria-label" "Close", E.onClick CloseSaid ]
                 [ Icon.icon "x-mark" Icon.S16 ]
         ]
 
@@ -6536,3 +6558,62 @@ viewerView model =
 
         Nothing ->
             Html.text ""
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Sent _ r ->
+            Api.lost "a message was not sent" r
+
+        Answered _ r ->
+            Api.lost "a card was not answered" r
+
+        Renamed r ->
+            Api.lost "a thread was not renamed" r
+
+        Archived r ->
+            Api.lost "a thread was not archived" r
+
+        Unarchived r ->
+            Api.lost "a thread was not unarchived" r
+
+        Moved r ->
+            Api.lost "a message was not moved" r
+
+        Reacted r ->
+            Api.lost "a reaction was not added" r
+
+        FormSent _ r ->
+            Api.lost "your answers were not sent" r
+
+        ReviewSent _ r ->
+            Api.lost "your review was not sent" r
+
+        PinSaid on r ->
+            Api.lost
+                (if on then
+                    "a pin was not put on"
+
+                 else
+                    "a pin was not taken off"
+                )
+                r
+
+        DocsMsg m ->
+            Docs.lost m
+
+        TeamMsg m ->
+            Team.lost m
+
+        SkillsMsg m ->
+            Skills.lost m
+
+        SettingsMsg m ->
+            Settings.lost m
+
+        _ ->
+            Nothing

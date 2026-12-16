@@ -1,4 +1,4 @@
-module Workspace.DeployerKey exposing (Model, Msg(..), Phase(..), forget, init, update, view)
+module Workspace.DeployerKey exposing (Model, Msg(..), Phase(..), forget, init, lost, update, view)
 
 {-| The deployer's key, the Agents panel of a workspace's settings
 (`Workspace.Settings`): an owner mints it, or rotates it (`POST
@@ -182,3 +182,16 @@ keyView who config m =
             ++ AgentSetup.view config "av-connect"
             ++ [ Html.button [ A.type_ "button", class "av-link-btn", id "av-connect-done", E.onClick Forget ] [ Html.text "Done: forget it" ] ]
         )
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Got r ->
+            Api.lost "the deployer's key was not made" r
+
+        _ ->
+            Nothing

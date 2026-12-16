@@ -501,6 +501,18 @@ a new one being written, the pane says "Drop images". Everywhere else it
 shows nothing, and a drop does nothing (the browser would open the file
 and leave the page). A doc's editor takes no image, dropped or pasted.
 
+### From one workspace to another (`Page.receive`, `Bell.receive`)
+
+Each page of a workspace has a number of its own (`Config.visit`), new
+each time one is come to, and everything it asks for goes out under it
+(`Main.chatMsg`, `bellMsg`; `Config.from`). So an answer, a port's word or
+a file picked that comes after the reader has gone on to another workspace,
+or left and come back, is dropped, whatever section asked: a section needs
+nothing of its own for it. A write that failed there is not lost silently:
+the page here says "In acorn, a doc was not saved." and why, in the line a
+failed pin is said in; a section with a new write adds it to its `lost`.
+`workspace.js` passes on nothing of a channel that was left.
+
 ## The config (`Workspace.Config`)
 
 ```elm

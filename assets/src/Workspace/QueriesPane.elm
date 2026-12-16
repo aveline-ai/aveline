@@ -10,6 +10,7 @@ module Workspace.QueriesPane exposing
     , detailOpen
     , detailView
     , init
+    , lost
     , onQueries
     , show
     , update
@@ -1073,3 +1074,22 @@ editor ctx model key =
                     )
                 ]
             ]
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Saved _ r ->
+            Api.lost "a query was not saved" r
+
+        Restored r ->
+            Api.lost "a query was not restored" r
+
+        Deleted r ->
+            Api.lost "a query was not deleted" r
+
+        _ ->
+            Nothing

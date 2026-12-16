@@ -2,7 +2,7 @@ port module Workspace.Bell exposing
     ( Entries(..)
     , Item
     , Model
-    , Msg
+    , Msg(..)
     , Page
     , close
     , groups
@@ -12,6 +12,7 @@ port module Workspace.Bell exposing
     , itemDecoder
     , leave
     , pageDecoder
+    , receive
     , subscriptions
     , unread
     , update
@@ -163,7 +164,7 @@ leave =
 -}
 withConfig : Config -> Model -> Model
 withConfig config model =
-    { model | config = config }
+    { model | config = { config | visit = model.config.visit } }
 
 
 {-| The panel closed: the host calls it as the address changes (an entry
@@ -196,6 +197,18 @@ refresh model =
             model.asked + 1
     in
     ( { model | asked = n }, fetch model.config 0 (GotCount n) )
+
+
+{-| What the bell of `from` asked for, come here: another workspace's is
+dropped (`Workspace.Page.receive`).
+-}
+receive : Workspace.Config.From -> Msg -> Model -> ( Model, Cmd Msg )
+receive from msg model =
+    if from.visit == model.config.visit then
+        update msg model
+
+    else
+        ( model, Cmd.none )
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )

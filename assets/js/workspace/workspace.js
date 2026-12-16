@@ -156,12 +156,15 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
 
   const joinOnce = (topic, events, onJoined, to = send) => {
     const channel = socket.channel(topic, {});
-    for (const name of events) channel.on(name, (payload) => to({ type: name, payload }));
+    // One that was left may still say something until the server has closed
+    // it: nothing of it is for the page now.
+    const ours = () => channel === lobby || channel === thread;
+    for (const name of events) channel.on(name, (payload) => ours() && to({ type: name, payload }));
     channel
       .join()
       .receive("ok", () => {
         channel.avJoined = true;
-        if (onJoined) onJoined();
+        if (ours() && onJoined) onJoined();
       })
       .receive("error", () => channel.leave());
     return channel;

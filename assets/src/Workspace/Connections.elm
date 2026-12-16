@@ -1,4 +1,4 @@
-module Workspace.Connections exposing (Conn, Model, Msg, Test, init, needsPassword, testWords, update, view)
+module Workspace.Connections exposing (Conn, Model, Msg, Test, init, lost, needsPassword, testWords, update, view)
 
 {-| The Connections panel of a workspace's settings (`Workspace.Settings`):
 the Postgres databases its saved queries read, through read-only logins
@@ -680,3 +680,25 @@ field key label hint value kind =
           else
             Html.p [ class "av-doc-meta av-doc-hint" ] [ Html.text hint ]
         ]
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Added r ->
+            Api.lost "a connection was not added" r
+
+        Saved _ r ->
+            Api.lost "a connection was not saved" r
+
+        Rotated _ r ->
+            Api.lost "a connection's password was not changed" r
+
+        Deleted _ r ->
+            Api.lost "a connection was not deleted" r
+
+        _ ->
+            Nothing

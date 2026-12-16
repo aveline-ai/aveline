@@ -17,6 +17,7 @@ module Workspace.Skills exposing
     , heard
     , init
     , listingDecoder
+    , lost
     , pendingWords
     , railView
     , requestDecoder
@@ -825,3 +826,16 @@ recordView ctx model skill =
                     [ Html.text ("SKILL.md, " ++ size skill.bytes ++ ", sha256 "), Html.code [] [ Html.text skill.sha256 ] ]
                ]
         )
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Asked r ->
+            Api.lost "the sync was not asked for" r
+
+        _ ->
+            Nothing

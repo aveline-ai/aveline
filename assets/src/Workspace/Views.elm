@@ -15,6 +15,7 @@ module Workspace.Views exposing
     , isBoard
     , learn
     , look
+    , lost
     , moved
     , moving
     , opening
@@ -1797,3 +1798,22 @@ formView { back } tags scopes model wrap =
                     ]
                 ]
             ]
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Moved _ r ->
+            Api.lost "a card was not moved" r
+
+        Saved _ r ->
+            Api.lost "a view was not saved" r
+
+        Deleted _ r ->
+            Api.lost "a view was not deleted" r
+
+        _ ->
+            Nothing

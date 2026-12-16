@@ -3,6 +3,7 @@ module Workspace.Http exposing
     , errorCode
     , errorMessage
     , get
+    , lost
     , parseBody
     , post
     , refusedAsForged
@@ -37,6 +38,18 @@ type Error
     = ApiError { code : String, message : String }
     | NetworkError
     | DecodeError String
+
+
+{-| A write's answer, when it failed: what was not done, and why.
+-}
+lost : String -> Result Error a -> Maybe ( String, Error )
+lost what result =
+    case result of
+        Ok _ ->
+            Nothing
+
+        Err e ->
+            Just ( what, e )
 
 
 {-| What to show the reader. An API error is already a sentence.

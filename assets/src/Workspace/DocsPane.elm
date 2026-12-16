@@ -21,6 +21,7 @@ module Workspace.DocsPane exposing
     , init
     , itemDecoder
     , looked
+    , lost
     , pinHeard
     , pinRefused
     , pressDecoder
@@ -3807,3 +3808,41 @@ tagDetail ctx model =
                     ]
                 ]
             ]
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe ( String, Api.Error )
+lost msg =
+    case msg of
+        Saved _ r ->
+            Api.lost "a doc was not saved" r
+
+        Acted r ->
+            Api.lost "a doc was not changed" r
+
+        TagSaved r ->
+            Api.lost "a tag was not saved" r
+
+        TagDeleted r ->
+            Api.lost "a tag was not deleted" r
+
+        PinSaid _ _ on r ->
+            Api.lost
+                (if on then
+                    "a pin was not put on"
+
+                 else
+                    "a pin was not taken off"
+                )
+                r
+
+        ViewsMsg m ->
+            V.lost m
+
+        QueriesMsg m ->
+            Q.lost m
+
+        _ ->
+            Nothing
