@@ -6,8 +6,8 @@ defmodule Aveline.Chat.News do
   the one definition), for the workspaces the person is in as it is asked.
 
   What it may cost is bounded: one workspace after the other, so one of
-  the pool's connections at a time; at most 500 ms each and 2000 ms
-  in all, and twenty an account a minute (`Aveline.Chat.Bell.Rules`). One
+  the pool's connections at a time; at most 500 ms a statement, no
+  workspace begun past 2000 ms, and twenty an account a minute (`Aveline.Chat.Bell.Rules`). One
   that cannot be counted in that is left out of the answer, the others
   stand, and who goes first takes turns, so none is left out for good.
   """
@@ -20,6 +20,7 @@ defmodule Aveline.Chat.News do
   alias Aveline.Repo
   alias Aveline.Workspaces.Place
 
+  # A statement's most, and when no other workspace is begun.
   @each_ms 500
   @all_ms 2_000
 

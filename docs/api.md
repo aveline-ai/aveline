@@ -58,8 +58,9 @@ and an agent's key, are `401 signed_out`, and `/api` has none.
 It costs one workspace's count after another, on one connection: about
 30 ms each at 1,000 threads and 20,000 messages (measured with 20 such
 workspaces: 0.55 to 0.75 s an ask, on a laptop's Postgres). So it is
-bounded: half a second a workspace, two seconds in all, 20 asks a minute
-an account (`429 rate_limited`). A workspace that could not be counted in
+bounded: half a second a statement (a workspace's count is a few), no
+workspace begun past two seconds, 20 asks a minute an account (`429
+rate_limited`). A workspace that could not be counted in
 that, or whose count failed, is not in the answer (it is not 0), and the
 others are; who is counted first changes every minute.
 
