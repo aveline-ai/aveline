@@ -280,4 +280,38 @@ defmodule AvelineWeb.MembersTest do
       assert role_in(ctx.ws, ctx.member) == "member"
     end
   end
+
+  describe "who is here, live" do
+    test "every open page is told of a join, a role, a removal and a leave, and not of what changed nothing", ctx do
+      topic = "w:" <> ctx.ws.id <> ":lobby"
+
+      told = %Phoenix.Socket.Broadcast{
+        topic: topic,
+        event: "activity",
+        payload: %{"kind" => "members", "thread_id" => 0}
+      }
+
+      AvelineWeb.Endpoint.subscribe(topic)
+      {token, _} = invite!(ctx.ws, ctx.owner)
+      new = account("new")
+
+      signed_in(new) |> post("/papi/invites/#{token}/accept", %{}) |> ok!()
+      assert_received ^told
+      signed_in(new) |> post("/papi/invites/#{token}/accept", %{}) |> ok!()
+      refute_received %{payload: %{"kind" => "members"}}
+
+      person_post(ctx.ws, ctx.owner, "/members/#{new.id}/role", %{"role" => "owner"}) |> ok!()
+      assert_received ^told
+      person_post(ctx.ws, ctx.owner, "/members/#{new.id}/role", %{"role" => "owner"}) |> ok!()
+      refute_received %{payload: %{"kind" => "members"}}
+
+      signed_in(ctx.owner) |> delete(papi(ctx.ws) <> "/members/#{new.id}") |> ok!()
+      assert_received ^told
+
+      person_post(ctx.ws, ctx.member, "/leave") |> ok!()
+      assert_received ^told
+      assert unknown?(person_post(ctx.ws, ctx.member, "/leave"))
+      refute_received %{payload: %{"kind" => "members"}}
+    end
+  end
 end

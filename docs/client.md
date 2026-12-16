@@ -240,8 +240,8 @@ the same either way, so nothing moves.
 
 Whose photo is which comes from the workspace's people (`people`, with
 every list and thread: `Page.photoSrc`): someone no longer among them has
-their initial, on messages they wrote too. `members` heard on the lobby
-reads the list again for that.
+their initial, on messages they wrote too. Heard live as well: a lobby
+`members` activity reads the list again.
 
 **Live.** `activity`, `kind: "photo"` changes the person everywhere on
 the page at once. It is a fact like the others (`Since.Photo`): a list or

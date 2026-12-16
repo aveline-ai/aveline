@@ -513,8 +513,11 @@ async function main() {
     const signedOut = (await eve.page.request.get(base + door)).status();
     await signIn(eve, `eve-${id}`);
     check(signedOut === 404 && (await eve.page.request.get(base + door)).status() === 404, "a stranger, signed in or out, is told nothing is there");
+    await papi(bo, "POST", `/papi/workspaces/${first.slug}/threads/${thread}/messages`, { text: "Bye then." });
+    await shows(ann.page, bo.user.id, bos);
     check((await papi(bo, "POST", `/papi/workspaces/${first.slug}/leave`, {})).status === 200, "bo leaves the first workspace");
-    await until("bo's initial on ann's list", async () => (await ann.page.locator(`img[src$="/${bos}"]`).count()) === 0);
+    await shows(ann.page, bo.user.id, null);
+    check((await ann.page.locator(`img[src$="/${bos}"]`).count()) === 0, "on ann's page, live, his message has his initial, and nothing his photo");
     check((await ann.page.request.get(base + door)).status() === 404, "and his photo is read through it no more");
 
     for (const who of [ann, bo, eve]) check(same(who.errors, []), "no script error");
