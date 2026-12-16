@@ -23,7 +23,9 @@
 // at both widths, on 31 docs: a doc from the second page and one open, two
 // views (by key in the menu), as drawn from the first paint after a reload,
 // live in a second tab, never to a second person or an agent, and a press
-// that fails put back and said. Then what the tab asks before it
+// that fails put back and said. Then answers that come late (`late`, below):
+// a board changed between its reading and the lobby's join, a list from
+// before a press, and one workspace's in the next. Then what the tab asks before it
 // closes for (`guards`, below), and where a file can be dropped (`drops`).
 // Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
@@ -1504,7 +1506,8 @@ async function pins(browser, width) {
   await page.click("#av-doc-pin-d3");
   await until("why", async () => /Still pinned\. Lost the connection/.test(await page.textContent("#av-pin-said")));
   await leads(page, ["d28", "d3", "orientation"]);
-  check(true, "a press that fails is put back in its place, and said");
+  await until("the focus back on its pin", async () => (await focused(page)) === "av-doc-pin-d3");
+  check(true, "a press that fails is put back in its place, and said, the focus still on its pin");
   await shoot(page, `pins-${width}-03-failed`);
   await page.click("#av-pin-said-close");
   await page.unroute("**/docs/d3/unpin");
@@ -1519,6 +1522,143 @@ async function pins(browser, width) {
     check(who.errors.length === 0, `no page errors (${who.errors.join(" | ")})`);
     await who.ctx.close();
   }
+}
+
+// ---- Answers that come late: each was read by the server before something
+// that the page has drawn since.
+async function late(browser) {
+  console.log("walk late");
+  const id = Date.now().toString(36);
+  const reader = await browserFor(browser, 1280, `late-${id}@example.test`);
+  const { page } = reader;
+  const here = [];
+  for (const name of ["Birch", "Cedar"]) here.push((await papi(reader, "POST", "/papi/workspaces", { name: `${name} ${id}` })).workspace.slug);
+  const [a, b] = here;
+  reader.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+  const A = `/papi/workspaces/${a}`;
+  const member = await browserFor(browser, 1280, `acorn-${id}@example.test`);
+  await member.ctx.close();
+  psql(database, `INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) SELECT w.id, u.id, 'member', now(), now() FROM workspaces w, users u WHERE w.slug = '${a}' AND u.email = 'acorn-${id}@example.test'`);
+  psql(database, `UPDATE users SET username = 'acorn${id.slice(-6)}' WHERE email = 'acorn-${id}@example.test'`);
+  const key = (await papi(reader, "POST", `${A}/agents/deployer`, {})).key;
+  const said = await fetch(`${base}/api/workspaces/${a}/agent/messages`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ title: "Acorn", text: "Acorn" }) });
+  check(said.ok, "a thread in the first workspace");
+  for (const [i, v] of ["todo", "done"].entries()) await papi(reader, "POST", `${A}/doc-tags`, { slug: `stage:${v}`, description: v, position: i + 1 });
+  for (const title of ["Acorn one", "Acorn two"]) await papi(reader, "POST", `${A}/docs`, { title, body: "b", why: "w", tags: ["stage:todo"] });
+  await papi(reader, "POST", `${A}/doc-views`, { name: "Stages", tags: [], group_by: "stage", layout: "board" });
+
+  // The server answers at once; the page has it when it is let go.
+  const hold = async (pattern) => {
+    let release;
+    const gate = new Promise((done) => (release = done));
+    const read = [];
+    let left = 0;
+    const handler = async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      left += 1;
+      const response = await route.fetch();
+      read.push(route.request().url());
+      await gate;
+      await route.fulfill({ response });
+      left -= 1;
+    };
+    await page.route(pattern, handler);
+    return {
+      read,
+      letGo: async () => {
+        release();
+        await until("the late answers", async () => left === 0);
+        await page.unroute(pattern, handler);
+        // Two frames: drawn, if it were to be.
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      },
+    };
+  };
+
+  // The board is read, somebody moves a card, the lobby is joined, the
+  // board's answer comes: the card is where it was moved to.
+  let open = false;
+  let joined = false;
+  const kept = [];
+  await page.routeWebSocket(/\/socket\//, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => (open ? server.send(m) : kept.push(() => server.send(m))));
+    server.onMessage((m) => {
+      if (/lobby/.test(String(m)) && /"status":"ok"/.test(String(m))) joined = true;
+      ws.send(m);
+    });
+  });
+  const board = await hold("**/docs-board?**");
+  await page.goto(`${base}/w/${a}/docs?view=stages`);
+  await until("the board to be read", async () => board.read.length === 1);
+  const one = (await papi(reader, "GET", `${A}/docs/acorn-one`)).doc;
+  await papi(reader, "POST", `${A}/docs/acorn-one`, { base: one.version, why: "Done", tags: ["stage:done"] });
+  open = true;
+  kept.forEach((send) => send());
+  await until("the lobby to be joined", async () => joined);
+  await board.letGo();
+  await page.waitForSelector("#av-board");
+  await until("the card where it is now", async () => /Acorn one/.test(await page.textContent('[id="av-board-col-stage:done"]')));
+  check(true, "a board overtaken by a move as it opened is read once more");
+
+  // A list read before a press, come after its answer.
+  const list = await hold("**/docs?**");
+  await page.goto(`${base}/w/${a}/docs/acorn-two`);
+  await page.waitForSelector("#av-doc-pin");
+  await until("the list to be read", async () => list.read.length >= 1);
+  const pressed = page.waitForResponse((r) => r.url().endsWith("/pin"));
+  await page.click("#av-doc-pin");
+  await pressed;
+  await list.letGo();
+  await page.waitForSelector("#av-docs-rows .av-doc-item");
+  check((await page.locator("#av-doc-pin.is-on").count()) === 1 && (await page.locator("#av-docs-rows .av-doc-row").first().getAttribute("id")) === "av-doc-row-acorn-two", "a list read before a press undoes nothing when it comes after");
+
+  // One workspace's answers, come in the next, at every section.
+  const to = (address) =>
+    page.evaluate((url) => {
+      history.pushState({}, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, address);
+  const asks = { "": "/bell", "/releases": "/releases", "/docs": "/docs", "/docs/queries": "/queries", "/team": "/members", "/skills": "/skills", "/settings": "/agents" };
+  for (const [section, ask] of Object.entries(asks)) {
+    const old = await hold(`**${A}**`);
+    await page.goto(`${base}/w/${a}${section}`, { waitUntil: "domcontentloaded" });
+    await until(`${section || "the threads"} to be asked`, async () => [A, `${A}${ask}`].every((of) => old.read.some((u) => new URL(u).pathname === of)));
+    // This one's own answers first, so nothing draws over a late one.
+    const B = `/papi/workspaces/${b}`;
+    const asked = new Set();
+    const ours = (r) => new URL(r.url()).pathname.startsWith(B);
+    const went = (r) => ours(r) && asked.add(r);
+    const came = (r) => ours(r) && asked.delete(r) && done.add(new URL(r.url()).pathname);
+    const done = new Set();
+    page.on("request", went);
+    page.on("requestfinished", came);
+    await to(`/w/${b}${section}`);
+    await until(`${section || "the threads"} of the next workspace`, async () => asked.size === 0 && done.has(B) && done.has(`${B}${ask}`));
+    page.off("request", went);
+    page.off("requestfinished", came);
+    await old.letGo();
+    const words = await page.evaluate(() => document.body.innerText);
+    check(!/acorn/i.test(words), `at ${section || "/"}, the last workspace's late answers are not drawn in this one`);
+  }
+
+  // A press there that fails once the reader is here: said here.
+  await page.goto(`${base}/w/${a}/docs/acorn-one`);
+  let fail;
+  const failing = new Promise((done) => (fail = done));
+  await page.route("**/docs/acorn-one/pin", async (route) => {
+    await failing;
+    await route.abort();
+  });
+  await page.click("#av-doc-pin");
+  await to(`/w/${b}/docs`);
+  await page.waitForSelector("#av-docs-rows .av-doc-item");
+  fail();
+  await until("why", async () => (await page.textContent("#av-pin-said")).includes(`In ${a}, a pin was not put on. Lost the connection.`));
+  check((await page.locator("#av-docs-rows .av-pin.is-on").count()) === 0, "a press in the last workspace that fails is said in this one, and changes nothing of it");
+
+  check(reader.errors.length === 0, `no page errors (${reader.errors.join(" | ")})`);
+  await reader.ctx.close();
 }
 
 async function drops(browser) {
@@ -1736,6 +1876,7 @@ async function skills(browser) {
     await live(browser, 390);
     await pins(browser, 1280);
     await pins(browser, 390);
+    await late(browser);
     await guards(browser);
     await drops(browser);
     await skills(browser);

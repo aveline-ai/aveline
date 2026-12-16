@@ -354,7 +354,11 @@ Then `pins`, at both widths, on 31 docs: a doc pinned from the second page
 pinned by key in the menu and one by its name; a reload with the pinned
 first from the first row drawn, an edited one in its place; a search; a
 second tab following live; a second person, and an agent, who see nothing;
-a press that fails, put back and said.
+a press that fails, put back and said, the focus still on its pin.
+Then `late`, at 1280, answers held back once the server has given them: a
+board read, a card moved, the lobby joined, then the board's answer; a list
+from before a press; one workspace's reads come in the next, at every
+section; a press there that fails, said here.
 Then `guards`: the tab asks before it closes for a move not answered and
 for words not saved, and for neither once the reader went straight on to another workspace. Then `drops`: a file dragged
 and dropped on every section, taken by a thread being written alone.
