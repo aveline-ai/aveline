@@ -397,9 +397,15 @@ open it is always there.
   staying scrolled where it was. One ask at a time for each thing, the
   last press the one that holds (`Workspace.Pins`, pure: what the server
   said, with what is pressed and not answered over it). Refused or lost,
-  it is back as it was and a line at the foot of the page says why
+  it is back as it was, the focus still on its pin, and a line at the foot of the page says why
   (`#av-pin-said`), for threads too. The reader's other tabs follow by
   `doc_pinned`, on their own channel.
+- **Answers come in any order** (`Workspace.Pins`): each press asked, each
+  answer taken and each `doc_pinned` is counted, every thing has the number
+  it last changed at, and a read of the list, a doc, its history or the
+  views carries the number from when it was sent. So a read sent before a
+  press and answered after it undoes nothing, and between two tabs pressing
+  opposite ways the lobby's word, heard after the ask, beats the answer.
 
 ### Moving a card (`Workspace.Board`, `<av-board>`)
 

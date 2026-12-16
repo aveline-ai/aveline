@@ -44,7 +44,7 @@ config =
 
 context : Docs.Context
 context =
-    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, seen = True }
+    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True }
 
 
 step : Msg -> Docs.Model -> Docs.Model
@@ -86,7 +86,7 @@ start at =
     Docs.init context at
         |> Tuple.first
         |> step (GotTags (Ok theTags))
-        |> step (ViewsMsg (V.GotViews (Ok { views = [ view "api" "API" [ "area:api" ], view "runs" "Runbooks" [ "runbook" ] ], total = Just 30, pins = [] })))
+        |> step (ViewsMsg (V.GotViews (Ok { views = [ view "api" "API" [ "area:api" ], view "runs" "Runbooks" [ "runbook" ] ], total = Just 30, pins = { at = 0, found = [] } })))
 
 
 item : Docs.Item
@@ -179,7 +179,7 @@ now, or is gone: what another page's edit leaves.
 -}
 viewsNow : List V.View -> Docs.Model -> Docs.Model
 viewsNow views =
-    step (ViewsMsg (V.GotViews (Ok { views = views, total = Just 30, pins = [] })))
+    step (ViewsMsg (V.GotViews (Ok { views = views, total = Just 30, pins = { at = 0, found = [] } })))
 
 
 oneFilter : Test

@@ -110,6 +110,13 @@ port workspaceScroll : String -> Cmd msg
 port workspaceFocus : String -> Cmd msg
 
 
+{-| Elm to JS, as rows change places: what has the focus has it after they
+are drawn again (a row moved in the page loses it), unless the reader has
+put it elsewhere.
+-}
+port workspaceKeep : () -> Cmd msg
+
+
 port workspaceIn : (D.Value -> msg) -> Sub msg
 
 
@@ -426,7 +433,7 @@ docsFor at model =
 
 
 {-| What the Docs pane is told: where things are, the time, and the
-page's focus and guard ports.
+page's focus, guard and keep ports.
 -}
 docsContext : Model -> Docs.Context
 docsContext model =
@@ -434,6 +441,7 @@ docsContext model =
     , now = model.now
     , focus = workspaceFocus
     , guard = workspaceGuard
+    , keep = workspaceKeep ()
     , seen = model.visible && onDocs model
     }
 

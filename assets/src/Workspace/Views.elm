@@ -57,6 +57,7 @@ import Workspace.Config exposing (Config)
 import Workspace.Follow as Follow exposing (Follow)
 import Workspace.Http as Api
 import Workspace.Icon as Icon
+import Workspace.Pins as Pins
 import Workspace.Route as Route exposing (DocsAt(..))
 import Workspace.TagFilter as TagFilter exposing (Key(..))
 
@@ -67,6 +68,10 @@ type alias Context =
 
     -- Whether the Docs are what the reader sees.
     , seen : Bool
+
+    -- How many changes of the pinned views are known (`Pins.now`), for the
+    -- views asked for now to carry.
+    , pins : Int
     }
 
 
@@ -155,7 +160,7 @@ type alias MoveMenu =
 slugs of those the reader pinned (`Workspace.DocsPane` keeps them).
 -}
 type alias Listed =
-    { views : List View, total : Maybe Int, pins : List String }
+    { views : List View, total : Maybe Int, pins : Pins.Read (List String) }
 
 
 type Msg
@@ -202,7 +207,7 @@ refresh ctx =
         (D.map3 Listed
             (D.field "views" (D.list viewDecoder))
             (optionalInt "total")
-            (TagFilter.optional "pins" (D.list D.string) |> D.map (Maybe.withDefault []))
+            (TagFilter.optional "pins" (D.list D.string) |> D.map (Maybe.withDefault [] >> Pins.Read ctx.pins))
         )
         GotViews
 

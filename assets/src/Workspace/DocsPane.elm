@@ -91,14 +91,17 @@ import Workspace.Views as V
 -- TYPES
 
 
-{-| What the page tells the pane: where things are, the time, and two
-of its ports (the focus; the unsaved-words guard).
+{-| What the page tells the pane: where things are, the time, and three
+of its ports (the focus; the unsaved-words guard; the focus kept).
 -}
 type alias Context =
     { config : Config
     , now : Int
     , focus : String -> Cmd Msg
     , guard : Bool -> Cmd Msg
+
+    -- Rows are about to change places: the focus stays on what it is on.
+    , keep : Cmd Msg
 
     -- Whether the reader sees this pane: the tab shows, and it is open.
     , seen : Bool
@@ -150,7 +153,7 @@ type alias Doc =
     , links : List ( String, String, String )
 
     -- Whether the reader pinned it, when the answer says.
-    , pinned : Maybe Bool
+    , pinned : Maybe (Pins.Read Bool)
     }
 
 
@@ -173,7 +176,7 @@ there are (both a first page's alone), and the view they are the docs of,
 as it is now.
 -}
 type alias Page =
-    { docs : List Item, more : Maybe String, answers : List Answer, pins : Maybe (List Item), tally : Maybe Tally, view : Maybe V.View }
+    { docs : List Item, more : Maybe String, answers : List Answer, pins : Maybe (Pins.Read (List Item)), tally : Maybe Tally, view : Maybe V.View }
 
 
 type alias Version =
@@ -187,7 +190,7 @@ type alias History =
     , versions : List Version
     , more : Maybe Int
     , deleted : Bool
-    , pinned : Maybe Bool
+    , pinned : Maybe (Pins.Read Bool)
     }
 
 
@@ -372,6 +375,9 @@ colors =
 init : Context -> DocsAt -> ( Model, Cmd Msg )
 init ctx at =
     let
+        views =
+            V.init { config = ctx.config, now = ctx.now, seen = ctx.seen, pins = 0 }
+
         model =
             { at = DocList
             , query = ""
@@ -399,7 +405,7 @@ init ctx at =
             , actError = Nothing
             , tagForm = Nothing
             , queries = Q.init
-            , views = Tuple.first (V.init (vctx ctx))
+            , views = Tuple.first views
             , viewSlug = Nothing
             , viewLayout = Nothing
             , viewGone = False
@@ -419,7 +425,7 @@ init ctx at =
             Cmd.none
         , fetchTags ctx
         , cmd
-        , Cmd.map ViewsMsg (Tuple.second (V.init (vctx ctx)))
+        , Cmd.map ViewsMsg (Tuple.second views)
         ]
     )
 
@@ -445,7 +451,7 @@ show ctx at model00 =
                     ( model00.viewSlug, model00.viewLayout )
 
         ( viewed, viewCmd ) =
-            V.show (vctx ctx) at model00.views
+            V.show (vctx ctx model00) at model00.views
 
         kept =
             { model00 | views = viewed, menu = Closed, viewLayout = layout }
@@ -524,9 +530,9 @@ railAt model =
             DocList
 
 
-vctx : Context -> V.Context
-vctx ctx =
-    { config = ctx.config, now = ctx.now, seen = ctx.seen }
+vctx : Context -> Model -> V.Context
+vctx ctx model =
+    { config = ctx.config, now = ctx.now, seen = ctx.seen, pins = Pins.now model.viewPins }
 
 
 showRoute : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
@@ -565,7 +571,7 @@ showDocs ctx at model0 =
                 ( model, Cmd.none )
 
             else
-                ( { model | doc = Waiting, docKey = Just key, newer = Nothing }, fetchDoc ctx key )
+                ( { model | doc = Waiting, docKey = Just key, newer = Nothing }, fetchDoc ctx model key )
     in
     case at of
         DocNew ->
@@ -588,10 +594,10 @@ showDocs ctx at model0 =
 
         DocEdit slug ->
             -- The latest is read again, so a draft begun now starts from it.
-            ( { model | doc = Waiting, docKey = Just ( slug, Nothing ), newer = Nothing }, fetchDoc ctx ( slug, Nothing ) )
+            ( { model | doc = Waiting, docKey = Just ( slug, Nothing ), newer = Nothing }, fetchDoc ctx model ( slug, Nothing ) )
 
         DocHistory slug ->
-            ( { model | history = Waiting }, fetchHistory ctx slug )
+            ( { model | history = Waiting }, fetchHistory ctx model slug )
 
         DocTags ->
             ( model, Cmd.none )
@@ -724,7 +730,7 @@ fetchList ctx model more =
                 , D.succeed []
                 ]
             )
-            (TagFilter.optional "pins" (D.list itemDecoder))
+            (TagFilter.optional "pins" (D.list itemDecoder |> D.map (Pins.Read (Pins.now model.pins))))
             TagFilter.tallyDecoder
             (TagFilter.optional "view" V.viewDecoder)
         )
@@ -810,8 +816,8 @@ fetchTags ctx =
     Api.get ctx.config (ctx.config.apiBase ++ "/doc-tags") (D.field "tags" (D.list tagDecoder)) GotTags
 
 
-fetchDoc : Context -> ( String, Maybe Int ) -> Cmd Msg
-fetchDoc ctx ( slug, v ) =
+fetchDoc : Context -> Model -> ( String, Maybe Int ) -> Cmd Msg
+fetchDoc ctx model ( slug, v ) =
     Api.get ctx.config
         (ctx.config.apiBase
             ++ "/docs/"
@@ -824,13 +830,13 @@ fetchDoc ctx ( slug, v ) =
                         ""
                )
         )
-        (D.field "doc" docDecoder)
+        (D.field "doc" (docDecoder (Pins.now model.pins)))
         (GotDoc ( slug, v ))
 
 
-fetchHistory : Context -> String -> Cmd Msg
-fetchHistory ctx slug =
-    Api.get ctx.config (ctx.config.apiBase ++ "/docs/" ++ slug ++ "/history") historyDecoder (GotHistory slug)
+fetchHistory : Context -> Model -> String -> Cmd Msg
+fetchHistory ctx model slug =
+    Api.get ctx.config (ctx.config.apiBase ++ "/docs/" ++ slug ++ "/history") (historyDecoder (Pins.now model.pins)) (GotHistory slug)
 
 
 byDecoder : D.Decoder By
@@ -854,8 +860,10 @@ itemDecoder =
         |> D.andThen (\f -> D.map2 f Found.matchedQuestionsDecoder Found.snippetsDecoder)
 
 
-docDecoder : D.Decoder Doc
-docDecoder =
+{-| A doc; `at`: the changes of pins known as it is asked for (`Pins.now`).
+-}
+docDecoder : Int -> D.Decoder Doc
+docDecoder at =
     D.map8 Doc
         (D.field "slug" D.string)
         (D.field "title" D.string)
@@ -881,7 +889,7 @@ docDecoder =
                                     , D.succeed []
                                     ]
                                 )
-                                (TagFilter.optional "pinned" D.bool)
+                                (TagFilter.optional "pinned" (D.map (Pins.Read at) D.bool))
                         )
             )
 
@@ -899,8 +907,8 @@ mentionDecoder =
             )
 
 
-historyDecoder : D.Decoder History
-historyDecoder =
+historyDecoder : Int -> D.Decoder History
+historyDecoder at =
     D.map7 History
         (D.at [ "doc", "slug" ] D.string)
         (D.at [ "doc", "title" ] D.string)
@@ -918,7 +926,7 @@ historyDecoder =
         )
         (D.field "more" (D.nullable D.int))
         (TagFilter.optional "deleted" D.bool |> D.field "doc" |> D.map ((==) (Just True)))
-        (TagFilter.optional "pinned" D.bool |> D.field "doc")
+        (TagFilter.optional "pinned" (D.map (Pins.Read at) D.bool) |> D.field "doc")
 
 
 {-| A pin pressed, as its door answers it and the lobby says it.
@@ -1010,7 +1018,7 @@ update ctx msg model =
                             { model
                                 | pins =
                                     found.pins
-                                        |> Maybe.map (\pins -> Pins.came (List.map (\i -> ( i.slug, Just i )) pins) model.pins)
+                                        |> Maybe.map (\pins -> Pins.came { at = pins.at, found = List.map (\i -> ( i.slug, Just i )) pins.found } model.pins)
                                         |> Maybe.withDefault model.pins
                                 , led = model.viewSlug == Nothing && model.filter == [] && String.trim model.query == ""
                                 , answers =
@@ -1177,7 +1185,7 @@ update ctx msg model =
             in
             -- The views and their counts are asked again: they may be old.
             ( { model | menu = ViewsOpen at }
-            , Cmd.batch [ focusRow ctx rows at, Cmd.map ViewsMsg (V.refresh (vctx ctx)) ]
+            , Cmd.batch [ focusRow ctx rows at, Cmd.map ViewsMsg (V.refresh (vctx ctx model)) ]
             , Nothing
             )
 
@@ -1300,7 +1308,7 @@ update ctx msg model =
             case model.docKey of
                 Just ( slug, _ ) ->
                     ( { model | doc = Waiting, docKey = Just ( slug, Nothing ), newer = Nothing }
-                    , fetchDoc ctx ( slug, Nothing )
+                    , fetchDoc ctx model ( slug, Nothing )
                     , case model.at of
                         DocVersion _ _ ->
                             go (DocPage slug)
@@ -1373,7 +1381,7 @@ update ctx msg model =
                                         ( "/docs", fields )
                         in
                         ( { model | drafts = Dict.insert key { d | busy = True, error = Nothing } model.drafts }
-                        , Api.post ctx.config (ctx.config.apiBase ++ url) (Enc.object body) (D.field "doc" docDecoder) (Saved key)
+                        , Api.post ctx.config (ctx.config.apiBase ++ url) (Enc.object body) (D.field "doc" (docDecoder (Pins.now model.pins))) (Saved key)
                         , Nothing
                         )
 
@@ -1456,7 +1464,7 @@ update ctx msg model =
 
                     else
                         ( { model | deleting = Just { p | busy = True } }
-                        , Api.post ctx.config (ctx.config.apiBase ++ "/docs/" ++ d.slug ++ "/delete") (Enc.object [ ( "why", Enc.string p.why ) ]) (D.field "doc" docDecoder) Acted
+                        , Api.post ctx.config (ctx.config.apiBase ++ "/docs/" ++ d.slug ++ "/delete") (Enc.object [ ( "why", Enc.string p.why ) ]) (D.field "doc" (docDecoder (Pins.now model.pins))) Acted
                         , Nothing
                         )
 
@@ -1467,7 +1475,7 @@ update ctx msg model =
             case model.doc of
                 Got d ->
                     ( { model | acting = True, actError = Nothing }
-                    , Api.post ctx.config (ctx.config.apiBase ++ "/docs/" ++ d.slug ++ "/undelete") (Enc.object [ ( "why", Enc.string "Brought back from deleted." ) ]) (D.field "doc" docDecoder) Acted
+                    , Api.post ctx.config (ctx.config.apiBase ++ "/docs/" ++ d.slug ++ "/undelete") (Enc.object [ ( "why", Enc.string "Brought back from deleted." ) ]) (D.field "doc" (docDecoder (Pins.now model.pins))) Acted
                     , Nothing
                     )
 
@@ -1485,7 +1493,7 @@ update ctx msg model =
                         , Api.post ctx.config
                             (ctx.config.apiBase ++ "/docs/" ++ d.slug ++ "/restore")
                             (Enc.object [ ( "version", Enc.int n ), ( "why", Enc.string ("Restored v" ++ String.fromInt n ++ ".") ) ])
-                            (D.field "doc" docDecoder)
+                            (D.field "doc" (docDecoder (Pins.now model.pins)))
                             Acted
                         , Nothing
                         )
@@ -1604,7 +1612,7 @@ update ctx msg model =
                         ( next, cmd ) =
                             refetch ctx { model | filter = List.map renamed model.filter, tagForm = Just { original = Just tag, slug = tag.slug, description = tag.description, color = tag.color, position = Maybe.withDefault "" (Maybe.map String.fromInt tag.position), busy = False, error = Nothing, deleting = False } }
                     in
-                    ( next, Cmd.batch [ fetchTags ctx, Cmd.map ViewsMsg (V.refresh (vctx ctx)), cmd ], Nothing )
+                    ( next, Cmd.batch [ fetchTags ctx, Cmd.map ViewsMsg (V.refresh (vctx ctx model)), cmd ], Nothing )
 
                 Err e ->
                     ( { model | tagForm = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.tagForm }, Cmd.none, Nothing )
@@ -1612,7 +1620,7 @@ update ctx msg model =
         ViewsMsg m ->
             let
                 ( views, cmd, to ) =
-                    V.update (vctx ctx) model.at m model.views
+                    V.update (vctx ctx model) model.at m model.views
 
                 ( next, held ) =
                     holds ctx
@@ -1622,7 +1630,7 @@ update ctx msg model =
                             , viewPins =
                                 case m of
                                     V.GotViews (Ok got) ->
-                                        Pins.came (List.map (\slug -> ( slug, Nothing )) got.pins) model.viewPins
+                                        Pins.came { at = got.pins.at, found = List.map (\slug -> ( slug, Nothing )) got.pins.found } model.viewPins
 
                                     _ ->
                                         model.viewPins
@@ -1711,7 +1719,7 @@ update ctx msg model =
                             AView ->
                                 { model | viewPins = Pins.refused slug model.viewPins }
                         )
-                        |> (\( next, focus ) -> ( next, focus, Nothing ))
+                        |> (\( next, focus ) -> ( next, Cmd.batch [ ctx.keep, focus ], Nothing ))
 
         QueriesMsg m ->
             let
@@ -1747,7 +1755,7 @@ update ctx msg model =
                         ( next, cmd ) =
                             refetch ctx { model | tagForm = Nothing, filter = List.filter (\t -> Just t /= gone) model.filter }
                     in
-                    ( next, Cmd.batch [ fetchTags ctx, Cmd.map ViewsMsg (V.refresh (vctx ctx)), cmd ], Nothing )
+                    ( next, Cmd.batch [ fetchTags ctx, Cmd.map ViewsMsg (V.refresh (vctx ctx model)), cmd ], Nothing )
 
                 Err e ->
                     ( { model | tagForm = Maybe.map (\f -> { f | busy = False, error = Just (Api.errorMessage e) }) model.tagForm }, Cmd.none, Nothing )
@@ -1784,16 +1792,17 @@ pinHeard ctx press model =
             AView ->
                 { model | viewPins = Pins.hear press.slug press.pinned Nothing model.viewPins }
         )
+        |> Tuple.mapSecond (\focus -> Cmd.batch [ ctx.keep, focus ])
 
 
 {-| What an answer says of one doc's pin, when it says (a server before
 pins does not).
 -}
-pinSaid : String -> Maybe Bool -> Model -> Model
+pinSaid : String -> Maybe (Pins.Read Bool) -> Model -> Model
 pinSaid slug pinned model =
     case pinned of
-        Just on ->
-            { model | pins = Pins.hear slug on (rowOf slug model) model.pins }
+        Just read ->
+            { model | pins = Pins.learn slug read (rowOf slug model) model.pins }
 
         Nothing ->
             model
@@ -2001,7 +2010,7 @@ heard ctx what model =
             Just what
     of
         Just news ->
-            V.hear (vctx ctx) model.at news model.views
+            V.hear (vctx ctx model) model.at news model.views
                 |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
 
         Nothing ->
@@ -2012,7 +2021,7 @@ heard ctx what model =
 -}
 looked : Context -> Model -> ( Model, Cmd Msg )
 looked ctx model =
-    V.look (vctx ctx) model.at model.views
+    V.look (vctx ctx model) model.at model.views
         |> (\( views, cmd ) -> ( { model | views = views }, Cmd.map ViewsMsg cmd ))
 
 
@@ -2088,7 +2097,7 @@ told ctx stale view before model =
         Just v ->
             let
                 ( views, cmd ) =
-                    V.learn (vctx ctx) model.at v model.views
+                    V.learn (vctx ctx model) model.at v model.views
 
                 next =
                     { model | views = views }
@@ -2575,10 +2584,10 @@ boardPage ctx model slug =
             [ Html.span [] [ Html.text ("Grouped by " ++ group ++ order) ]
             , Html.span [ class "av-board-line-switch" ] [ layoutSwitch False ctx model ]
             ]
-        , Html.div [] (V.boardView (vctx ctx) model.views (tagChip model) ViewsMsg)
+        , Html.div [] (V.boardView (vctx ctx model) model.views (tagChip model) ViewsMsg)
         ]
     , Html.div [ class "av-board-over" ]
-        (V.overBoard (vctx ctx) model.views { chip = tagChip model, wrap = ViewsMsg, scrim = Menus.scrim, onKey = Menus.onMenuKey })
+        (V.overBoard (vctx ctx model) model.views { chip = tagChip model, wrap = ViewsMsg, scrim = Menus.scrim, onKey = Menus.onMenuKey })
     ]
 
 

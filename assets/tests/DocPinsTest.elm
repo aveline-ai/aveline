@@ -41,6 +41,9 @@ suite =
 
 type Event
     = Came (List String)
+      -- A read of them all, or of one, sent when so many changes were known.
+    | Late Int (List String)
+    | LateOne Int String Bool
     | Heard String Bool
     | Pressed String Bool
     | Answered String
@@ -68,11 +71,20 @@ rule =
             , ( "pressed again before the answer: asked once, then for the last press", [ Came [], Pressed "a" True, Pressed "a" False, Answered "a" ], ( [], [ "a on", "a off" ] ) )
             , ( "there and back before the answer: nothing more to ask", [ Came [], Pressed "a" True, Pressed "a" False, Pressed "a" True, Answered "a" ], ( [ "a" ], [ "a on" ] ) )
             , ( "pressed again, and the first refused", [ Came [], Pressed "a" True, Pressed "a" False, Refused "a" ], ( [], [ "a on" ] ) )
-            , ( "the list asked before the press and come after it: the press holds", [ Pressed "a" True, Came [ "b" ] ], ( [ "b", "a" ], [ "a on" ] ) )
+            , ( "the list asked before the press and come after it: the press holds", [ Pressed "a" True, Late 0 [ "b" ] ], ( [ "b", "a" ], [ "a on" ] ) )
             , ( "another tab's", [ Came [ "a" ], Heard "b" True, Heard "a" False ], ( [ "b" ], [] ) )
             , ( "one's own, heard before its answer", [ Came [ "a" ], Pressed "b" True, Heard "b" True, Answered "b" ], ( [ "a", "b" ], [ "b on" ] ) )
             , ( "heard again: in its place", [ Came [ "a", "b" ], Heard "a" True ], ( [ "a", "b" ], [] ) )
             , ( "two things at once are two asks", [ Came [], Pressed "a" True, Pressed "b" True, Refused "a", Answered "b" ], ( [ "b" ], [ "a on", "b on" ] ) )
+            , ( "a list from before the press, come after its answer: the press stays", [ Came [ "b" ], Pressed "a" True, Answered "a", Late 0 [ "b" ] ], ( [ "b", "a" ], [ "a on" ] ) )
+            , ( "and what else it says is taken", [ Came [ "b" ], Pressed "a" True, Answered "a", Late 0 [ "c", "b" ] ], ( [ "c", "b", "a" ], [ "a on" ] ) )
+            , ( "an unpin, and a list from before it", [ Came [ "a", "b" ], Pressed "a" False, Answered "a", Late 0 [ "a", "b" ] ], ( [ "b" ], [ "a off" ] ) )
+            , ( "a doc read before the press, come after its answer", [ Came [], Pressed "a" True, Answered "a", LateOne 0 "a" False ], ( [ "a" ], [ "a on" ] ) )
+            , ( "a doc read before another tab's word", [ Came [ "a" ], Heard "a" False, LateOne 0 "a" True ], ( [], [] ) )
+            , ( "a doc read after it is the newer", [ Came [ "a" ], Heard "a" False, LateOne 1 "a" True ], ( [ "a" ], [] ) )
+            , ( "two lists, the older one last", [ Heard "a" True, Late 1 [ "a", "b" ], Late 0 [] ], ( [ "a", "b" ], [] ) )
+            , ( "another tab's word after the ask beats the answer: theirs was the later", [ Came [], Pressed "a" True, Heard "a" True, Heard "a" False, Answered "a" ], ( [], [ "a on" ] ) )
+            , ( "or the earlier, and one's own word follows", [ Came [], Pressed "a" True, Heard "a" False, Answered "a", Heard "a" True ], ( [ "a" ], [ "a on" ] ) )
             , ( "an answer to nothing asked", [ Came [ "a" ], Answered "b" ], ( [ "a" ], [] ) )
             ]
 
@@ -80,6 +92,9 @@ rule =
 happens : Event -> ( Pins Row, List String ) -> ( Pins Row, List String )
 happens event ( pins, asked ) =
     let
+        rows =
+            List.map (\s -> ( s, Just { slug = s } ))
+
         ask slug want ( next, yes ) =
             if yes then
                 ( next, word slug want :: asked )
@@ -98,7 +113,13 @@ happens event ( pins, asked ) =
     in
     case event of
         Came all ->
-            ( Pins.came (List.map (\s -> ( s, Just { slug = s } )) all) pins, asked )
+            ( Pins.came { at = Pins.now pins, found = rows all } pins, asked )
+
+        Late at all ->
+            ( Pins.came { at = at, found = rows all } pins, asked )
+
+        LateOne at slug on ->
+            ( Pins.learn slug { at = at, found = on } (Just { slug = slug }) pins, asked )
 
         Heard slug on ->
             ( Pins.hear slug on (Just { slug = slug }) pins, asked )
@@ -130,7 +151,7 @@ leading =
             List.map Row names
 
         pins =
-            Pins.came [ ( "c", Just { slug = "c" } ), ( "z", Just { slug = "z" } ), ( "y", Nothing ) ] Pins.start
+            Pins.came { at = 0, found = [ ( "c", Just { slug = "c" } ), ( "z", Just { slug = "z" } ), ( "y", Nothing ) ] } Pins.start
     in
     describe "a list led by them"
         [ test "first, in the order pinned, one the list has not come to among them; the others as they were; none twice" <|
@@ -161,7 +182,7 @@ step msg model =
 
 context : Docs.Context
 context =
-    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, seen = True }
+    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True }
 
 
 item : String -> Docs.Item
@@ -171,7 +192,7 @@ item slug =
 
 answer : Maybe (List String) -> List String -> Docs.Model -> Docs.Model
 answer pins docs model =
-    step (GotList model.asked False (Ok { docs = List.map item docs, more = Just "1_1", answers = [], pins = Maybe.map (List.map item) pins, tally = Nothing, view = Nothing })) model
+    step (GotList model.asked False (Ok { docs = List.map item docs, more = Just "1_1", answers = [], pins = Maybe.map (\all -> { at = 0, found = List.map item all }) pins, tally = Nothing, view = Nothing })) model
 
 
 view : String -> V.View
@@ -186,7 +207,7 @@ start : DocsAt -> Docs.Model
 start at =
     Docs.init context at
         |> Tuple.first
-        |> step (ViewsMsg (V.GotViews (Ok { views = List.map view [ "v1", "v2", "v3", "v4" ], total = Just 30, pins = [ "v3" ] })))
+        |> step (ViewsMsg (V.GotViews (Ok { views = List.map view [ "v1", "v2", "v3", "v4" ], total = Just 30, pins = { at = 0, found = [ "v3" ] } })))
         |> answer (Just [ "d", "z" ]) [ "orientation", "a", "b", "c", "d" ]
 
 
@@ -289,6 +310,28 @@ rail =
                     , heard "d" False Nothing >> rowsAre [ "z", "orientation", "a", "b", "c", "d" ]
                     ]
                     (start DocList)
+        , test "a list, a doc or the views asked before a press and come after its answer undo nothing" <|
+            \_ ->
+                let
+                    ok thing slug =
+                        step (PinSaid thing slug True (Ok { thing = thing, slug = slug, pinned = True, doc = Nothing }))
+                in
+                Expect.all
+                    [ pressed True "b" >> ok ADoc "b" >> answer (Just [ "d", "z" ]) [ "orientation", "a", "b", "c", "d" ] >> rowsAre [ "d", "z", "b", "orientation", "a", "c" ]
+                    , Docs.show context (DocHistory "b")
+                        >> Tuple.first
+                        >> pressed True "b"
+                        >> ok ADoc "b"
+                        >> step (GotHistory "b" (Ok { slug = "b", title = "The b", latest = 2, versions = [], more = Nothing, deleted = False, pinned = Just { at = 0, found = False } }))
+                        >> detail
+                        >> pinIs True "av-doc-pin"
+                    , step (Pin AView "v1" True "av-view-pin")
+                        >> ok AView "v1"
+                        >> step (ViewsMsg (V.GotViews (Ok { views = List.map view [ "v1", "v2", "v3", "v4" ], total = Just 30, pins = { at = 0, found = [ "v3" ] } })))
+                        >> (\m -> Menus.choices m.views m.viewPins m.viewSlug |> List.filterMap .pin |> List.filter Tuple.second |> List.map Tuple.first)
+                        >> Expect.equal [ "v3", "v1" ]
+                    ]
+                    (start DocList)
         , test "a server from before pins: no pin is on, and the list is the list" <|
             \_ ->
                 Docs.init context DocList |> Tuple.first |> answer Nothing [ "a", "b" ] |> Expect.all [ rowsAre [ "a", "b" ], column >> pinIs False "av-doc-pin-a" ]
@@ -356,7 +399,7 @@ heads : Test
 heads =
     let
         doc =
-            { slug = "a", title = "The a", body = "b", tags = [], version = 2, latest = 2, orientation = False, deleted = False, why = "w", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Just True }
+            { slug = "a", title = "The a", body = "b", tags = [], version = 2, latest = 2, orientation = False, deleted = False, why = "w", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Just { at = 0, found = True } }
 
         at route d =
             start DocList
@@ -396,7 +439,7 @@ heads =
                         start DocList
                             |> Docs.show context (DocHistory "a")
                             |> Tuple.first
-                            |> step (GotHistory "a" (Ok { slug = "a", title = "The a", latest = 2, versions = [], more = Nothing, deleted = deleted, pinned = Just True }))
+                            |> step (GotHistory "a" (Ok { slug = "a", title = "The a", latest = 2, versions = [], more = Nothing, deleted = deleted, pinned = Just { at = 0, found = True } }))
                 in
                 Expect.all
                     [ \_ -> at (DocVersion "a" 1) { doc | version = 1 } |> detail |> pinIs True "av-doc-pin"

@@ -427,6 +427,16 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     send({ type: "stash", payload: key.startsWith("av-review-") ? { key, value, fresh: freshId() } : { key, value } });
   });
 
+  // Called before the page is drawn again: whatever has the focus now gets
+  // it back if the drawing took it.
+  app.ports.workspaceKeep?.subscribe(() => {
+    const id = document.activeElement?.id;
+    if (!id) return;
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) document.getElementById(id)?.focus({ preventScroll: true });
+    });
+  });
+
   app.ports.workspaceFocus?.subscribe((id) => {
     requestAnimationFrame(() => {
       const el = document.getElementById(id);

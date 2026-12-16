@@ -56,7 +56,7 @@ reads =
     , ( "Docs: the list", Route.Docs DocList, DocsMsg (Docs.GotList 0 False (Ok { docs = [], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })) )
     , ( "Docs: a doc", Route.Docs (DocPage "a"), DocsMsg (Docs.GotDoc ( "a", Nothing ) gone) )
     , ( "Docs: the tags", Route.Docs DocList, DocsMsg (Docs.GotTags (Ok [])) )
-    , ( "Docs: the views", Route.Docs DocList, DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [], total = Just 3, pins = [] }))) )
+    , ( "Docs: the views", Route.Docs DocList, DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [], total = Just 3, pins = { at = 0, found = [] } }))) )
     , ( "Queries", Route.Docs QueryList, DocsMsg (Docs.QueriesMsg (Q.GotList (Ok { items = [], off = Nothing, warnings = [] }))) )
     , ( "Team", Route.Team, TeamMsg (Team.GotMembers (Ok [])) )
     , ( "Skills", Route.Skills, SkillsMsg (Skills.GotList (Ok { skills = [], lastSync = Nothing, pending = Nothing })) )
