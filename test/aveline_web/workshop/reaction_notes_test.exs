@@ -75,6 +75,7 @@ defmodule AvelineWeb.Workshop.ReactionNotesTest do
     assert item["line"] == "#{member.name} reacted \u{1F525} to your message"
     assert item["excerpt"] == "\u{1F525} My words"
     assert item["note"] == true
+    assert item["by"] == %{"id" => member.id, "name" => member.name}
     assert item["unread"] == true
     assert item["path"] == "#{page_base()}/t/#{id}"
     assert bell(owner)["unread"] == before + 1

@@ -71,6 +71,7 @@ defmodule Aveline.Chat.Store.Bell do
                "what.unread, " <>
                "CASE WHEN newest.is_note AND NOT what.is_rx THEN coalesce((SELECT w.username FROM users w WHERE w.id = note.user_id), 'Someone') END, " <>
                "CASE WHEN what.is_rx THEN coalesce((SELECT w.username FROM users w WHERE w.id = rx.user_id), 'Someone') END, " <>
+               "CASE WHEN what.is_rx THEN rx.user_id::text WHEN newest.is_note THEN note.user_id::text END, " <>
                "rx.reaction, fresh.people, fresh.messages, " <>
                "CASE WHEN what.is_rx THEN left(rx.body, 600) WHEN newest.is_note THEN left(note.body, 600) " <>
                "WHEN agent.kind = 'approval' THEN agent.approval_title ELSE left(agent.body, 600) END"
@@ -92,7 +93,7 @@ defmodule Aveline.Chat.Store.Bell do
     |> Enum.map(&bell_row/1)
   end
 
-  defp bell_row([id, title, ms, approval, unread, note_by, reacted_by, reaction, people, msgs, words]) do
+  defp bell_row([id, title, ms, approval, unread, note_by, reacted_by, by_id, reaction, people, msgs, words]) do
     %{
       thread_id: id,
       title: title,
@@ -101,6 +102,7 @@ defmodule Aveline.Chat.Store.Bell do
       unread: unread,
       note_by: note_by,
       reacted_by: reacted_by,
+      by_id: by_id,
       reaction: reacted_by && reaction,
       reactors: max(people || 0, 1),
       reacted_messages: max(msgs || 0, 1),

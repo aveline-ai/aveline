@@ -52,4 +52,4 @@
 # workspace; changed, a save that fails, two tabs out of order, the
 # refusals, a photo that does not load; a phone's finger and two, the
 # drawer, 320 and 844x390; removed; a stranger, and someone who left.
-1 test-photos  # 9s (on port 4787, a fresh database, 2026-12-16)
+1 test-photos  # 22s (on port 4790, a fresh database, 2026-12-16)

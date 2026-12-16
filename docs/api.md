@@ -110,7 +110,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 
 | door | body | answer |
 |---|---|---|
-| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`skills`: how many skills the workspace holds, "Skills" below) |
+| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
 | `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned}` |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
@@ -124,7 +124,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `POST /messages/:id/react` | `{reaction}` | `{message_id, reactions}` |
 | `GET /files/:id` | | the image (`private, immutable`, `nosniff`, sandboxed) |
 | `GET /releases?before=` | | `{live, releases, more}` |
-| `GET /bell?before=` | | `{unread, items, more}`; an item's `path` is `/w/<slug>/t/<id>` |
+| `GET /bell?before=` | | `{unread, items, more}`; an item's `path` is `/w/<slug>/t/<id>`; `by` `{id, name}` is whose note it is (the newest to react), null on the agent's own and for an account that is gone |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` | `{unread}` |
 | `GET /members` | | `{members: [{id, name, role, joined_at_ms, invited_by: {id, name} \| null}]}` by name |
 | `GET /members/events` | | **owners**: `{events: [{kind: joined\|left\|removed\|promoted\|demoted, user: {id, name}, by: {id, name}, from_role, to_role, at_ms}]}`, newest first, 200 at most |
@@ -1066,7 +1066,7 @@ One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
-`activity` (among its kinds: `logo`; `photo` `{user_id, photo: version | null}`, someone here has another photo or none; `members`, someone joined, left, was removed or changed role, and not who; `doc` `{slug, version, deleted}`, a
+`activity` (among its kinds: `logo`; `photo` `{user_id, photo: version | null}`, someone here has another photo or none; `members`, someone joined, left, was removed, or changed role or name, and not who; `doc` `{slug, version, deleted}`, a
 doc written, by any door; `docs`, a tag or a view written, and not which;
 and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `doc_pinned`
 ("Pins of docs and views"), `note`; every

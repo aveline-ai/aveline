@@ -16,6 +16,7 @@ import Photo exposing (Msg(..), Out(..))
 import Photo.Crop as Crop exposing (Crop)
 import Session exposing (Session)
 import Test exposing (Test, describe, fuzz, fuzz2, fuzz3, test)
+import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, tag, text)
 import Ui.Person as Person
@@ -23,6 +24,7 @@ import Workspace.Api as W
 import Workspace.Config as Config
 import Workspace.Http as Http
 import Workspace.Page as Page exposing (Msg(..))
+import Workspace.PersonCard as PersonCard
 import Workspace.Route as Route
 import Workspace.Since as Since
 import Workspace.Team as Team
@@ -30,7 +32,7 @@ import Workspace.Team as Team
 
 suite : Test
 suite =
-    describe "People's photos" [ shown, crops, dialog, live ]
+    describe "People's photos" [ shown, crops, dialog, live, card ]
 
 
 
@@ -373,7 +375,7 @@ dialog =
 
 people : List W.Someone
 people =
-    [ { id = "sam", name = "sam", photo = Just 1 }, { id = "kim", name = "kim", photo = Nothing } ]
+    [ { id = "sam", name = "sam", photo = Just 1, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "kim", name = "kim", photo = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ]
 
 
 step : Page.Msg -> Page.Model -> Page.Model
@@ -517,4 +519,100 @@ live =
                     |> Query.find [ id "av-member-page" ]
                     |> Query.find [ tag "img" ]
                     |> Query.has [ attribute (Html.Attributes.src (Config.defaults.apiBase ++ "/people/kim/photo/9")) ]
+        ]
+
+
+
+-- Their card
+
+
+card : Test
+card =
+    let
+        kim =
+            { id = "kim", name = "kim", photo = Just 4, role = "owner", joinedAt = 1794009600000, invitedBy = Just "sam" }
+
+        said id_ who =
+            { id = id_, threadId = 7, kind = "text", author = W.Person { id = who, name = who, role = Just "member" }, body = "hello", replies = [], card = Nothing, images = [], at = 1000 * id_, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+
+        read here =
+            GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ said 1 "kim", said 2 "gone", said 3 "sam" ], more = False, people = here, reactionKinds = [], docEvents = [] })
+
+        inThread =
+            Page.init Config.defaults (Route.Thread 7) |> Tuple.first |> step (read (kim :: people))
+
+        press id_ from =
+            step (CardMsg (PersonCard.Placed { id = id_, name = id_, from = from, x = 100, y = 200 }))
+
+        onPage model =
+            Page.view model |> Query.fromHtml
+
+        theCard model =
+            onPage model |> Query.find [ id "av-person-card" ]
+
+        none model =
+            onPage model |> Query.findAll [ id "av-person-card" ] |> Query.count (Expect.equal 0)
+    in
+    describe "A person's card"
+        [ test "their picture and name are one button, the reader's own messages have none" <|
+            \_ ->
+                onPage inThread
+                    |> Expect.all
+                        [ Query.find [ id "av-person-1" ] >> Query.has [ tag "button", class "is-24", text "kim", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        , Query.find [ id "av-person-1" ] >> Event.simulate Event.click >> Event.expect (CardMsg (PersonCard.Pressed { id = "kim", name = "kim" } "av-person-1"))
+                        , Query.findAll [ id "av-person-3" ] >> Query.count (Expect.equal 0)
+                        ]
+        , test "it says who they are here now, whole as it opens, and the way to them in Team" <|
+            \_ ->
+                press "kim" "av-person-1" inThread
+                    |> Expect.all
+                        [ theCard
+                            >> Query.has
+                                [ text "kim"
+                                , text "OWNER"
+                                , text "Here since 7 November 2026"
+                                , text "Invited by sam"
+                                , attribute (Html.Attributes.src (Config.defaults.apiBase ++ "/people/kim/photo/4"))
+                                , attribute (Html.Attributes.attribute "aria-label" "kim")
+                                ]
+                        , theCard >> Query.find [ id "av-person-team" ] >> Query.has [ attribute (Html.Attributes.href (Route.toPath Config.defaults.pageBase (Route.TeamMember "kim"))) ]
+                        , onPage >> Query.find [ id "av-person-1" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-expanded" "true") ]
+                        ]
+        , test "someone who left: their initial, and that; nothing else is claimed" <|
+            \_ ->
+                press "gone" "av-person-2" inThread
+                    |> theCard
+                    |> Expect.all
+                        [ Query.has [ text "G", text "No longer in this workspace" ]
+                        , Query.hasNot [ text "MEMBER" ]
+                        , Query.findAll [ tag "a" ] >> Query.count (Expect.equal 0)
+                        , Query.findAll [ tag "img" ] >> Query.count (Expect.equal 0)
+                        ]
+        , test "open, it follows what is heard: another photo, another role, gone" <|
+            \_ ->
+                press "kim" "av-person-1" inThread
+                    |> Expect.all
+                        [ hears "kim" (Just 9) >> theCard >> Query.has [ attribute (Html.Attributes.src (Config.defaults.apiBase ++ "/people/kim/photo/9")) ]
+                        , step (listed 0 [ { kim | role = "member" } ]) >> theCard >> Query.has [ text "MEMBER" ]
+                        , step (listed 0 people) >> theCard >> Query.has [ text "MEMBER" ]
+                        , step (listed 0 (List.filter (\p -> p.id == "sam") people)) >> theCard >> Query.has [ text "No longer in this workspace" ]
+                        ]
+        , test "another name is at the head of what they wrote before, and on their open card; who left keeps theirs" <|
+            \_ ->
+                press "kim" "av-person-1" inThread
+                    |> step (listed 0 [ { kim | name = "wilhelmina" } ])
+                    |> Expect.all
+                        [ onPage >> Query.find [ id "av-person-1" ] >> Query.has [ text "wilhelmina", text "W" ]
+                        , theCard >> Query.has [ text "wilhelmina" ]
+                        , onPage >> Query.find [ id "av-person-2" ] >> Query.has [ text "gone" ]
+                        ]
+        , test "Escape, a press beside it and another address close it" <|
+            \_ ->
+                press "kim" "av-person-1" inThread
+                    |> Expect.all
+                        [ step Escape >> none
+                        , onPage >> Query.find [ class "av-person-scrim" ] >> Event.simulate Event.click >> Event.expect (CardMsg PersonCard.Closed)
+                        , step (CardMsg PersonCard.Closed) >> none
+                        , Page.open (Route.TeamMember "kim") >> Tuple.first >> none
+                        ]
         ]

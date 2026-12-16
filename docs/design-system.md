@@ -82,6 +82,10 @@ word is read. In the chat a person is 24px, beside the name (the owner's
 pick). The radius grows with the size (4 to 20px, 6 at 24, 8 to 40, 14 at
 96); nothing is drawn around it.
 
+A person's card (`.av-person-card`, 264px) is a floating surface like a
+menu's, the photo as wide as it; on a phone a sheet (`--z-sheet`) with the
+photo at 128 beside the words.
+
 ## Overlays
 
 Every overlay over the page (a `Ui.Dialog` call, a class that is

@@ -71,19 +71,6 @@ defmodule Aveline.Chat.Store do
     |> Enum.map(fn [id, name] -> {id, name} end)
   end
 
-  @doc "Everyone in the workspace now by name, each with their photo's version or nil (what people's pages show)."
-  @spec people(scope()) :: [%{id: String.t(), name: String.t(), photo: pos_integer() | nil}]
-  def people(scope) do
-    query!(
-      scope,
-      "SELECT u.id::text, u.username, p.id FROM memberships ms JOIN users u ON u.id = ms.user_id " <>
-        "LEFT JOIN user_photos p ON p.user_id = ms.user_id " <>
-        "WHERE ms.workspace_id = $W ORDER BY lower(u.username)",
-      []
-    ).rows
-    |> Enum.map(fn [id, name, photo] -> %{id: id, name: name, photo: photo} end)
-  end
-
   @doc "The account's role in the workspace now (\"owner\", \"member\"), or nil."
   @spec role(scope(), String.t()) :: String.t() | nil
   def role(scope, user_id) when is_binary(user_id) do

@@ -155,7 +155,7 @@ suite =
             \_ ->
                 let
                     bell n =
-                        Bell.init Config.defaults n |> Tuple.first |> Bell.view |> Query.fromHtml
+                        Bell.init Config.defaults n |> Tuple.first |> Bell.view (always Nothing) |> Query.fromHtml
                 in
                 Expect.all
                     [ \_ -> bell 12 |> Query.find [ id "av-bell-count" ] |> Query.has [ text "9+" ]
@@ -163,6 +163,51 @@ suite =
                     , \_ -> bell 0 |> Query.findAll [ id "av-bell-count" ] |> Query.count (Expect.equal 0)
                     , \_ -> bell 0 |> Query.find [ id "av-bell" ] |> Query.has [ attribute (Html.Attributes.attribute "data-tip" "Notifications") ]
                     , \_ -> bell 3 |> Query.findAll [ class "av-bell-panel" ] |> Query.count (Expect.equal 0)
+                    ]
+                    ()
+        , test "a note wears the picture of whoever left it, photo or initial; the agent's entries its mark, a note of nobody known the bubbles" <|
+            \_ ->
+                let
+                    note subject whose =
+                        E.object
+                            ([ ( "kind", E.string "workshop" )
+                             , ( "subject", E.string subject )
+                             , ( "note", E.bool True )
+                             , ( "line", E.string "Left you a note" )
+                             , ( "sub", E.string "Prompts" )
+                             , ( "path", E.string "/w/acme/t/5" )
+                             , ( "latest_ms", E.int 1000 )
+                             , ( "unread", E.bool True )
+                             ]
+                                ++ whose
+                            )
+
+                    by id_ name =
+                        [ ( "by", E.object [ ( "id", E.string id_ ), ( "name", E.string name ) ] ) ]
+
+                    photo p =
+                        if p.id == "kim" then
+                            Just "/photo/9"
+
+                        else
+                            Nothing
+
+                    entry subject =
+                        Bell.init Config.defaults 0
+                            |> Tuple.first
+                            |> Bell.update Bell.Toggled
+                            |> Tuple.first
+                            |> Bell.update (Bell.GotPage (page [ note "1" (by "kim" "kim"), note "2" (by "gone" "gone"), note "3" [ ( "by", E.null ) ], item "4" True ] |> Result.withDefault { unread = 0, items = [], more = False } |> Ok))
+                            |> Tuple.first
+                            |> Bell.view photo
+                            |> Query.fromHtml
+                            |> Query.find [ attribute (Html.Attributes.attribute "data-subject" subject) ]
+                in
+                Expect.all
+                    [ \_ -> entry "1" |> Query.has [ class "is-34", attribute (Html.Attributes.src "/photo/9") ]
+                    , \_ -> entry "2" |> Expect.all [ Query.has [ class "is-person", text "G" ], Query.hasNot [ class "has-photo" ] ]
+                    , \_ -> entry "3" |> Expect.all [ Query.has [ class "av-ico-chat-bubble-left-right" ], Query.hasNot [ class "is-person" ] ]
+                    , \_ -> entry "4" |> Expect.all [ Query.has [ class "av-ico-sparkles" ], Query.hasNot [ class "is-person" ] ]
                     ]
                     ()
         , test "time words" <|

@@ -272,7 +272,7 @@ syncDecoder =
         -- Who sent it, in `Workspace.Actor`'s terms: the deployer by its
         -- kind (the workspace's name for it), a builder by the server's.
         writer =
-            D.map3 (\kind name for -> { kind = kind, name = name, role = Nothing, for = for })
+            D.map3 (\kind name for -> { kind = kind, id = Nothing, name = name, role = Nothing, for = for })
                 (D.oneOf [ D.at [ "by", "agent_kind" ] D.string, D.succeed "deployer" ])
                 (D.oneOf [ D.at [ "by", "name" ] D.string, D.succeed "Agent" ])
                 (named "for")

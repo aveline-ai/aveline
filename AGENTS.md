@@ -334,6 +334,7 @@ assets/src/                      Main, Route, Session, News (the other workspace
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it),
+                                 PersonCard (who someone is, pressed in a thread),
                                  Skills (the repository's skills, read only), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages,
                                  07-person
