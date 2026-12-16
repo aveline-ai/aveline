@@ -168,7 +168,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   };
 
   // The lobby, one join for the page and the bell: the page hears
-  // `activity`, the reader's own `pinned` and every (re)join (`lobby`)
+  // `activity`, the reader's own `pinned` and `doc_pinned`, and every (re)join (`lobby`)
   // while it is up, the bell
   // `activity`, `read`, `note` and every
   // (re)join while it is drawn.
@@ -192,13 +192,13 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     if (lobby || !topic) return;
     const mine = joinOnce(
       `${topic}:lobby`,
-      ["activity", "read", "note", "pinned", "role"],
+      ["activity", "read", "note", "pinned", "doc_pinned", "role"],
       () => {
         if (pageUp) send({ type: "lobby", payload: {} });
         if (bellUp) sendBell({ type: "joined", payload: {} });
       },
       (message) => {
-        if (pageUp && ["activity", "pinned", "role"].includes(message.type)) send(message);
+        if (pageUp && ["activity", "pinned", "doc_pinned", "role"].includes(message.type)) send(message);
         if (bellUp && message.type !== "role") sendBell(message);
       },
     );

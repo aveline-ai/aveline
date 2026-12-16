@@ -108,6 +108,7 @@ doc v latest =
     , questions = []
     , mentions = []
     , links = []
+    , pinned = Nothing
     }
 
 
@@ -121,7 +122,7 @@ theTags =
 
 found : List Docs.Item -> Docs.Page
 found items =
-    { docs = items, more = Nothing, answers = [], tally = Nothing, view = Nothing }
+    { docs = items, more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing }
 
 
 withList : Page.Model -> Page.Model
@@ -313,6 +314,8 @@ page =
                                                 , { version = 1, deleted = False, why = "A start.", by = by, atMs = now - 120000 }
                                                 ]
                                             , more = Nothing
+                                            , deleted = False
+                                            , pinned = Nothing
                                             }
                                         )
                                     )

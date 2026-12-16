@@ -7,6 +7,7 @@ module Workspace.DocsMenus exposing
     , filterPanel
     , onMenuKey
     , picked
+    , pinId
     , scrim
     , viewsButton
     , viewsMenu
@@ -22,18 +23,20 @@ import Html exposing (Html)
 import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
+import Ui.Pin as Pin
 import Workspace.Icon as Icon
+import Workspace.Pins as Pins exposing (Pins)
 import Workspace.Route exposing (DocsAt(..))
 import Workspace.TagFilter as TagFilter exposing (Key(..))
 import Workspace.Views as V
 
 
-{-| What is open: nothing, the views (the row the focus is on), or the
-tags.
+{-| What is open: nothing, the views (the row the focus is on, and whether
+it is on that row's pin), or the tags.
 -}
 type Menu
     = Closed
-    | ViewsOpen Int
+    | ViewsOpen { at : Int, pin : Bool }
     | FilterOpen Picker
 
 
@@ -45,20 +48,21 @@ type alias Picker =
     { find : String, at : Maybe Int, pinned : List String }
 
 
-{-| A row of the views menu.
+{-| A row of the views menu; `pin`: a saved view's slug, and whether it is
+pinned.
 -}
 type alias Choice =
-    { key : String, label : String, at : DocsAt, icon : Maybe String, board : Bool, count : Maybe Int, current : Bool, act : Bool }
+    { key : String, label : String, at : DocsAt, icon : Maybe String, board : Bool, count : Maybe Int, current : Bool, act : Bool, pin : Maybe ( String, Bool ) }
 
 
-{-| The views menu's rows: All docs, each saved view, then New view, and
-Edit view on one.
+{-| The views menu's rows: All docs, each saved view (the pinned first),
+then New view, and Edit view on one.
 -}
-choices : V.Model -> Maybe String -> List Choice
-choices views on =
+choices : V.Model -> Pins row -> Maybe String -> List Choice
+choices views pins on =
     let
         listed =
-            V.all views
+            V.all views |> Pins.order pins
 
         view v =
             { key = "av-views-view-" ++ v.slug
@@ -69,12 +73,13 @@ choices views on =
             , count = v.count
             , current = on == Just v.slug
             , act = False
+            , pin = Just ( v.slug, Pins.has v.slug pins )
             }
 
         act key label at icon =
-            { key = key, label = label, at = at, icon = Just icon, board = False, count = Nothing, current = False, act = True }
+            { key = key, label = label, at = at, icon = Just icon, board = False, count = Nothing, current = False, act = True, pin = Nothing }
     in
-    { key = "av-views-all", label = "All docs", at = DocList, icon = Nothing, board = False, count = views.total, current = on == Nothing, act = False }
+    { key = "av-views-all", label = "All docs", at = DocList, icon = Nothing, board = False, count = views.total, current = on == Nothing, act = False, pin = Nothing }
         :: List.map view listed
         ++ act "av-view-new" "New view" ViewNew "plus"
         :: (case on |> Maybe.andThen (V.current views) of
@@ -127,7 +132,7 @@ viewsButton b =
         [ Html.span [ class "av-rail-title-name" ] [ Html.text b.title ], Icon.icon "chevron-down" Icon.S16 ]
 
 
-viewsMenu : { href : DocsAt -> String, pick : Choice -> msg, key : Key -> msg, failed : Maybe String } -> List Choice -> Html msg
+viewsMenu : { href : DocsAt -> String, pick : Choice -> msg, pin : Choice -> String -> Bool -> msg, key : Key -> msg, failed : Maybe String } -> List Choice -> Html msg
 viewsMenu c rows =
     let
         ( acts, views ) =
@@ -153,8 +158,31 @@ viewsMenu c rows =
         )
 
 
-choiceRow : { c | href : DocsAt -> String, pick : Choice -> msg } -> Choice -> Html msg
+{-| A row of the menu, and beside a saved view's its pin: an item of the
+menu too, not inside the link.
+-}
+choiceRow : { c | href : DocsAt -> String, pick : Choice -> msg, pin : Choice -> String -> Bool -> msg } -> Choice -> Html msg
 choiceRow c row =
+    case row.pin of
+        Just ( slug, on ) ->
+            Html.div [ class "av-menu-pinned", A.attribute "role" "none" ]
+                [ choiceLink c row
+                , Pin.toggle { place = Pin.MenuRow, id = pinId slug, name = Just row.label, on = on, press = c.pin row slug (not on) }
+                ]
+
+        Nothing ->
+            choiceLink c row
+
+
+{-| The id of a view's pin in the menu.
+-}
+pinId : String -> String
+pinId slug =
+    "av-views-pin-" ++ slug
+
+
+choiceLink : { c | href : DocsAt -> String, pick : Choice -> msg } -> Choice -> Html msg
+choiceLink c row =
     Html.a
         ([ class "av-menu-row"
          , classList [ ( "is-current", row.current ) ]
@@ -189,6 +217,12 @@ choiceRow c row =
           else
             Html.text ""
         , countView row.count
+        , if row.act then
+            Html.text ""
+
+          else
+            -- The pin's room, All docs' too, so the counts stand in line.
+            Html.span [ class "av-pin-room", A.attribute "aria-hidden" "true" ] []
         ]
 
 
@@ -246,6 +280,12 @@ onMenuKey toMsg =
 
                             "End" ->
                                 D.succeed End
+
+                            "ArrowRight" ->
+                                D.succeed Right
+
+                            "ArrowLeft" ->
+                                D.succeed Left
 
                             "Escape" ->
                                 D.succeed Away

@@ -64,6 +64,7 @@ import Json.Encode as Enc
 import Set exposing (Set)
 import Task
 import Time
+import Ui.Pin as Pin
 import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
@@ -261,6 +262,9 @@ type alias Model =
 
     -- Whether the lobby was joined since the page began.
     , joined : Bool
+
+    -- Why the last pin pressed is back as it was.
+    , pinSaid : Maybe String
     , notice : Maybe String
 
     -- Where the bar's camera took its picture ("Page: /games/123456 ·
@@ -578,6 +582,7 @@ initPlain config at =
             , dragging = False
             , visible = True
             , joined = False
+            , pinSaid = Nothing
             , notice = Nothing
             , context = Nothing
             , people = []
@@ -639,7 +644,7 @@ open at model =
             docsFor at opened
     in
     -- A file dragged over the last one is over no thread now.
-    ( { withDocs | dragging = False }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    ( { withDocs | dragging = False, pinSaid = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -908,7 +913,8 @@ type Msg
     | Reacted (Result Api.Error W.Reactions)
     | Mention W.Named
     | TogglePin Int Bool
-    | PinSaid (Result Api.Error ())
+    | PinSaid Bool (Result Api.Error ())
+    | ClosePinSaid
     | Refer Thread
     | GotRefThreads (Result Api.Error W.Listing)
     | GotRefLinks (Result Api.Error (List ( String, String, String )))
@@ -1281,17 +1287,33 @@ updatePage msg model =
 
         TogglePin threadId on ->
             -- At once in this tab; the server says so to the reader's others.
-            ( setPinned threadId on model
-            , W.pin model.config threadId on PinSaid
+            ( setPinned threadId on { model | pinSaid = Nothing }
+            , W.pin model.config threadId on (PinSaid on)
             , NoOut
             )
 
-        PinSaid (Ok ()) ->
+        PinSaid _ (Ok ()) ->
             ( model, Cmd.none, NoOut )
 
-        PinSaid (Err err) ->
+        ClosePinSaid ->
+            ( { model | pinSaid = Nothing }, Cmd.none, NoOut )
+
+        PinSaid on (Err err) ->
             -- Refused or lost: the list as the server has it.
-            refused err model |> (\( m, c, o ) -> ( m, Cmd.batch [ c, fetchList m Nothing ], o ))
+            refused err
+                { model
+                    | pinSaid =
+                        Just
+                            ((if on then
+                                "Not pinned. "
+
+                              else
+                                "Still pinned. "
+                             )
+                                ++ Api.errorMessage err
+                            )
+                }
+                |> (\( m, c, o ) -> ( m, Cmd.batch [ c, fetchList m Nothing ], o ))
 
         MentionMove by ->
             let
@@ -2125,7 +2147,19 @@ updatePage msg model =
                         ( next, cmd, go ) =
                             Docs.update (docsContext model) m d
                     in
-                    ( { model | docs = Just next }
+                    ( { model
+                        | docs = Just next
+                        , pinSaid =
+                            case ( m, Docs.pinRefused m ) of
+                                ( Docs.Pin _ _ _ _, _ ) ->
+                                    Nothing
+
+                                ( _, Just words ) ->
+                                    Just words
+
+                                ( _, Nothing ) ->
+                                    model.pinSaid
+                      }
                     , Cmd.map DocsMsg cmd
                     , case go of
                         Just path ->
@@ -3049,6 +3083,15 @@ incoming value model =
                     )
 
                 Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- The same of a doc or a view.
+        Ok ( "doc_pinned", payload ) ->
+            case ( D.decodeValue Docs.pressDecoder payload, model.docs ) of
+                ( Ok press, Just docs ) ->
+                    docsTold model (Just (Docs.pinHeard (docsContext model) press docs))
+
+                _ ->
                     ( model, Cmd.none, NoOut )
 
         Ok ( "activity", payload ) ->
@@ -4015,8 +4058,25 @@ view model =
             else
                 []
         , content = contentView model
-        , over = [ whoView model, viewerView model ]
+        , over = [ whoView model, viewerView model, pinSaidView model.pinSaid ]
         }
+
+
+{-| Why a pin is back as it was, where the board says why a card is: a
+line at the foot of the page, said aloud, until it is closed or another
+pin is pressed.
+-}
+pinSaidView : Maybe String -> Html Msg
+pinSaidView said =
+    Html.div [ class "av-board-said av-pin-said", classList [ ( "is-loud", said /= Nothing ) ], id "av-pin-said" ]
+        [ Html.p [ A.attribute "role" "status" ] [ Html.text (Maybe.withDefault "" said) ]
+        , if said == Nothing then
+            Html.text ""
+
+          else
+            Html.button [ A.type_ "button", class "av-board-said-close", id "av-pin-said-close", A.attribute "aria-label" "Close", E.onClick ClosePinSaid ]
+                [ Icon.icon "x-mark" Icon.S16 ]
+        ]
 
 
 {-| Who reacted, after a long press on a reaction chip (a touch screen
@@ -4331,7 +4391,7 @@ threadItem model thread =
                     ]
                 ]
             ]
-        , pinToggle thread
+        , Pin.toggle { place = Pin.Row, id = "av-pin-" ++ String.fromInt thread.id, name = Just thread.title, on = thread.pinned, press = TogglePin thread.id (not thread.pinned) }
         ]
 
 
@@ -4519,51 +4579,6 @@ reowned thread model =
 threadsOf : Model -> List Thread
 threadsOf model =
     model.threads
-
-
-{-| The reader's own pin on a row: a toggle floating over the row's room
-for it, quiet until the row is hovered or focused (always there, faint,
-on a touch screen), lit while the thread is pinned (why it leads).
--}
-pinToggle : Thread -> Html Msg
-pinToggle thread =
-    let
-        words =
-            if thread.pinned then
-                "Unpin"
-
-            else
-                "Pin"
-    in
-    Html.button
-        [ A.type_ "button"
-        , class "av-pin"
-        , classList [ ( "is-on", thread.pinned ) ]
-        , id ("av-pin-" ++ String.fromInt thread.id)
-        , A.attribute "data-tip" words
-        , A.attribute "aria-label" (words ++ " " ++ thread.title)
-        , A.attribute "aria-pressed"
-            (if thread.pinned then
-                "true"
-
-             else
-                "false"
-            )
-        , E.onClick (TogglePin thread.id (not thread.pinned))
-        ]
-        [ pinIcon thread.pinned Icon.S16 ]
-
-
-{-| The pin's state is its shape: a filled pushpin while pinned, the
-outline while not (the same box, so nothing moves as it flips).
--}
-pinIcon : Bool -> Icon.Size -> Html msg
-pinIcon pinned size =
-    if pinned then
-        Icon.icon "pin-solid" size
-
-    else
-        Icon.icon "pin" size
 
 
 {-| A thread pinned or unpinned for the reader: its row, in its place
@@ -4981,35 +4996,7 @@ headView model =
             ]
         , case thread of
             Just t ->
-                Html.button
-                    [ A.type_ "button"
-                    , class "av-icon-btn av-head-pin"
-                    , classList [ ( "is-on", t.pinned ) ]
-                    , id "av-head-pin"
-                    , A.attribute "data-tip"
-                        (if t.pinned then
-                            "Unpin"
-
-                         else
-                            "Pin"
-                        )
-                    , A.attribute "aria-label"
-                        (if t.pinned then
-                            "Unpin"
-
-                         else
-                            "Pin"
-                        )
-                    , A.attribute "aria-pressed"
-                        (if t.pinned then
-                            "true"
-
-                         else
-                            "false"
-                        )
-                    , E.onClick (TogglePin t.id (not t.pinned))
-                    ]
-                    [ pinIcon t.pinned Icon.S20 ]
+                Pin.toggle { place = Pin.Head, id = "av-head-pin", name = Nothing, on = t.pinned, press = TogglePin t.id (not t.pinned) }
 
             Nothing ->
                 Html.span [ class "av-icon-btn is-blank" ] []

@@ -150,8 +150,15 @@ type alias MoveMenu =
     { slug : String, at : Int, place : Board.Place }
 
 
+{-| An answer to `doc-views`: the views, how many docs there are, and the
+slugs of those the reader pinned (`Workspace.DocsPane` keeps them).
+-}
+type alias Listed =
+    { views : List View, total : Maybe Int, pins : List String }
+
+
 type Msg
-    = GotViews (Result Api.Error ( List View, Maybe Int ))
+    = GotViews (Result Api.Error Listed)
     | GotBoard String (Result Api.Error Board)
     | ShowAll String
     | GotPage String String Int (Result Api.Error ( List Card, Maybe String ))
@@ -191,7 +198,11 @@ refresh : Context -> Cmd Msg
 refresh ctx =
     Api.get ctx.config
         (ctx.config.apiBase ++ "/doc-views")
-        (D.map2 Tuple.pair (D.field "views" (D.list viewDecoder)) (optionalInt "total"))
+        (D.map3 Listed
+            (D.field "views" (D.list viewDecoder))
+            (optionalInt "total")
+            (TagFilter.optional "pins" (D.list D.string) |> D.map (Maybe.withDefault []))
+        )
         GotViews
 
 
@@ -924,8 +935,8 @@ update ctx at msg model =
                 ( Err e, _ ) ->
                     retry ctx at { model | views = Failed (Api.errorMessage e) } |> still
 
-                ( Ok ( views, total ), _ ) ->
-                    arrived ctx at { model | views = Got views, total = total } model
+                ( Ok listed, _ ) ->
+                    arrived ctx at { model | views = Got listed.views, total = listed.total } model
 
         GotBoard slug result ->
             if boardAt at == Just slug then
@@ -1094,6 +1105,12 @@ update ctx at msg model =
                             step_
 
                         End ->
+                            step_
+
+                        Right ->
+                            step_
+
+                        Left ->
                             step_
 
                 _ ->

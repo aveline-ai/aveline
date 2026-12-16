@@ -8,7 +8,9 @@ module Workspace.DocsPane exposing
     , Model
     , Msg(..)
     , Page
+    , Pinned
     , Tag
+    , Thing(..)
     , boardShown
     , columnView
     , detailOpen
@@ -19,6 +21,9 @@ module Workspace.DocsPane exposing
     , init
     , itemDecoder
     , looked
+    , pinHeard
+    , pinRefused
+    , pressDecoder
     , searchPause
     , show
     , unsaved
@@ -32,7 +37,8 @@ reason for it.
 The column: its title is the menu of saved views (`Workspace.DocsMenus`),
 beside the one New button; under it, over the list and never scrolled
 away, the search, Filter (a menu of tags) and what is on; then the list
-(the orientation pinned first, "Agents read this first"). Filter's Manage
+(All docs leads with the reader's own pinned docs, then the orientation,
+"Agents read this first"). Filter's Manage
 tags puts the tags by scope in its place. What filters the list is the
 model's (`viewSlug`, `filter`, `query`), never read off the address: a doc
 opened from a view keeps it. The detail: a doc read like a
@@ -57,10 +63,12 @@ import Dict exposing (Dict)
 import Html exposing (Html)
 import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
+import Html.Keyed as Keyed
 import Json.Decode as D
 import Json.Encode as Enc
 import Process
 import Task
+import Ui.Pin as Pin
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.DocsMenus as Menus exposing (Menu(..))
@@ -69,6 +77,7 @@ import Workspace.Found as Found
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Markdown as Markdown
+import Workspace.Pins as Pins exposing (Pins)
 import Workspace.QueriesPane as Q
 import Workspace.Route as Route exposing (DocsAt(..))
 import Workspace.TagFilter as TagFilter exposing (Key(..), Tally, scope, scopes)
@@ -138,6 +147,9 @@ type alias Doc =
 
     -- The docs, views and queries its text references, as they are now.
     , links : List ( String, String, String )
+
+    -- Whether the reader pinned it, when the answer says.
+    , pinned : Maybe Bool
     }
 
 
@@ -155,11 +167,12 @@ type alias Answer =
 
 
 {-| An answer to the list: its rows, where the next page starts, the docs
-whose questions match, how many there are (a first page's alone), and the
-view they are the docs of, as it is now.
+whose questions match, the docs the reader pinned, in order, and how many
+there are (both a first page's alone), and the view they are the docs of,
+as it is now.
 -}
 type alias Page =
-    { docs : List Item, more : Maybe String, answers : List Answer, tally : Maybe Tally, view : Maybe V.View }
+    { docs : List Item, more : Maybe String, answers : List Answer, pins : Maybe (List Item), tally : Maybe Tally, view : Maybe V.View }
 
 
 type alias Version =
@@ -172,7 +185,23 @@ type alias History =
     , latest : Int
     , versions : List Version
     , more : Maybe Int
+    , deleted : Bool
+    , pinned : Maybe Bool
     }
+
+
+{-| What the reader pins here.
+-}
+type Thing
+    = ADoc
+    | AView
+
+
+{-| A pin as the server says it, answering a press or to another tab; its
+row, when it is a doc's and pinned.
+-}
+type alias Pinned =
+    { thing : Thing, slug : String, pinned : Bool, doc : Maybe Item }
 
 
 {-| A tag; `position` its place within its scope (none: by name).
@@ -240,6 +269,12 @@ type alias Model =
     , settling : Bool
     , menu : Menu
     , list : Load (List Item)
+
+    -- The reader's own pins; whether the rows shown are All docs', with
+    -- nothing on, which the pinned lead.
+    , pins : Pins Item
+    , viewPins : Pins ()
+    , led : Bool
 
     -- The docs whose questions match the search, shown above the list.
     , answers : List Answer
@@ -318,6 +353,8 @@ type Msg
     | CloseTag
     | QueriesMsg Q.Msg
     | ViewsMsg V.Msg
+    | Pin Thing String Bool String
+    | PinSaid Thing String Bool (Result Api.Error Pinned)
     | DeleteTag
     | TagDeleted (Result Api.Error ())
 
@@ -344,6 +381,9 @@ init ctx at =
             , settling = False
             , menu = Closed
             , list = Waiting
+            , pins = Pins.start
+            , viewPins = Pins.start
+            , led = False
             , answers = []
             , more = Nothing
             , loadingMore = False
@@ -675,7 +715,7 @@ fetchList ctx model more =
                     "?" ++ q
                )
         )
-        (D.map5 Page
+        (D.map6 Page
             (D.field "docs" (D.list itemDecoder))
             (D.field "more" (D.nullable D.string))
             (D.oneOf
@@ -683,6 +723,7 @@ fetchList ctx model more =
                 , D.succeed []
                 ]
             )
+            (TagFilter.optional "pins" (D.list itemDecoder))
             TagFilter.tallyDecoder
             (TagFilter.optional "view" V.viewDecoder)
         )
@@ -833,12 +874,13 @@ docDecoder =
                     (D.oneOf [ D.field "mentions" (D.list mentionDecoder), D.succeed [] ])
                     |> D.andThen
                         (\withMentions ->
-                            D.map withMentions
+                            D.map2 withMentions
                                 (D.oneOf
                                     [ D.field "links" (D.list (D.map3 (\k key t -> ( k, key, t )) (D.field "kind" D.string) (D.field "key" D.string) (D.field "title" D.string)))
                                     , D.succeed []
                                     ]
                                 )
+                                (TagFilter.optional "pinned" D.bool)
                         )
             )
 
@@ -858,7 +900,7 @@ mentionDecoder =
 
 historyDecoder : D.Decoder History
 historyDecoder =
-    D.map5 History
+    D.map7 History
         (D.at [ "doc", "slug" ] D.string)
         (D.at [ "doc", "title" ] D.string)
         (D.at [ "doc", "latest" ] D.int)
@@ -874,6 +916,28 @@ historyDecoder =
             )
         )
         (D.field "more" (D.nullable D.int))
+        (TagFilter.optional "deleted" D.bool |> D.field "doc" |> D.map ((==) (Just True)))
+        (TagFilter.optional "pinned" D.bool |> D.field "doc")
+
+
+{-| A pin pressed, as its door answers it and the lobby says it.
+-}
+pressDecoder : D.Decoder Pinned
+pressDecoder =
+    D.map4 Pinned
+        (D.field "kind" D.string
+            |> D.map
+                (\kind ->
+                    if kind == "view" then
+                        AView
+
+                    else
+                        ADoc
+                )
+        )
+        (D.field "slug" D.string)
+        (D.field "pinned" D.bool)
+        (D.field "doc" (D.nullable itemDecoder))
 
 
 tagDecoder : D.Decoder Tag
@@ -943,7 +1007,12 @@ update ctx msg model =
                             found.view
                             model
                             { model
-                                | answers =
+                                | pins =
+                                    found.pins
+                                        |> Maybe.map (\pins -> Pins.came (List.map (\i -> ( i.slug, Just i )) pins) model.pins)
+                                        |> Maybe.withDefault model.pins
+                                , led = model.viewSlug == Nothing && model.filter == [] && String.trim model.query == ""
+                                , answers =
                                     if more then
                                         model.answers
 
@@ -1022,7 +1091,7 @@ update ctx msg model =
                                     _ ->
                                         model.drafts
                         in
-                        ( { model | doc = Got d, drafts = drafts }, Cmd.none, Nothing )
+                        ( { model | doc = Got d, drafts = drafts } |> pinSaid d.slug d.pinned, Cmd.none, Nothing )
 
                     Err e ->
                         ( { model
@@ -1046,7 +1115,7 @@ update ctx msg model =
             else
                 case result of
                     Ok h ->
-                        ( { model | history = Got h }, Cmd.none, Nothing )
+                        ( { model | history = Got h } |> pinSaid h.slug h.pinned, Cmd.none, Nothing )
 
                     Err e ->
                         ( { model | history = Failed (Api.errorMessage e) }, Cmd.none, Nothing )
@@ -1100,10 +1169,10 @@ update ctx msg model =
         OpenViews ->
             let
                 rows =
-                    Menus.choices model.views model.viewSlug
+                    choices model
 
                 at =
-                    List.indexedMap Tuple.pair rows |> List.filter (Tuple.second >> .current) |> List.head |> Maybe.map Tuple.first |> Maybe.withDefault 0
+                    { at = placeOf .current rows, pin = False }
             in
             -- The views and their counts are asked again: they may be old.
             ( { model | menu = ViewsOpen at }
@@ -1544,8 +1613,19 @@ update ctx msg model =
                 ( views, cmd, to ) =
                     V.update (vctx ctx) model.at m model.views
 
-                next =
-                    { model | views = views }
+                ( next, held ) =
+                    holds ctx
+                        model
+                        { model
+                            | views = views
+                            , viewPins =
+                                case m of
+                                    V.GotViews (Ok got) ->
+                                        Pins.came (List.map (\slug -> ( slug, Nothing )) got.pins) model.viewPins
+
+                                    _ ->
+                                        model.viewPins
+                        }
 
                 ( done, more, _ ) =
                     -- The view the list shows is another now, changed here
@@ -1564,6 +1644,7 @@ update ctx msg model =
             ( done
             , Cmd.batch
                 [ Cmd.map ViewsMsg cmd
+                , held
                 , more
                 , if V.behind model.views views then
                     fetchTags ctx
@@ -1578,6 +1659,58 @@ update ctx msg model =
                 ]
             , to
             )
+
+        Pin thing slug on from ->
+            let
+                ( next, ask ) =
+                    case thing of
+                        ADoc ->
+                            Pins.press slug on (rowOf slug model) model.pins |> Tuple.mapFirst (\pins -> { model | pins = pins })
+
+                        AView ->
+                            Pins.press slug on Nothing model.viewPins |> Tuple.mapFirst (\pins -> { model | viewPins = pins })
+
+                ( kept, focus ) =
+                    follow ctx slug from model next
+            in
+            ( kept
+            , Cmd.batch
+                [ if ask then
+                    postPin ctx thing slug on
+
+                  else
+                    Cmd.none
+                , focus
+                ]
+            , Nothing
+            )
+
+        PinSaid thing slug _ result ->
+            case result of
+                Ok said ->
+                    let
+                        ( next, again_ ) =
+                            case thing of
+                                ADoc ->
+                                    Pins.answered slug said.doc model.pins |> Tuple.mapFirst (\pins -> { model | pins = pins })
+
+                                AView ->
+                                    Pins.answered slug Nothing model.viewPins |> Tuple.mapFirst (\pins -> { model | viewPins = pins })
+                    in
+                    ( next, Maybe.map (postPin ctx thing slug) again_ |> Maybe.withDefault Cmd.none, Nothing )
+
+                Err _ ->
+                    -- As it was; why is the page's to say (`pinRefused`).
+                    holds ctx
+                        model
+                        (case thing of
+                            ADoc ->
+                                { model | pins = Pins.refused slug model.pins }
+
+                            AView ->
+                                { model | viewPins = Pins.refused slug model.viewPins }
+                        )
+                        |> (\( next, focus ) -> ( next, focus, Nothing ))
 
         QueriesMsg m ->
             let
@@ -1635,6 +1768,221 @@ docChanged change model =
 
         _ ->
             model
+
+
+{-| A pin pressed in another of the reader's tabs, or in this one.
+-}
+pinHeard : Context -> Pinned -> Model -> ( Model, Cmd Msg )
+pinHeard ctx press model =
+    holds ctx
+        model
+        (case press.thing of
+            ADoc ->
+                { model | pins = Pins.hear press.slug press.pinned press.doc model.pins }
+
+            AView ->
+                { model | viewPins = Pins.hear press.slug press.pinned Nothing model.viewPins }
+        )
+
+
+{-| What an answer says of one doc's pin, when it says (a server before
+pins does not).
+-}
+pinSaid : String -> Maybe Bool -> Model -> Model
+pinSaid slug pinned model =
+    case pinned of
+        Just on ->
+            { model | pins = Pins.hear slug on (rowOf slug model) model.pins }
+
+        Nothing ->
+            model
+
+
+{-| A press that was refused, or lost, in words; the pin is back as it was.
+-}
+pinRefused : Msg -> Maybe String
+pinRefused msg =
+    case msg of
+        PinSaid thing _ on (Err e) ->
+            Just
+                ((if on then
+                    "Not pinned. "
+
+                  else
+                    "Still pinned. "
+                 )
+                    ++ (if Api.errorCode e == "not_found" then
+                            case thing of
+                                ADoc ->
+                                    "That doc is gone."
+
+                                AView ->
+                                    "That view is gone."
+
+                        else
+                            Api.errorMessage e
+                       )
+                )
+
+        _ ->
+            Nothing
+
+
+postPin : Context -> Thing -> String -> Bool -> Cmd Msg
+postPin ctx thing slug on =
+    Api.post ctx.config
+        (ctx.config.apiBase
+            ++ (case thing of
+                    ADoc ->
+                        "/docs/"
+
+                    AView ->
+                        "/doc-views/"
+               )
+            ++ slug
+            ++ (if on then
+                    "/pin"
+
+                else
+                    "/unpin"
+               )
+        )
+        (Enc.object [])
+        pressDecoder
+        (PinSaid thing slug on)
+
+
+{-| A doc's row, as far as the page knows it: the list's, the pinned ones',
+or the doc open at its latest version.
+-}
+rowOf : String -> Model -> Maybe Item
+rowOf slug model =
+    let
+        open =
+            case model.doc of
+                Got d ->
+                    if d.version == d.latest then
+                        [ { slug = d.slug, title = d.title, tags = d.tags, version = d.version, orientation = d.orientation, by = d.by, atMs = d.atMs, matchedQuestions = [], snippets = [] } ]
+
+                    else
+                        []
+
+                Waiting ->
+                    []
+
+                Failed _ ->
+                    []
+    in
+    Pins.lead model.pins (open ++ listed model) |> List.filter (\i -> i.slug == slug) |> List.head
+
+
+listed : Model -> List Item
+listed model =
+    case model.list of
+        Got items ->
+            items
+
+        Waiting ->
+            []
+
+        Failed _ ->
+            []
+
+
+{-| The list's rows as drawn: in the server's order, and All docs led by
+the pinned.
+-}
+drawn : Model -> List Item
+drawn model =
+    if model.led then
+        Pins.lead model.pins (listed model)
+
+    else
+        listed model
+
+
+{-| A row moves as it is pinned or not: the focus goes with the pin pressed
+(`from`), and the place in the open menu. A row that has left the list (its
+place is past the pages here) leaves the focus to the one now there.
+-}
+follow : Context -> String -> String -> Model -> Model -> ( Model, Cmd Msg )
+follow ctx slug from before now =
+    case now.menu of
+        ViewsOpen _ ->
+            let
+                rows =
+                    choices now
+
+                at =
+                    { at = placeOf (\c -> Maybe.map Tuple.first c.pin == Just slug) rows, pin = True }
+            in
+            ( { now | menu = ViewsOpen at }, focusRow ctx rows at )
+
+        FilterOpen _ ->
+            ( now, landing ctx slug from before now )
+
+        Closed ->
+            ( now, landing ctx slug from before now )
+
+
+landing : Context -> String -> String -> Model -> Model -> Cmd Msg
+landing ctx slug from before now =
+    if from /= rowPinId slug then
+        Cmd.none
+
+    else if List.any (\i -> i.slug == slug) (drawn now) then
+        ctx.focus from
+
+    else
+        List.drop (placeOf (\i -> i.slug == slug) (drawn before)) (drawn now)
+            |> List.head
+            |> Maybe.map (.slug >> rowPinId >> ctx.focus)
+            |> Maybe.withDefault Cmd.none
+
+
+{-| The views menu is open and its rows are in another order by no press
+here: the focus stays on the row it was on.
+-}
+holds : Context -> Model -> Model -> ( Model, Cmd Msg )
+holds ctx before now =
+    case now.menu of
+        ViewsOpen here ->
+            let
+                was =
+                    choices before |> List.drop here.at |> List.head |> Maybe.map .key
+
+                rows =
+                    choices now
+
+                at =
+                    { here | at = placeOf (\c -> Just c.key == was) rows }
+            in
+            if at == here then
+                ( now, Cmd.none )
+
+            else
+                ( { now | menu = ViewsOpen at }, focusRow ctx rows at )
+
+        FilterOpen _ ->
+            ( now, Cmd.none )
+
+        Closed ->
+            ( now, Cmd.none )
+
+
+rowPinId : String -> String
+rowPinId slug =
+    "av-doc-pin-" ++ slug
+
+
+placeOf : (a -> Bool) -> List a -> Int
+placeOf is rows =
+    List.indexedMap Tuple.pair rows |> List.filter (Tuple.second >> is) |> List.head |> Maybe.map Tuple.first |> Maybe.withDefault 0
+
+
+choices : Model -> List Menus.Choice
+choices model =
+    Menus.choices model.views model.viewPins model.viewSlug
 
 
 {-| The lobby said something was written. A board up is asked for again
@@ -1767,43 +2115,81 @@ menuButton menu =
             "av-views-button"
 
 
-focusRow : Context -> List Menus.Choice -> Int -> Cmd Msg
-focusRow ctx rows at =
-    List.drop at rows |> List.head |> Maybe.map (.key >> ctx.focus) |> Maybe.withDefault Cmd.none
+focusRow : Context -> List Menus.Choice -> { at : Int, pin : Bool } -> Cmd Msg
+focusRow ctx rows { at, pin } =
+    case List.drop at rows |> List.head of
+        Just row_ ->
+            ctx.focus
+                (case ( pin, row_.pin ) of
+                    ( True, Just ( slug, _ ) ) ->
+                        Menus.pinId slug
+
+                    _ ->
+                        row_.key
+                )
+
+        Nothing ->
+            Cmd.none
 
 
-{-| A key in the views menu: the focus moves, a letter finds the next view
-of that name, Space goes there (Enter is the link's own).
+{-| A key in the views menu: the focus moves up and down, a letter finds
+the next view of that name, Right goes to the row's pin and Left back to
+its name. Space presses what the focus is on (Enter is its own).
 -}
-viewsKey : Context -> Key -> Int -> Model -> ( Model, Cmd Msg, Maybe String )
-viewsKey ctx key at model =
+viewsKey : Context -> Key -> { at : Int, pin : Bool } -> Model -> ( Model, Cmd Msg, Maybe String )
+viewsKey ctx key here model =
     let
         rows =
-            Menus.choices model.views model.viewSlug
+            choices model
 
-        to i =
-            ( { model | menu = ViewsOpen i }, focusRow ctx rows i, Nothing )
+        at =
+            here.at
+
+        row_ =
+            List.drop at rows |> List.head
+
+        to place =
+            ( { model | menu = ViewsOpen place }, focusRow ctx rows place, Nothing )
 
         moved =
-            to (TagFilter.move key (List.length rows) (Just at) |> Maybe.withDefault at)
+            -- Down the pins, where the next row has one.
+            let
+                i =
+                    TagFilter.move key (List.length rows) (Just at) |> Maybe.withDefault at
+            in
+            to { at = i, pin = here.pin && (List.drop i rows |> List.head |> Maybe.andThen .pin) /= Nothing }
     in
     case key of
         Away ->
             update ctx (CloseMenu True) model
 
         Letter letter ->
-            to (TagFilter.startingWith letter (List.map .label rows) at)
+            to { at = TagFilter.startingWith letter (List.map .label rows) at, pin = False }
+
+        Right ->
+            to { at = at, pin = Maybe.andThen .pin row_ /= Nothing }
+
+        Left ->
+            to { at = at, pin = False }
 
         Press ->
-            case List.drop at rows |> List.head of
-                Just choice ->
+            case ( here.pin, row_ ) of
+                ( True, Just choice ) ->
+                    case choice.pin of
+                        Just ( slug, on ) ->
+                            update ctx (Pin AView slug (not on) (Menus.pinId slug)) model
+
+                        Nothing ->
+                            ( model, Cmd.none, Nothing )
+
+                ( False, Just choice ) ->
                     let
                         ( next, cmd, _ ) =
                             update ctx (PickView choice) model
                     in
                     ( next, cmd, Just (Route.toPath ctx.config.pageBase (Route.Docs choice.at)) )
 
-                Nothing ->
+                ( _, Nothing ) ->
                     ( model, Cmd.none, Nothing )
 
         Down ->
@@ -1856,6 +2242,12 @@ filterKey ctx key picker model =
                     ( model, Cmd.none, Nothing )
 
         Letter _ ->
+            ( model, Cmd.none, Nothing )
+
+        Right ->
+            ( model, Cmd.none, Nothing )
+
+        Left ->
             ( model, Cmd.none, Nothing )
 
         Down ->
@@ -1994,6 +2386,37 @@ viewsButton model =
         }
 
 
+{-| The title and, beside a saved view's, its pin.
+-}
+named : Model -> Html Msg
+named model =
+    Html.div [ class "av-named" ]
+        (viewsButton model
+            :: (case viewShown model of
+                    Just v ->
+                        let
+                            on =
+                                Pins.has v.slug model.viewPins
+                        in
+                        [ Pin.toggle { place = Pin.Head, id = "av-view-pin", name = Just v.name, on = on, press = Pin AView v.slug (not on) "av-view-pin" } ]
+
+                    Nothing ->
+                        []
+               )
+        )
+
+
+{-| The pin of the doc open, beside what else its head does.
+-}
+docPin : Model -> String -> Html Msg
+docPin model slug =
+    let
+        on =
+            Pins.has slug model.pins
+    in
+    Pin.toggle { place = Pin.Head, id = "av-doc-pin", name = Nothing, on = on, press = Pin ADoc slug (not on) "av-doc-pin" }
+
+
 {-| The column: its head, then the docs, the queries or the tags. What is
 over the list's scroller (the search, Filter, what is on) is never
 scrolled away.
@@ -2034,7 +2457,7 @@ columnView ctx model =
         ]
 
     else
-        [ Html.div [ class "av-col-head av-docs-head" ] [ viewsButton model, newDoc ctx ]
+        [ Html.div [ class "av-col-head av-docs-head" ] [ named model, newDoc ctx ]
         , docsTop ctx model
         , body " av-docs-log" (docsColumn ctx model)
         ]
@@ -2055,10 +2478,11 @@ openMenu ctx model =
             , Menus.viewsMenu
                 { href = \at -> Route.toPath ctx.config.pageBase (Route.Docs at)
                 , pick = PickView
+                , pin = \_ slug on -> Pin AView slug on (Menus.pinId slug)
                 , key = MenuKey
                 , failed = V.failed model.views
                 }
-                (Menus.choices model.views model.viewSlug)
+                (choices model)
             ]
 
         FilterOpen picker ->
@@ -2137,7 +2561,7 @@ boardPage ctx model slug =
             view |> Maybe.andThen V.orderOf |> Maybe.map ((++) ", ") |> Maybe.withDefault ""
     in
     [ Html.div [ class "av-board-bar" ]
-        (viewsButton model :: layoutSwitch True ctx model :: newDoc ctx :: openMenu ctx model)
+        (named model :: layoutSwitch True ctx model :: newDoc ctx :: openMenu ctx model)
     , Html.div [ class "av-log av-detail-log av-board-page", id "av-board-page" ]
         [ Html.p [ class "av-board-line" ]
             [ Html.span [] [ Html.text ("Grouped by " ++ group ++ order) ]
@@ -2468,7 +2892,10 @@ docsColumn ctx model =
                         "false"
                     )
                 ]
-                (answersRows ctx model ++ List.map (row ctx model (Route.docSlug model.at)) items ++ noneRow model items)
+                (answersRows ctx model
+                    ++ Keyed.node "div" [] (List.map (\i -> ( i.slug, row ctx model (Route.docSlug model.at) i )) (drawn model))
+                    :: noneRow model items
+                )
     , if model.more /= Nothing then
         Html.button [ A.type_ "button", class "av-link-btn av-docs-more", id "av-docs-more", E.onClick More ]
             [ Html.text
@@ -2522,6 +2949,20 @@ noneRow model items =
 
 row : Context -> Model -> Maybe String -> Item -> Html Msg
 row ctx model shown item =
+    let
+        on =
+            Pins.has item.slug model.pins
+    in
+    -- The pin floats over the room the first line keeps for it, beside the
+    -- link and not in it.
+    Html.div [ class "av-doc-item" ]
+        [ rowLink ctx model shown item
+        , Pin.toggle { place = Pin.Row, id = rowPinId item.slug, name = Just item.title, on = on, press = Pin ADoc item.slug (not on) (rowPinId item.slug) }
+        ]
+
+
+rowLink : Context -> Model -> Maybe String -> Item -> Html Msg
+rowLink ctx model shown item =
     Html.a
         [ class "av-doc-row"
         , classList [ ( "is-selected", shown == Just item.slug ), ( "is-orientation", item.orientation ) ]
@@ -2763,11 +3204,17 @@ docView ctx model slug version =
                     else
                         "v" ++ String.fromInt d.version ++ " · " ++ byLine ctx d.by d.atMs
                 , action =
-                    if old || d.deleted then
+                    if d.deleted then
                         Html.text ""
 
+                    else if old then
+                        docPin model d.slug
+
                     else
-                        Html.a [ class "av-btn-primary", id "av-doc-edit", A.href (path (DocEdit slug)) ] [ Html.text "Edit" ]
+                        Html.div [ class "av-head-acts" ]
+                            [ docPin model d.slug
+                            , Html.a [ class "av-btn-primary", id "av-doc-edit", A.href (path (DocEdit slug)) ] [ Html.text "Edit" ]
+                            ]
                 }
             , Html.div [ class "av-log av-detail-log", id "av-doc-page" ]
                 [ Html.article [ class "av-detail av-doc av-doc-card", id "av-doc-card" ]
@@ -2920,7 +3367,12 @@ historyView ctx model slug =
                 { back = DocPage slug
                 , title = "History"
                 , sub = h.title ++ " · " ++ String.fromInt h.latest ++ " versions"
-                , action = Html.text ""
+                , action =
+                    if h.deleted then
+                        Html.text ""
+
+                    else
+                        docPin model h.slug
                 }
             , Html.div [ class "av-log av-detail-log", id "av-doc-history-page" ]
                 [ Html.ol [ class "av-detail av-doc-history", id "av-doc-versions" ]
@@ -3224,7 +3676,7 @@ mentionsView ctx d =
 
 emptyDoc : Doc
 emptyDoc =
-    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [] }
+    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Nothing }
 
 
 tagDetail : Context -> Model -> List (Html Msg)

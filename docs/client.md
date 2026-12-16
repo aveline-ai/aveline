@@ -25,7 +25,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
-| `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
+| `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Pins.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus, the reader's pins; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
 | `assets/js/workspace/workspace.js` | `installWorkspace`: the socket, the scroll, the keyboard, the form stash, the viewer and charts installs |
 | `assets/js/workspace/workspace_viewer.js`, `workspace_chart.js`, `workspace_board.js`, `workspace_camera.js`, `workspace_camera_size.js` | `<av-zoom>` (the viewer's stage), `<av-chart>` (ECharts, on demand), `<av-board>` (the hand on a docs board), the composer's paste |
@@ -232,8 +232,8 @@ On it:
   list shows, All docs or a saved view, and the title is the views' menu;
   beside it New doc. Under the line, outside the list's scroller, the
   search and Filter, then what is on ("What filters the docs", below); the
-  rows are the docs, the orientation first ("Agents read this
-  first"); a search's rows put the matched question first, then the title
+  rows are the docs, the reader's pinned ones first ("Pins", below), then
+  the orientation ("Agents read this first"); a search's rows put the matched question first, then the title
   and the snippets, the matched words in `<mark>`. The content: the doc
   (its title, tags, version line: who wrote this version, PERSON with
   their role then or AGENT and for whom, when, History, the why; the body
@@ -364,6 +364,42 @@ again, asks it again too.
 The counts are the server's (`counts=1`, docs/api.md), so they hold past
 the page of 50; without them (an older server, or a count that failed) the
 rail leaves them out.
+
+### Pins (`Ui.Pin`, `Workspace.Pins`)
+
+A reader pins threads, docs and saved views for themselves; nobody else,
+and no agent, sees it. One control everywhere (`Ui.Pin`): a pushpin, hollow
+while off, full and brighter while on, "Pin" or "Unpin" in its tooltip and
+its name, its state in `aria-pressed` (in a menu `aria-checked`). On a row
+it is there when the row is pointed at or focused, faintly always under a
+finger, and always while on, in room the row keeps for it; beside what is
+open it is always there.
+
+- **The docs list**, All docs with no search and no tag on: the pinned
+  lead, with no heading, as the chat's pinned threads do, then the rest in
+  the list's order, the orientation first in it. They come with the list's
+  first page (`pins`), so nothing moves after the first paint; one that is
+  pages away is among them at once, and is not drawn again when More
+  reaches it. Unpinned, it goes back to its place, which may be past the
+  pages here. Unlike threads, which stand by their last message, pinned
+  docs stand in the order they were pinned: an edited doc keeps its place.
+- With a search, a tag or a view on, the order is the list's own; a pinned
+  row still shows its pin. The rows change places with the answer, not
+  with the first key typed (`led`).
+- **The views menu**: All docs, the pinned views in the order pinned, then
+  the others. Right goes from a view to its pin, Left back, Up and Down go
+  down the pins, Enter or Space presses it and the menu stays open with
+  the focus on the same view, wherever it is now.
+- **What is open**: a doc's pin is beside Edit, and in an old version's and
+  the history's head; a view's beside its name, over a list or a board. A
+  deleted doc and the editor have none.
+- **A press** shows at once, the focus going with the pin and the list
+  staying scrolled where it was. One ask at a time for each thing, the
+  last press the one that holds (`Workspace.Pins`, pure: what the server
+  said, with what is pressed and not answered over it). Refused or lost,
+  it is back as it was and a line at the foot of the page says why
+  (`#av-pin-said`), for threads too. The reader's other tabs follow by
+  `doc_pinned`, on their own channel.
 
 ### Moving a card (`Workspace.Board`, `<av-board>`)
 
@@ -849,6 +885,7 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 | `POST threads/:id/forms/:form/answer` | `{answers}`; answers `{message, answer}`: the form's own message, answered (read), and the answering one (it arrives on the thread's channel too) |
 | `POST messages/:id/answer` | `{answer: approve \| decline}`; answers `{card}` (the card's message) |
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |
+| `POST docs/:doc/pin`, `/unpin`, `doc-views/:view/pin`, `/unpin` | `{kind, slug, pinned, doc}`; the first page of `GET docs` and `GET doc-views` carry `pins`, a doc and its history `pinned` |
 | `GET releases?before=` | `{live, releases, more}`; a release's `by: {kind, name}` says who recorded it (`kind` `deployer`, `builder`, or `user`; the deployer's name "Agent"; absent: the deployer) |
 | `POST agents/deployer` | an owner's: `{agent, key, revoked}` (the settings' Agents panel) |
 | `GET agents`, `POST agents/mine`, `agents/requests`, `agents/requests/:id/approve\|decline\|cancel`, `agents/reveal`, `agents/mine/revoke`, `agents/:id/revoke`, `agents/route` | My agent (the settings' Agents panel) |
@@ -867,7 +904,7 @@ Images are fetched by the `url` each message carries.
 The socket: `/socket` with `_csrf_token` as its connect param; topics
 `w:<workspace uuid>:lobby` (`activity`, whose `kind` may be `skills`,
 `members`, `agents`, `logo`, `doc`, `docs`, `release`; and the reader's own `read`,
-`note`, `pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
+`note`, `pinned`, `doc_pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
 `card`, `status`, `thread`, `reactions`, `typing`, `doc_event`); the page
 sends `typing` up the thread's channel. `workspace.js` joins only a topic
 matching `^w:[0-9A-Za-z-]{1,64}$`, and leaves the old workspace's lobby

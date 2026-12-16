@@ -349,6 +349,12 @@ the other's, the scroll, the pages and the focus kept; docs, a tag and the
 view written; a column past its first page added to and taken from; reads
 that fail, made again; a view regrouped while a doc is read; an agent's twenty docs in a read or two; nothing moved
 under a held card or an open menu; the socket cut, and caught up.
+Then `pins`, at both widths, on 31 docs: a doc pinned from the second page
+(once, the focus with it, the list still scrolled) and one open; a view
+pinned by key in the menu and one by its name; a reload with the pinned
+first from the first row drawn, an edited one in its place; a search; a
+second tab following live; a second person, and an agent, who see nothing;
+a press that fails, put back and said.
 Then `guards`: the tab asks before it closes for a move not answered and
 for words not saved, and for neither once the reader went straight on to another workspace. Then `drops`: a file dragged
 and dropped on every section, taken by a thread being written alone.

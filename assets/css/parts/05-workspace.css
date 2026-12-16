@@ -148,24 +148,38 @@
 .av-item-sub > .av-status, .av-item-preview { flex: 1; min-width: 0; }
 .av-item-preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av-item.is-unread .av-item-preview { color: var(--fg-secondary); }
-/* The reader's own pin (docs/client.md, "Pins"): a room at the end of the
-   row's first line, and the toggle floating over it beside the row's link
-   (a button is never inside a link); quiet until the row is hovered or
-   focused, faint but there on a touch screen; pinned, it is a filled
-   pushpin (`.av-ico-pin-solid`, the state in its shape) and stays shown. */
-.av-list-body > li { position: relative; }
+/* The reader's own pin (`Ui.Pin`; docs/client.md, "Pins"), the same on a
+   thread, a doc and a saved view: on a row, a room at the end of its first
+   line and the toggle floating over it beside the row's link (a button is
+   never inside a link); quiet until the row is hovered or focused, faint
+   but there on a touch screen; pinned, it is a filled pushpin
+   (`.av-ico-pin-solid`, the state in its shape), brighter, and stays shown. */
+.av-list-body > li, .av-doc-item, .av-menu-pinned { position: relative; }
 .av-pin-room { flex: none; width: 24px; }
 .av-pin {
   position: absolute; top: 8px; right: 14px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0;
-  border: 0; border-radius: var(--round-md); background: transparent; color: var(--av-hint); cursor: pointer; opacity: 0;
+  border: 0; border-radius: var(--round-md); background: transparent; color: var(--fg-secondary); cursor: pointer; opacity: 0;
   transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
 }
-.av-list-body > li:hover .av-pin, .av-list-body > li:focus-within .av-pin, .av-pin.is-on { opacity: 1; }
-.av-pin:hover { background: var(--av-active); color: var(--fg); }
-.av-pin.is-on { color: var(--fg-secondary); }
+.av-list-body > li:hover .av-pin, .av-list-body > li:focus-within .av-pin,
+.av-doc-item:hover .av-pin, .av-doc-item:focus-within .av-pin,
+.av-menu-pinned:hover .av-pin, .av-menu-pinned:focus-within .av-pin, .av-pin.is-on { opacity: 1; }
+.av-pin:hover { background: var(--av-active); }
+.av-icon-btn.av-head-pin { color: var(--fg-secondary); }
+.av-pin:hover, .av-pin.is-on, .av-icon-btn.av-head-pin:hover, .av-icon-btn.av-head-pin.is-on { color: var(--fg); }
 .av-pin:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 0; }
-@media (pointer: coarse) { .av-pin { opacity: 0.55; } .av-pin.is-on { opacity: 1; } }
-.av-head-pin.is-on { color: var(--fg-secondary); }
+@media (pointer: coarse) {
+  .av-pin { opacity: 0.55; }
+  .av-pin.is-on { opacity: 1; }
+  .av-pin::after { content: ""; position: absolute; inset: -8px; }
+}
+/* On a doc's row and on a view's in the menu. */
+.av-doc-item .av-pin { right: -2px; }
+.av-doc-item .av-doc-row > :first-child { padding-right: 32px; }
+.av-menu-pinned .av-pin { top: 50%; right: 4px; margin-top: -14px; }
+/* What is open and its pin: a view's name, a doc's Edit. */
+.av-named { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.av-head-acts { display: flex; align-items: center; gap: 8px; }
 /* A row's facts, on its second line and never wrapping: who wrote (discs
    that overlap a little), the messages and the releases (each count's
    room kept, so nothing moves as it rises; the releases' kept while
@@ -1784,6 +1798,8 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-board-said-close:hover { background: var(--surface-hover); }
 .av-board-said-close:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 @media (pointer: coarse) { .av-board-said-close { width: 44px; height: 44px; } }
+/* A pin's: above a thread's composer. */
+.av-pin-said.is-loud { bottom: 96px; }
 .av-board-empty { margin: 12px 0 0; font-size: var(--fs-sm); color: var(--av-muted); }
 .av-board-all, .av-board-more { margin-top: 8px; font-size: var(--fs-sm); }
 .av-board-more { display: none; }

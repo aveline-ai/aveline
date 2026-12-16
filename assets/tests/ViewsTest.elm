@@ -87,7 +87,7 @@ start route =
         |> Tuple.first
         |> step (Tick (Time.millisToPosix 1795000000000))
         |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
-        |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
+        |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ workBoard ], total = Just 16, pins = [] }))))
 
 
 card : Int -> Board.Card
@@ -434,7 +434,7 @@ board =
                         views (V.MoveAt "doc-2" (Ok ( { scene = { width = 800, height = 600 }, viewport = box, element = box }, { scene = { width = 800, height = 600 }, viewport = box } )))
 
                     again name =
-                        views (V.GotViews (Ok ( [ { workBoard | name = name, sort = "title" } ], Just 16 )))
+                        views (V.GotViews (Ok { views = [ { workBoard | name = name, sort = "title" } ], total = Just 16, pins = [] }))
 
                     name_ =
                         the (\v -> V.current v "work-board" |> Maybe.map .name) >> Maybe.withDefault Nothing
@@ -521,7 +521,7 @@ board =
                 let
                     shown sort layout =
                         start (DocView "work-board" (Just layout))
-                            |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ { workBoard | sort = sort } ], Just 16 )))))
+                            |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ { workBoard | sort = sort } ], total = Just 16, pins = [] }))))
                             |> Page.view
                             |> Query.fromHtml
 
@@ -556,7 +556,7 @@ form =
         [ test "a view's form: its name, Board only while it groups, Save view, Delete" <|
             \_ ->
                 start (ViewEdit "work-board")
-                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ workBoard ], total = Just 16, pins = [] }))))
                     |> Page.view
                     |> Query.fromHtml
                     |> Expect.all
@@ -571,7 +571,7 @@ form =
                     |> step (Tick (Time.millisToPosix 1795000000000))
                     |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
                     |> step (DocsMsg (Docs.ViewsMsg (V.Name "My board")))
-                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ workBoard ], total = Just 16, pins = [] }))))
                     |> step (DocsMsg (Docs.GotTags (Ok [ { slug = "status:todo", description = "Not started.", color = "grey", position = Just 1, count = 0 } ])))
                     |> Page.view
                     |> Query.fromHtml
@@ -580,7 +580,7 @@ form =
         , test "grouping by nothing leaves List alone" <|
             \_ ->
                 start (ViewEdit "work-board")
-                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ workBoard ], Just 16 )))))
+                    |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ workBoard ], total = Just 16, pins = [] }))))
                     |> step (DocsMsg (Docs.ViewsMsg (V.GroupBy Nothing)))
                     |> Page.view
                     |> Query.fromHtml
