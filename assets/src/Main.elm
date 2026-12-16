@@ -38,6 +38,7 @@ import Page.Home as Home
 import Page.Invite as Invite
 import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
+import Photo
 import Process
 import Route exposing (Route)
 import Session exposing (Session)
@@ -93,6 +94,12 @@ type alias Model =
     , page : Page
     , menu : Maybe Shell.Menu
     , dialog : Maybe SignIn.Model
+
+    -- The reader's photo, being changed (`Photo`), and whether it was
+    -- changed or heard of since the page loaded: then it is newer than any
+    -- account an answer brings
+    , photo : Photo.Model
+    , photoKnown : Bool
     , loginFlags : Maybe String
 
     -- What the invite page's shell said (`<meta name="invite">`), for its
@@ -136,6 +143,9 @@ type Msg
     | GotLogout (Result Api.Error String)
     | DialogMsg SignIn.Msg
     | ClosedDialog
+    | PressedPhoto
+    | PressedPhotoRemove
+    | PhotoMsg Photo.Msg
     | PressedEscape
     | HomeMsg Home.Msg
     | NewMsg NewWorkspace.Msg
@@ -180,6 +190,8 @@ init raw url key =
                 , page = NotFoundPage
                 , menu = Nothing
                 , dialog = Nothing
+                , photo = Photo.init
+                , photoKnown = False
                 , loginFlags = flags.login
                 , inviteFlags = flags.invite
                 , notice = Nothing
@@ -315,13 +327,19 @@ updateApp msg model =
             ( model, Nav.load href )
 
         UrlChanged url ->
+            let
+                ( photo, dropped ) =
+                    Photo.close model.photo
+            in
             go Nothing
                 (Route.fromUrl url)
                 { model
                     | menu = Nothing
+                    , photo = photo
                     , bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell
                     , chrome = Chrome.update Chrome.Navigated model.chrome |> Tuple.first
                 }
+                |> Tuple.mapSecond (\cmd -> Cmd.batch [ dropped, cmd ])
 
         ChromeMsg sub ->
             chrome sub model
@@ -351,7 +369,7 @@ updateApp msg model =
             ( { model | width = width }, Cmd.none )
 
         GotMe (Ok me) ->
-            settle { model | session = model.session |> Session.withUser me.user |> Session.withCsrf me.csrf }
+            settle { model | session = model.session |> withAccount model me.user |> Session.withCsrf me.csrf }
 
         GotMe (Err _) ->
             ( model, Cmd.none )
@@ -389,7 +407,7 @@ updateApp msg model =
             ( { model | menu = Nothing }, Auth.logoutEverywhere model.session GotLogout )
 
         GotLogout (Ok csrf) ->
-            settle { model | session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
+            settle { model | photoKnown = False, session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
                 |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Nav.pushUrl model.key "/" ])
 
         GotLogout (Err _) ->
@@ -419,9 +437,63 @@ updateApp msg model =
         ClosedDialog ->
             ( { model | dialog = Nothing }, Cmd.none )
 
+        PressedPhoto ->
+            ( { model | menu = Nothing }, Cmd.batch [ Photo.pick, Focus.after "account-button" Focused ] )
+
+        PressedPhotoRemove ->
+            ( { model | menu = Nothing, photo = Photo.ask model.photo }, Focus.after "photo-no" Focused )
+
+        PhotoMsg sub ->
+            let
+                asked =
+                    case model.page of
+                        WorkspacePage current ->
+                            Chat.photoAsk current.chat
+
+                        _ ->
+                            { visit = 0, at = 0 }
+
+                ( photo, cmd, out ) =
+                    Photo.update { session = model.session, asked = asked } sub model.photo
+
+                next =
+                    { model | photo = photo }
+
+                -- As the dialog opens the focus goes in, as there is a
+                -- picture to frame onto it, and as it closes, back. A save
+                -- that failed gives it back to the button that was held.
+                focus =
+                    if Photo.isOpen model.photo && not (Photo.isOpen photo) then
+                        Focus.after "account-button" Focused
+
+                    else if Photo.isFraming photo && not (Photo.isFraming model.photo) then
+                        Focus.after "photo-stage" Focused
+
+                    else if Photo.isOpen photo && not (Photo.isOpen model.photo) then
+                        Focus.after "photo-no" Focused
+
+                    else if Photo.isOpen photo && Photo.isBusy model.photo && not (Photo.isBusy photo) then
+                        Focus.after "photo-yes" Focused
+
+                    else
+                        Cmd.none
+            in
+            ( case out of
+                Photo.Changed at version ->
+                    photoChanged at version next
+
+                _ ->
+                    next
+            , Cmd.batch [ Cmd.map PhotoMsg cmd, focus ]
+            )
+
         PressedEscape ->
             -- One layer at a time: a dialog or a menu first, then the drawer.
-            if model.dialog /= Nothing || model.menu /= Nothing then
+            if Photo.isOpen model.photo then
+                Photo.close model.photo
+                    |> Tuple.mapBoth (\photo -> { model | photo = photo }) (\cmd -> Cmd.batch [ cmd, Focus.after "account-button" Focused ])
+
+            else if model.dialog /= Nothing || model.menu /= Nothing then
                 ( { model | dialog = Nothing, menu = Nothing }, Cmd.none )
 
             else
@@ -507,7 +579,7 @@ updateApp msg model =
                     in
                     case out of
                         Chat.NoOut ->
-                            ( withPage, Cmd.map (chatMsg next) cmd )
+                            ( samePhoto withPage, Cmd.map (chatMsg next) cmd )
 
                         Chat.Go path ->
                             ( withPage, Cmd.batch [ Cmd.map (chatMsg next) cmd, Nav.pushUrl model.key path ] )
@@ -671,6 +743,28 @@ originOf url =
     )
         ++ url.host
         ++ (url.port_ |> Maybe.map (\p -> ":" ++ String.fromInt p) |> Maybe.withDefault "")
+
+
+{-| The reader's photo was changed here: the page is told, and with no page
+(or none that knows better) so is the account button.
+-}
+photoChanged : Workspace.Config.Asked -> Maybe Int -> Model -> Model
+photoChanged asked version model =
+    case model.session.me |> Maybe.andThen .id of
+        Just id ->
+            let
+                next =
+                    { model | session = Session.withPhoto id version model.session, photoKnown = True }
+            in
+            case next.page of
+                WorkspacePage current ->
+                    samePhoto { next | page = WorkspacePage { current | chat = Chat.photoIs asked id version current.chat } }
+
+                _ ->
+                    next
+
+        Nothing ->
+            model
 
 
 {-| The frame's state moved (`Ui.Chrome`): its effect run.
@@ -879,6 +973,44 @@ signInOut out =
             Nothing
 
 
+{-| An account as an answer has it, but for a photo known by then to be newer.
+-}
+withAccount : Model -> Maybe Session.User -> Session -> Session
+withAccount model user session =
+    let
+        next =
+            Session.withUser user session
+    in
+    case ( model.photoKnown, session.me ) of
+        ( True, Just me ) ->
+            Session.withPhoto (Maybe.withDefault "" me.id) me.photo next
+
+        _ ->
+            next
+
+
+{-| The reader's photo as the workspace's page has it (heard live, or read
+there), on the account button too.
+-}
+samePhoto : Model -> Model
+samePhoto model =
+    case model.page of
+        WorkspacePage current ->
+            case Chat.ownPhoto current.chat of
+                Just ( id, photo ) ->
+                    if Maybe.andThen .photo model.session.me == photo then
+                        model
+
+                    else
+                        { model | session = Session.withPhoto id photo model.session, photoKnown = True }
+
+                Nothing ->
+                    model
+
+        _ ->
+            model
+
+
 {-| The account a sign-in (or a rename) just named, and the fresh
 session's CSRF token when a sign-in brought one.
 -}
@@ -886,7 +1018,7 @@ signedIn : Maybe ( Session.User, Maybe String ) -> Model -> Model
 signedIn account model =
     case account of
         Just ( user, csrf ) ->
-            { model | session = model.session |> Session.withUser (Just user) |> Session.withCsrf (Maybe.withDefault "" csrf) }
+            { model | session = model.session |> withAccount model (Just user) |> Session.withCsrf (Maybe.withDefault "" csrf) }
 
         Nothing ->
             model
@@ -909,6 +1041,7 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
         [ shellKeys model
+        , Sub.map PhotoMsg Photo.subscriptions
         , Browser.Events.onResize (\w _ -> Resized w)
         , Browser.Events.onVisibilityChange (\v -> NewsEvent (News.Looked (v == Browser.Events.Visible)))
         , News.Live.nudges (News.Nudged >> NewsEvent)
@@ -929,7 +1062,7 @@ subscriptions model =
 
 shellKeys : Model -> Sub Msg
 shellKeys model =
-    if model.dialog /= Nothing || model.menu /= Nothing || model.chrome.drawer then
+    if Photo.isOpen model.photo || model.dialog /= Nothing || model.menu /= Nothing || model.chrome.drawer then
         Browser.Events.onKeyDown
             (D.field "key" D.string
                 |> D.andThen
@@ -984,6 +1117,8 @@ view model =
             , onLogIn = PressedLogIn
             , onLogOut = PressedLogOut
             , onLogOutEverywhere = PressedLogOutEverywhere
+            , onPhoto = PressedPhoto
+            , onPhotoRemove = PressedPhotoRemove
             }
             [ viewPage model ]
         , case model.dialog of
@@ -994,8 +1129,21 @@ view model =
 
             Nothing ->
                 Html.text ""
+        , Html.map PhotoMsg (Photo.view { me = Shell.reader model.session, role = roleHere model } model.photo)
         ]
     }
+
+
+{-| The chip beside the reader's name in the workspace on screen.
+-}
+roleHere : Model -> Maybe String
+roleHere model =
+    case model.route of
+        Route.Workspace slug _ ->
+            placeOf model.session slug |> Maybe.map (.role >> Session.roleLabel >> String.toUpper)
+
+        _ ->
+            Nothing
 
 
 {-| The chrome a page sits in: a workspace's (its top bar, or the phone's slim bar and drawer), for a member at

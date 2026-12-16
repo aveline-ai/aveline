@@ -10,8 +10,9 @@ defmodule Aveline.Chat.Bell.Nudges do
   a badge a minute late. So a kind not known here rings.
   """
 
-  # The bell counts no status, rename, release, doc, skill, logo or photo.
-  @silent ~w(status thread release doc docs skills logo photo)
+  # The bell counts no status, rename, release, doc, skill, logo or photo, nor
+  # who is here: a key that goes with a person is said as `agents`.
+  @silent ~w(status thread release doc docs skills logo photo members)
 
   @doc """
   Whether a lobby's `activity` line may change `reader`'s count there. A

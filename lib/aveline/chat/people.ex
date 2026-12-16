@@ -287,7 +287,7 @@ defmodule Aveline.Chat.People do
   defp listed(rows, now_ms, owner?), do: Enum.map(rows, &Wire.listed_json(&1, now_ms, owner?))
 
   defp people_json(scope) do
-    Enum.map(Store.role_holders(scope), fn {id, name} -> object([{"id", id}, {"name", name}]) end)
+    Enum.map(Store.people(scope), fn p -> object([{"id", p.id}, {"name", p.name}, {"photo", p.photo}]) end)
   end
 
   @doc "The composer's chips for a role: `[{label, action}]`, `action` `send` or `attach`."

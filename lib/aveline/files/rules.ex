@@ -4,9 +4,10 @@ defmodule Aveline.Files.Rules do
   back is the file (docs/deploy.md, "File storage"):
 
     * `placement/1`: from the instance's setting, the database or the bucket;
-    * `object_key/2`: a file's name in the bucket, scoped by its workspace
+    * `object_key/2`: a file's name in the bucket, scoped by whose it is
       and unguessable (a random UUID the caller draws), never the name
-      the file was uploaded with: `w/<workspace uuid>/<uuid>`;
+      the file was uploaded with: `w/<workspace uuid>/<uuid>`, and a
+      person's photo, which is of no workspace, `u/<account uuid>/<uuid>`;
     * `check_read/3`: bytes read back are the file only at the size and
       the sha256 its row records (a row from before the digest was kept:
       the size alone);
@@ -17,6 +18,9 @@ defmodule Aveline.Files.Rules do
   """
 
   alias Aveline.Files.{Bucket, Setting}
+
+  @typedoc "Whose a file is: a workspace's, or an account's own."
+  @type owner :: {:workspace, Ecto.UUID.t()} | {:account, Ecto.UUID.t()}
 
   @typedoc "A file's size and sha256: what a copy must match."
   @type fingerprint :: {non_neg_integer(), binary()}
@@ -30,14 +34,21 @@ defmodule Aveline.Files.Rules do
   def placement(%Setting{store: :s3, bucket: %Bucket{} = bucket}), do: {:s3, bucket}
 
   @doc """
-  A file's key in the bucket: its workspace's id, then `token` (a random
+  A file's key in the bucket: its owner's id, then `token` (a random
   UUID drawn at the edge). Both must be UUIDs: nothing a person typed
   ever reaches a key.
   """
-  @spec object_key(Ecto.UUID.t(), Ecto.UUID.t()) :: {:ok, String.t()} | :error
-  def object_key(workspace_id, token) do
-    if uuid?(workspace_id) and uuid?(token), do: {:ok, "w/#{workspace_id}/#{token}"}, else: :error
+  @spec object_key(owner(), Ecto.UUID.t()) :: {:ok, String.t()} | :error
+  def object_key({kind, id}, token) when kind in [:workspace, :account] do
+    if uuid?(id) and uuid?(token), do: {:ok, prefix(kind) <> "#{id}/#{token}"}, else: :error
   end
+
+  @doc "Every prefix this app writes under: what the sweep lists."
+  @spec prefixes() :: [String.t()]
+  def prefixes, do: [prefix(:workspace), prefix(:account)]
+
+  defp prefix(:workspace), do: "w/"
+  defp prefix(:account), do: "u/"
 
   @doc "The key prefix of one workspace's files."
   @spec workspace_prefix(Ecto.UUID.t()) :: String.t()
@@ -47,7 +58,7 @@ defmodule Aveline.Files.Rules do
   @spec our_key?(String.t()) :: boolean()
   def our_key?(key) do
     case String.split(key, "/") do
-      ["w", workspace_id, token] -> uuid?(workspace_id) and uuid?(token)
+      [kind, id, token] when kind in ["w", "u"] -> uuid?(id) and uuid?(token)
       _ -> false
     end
   end

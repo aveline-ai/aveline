@@ -24,9 +24,9 @@ defmodule Aveline.ChatNudgesTest do
   end
 
   test "other lines ring but for those no bell counts; one not known does" do
-    for kind <- ~w(archived unarchived withdrawn agents members new), do: assert(Nudges.rings?(%{"kind" => kind}, "me"))
+    for kind <- ~w(archived unarchived withdrawn agents new), do: assert(Nudges.rings?(%{"kind" => kind}, "me"))
 
-    for kind <- ~w(status thread release doc docs skills logo photo),
+    for kind <- ~w(status thread release doc docs skills logo photo members),
         do: refute(Nudges.rings?(%{"kind" => kind}, "me"))
 
     assert Nudges.own_rings?("read") and Nudges.own_rings?("note")

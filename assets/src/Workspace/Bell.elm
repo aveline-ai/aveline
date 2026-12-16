@@ -370,6 +370,13 @@ heard value =
                 Ok "skills" ->
                     False
 
+                -- Nor does who is here, or a photo of theirs.
+                Ok "members" ->
+                    False
+
+                Ok "photo" ->
+                    False
+
                 _ ->
                     True
 

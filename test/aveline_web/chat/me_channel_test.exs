@@ -112,12 +112,24 @@ defmodule AvelineWeb.Chat.MeChannelTest do
     assert looks(channel, fn -> person_post(ws, owner, "/bell/read", read) |> ok!() end) == here
   end
 
-  test "a person removed: the owners' bells are asked (their agent's key went too)", ctx do
+  test "a person removed with their agent's key: the owners' bells are asked, elsewhere and in the workspace itself",
+       ctx do
+    person_post(ctx.ws, ctx.member, "/agents/requests") |> ok!()
+    %{"requests" => [%{"id" => id}]} = person_get(ctx.ws, ctx.owner, "/agents") |> ok!()
+    person_post(ctx.ws, ctx.owner, "/agents/requests/#{id}/approve") |> ok!()
+    person_post(ctx.ws, ctx.member, "/agents/reveal") |> ok!()
+    unread = fn -> (person_get(ctx.ws, ctx.owner, "/bell") |> ok!())["unread"] end
+    before = unread.()
     channel = me(ctx.owner)
+    {:ok, _, _lobby} = subscribe_and_join(socket_of(ctx.owner), "w:#{ctx.ws.id}:lobby", %{})
 
     assert looks(channel, fn ->
-             Phoenix.ConnTest.dispatch(signed_in(ctx.member), @endpoint, :post, papi(ctx.ws) <> "/leave", nil) |> ok!()
+             person_post(ctx.ws, ctx.member, "/leave") |> ok!()
+             # What the bell of a page in the workspace asks for (BellTest).
+             assert_push "activity", %{"kind" => "agents"}
            end) == [ctx.ws.slug]
+
+    assert unread.() == before + 1
   end
 
   test "what no bell of theirs counts says nothing: another's talk, a tag of somebody else, a pin, a rename", ctx do
@@ -135,6 +147,19 @@ defmodule AvelineWeb.Chat.MeChannelTest do
 
     assert looks(channel, fn -> person_post(ws, member, "/threads/#{thread}/pin") |> ok!() end) == []
     assert looks(channel, fn -> agent_post(ws, key, "/threads/#{thread}/title", %{"title" => "New"}) |> ok!() end) == []
+  end
+
+  test "a photo changed, or somebody joining, says nothing", ctx do
+    channel = me(ctx.member)
+    photo = {:lobby, %{"kind" => "photo", "user_id" => ctx.owner.id, "photo" => 7}}
+    assert looks(channel, fn -> Aveline.Chat.Store.Broadcasts.announce(ctx.ws.scope, photo) end) == []
+
+    %{"token" => token} = person_post(ctx.ws, ctx.owner, "/invites") |> ok!()
+    joiner = signed_in(account("joi"))
+
+    assert looks(channel, fn ->
+             Phoenix.ConnTest.dispatch(joiner, @endpoint, :post, "/papi/invites/#{token}/accept", nil) |> ok!()
+           end) == []
   end
 
   test "nothing of a workspace they are not in, and of one they were removed from nothing more", ctx do

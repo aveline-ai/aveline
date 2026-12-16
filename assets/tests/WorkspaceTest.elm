@@ -120,9 +120,9 @@ deployCardIn state liveIn =
 {-| The Workspace's people as the server gives them: Sam (the reader in
 `opened`), Kim and Ann Lee.
 -}
-people : List W.Named
+people : List W.Someone
 people =
-    [ { id = "sam", name = "Sam" }, { id = "kim", name = "Kim" }, { id = "ann", name = "Ann Lee" } ]
+    [ { id = "sam", name = "Sam", photo = Nothing }, { id = "kim", name = "Kim", photo = Nothing }, { id = "ann", name = "Ann Lee", photo = Nothing } ]
 
 
 {-| The reactions as the server defines them (a test's copy; the one

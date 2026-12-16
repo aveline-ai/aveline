@@ -21,6 +21,7 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Enc
+import Ui.Person as Person
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 import Workspace.Route as Route
@@ -33,6 +34,7 @@ type alias Member =
     , role : String
     , joinedAt : Int
     , invitedBy : Maybe String
+    , photo : Maybe Int
     }
 
 
@@ -128,12 +130,13 @@ show picked model =
 
 memberDecoder : D.Decoder Member
 memberDecoder =
-    D.map5 Member
+    D.map6 Member
         (D.field "id" D.string)
         (D.field "name" D.string)
         (D.field "role" D.string)
         (D.oneOf [ D.field "joined_at_ms" D.int, D.succeed 0 ])
         (D.oneOf [ D.field "invited_by" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])
+        (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
 
 
 eventDecoder : D.Decoder Event
@@ -262,11 +265,28 @@ eventWords e =
             e.user ++ " " ++ other
 
 
+{-| What the page knows that Team is drawn with. `photo`: where a member's
+photo is read, by what the page has heard of them, newer than the list here.
+-}
+type alias Ctx =
+    { owner : Bool
+    , me : String
+    , now : Int
+    , pageBase : String
+    , photo : { id : String, photo : Maybe Int } -> Maybe String
+    }
+
+
+shown : Ctx -> Member -> Person.Shown
+shown ctx m =
+    { id = m.id, name = m.name, src = ctx.photo { id = m.id, photo = m.photo } }
+
+
 {-| The rail: its head (how many members, and for an owner a quiet way to
 where invite links are made: Settings, Members and invites), then the
 members.
 -}
-railView : { owner : Bool, me : String, now : Int, pageBase : String } -> Model -> List (Html Msg)
+railView : Ctx -> Model -> List (Html Msg)
 railView ctx model =
     [ Html.div [ class "av-col-head av-team-head" ]
         [ Html.span [ class "av-col-meta" ]
@@ -307,13 +327,13 @@ railView ctx model =
                     [ Html.p [ class "av-kn-refused" ] [ Html.text e ] ]
 
                 Loaded ms ->
-                    List.map (memberRow { me = ctx.me, now = ctx.now, pageBase = ctx.pageBase } model) ms
+                    List.map (memberRow ctx model) ms
             )
         ]
     ]
 
 
-memberRow : { me : String, now : Int, pageBase : String } -> Model -> Member -> Html Msg
+memberRow : Ctx -> Model -> Member -> Html Msg
 memberRow ctx model m =
     Html.a
         [ A.href (Route.toPath ctx.pageBase (Route.TeamMember m.id))
@@ -322,7 +342,8 @@ memberRow ctx model m =
         , classList [ ( "is-selected", model.picked == Just m.id ) ]
         , id ("av-member-" ++ m.id)
         ]
-        [ Html.span [ class "av-doc-row-title" ]
+        [ Person.view Person.S32 (shown ctx m)
+        , Html.span [ class "av-doc-row-title" ]
             [ Html.text m.name
             , if m.id == ctx.me then
                 Html.span [ class "av-member-you" ] [ Html.text " (you)" ]
@@ -347,7 +368,7 @@ memberRow ctx model m =
         ]
 
 
-contentView : { owner : Bool, me : String, now : Int, pageBase : String } -> Model -> List (Html Msg)
+contentView : Ctx -> Model -> List (Html Msg)
 contentView ctx model =
     let
         picked =
@@ -369,7 +390,7 @@ contentView ctx model =
                 ]
             , Html.div [ class "av-log av-detail-log" ]
                 [ Html.div [ class "av-detail av-member", id "av-member-page" ]
-                    (memberFacts m ++ controls ctx model m)
+                    (memberFacts ctx m ++ controls ctx model m)
                 ]
             ]
 
@@ -389,9 +410,10 @@ contentView ctx model =
             ]
 
 
-memberFacts : Member -> List (Html msg)
-memberFacts m =
-    [ Html.p [ class "av-member-fact" ]
+memberFacts : Ctx -> Member -> List (Html msg)
+memberFacts ctx m =
+    [ Person.view Person.S96 (shown ctx m)
+    , Html.p [ class "av-member-fact" ]
         [ Html.span [ class "av-role", classList [ ( "is-owner", m.role == "owner" ) ] ] [ Html.text (String.toUpper m.role) ]
         , Html.text
             (case m.invitedBy of
@@ -405,7 +427,7 @@ memberFacts m =
     ]
 
 
-controls : { owner : Bool, me : String, now : Int, pageBase : String } -> Model -> Member -> List (Html Msg)
+controls : Ctx -> Model -> Member -> List (Html Msg)
 controls ctx model m =
     let
         busy =
@@ -463,7 +485,7 @@ controls ctx model m =
         ++ [ errorLine ]
 
 
-historyView : { owner : Bool, me : String, now : Int, pageBase : String } -> Model -> List (Html Msg)
+historyView : Ctx -> Model -> List (Html Msg)
 historyView ctx model =
     case model.events of
         Loaded events ->

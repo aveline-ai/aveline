@@ -123,10 +123,20 @@ defmodule Aveline.FilesRulesTest do
     end
 
     test "a key is the workspace's, then a random UUID: never anything a person typed" do
-      assert Rules.object_key(@ws, @token) == {:ok, "w/#{@ws}/#{@token}"}
-      assert Rules.object_key(@ws, "cat.png") == :error
-      assert Rules.object_key("../other", @token) == :error
-      assert Rules.object_key(@ws, nil) == :error
+      assert Rules.object_key({:workspace, @ws}, @token) == {:ok, "w/#{@ws}/#{@token}"}
+      assert Rules.object_key({:account, @ws}, @token) == {:ok, "u/#{@ws}/#{@token}"}
+
+      for kind <- [:workspace, :account] do
+        assert Rules.object_key({kind, @ws}, "cat.png") == :error
+        assert Rules.object_key({kind, "../other"}, @token) == :error
+        assert Rules.object_key({kind, @ws}, nil) == :error
+      end
+
+      # Every key written is under a prefix the sweep lists, and known for ours.
+      assert Rules.prefixes() == ["w/", "u/"]
+      assert Rules.our_key?("u/#{@ws}/#{@token}")
+      refute Rules.our_key?("u/#{@ws}/cat.png")
+      refute Rules.our_key?("x/#{@ws}/#{@token}")
       assert Rules.workspace_prefix(@ws) == "w/#{@ws}/"
 
       assert Rules.our_key?("w/#{@ws}/#{@token}")

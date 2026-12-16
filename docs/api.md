@@ -30,8 +30,11 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `POST /papi/auth/code` | `{email, code}` | `{next, new, csrf, user}` |
 | `POST /papi/auth/logout` | | `{csrf}` |
 | `POST /papi/auth/logout-everywhere` | | `{csrf}`; every session of the account ends (`401 signed_out` for a stranger) |
-| `GET /papi/me` | | `{csrf, user: null | {email, username, workspaces}}` (`no-store`) |
+| `GET /papi/me` | | `{csrf, user: null | {email, id, username, photo, workspaces}}` (`no-store`); `id` is the account's, `photo` its photo's version or null |
 | `POST /papi/me/username` | `{username}` | `{user}` |
+| `POST /papi/me/photo` | the JPEG itself | `{photo: version}` ("A person's photo", below) |
+| `DELETE /papi/me/photo` | | `{photo: null, removed}` (`removed` false: there was none) |
+| `GET /papi/me/photo/<version>` | | one's own photo, the image |
 | `POST /papi/workspaces` | `{name, slug?}` | `{workspace: {id, slug, name, role: "owner", logo: null, default: false}}` |
 | `POST /papi/me/default-workspace` | `{slug}` (`null`: none) | `{workspaces}` |
 | `GET /papi/me/news?workspace=` | | `{workspaces: [{slug, unread}]}` (`no-store`) |
@@ -597,6 +600,72 @@ in the shell's `me`, `/papi/me` and the overview's `workspace`), never by
 asking per workspace; a change is told to the workspace's open pages as
 the lobby's `activity` `{kind: "logo", logo: version | null}`.
 
+### A person's photo
+
+An account has at most one photo, the same in every workspace its person
+is in. People's doors only (`Aveline.Photos`; pure rules
+`Aveline.Photos.Rules` and `Aveline.Photos.Jpeg`, refusals
+`Aveline.Photos.Refusal`): **no agent door reads, writes or names one**.
+
+| door | who | body | answer |
+|---|---|---|---|
+| `POST /papi/me/photo` | the account | the JPEG (`content-type: image/jpeg`) | `{photo: version}` |
+| `DELETE /papi/me/photo` | the account | | `{photo: null, removed}` |
+| `GET /papi/me/photo/<version>` | the account | | the image |
+| `GET /papi/workspaces/<slug>/people/<user>/photo/<version>` | any member | | the image of someone in this workspace |
+
+**Who sees it.** The people of the workspaces the person is in now, and
+nobody else: the second read asks for the person's membership in the same
+statement as the photo. A stranger, a signed-out caller, another
+workspace's person, someone who has left, a version that is not the photo
+now: one unknown answer, byte for byte. There is no public address, and
+the bucket's is never given out. A photo is never in an email, and an
+agent's JSON carries none.
+
+**What is accepted.** A JPEG of 512 by 512 pixels, 200 KB at most, and
+nothing else: the page makes it (docs/client.md, "A person's photo"),
+whatever was chosen there. What arrives is not trusted to be that. It is
+read as a JPEG from its first byte to its last and written again
+(`Jpeg.rebuild/1`, in one pass, never decoded): only the parts a picture
+needs are carried over (its tables, its frame, its scans), so what a
+camera or an editor adds (where it was taken, when, with what, a
+thumbnail, a comment, a colour profile) and anything put after the end is
+not stored, and cannot be served. (Someone who means to can still hide
+bytes of their own in the coded picture or in a table nothing uses: they
+are served as an image and never run.) A PNG, a GIF, an SVG, HTML, a JPEG cut
+short or with a part that is malformed, misplaced, too many or of a kind
+browsers do not draw (arithmetic coding, lossless, 12 bits, four
+colours), another size: `422`, in a sentence, nothing written. The coded
+picture itself is carried as it came: a JPEG whose parts are in order and
+whose coded data is nonsense is stored, and drawn grey or blank.
+
+**What it costs.** A set or a remove spends one of the account's 10 a
+minute, after the session and the page's token and before a byte of the
+body is read; the body is read no further than 200 KB, in pieces of 16 KB
+that have 15 seconds each and 60 together, so a slow line gets there and
+one that drips is let go; a chunked body is refused unread. The reads have 600
+a minute of their own. Both over are `429`.
+
+**Where it lives.** `user_photos`, one row an account, gone with the
+account; the bytes where FILE_STORE says (docs/deploy.md, "File
+storage"), in a bucket under `u/<account id>/<random uuid>`. A set puts
+the object first, then changes the row under the account's row lock, then
+deletes the object it replaced: a put that fails (`429
+images_unavailable`) leaves the photo as it was, and two sets at once
+leave one photo and one object. An object the bucket has lost while its row
+names it is the unknown answer too, and a warning in the log.
+
+**How it is served.** Under the version it has now alone (the row's id,
+never used again), as `image/jpeg`, with `nosniff`, a policy that runs
+nothing and `Cache-Control: private, max-age=31536000, immutable`. A read
+that loses a race with a change is the unknown answer. A page learns
+versions from the JSON it reads anyway (`people` in the chat's answers,
+`members`, its own in `/papi/me` and the shell's `me`); a change is told
+to the open pages of every workspace the person is in, as the lobby's
+`activity` `{kind: "photo", user_id, photo: version | null}`, after it is
+written and in the order the changes were. A browser that has seen a
+photo may keep its copy for as long as it keeps anything.
+
 ### Skills
 
 A workspace's skills are what the project's own repository holds under
@@ -991,7 +1060,7 @@ One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
-`activity` (among its kinds: `logo`; `doc` `{slug, version, deleted}`, a
+`activity` (among its kinds: `logo`; `photo` `{user_id, photo: version | null}`, someone here has another photo or none; `members`, someone joined, left, was removed or changed role, and not who; `agents`, agents' entries may be new, said too when somebody goes, whose agent's key goes with them; `doc` `{slug, version, deleted}`, a
 doc written, by any door; `docs`, a tag or a view written, and not which;
 and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `doc_pinned`
 ("Pins of docs and views"), `note`; every
@@ -1016,7 +1085,7 @@ what was said, by whom or in which thread. Which lines those are is
 `Aveline.Chat.Bell.Nudges` (pure): the agent's texts and cards, an aside
 that tags the reader, their own messages and reads, reactions to their
 words, a card answered or withdrawn, a thread archived or back, agents'
-entries, a change of their role; not a status, a rename, a doc, a release;
+entries, a change of their role; not a status, a rename, a doc, a release, a photo or who is here;
 a kind it does not know counts. Nothing is looked up as a line is said, so
 with nobody connected it costs nothing. Lines are gathered: a hint within
 0.4 s, then one every three seconds at most, and before each the session
@@ -1066,7 +1135,7 @@ never deploys), so a release page's `live` is the newest entry: its
 
 ## What a member can infer
 
-Message, thread, file (a logo's version is its file's id), card and release ids are **instance-wide
+Message, thread, file (a logo's version is its file's id), photo, card and release ids are **instance-wide
 sequences** (bigserial), not per-workspace counters, and they are not
 changed. A member who sees ids 41 and 57 in their workspace learns that
 other rows were written in between, so that other workspaces exist and are

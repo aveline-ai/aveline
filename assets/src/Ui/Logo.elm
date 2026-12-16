@@ -5,11 +5,13 @@ switcher and its menu, the phone's slim bar, home's list, the settings):
 its logo when it has one (`Session.logoUrl`), else Aveline's mark. The box
 is a fixed square whatever is in it, or nothing yet, so nothing moves as
 an image loads; an image that fails to load falls back to the mark
-(`data-fallback`, `assets/js/app.js`).
+(`data-fallback`, `assets/js/app.js`). Each logo is an image of its own
+(keyed by its address), so one never shows as another while it loads.
 -}
 
 import Html exposing (Html)
 import Html.Attributes exposing (alt, attribute, class, height, src, width)
+import Html.Keyed as Keyed
 import Session
 
 
@@ -33,13 +35,14 @@ view size place =
                 Large ->
                     ( 64, "is-64" )
     in
-    Html.span [ class ("av-logo " ++ sizeClass), attribute "data-logo" (Maybe.map String.fromInt place.logo |> Maybe.withDefault "none") ]
+    Keyed.node "span"
+        [ class ("av-logo " ++ sizeClass), attribute "data-logo" (Maybe.map String.fromInt place.logo |> Maybe.withDefault "none") ]
         [ case Session.logoUrl place of
             Just url ->
-                Html.img [ src url, width px, height px, alt "", class "av-logo-img", attribute "data-fallback" fallback, attribute "decoding" "async" ] []
+                ( url, Html.img [ src url, width px, height px, alt "", class "av-logo-img", attribute "data-fallback" fallback, attribute "decoding" "async" ] [] )
 
             Nothing ->
-                Html.img [ src fallback, width px, height px, alt "", class "av-logo-img is-mark" ] []
+                ( fallback, Html.img [ src fallback, width px, height px, alt "", class "av-logo-img is-mark" ] [] )
         ]
 
 

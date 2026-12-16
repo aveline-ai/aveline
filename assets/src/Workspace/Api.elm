@@ -21,6 +21,7 @@ module Workspace.Api exposing
     , Review
     , ReviewItem
     , Shortcut
+    , Someone
     , Status
     , Tag
     , Thread
@@ -452,11 +453,21 @@ type alias ReactionKind =
     }
 
 
-{-| A role-holder: whom a message may tag.
+{-| Who someone is, by their id: who wrote, who reacted.
 -}
 type alias Named =
     { id : String
     , name : String
+    }
+
+
+{-| Someone in the workspace now: whom a message may tag. `photo`: their
+photo's version, if they have one (`Ui.Person`).
+-}
+type alias Someone =
+    { id : String
+    , name : String
+    , photo : Maybe Int
     }
 
 
@@ -477,7 +488,7 @@ type alias Listing =
     , shortcuts : List Shortcut
     , threads : List Thread
     , more : Maybe String
-    , people : List Named
+    , people : List Someone
     }
 
 
@@ -488,7 +499,7 @@ type alias ThreadPage =
     , shortcuts : List Shortcut
     , messages : List Message
     , more : Bool
-    , people : List Named
+    , people : List Someone
     , reactionKinds : List ReactionKind
     , docEvents : List DocEvent
     }
@@ -527,7 +538,7 @@ threadDecoder =
                             D.map3 withAgent
                                 (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
                                 (D.oneOf [ D.field "releases" D.int, D.succeed 0 ])
-                                (D.oneOf [ D.field "participants" (D.list personDecoder), D.succeed [] ])
+                                (D.oneOf [ D.field "participants" (D.list namedDecoder), D.succeed [] ])
                                 |> D.andThen
                                     (\withPeople ->
                                         D.map withPeople
@@ -675,8 +686,8 @@ tagDecoder =
     D.map3 Tag (D.field "id" D.string) (D.field "name" D.string) (D.field "written" D.string)
 
 
-personDecoder : Decoder Named
-personDecoder =
+namedDecoder : Decoder Named
+namedDecoder =
     D.map2 Named (D.field "id" D.string) (D.field "name" D.string)
 
 
@@ -685,7 +696,7 @@ reactionDecoder =
     D.map3 Reaction
         (D.field "reaction" D.string)
         (D.field "count" D.int)
-        (D.oneOf [ D.field "by" (D.list personDecoder), D.succeed [] ])
+        (D.oneOf [ D.field "by" (D.list namedDecoder), D.succeed [] ])
 
 
 reactionKindDecoder : Decoder ReactionKind
@@ -693,9 +704,17 @@ reactionKindDecoder =
     D.map3 ReactionKind (D.field "reaction" D.string) (D.field "glyph" D.string) (D.field "label" D.string)
 
 
-peopleDecoder : Decoder (List Named)
+peopleDecoder : Decoder (List Someone)
 peopleDecoder =
-    D.oneOf [ D.field "people" (D.list personDecoder), D.succeed [] ]
+    D.oneOf [ D.field "people" (D.list someoneDecoder), D.succeed [] ]
+
+
+someoneDecoder : Decoder Someone
+someoneDecoder =
+    D.map3 Someone
+        (D.field "id" D.string)
+        (D.field "name" D.string)
+        (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
 
 
 shortcutDecoder : Decoder Shortcut

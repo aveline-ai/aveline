@@ -193,7 +193,9 @@ defmodule AvelineWeb.AuthApiTest do
 
       assert Jason.decode!(meta(html, "me")) == %{
                "signed_in" => false,
+               "id" => nil,
                "username" => nil,
+               "photo" => nil,
                "workspaces" => [],
                "signup" => "open"
              }
@@ -351,7 +353,9 @@ defmodule AvelineWeb.AuthApiTest do
 
       assert Jason.decode!(meta(html, "me")) == %{
                "signed_in" => true,
+               "id" => Aveline.Accounts.Users.by_username(name).id,
                "username" => name,
+               "photo" => nil,
                "workspaces" => [],
                "signup" => "open"
              }

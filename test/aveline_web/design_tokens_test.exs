@@ -83,7 +83,11 @@ defmodule AvelineWeb.DesignTokensTest do
     {"--fg-on-notice", "--notice", 4.5},
     {"--fg-on-inverse", "--surface-inverse", 7.0},
     {"--fg-on-person", "--person-0", 4.5},
+    {"--fg-on-person", "--person-1", 4.5},
     {"--fg-on-person", "--person-2", 4.5},
+    {"--fg-on-person", "--person-3", 4.5},
+    {"--fg-on-person", "--person-4", 4.5},
+    {"--fg-on-person", "--person-5", 4.5},
     {"--code-fg", "--code-bg", 7.0},
     {"--fg-on-primary", "--surface-primary", 3.0},
     {"--fg-on-danger", "--danger", 3.0}

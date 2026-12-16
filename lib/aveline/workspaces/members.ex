@@ -22,15 +22,17 @@ defmodule Aveline.Workspaces.Members do
   def list(%Scope{} = scope) do
     run!(
       scope,
-      "SELECT u.id::text, u.username, ms.role, ms.inserted_at, ms.invited_by::text, iu.username " <>
+      "SELECT u.id::text, u.username, p.id, ms.role, ms.inserted_at, ms.invited_by::text, iu.username " <>
         "FROM memberships ms JOIN users u ON u.id = ms.user_id LEFT JOIN users iu ON iu.id = ms.invited_by " <>
+        "LEFT JOIN user_photos p ON p.user_id = ms.user_id " <>
         "WHERE ms.workspace_id = $W ORDER BY lower(u.username)",
       []
     ).rows
-    |> Enum.map(fn [id, name, role, joined, by, by_name] ->
+    |> Enum.map(fn [id, name, photo, role, joined, by, by_name] ->
       %Member{
         id: id,
         name: name,
+        photo: photo,
         role: MemberRules.role!(role),
         joined_at: utc(joined),
         invited_by: by && %{id: by, name: by_name}

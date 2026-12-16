@@ -1,4 +1,4 @@
-module Workspace.Config exposing (Config, From, Reader, defaults, deployerDefault, from, ownerRole, roleOf, roleWord)
+module Workspace.Config exposing (Asked, Config, From, Reader, defaults, deployerDefault, from, ownerRole, roleOf, roleWord)
 
 {-| What the shell tells a workspace's page: everything the page would
 otherwise read from the shell's own session, routes and design.
@@ -63,6 +63,13 @@ type alias Config =
     , ownerName : Maybe String
     , visit : Int
     }
+
+
+{-| When a change of the reader's photo was asked for: on which page, and what
+that page had counted then (`Workspace.Since`).
+-}
+type alias Asked =
+    { visit : Int, at : Int }
 
 
 {-| Whose a message is: the page it was asked by, and its workspace.
