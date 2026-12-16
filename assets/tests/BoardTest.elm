@@ -91,10 +91,11 @@ tags =
 
 landing : Test
 landing =
-    test "a card lands on top by newest change, and among the titles by title" <|
+    test "a card lands on top by newest change, at the bottom by oldest, and among the titles by title" <|
         \_ ->
             each
                 [ ( rules, "m", "m,b,p" )
+                , ( { rules | sort = "oldest" }, "m", "b,p,m" )
                 , ( byTitle, "a", "a,b,p" )
                 , ( byTitle, "m", "b,m,p" )
                 , ( byTitle, "z", "b,p,z" )

@@ -516,6 +516,30 @@ board =
                     , \_ -> withBoard |> wrote "doc-1" 2 |> Page.open (Route.Docs (DocPage "doc-1")) |> Tuple.first |> .docs |> Maybe.map .old |> Expect.equal (Just False)
                     ]
                     ()
+        , test "a view's order is said on its board and its list, unless it is the newest first" <|
+            \_ ->
+                let
+                    shown sort layout =
+                        start (DocView "work-board" (Just layout))
+                            |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok ( [ { workBoard | sort = sort } ], Just 16 )))))
+                            |> Page.view
+                            |> Query.fromHtml
+
+                    line sort =
+                        shown sort True |> Query.find [ class "av-board-line" ]
+
+                    said sort =
+                        shown sort False |> Query.find [ id "av-on" ]
+                in
+                Expect.all
+                    [ \_ -> line "oldest" |> Query.has [ text "Grouped by status, oldest first" ]
+                    , \_ -> line "title" |> Query.has [ text "Grouped by status, by title" ]
+                    , \_ -> line "recent" |> Query.hasNot [ text "Grouped by status," ]
+                    , \_ -> said "oldest" |> Query.has [ text "oldest first" ]
+                    , \_ -> said "title" |> Query.has [ text "by title" ]
+                    , \_ -> said "recent" |> Query.hasNot [ text "first" ]
+                    ]
+                    ()
         , test "the list layout of the same view shows no board" <|
             \_ ->
                 start (DocView "work-board" (Just False))

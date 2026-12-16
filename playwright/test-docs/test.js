@@ -1014,6 +1014,24 @@ async function moves(browser, width) {
   await page.locator("#av-board-menu .av-menu-row", { hasText: "none" }).click();
   await until("the tag taken off", async () => now("first") === `${Number(firstVersion) + 1}|ops|Taken out of stage:todo`);
   check((await cards("none")).split(",")[0] === "first", "none takes the tag off");
+
+  // Oldest first, set in the view's form: the board says so, and a card
+  // lands at the bottom.
+  await quiet();
+  await page.goto(`${base}/w/${slug}/docs/views/stages/edit`);
+  await page.locator(".av-view-seg .av-seg-btn", { hasText: "Oldest first" }).click();
+  await shoot(page, `${width}-33-view-order`);
+  await page.locator("#av-view-save").click();
+  await page.waitForSelector(".av-board-card");
+  check((await page.locator(".av-board-line").innerText()).includes("Grouped by stage, oldest first"), "the board says its order");
+  check((await cards("done")).startsWith("old-25,old-24,"), "the one unchanged longest is on top");
+  const bottom = (await cards("doing")).split(",").pop();
+  await viaMenu("first", "doing");
+  await until("the card at the bottom", async () => (await cards("doing")).endsWith(`${bottom},first`));
+  await quiet();
+  await open("stages");
+  check((await cards("doing")).endsWith(`${bottom},first`), "a card moved lands at the bottom, and is there when loaded again");
+  await shoot(page, `${width}-34-board-oldest`);
   await quiet();
 
   // A click is still a click.

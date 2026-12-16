@@ -155,7 +155,7 @@ defmodule Aveline.Docs.Refusal do
   def render({:invalid, :view_name, line}), do: invalid(Refusal.line("A view's name", line))
   def render({:invalid, :edited_days, :range}), do: invalid("Edited within is 1 to 365 days, or none.")
   def render({:invalid, :group_by, :format}), do: invalid("Group by a tag scope, such as status.")
-  def render({:invalid, :sort, :unknown}), do: invalid("An order is recent or title.")
+  def render({:invalid, :sort, :unknown}), do: invalid("An order is recent, oldest or title.")
   def render({:invalid, :layout, :unknown}), do: invalid("A layout is list or board.")
 
   def render({:invalid, :layout, :board_without_group}),

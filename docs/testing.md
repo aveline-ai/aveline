@@ -342,7 +342,8 @@ Then a board's cards moved (`moves`, by mouse at 1280, by emulated touch at
 390): a drag and a reload, the ways a card is put back, a save that fails,
 one somebody else was ahead of, quick moves, one card moved on two views'
 boards, a column of more than a page (and a move while it is loading),
-Move to by the keyboard, a view a move leaves and a click still a click.
+Move to by the keyboard, a view a move leaves, a view set to oldest first
+and a click still a click.
 Then `live`, two people on one board at both widths: a move by one is on
 the other's, the scroll, the pages and the focus kept; docs, a tag and the
 view written; a column past its first page added to and taken from; reads

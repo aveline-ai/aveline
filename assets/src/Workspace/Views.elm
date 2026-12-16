@@ -17,6 +17,7 @@ module Workspace.Views exposing
     , look
     , moved
     , moving
+    , orderOf
     , overBoard
     , refresh
     , rowsOf
@@ -280,6 +281,22 @@ failed model =
 current : Model -> String -> Maybe View
 current model slug =
     List.filter (\v -> v.slug == slug) (all model) |> List.head
+
+
+{-| A view's order in words, when it is not the newest change first (every
+list's own, so it goes without saying).
+-}
+orderOf : View -> Maybe String
+orderOf v =
+    case v.sort of
+        "oldest" ->
+            Just "oldest first"
+
+        "title" ->
+            Just "by title"
+
+        _ ->
+            Nothing
 
 
 {-| Whether a view's address shows its board: the layout the address
@@ -1729,7 +1746,7 @@ formView { back } tags scopes model wrap =
                                )
                         )
                     , Html.p [ class "av-doc-label" ] [ Html.text "Order" ]
-                    , Html.div [ class "av-seg av-view-seg" ] [ seg "Newest" "recent" f.sort (Sort "recent"), seg "Title" "title" f.sort (Sort "title") ]
+                    , Html.div [ class "av-seg av-view-seg" ] [ seg "Newest first" "recent" f.sort (Sort "recent"), seg "Oldest first" "oldest" f.sort (Sort "oldest"), seg "Title" "title" f.sort (Sort "title") ]
                     , Html.p [ class "av-doc-error-line", id "av-view-error", A.attribute "role" "alert" ] [ Html.text (Maybe.withDefault "" f.error) ]
                     , case ( f.original, f.deleting ) of
                         ( Nothing, _ ) ->

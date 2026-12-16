@@ -181,7 +181,7 @@ defmodule AvelineWeb.Workshop.DocsRefusalsTest do
     {{:invalid, :group_by, :format}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Group by a tag scope, such as status.\"}}"},
     {{:invalid, :sort, :unknown}, 422,
-     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"An order is recent or title.\"}}"},
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"An order is recent, oldest or title.\"}}"},
     {{:invalid, :layout, :unknown}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A layout is list or board.\"}}"},
     {{:invalid, :layout, :board_without_group}, 422,
