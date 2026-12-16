@@ -304,7 +304,7 @@ suite =
                                 |> Tuple.mapBoth (List.drop 1 >> List.map (Tuple.mapFirst (\at_ -> at_ > t && at_ <= t + 3000))) (\news -> News.unread news "oskol")
                     in
                     ( sent 30000, sent 3000 ) |> Expect.equal ( ( [ ( True, [] ) ], 1 ), ( [ ( True, [ "oskol" ] ) ], 1 ) )
-            , test "one a second for ten minutes: ten asks a minute at most and then eight, the last after the last, every seventh for all" <|
+            , test "one a second for ten minutes: ten asks a minute at most and then eight, the last after the last, every sixth for all" <|
                 \_ ->
                     let
                         times =
@@ -320,7 +320,7 @@ suite =
                         [ \_ -> inMinute 0 |> Expect.atMost 10
                         , \_ -> List.range 1 10 |> List.map inMinute |> List.maximum |> Maybe.withDefault 0 |> Expect.atMost 8
                         , \_ -> News.unread news "oskol" |> Expect.equal 600
-                        , \_ -> List.filter (Tuple.second >> List.isEmpty) sent |> List.length |> Expect.atLeast 9
+                        , \_ -> List.filter (Tuple.second >> List.isEmpty) sent |> List.length |> Expect.atLeast 11
                         ]
                         ()
             , test "one come while the ask is on its way is asked about after it" <|
@@ -410,6 +410,44 @@ suite =
                         |> List.maximum
                         |> Maybe.withDefault 0
                         |> Expect.atMost 10
+            , test "the longest a missed hint takes, at the slowest reader's pause: one to eight asks as late as they can be, then quiet" <|
+                \_ ->
+                    let
+                        -- The most a reader's own moment adds is 2499 ms.
+                        who =
+                            "vag"
+
+                        pause =
+                            10499
+
+                        -- Just before the pause ends, so each of the two
+                        -- quick ones waits the reader's moment as well; the
+                        -- rest are asked about as it ends.
+                        nudges =
+                            [ 1100 + pause - 1, 1200 + 2 * pause + News.settle (Just who) - 2 ]
+                                ++ List.map (\n -> 1310 + 2 * News.settle (Just who) + 2 * pause + n * (pause + 100)) (List.range 0 5)
+
+                        server now names =
+                            [ ( "oskol", Just 0 )
+                            , ( "quiet"
+                              , Just
+                                    (if now > 1000 then
+                                        1
+
+                                     else
+                                        0
+                                    )
+                              )
+                            ]
+                                |> List.filter (\( slug, _ ) -> List.isEmpty names || List.member slug names)
+                                |> Just
+
+                        shown many =
+                            askedBy who 91001 server (List.take many nudges |> List.map (\t -> ( t, Nudged [ "oskol" ] )))
+                                |> Tuple.second
+                                |> (\news -> News.unread news "quiet")
+                    in
+                    ( News.settle (Just who), List.map shown (List.range 1 8) ) |> Expect.equal ( 2999, List.repeat 8 1 )
             , test "an ask for all that failed is made good by the next, whatever it was for" <|
                 \_ ->
                     let
@@ -447,7 +485,7 @@ suite =
                                     Nothing
 
                                 else
-                                    Just (List.map (\slug -> ( slug, Nothing )) names)
+                                    counts times now names |> Maybe.map (List.map (Tuple.mapSecond (always Nothing)))
 
                             else
                                 counts times now names

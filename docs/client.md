@@ -216,7 +216,7 @@ else for that one alone. Two such asks may follow an
 answer that soon, so news that is read at once goes at once; from the third
 on eight to eleven seconds lie between, until a minute has been quiet. So a
 page asks ten times in a busy minute at most and then some seven, two pages
-stay under the door's twenty, and every seventh ask is for all (twenty
+stay under the door's twenty, and every sixth ask is for all (twenty
 seconds after the last, should it go quiet before): whatever is said, a
 number whose hint was missed is right again within a minute and a half,
 as long as asks are answered. Five busy pages of one account go over the
@@ -225,7 +225,9 @@ stands until an ask sent after it has counted its workspace, so the last
 one is always asked about; when nothing could be counted the pause doubles,
 to about a minute and a half. (One workspace too slow to count, beside
 others that are counted, is asked about at the plain pause for as long as
-news comes there: at most half a second's statements each time.) Should a hint be missed, every workspace is
+news comes there: at most half a second's statements each time. With
+nothing else to count its failures lengthen the pause, and news in another
+workspace then waits it out, about a minute and a half at most.) Should a hint be missed, every workspace is
 asked about a minute after an answer, plus up to ten seconds that differ by
 reader; after a failure twice as long each time, half an hour at most, and
 nothing is said; after an answer that counted none, in eight seconds or so.

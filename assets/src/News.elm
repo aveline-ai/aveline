@@ -369,7 +369,7 @@ take at asked counts news =
 
 
 {-| The next ask, unless one is on its way or none is wanted: for the nudged
-workspaces, or for them all, as every seventh is however much is said.
+workspaces, or for them all, as every sixth is however much is said.
 -}
 ask : News -> ( News, Effect )
 ask news =
@@ -379,7 +379,7 @@ ask news =
     else
         let
             names =
-                if news.everything || news.named >= 6 || Dict.isEmpty news.nudged then
+                if news.everything || news.named >= 5 || Dict.isEmpty news.nudged then
                     []
 
                 else
