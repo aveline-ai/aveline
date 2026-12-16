@@ -30,7 +30,9 @@ defmodule Aveline.Docs.Pins do
   def doc?(scope, user_id, base_id) do
     Store.run!(
       scope,
-      "SELECT 1 FROM doc_pins WHERE workspace_id = $W AND user_id = $1::text::uuid AND doc_base_id = $2",
+      "SELECT 1 FROM doc_pins p JOIN docs d ON d.workspace_id = p.workspace_id AND d.base_id = p.doc_base_id " <>
+        "AND NOT d.superseded AND d.deleted_at IS NULL " <>
+        "WHERE p.workspace_id = $W AND p.user_id = $1::text::uuid AND p.doc_base_id = $2",
       [user_id, base_id]
     ).num_rows > 0
   end

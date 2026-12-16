@@ -93,9 +93,16 @@ defmodule AvelineWeb.Workshop.DocPinsTest do
     person_post(ctx.member, "/docs/b/delete", %{"why" => "w"}) |> ok!()
     assert slugs(pins(ctx.owner)) == ~w(a c)
 
+    said = fn ->
+      for path <- ["", "?v=1", "/history"], do: (person_get(ctx.owner, "/docs/b" <> path) |> ok!())["doc"]["pinned"]
+    end
+
+    assert said.() == [false, false, false]
+
     assert {409, "deleted"} = press(ctx.member, "/docs/b/pin") |> refused()
     person_post(ctx.member, "/docs/b/undelete", %{"why" => "w"}) |> ok!()
     assert slugs(pins(ctx.owner)) == ~w(a b c)
+    assert said.() == [true, true, true]
 
     # Unpinned while it is deleted, it is not back with it.
     person_post(ctx.member, "/docs/b/delete", %{"why" => "w"}) |> ok!()

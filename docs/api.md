@@ -219,9 +219,12 @@ as they are without pins, the pinned among them. `GET doc-views` carries
 `pins` too, the slugs. `GET docs/:doc` and its history's `doc` say `pinned`.
 Both are in the order they were pinned, the first first: a doc edited, or a
 view renamed, keeps its place. A pin is on the doc, not on a version
-(`doc_pins`, by the doc's first version). A deleted doc's pin is unseen and
-is back in its place with "Bring it back"; a deleted doc cannot be pinned
-(409 `deleted`). A deleted view's pins go with it (`view_pins`). 30 docs
+(`doc_pins`, by the doc's first version). A deleted doc's pin is unseen
+(`pinned` is false, in its history and old versions too) and is back in its
+place with "Bring it back", which can so make 31 pins: none is taken away,
+and the next pin waits for two unpinned. A deleted doc cannot be pinned
+(409 `deleted`). A removed member's pins stay, unseen, and are back if they
+rejoin. A deleted view's pins go with it (`view_pins`). 30 docs
 and 30 views a person in a workspace at most (`Aveline.Docs.PinRules`): one
 more is 409 `pins_full`, "You can pin 30 docs at most: unpin one first."
 (a deleted doc's does not count). The answer is the pin as it is now, with
