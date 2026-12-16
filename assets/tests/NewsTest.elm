@@ -34,7 +34,14 @@ effect =
 -}
 told : List Event
 told =
-    [ At (at (Just "here")), Due 1, Answered 2 (Just [ ( "here", 5 ), ( "oskol", 3 ), ( "quiet", 0 ) ]) ]
+    [ At (at (Just "here")), Due 1, Answered 2 (counted 5 3 0) ]
+
+
+{-| An answer that counted all three.
+-}
+counted : Int -> Int -> Int -> Maybe (List ( String, Maybe Int ))
+counted here oskol quiet =
+    Just [ ( "here", Just here ), ( "oskol", Just oskol ), ( "quiet", Just quiet ) ]
 
 
 says : List Event -> List Int
@@ -68,7 +75,7 @@ waits e =
 
 {-| How many asks a tab left alone for so many ms makes, each answered so.
 -}
-alone : Maybe (List ( String, Int )) -> Int -> Int
+alone : Maybe (List ( String, Maybe Int )) -> Int -> Int
 alone answer ms =
     let
         go ( news, next ) left n =
@@ -136,6 +143,15 @@ suite =
                            )
             , test "a timer of before, its place taken, is nothing" <|
                 \_ -> effect (told ++ [ Due 1 ]) |> Expect.equal NoEffect
+            , test "switched with an ask on its way: no second one, but the next soon after it lands, also if it failed" <|
+                \_ ->
+                    let
+                        switched =
+                            told ++ [ MenuOpened, At (at (Just "oskol")), Due 3, Due 4, MenuOpened, At (at (Just "quiet")), Due 5 ]
+                    in
+                    [ effect switched, effect (switched ++ [ Answered 3 (counted 5 3 0) ]), effect (switched ++ [ Answered 3 Nothing ]) ]
+                        |> List.map waits
+                        |> Expect.equal [ Nothing, Just 1000, Just 1000 ]
             ]
         , describe "what is shown"
             [ test "each other workspace's number; none of the one on screen" <|
@@ -149,83 +165,91 @@ suite =
                     List.map (News.elsewhere news) [ [ "here", "quiet", "oskol" ], [ "here", "quiet" ], [] ] |> Expect.equal [ True, False, False ]
             , test "switched: the one left has what its bell said, the new one loses its badge" <|
                 \_ -> says (told ++ [ Left "here" 2, At (at (Just "oskol")) ]) |> Expect.equal [ 2, 0, 0 ]
-            , test "an answer asked for before the switch does not undo what the bell said" <|
-                \_ ->
-                    says (told ++ [ MenuOpened, Left "here" 0, At (at (Just "oskol")), Answered 3 (Just [ ( "here", 5 ), ( "oskol", 3 ), ( "quiet", 1 ) ]) ])
-                        |> Expect.equal [ 0, 0, 1 ]
-            , test "nor puts off the ask of the new page" <|
+            , test "an answer asked for before the switch does not undo what the bell said, named or not" <|
                 \_ ->
                     let
-                        ( _, landed ) =
-                            after (told ++ [ MenuOpened, At (at (Just "oskol")), Answered 3 (Just []) ])
+                        switch =
+                            told ++ [ MenuOpened, Left "here" 2, At (at (Just "oskol")) ]
                     in
-                    landed |> Expect.equal NoEffect
-            , test "one asked for after it is the newer" <|
-                \_ -> says (told ++ [ Left "here" 2, At (at (Just "oskol")), MenuOpened, Answered 4 (Just [ ( "here", 1 ) ]) ]) |> Expect.equal [ 1, 0, 0 ]
-            , test "two answers, the older one last" <|
-                \_ ->
-                    says (told ++ [ MenuOpened, At (at (Just "quiet")), MenuOpened, Answered 4 (Just [ ( "oskol", 1 ) ]), Answered 3 (Just [ ( "oskol", 9 ) ]) ])
-                        |> Expect.equal [ 5, 1, 0 ]
-            , test "a workspace that could not be counted, and an ask that failed, change nothing" <|
-                \_ ->
-                    [ told ++ [ MenuOpened, Answered 3 (Just [ ( "quiet", 1 ) ]) ], told ++ [ MenuOpened, Answered 3 Nothing ] ]
+                    [ switch ++ [ Answered 3 (counted 5 3 1) ], switch ++ [ Answered 3 (Just [ ( "quiet", Just 1 ) ]) ], switch ++ [ Answered 3 (counted 5 3 1), Due 5, Answered 6 (counted 1 3 1) ] ]
                         |> List.map says
-                        |> Expect.equal [ [ 0, 3, 1 ], [ 0, 3, 0 ] ]
+                        |> Expect.equal [ [ 2, 0, 1 ], [ 2, 0, 1 ], [ 1, 0, 1 ] ]
+            , test "a workspace the reader is no longer in: its number goes, and the dot" <|
+                \_ ->
+                    let
+                        ( news, _ ) =
+                            after (told ++ [ MenuOpened, Answered 3 (Just [ ( "here", Just 5 ), ( "quiet", Just 0 ) ]) ])
+                    in
+                    ( News.unread news "oskol", News.elsewhere news [ "here", "oskol", "quiet" ] ) |> Expect.equal ( 0, False )
+            , test "so does that of one left since, at the first answer asked for after" <|
+                \_ ->
+                    says (told ++ [ Left "here" 2, At (at (Just "oskol")), MenuOpened, Answered 5 (Just [ ( "oskol", Just 3 ) ]) ])
+                        |> Expect.equal [ 0, 0, 0 ]
+            , test "one that could not be counted keeps its number, as all do when an ask failed" <|
+                \_ ->
+                    [ Just [ ( "here", Nothing ), ( "oskol", Nothing ), ( "quiet", Just 1 ) ], Just [ ( "here", Nothing ), ( "oskol", Nothing ), ( "quiet", Nothing ) ], Nothing ]
+                        |> List.map (\answer -> says (told ++ [ MenuOpened, Answered 3 answer ]))
+                        |> Expect.equal [ [ 0, 3, 1 ], [ 0, 3, 0 ], [ 0, 3, 0 ] ]
+            , test "nothing counted is no failure: the next ask is at its usual time" <|
+                \_ -> effect (told ++ [ MenuOpened, Answered 3 (Just [ ( "oskol", Nothing ) ]) ]) |> waits |> Expect.equal (effect told |> waits)
+            , test "a workspace joined while an ask was on its way is said by the next, a second later" <|
+                \_ ->
+                    let
+                        joined =
+                            told ++ [ MenuOpened, At (at (Just "quiet")), Answered 3 (Just [ ( "here", Just 5 ), ( "quiet", Just 0 ) ]) ]
+                    in
+                    ( effect joined |> waits, says (joined ++ [ Due 5, Answered 5 (counted 5 4 0) ]) ) |> Expect.equal ( Just 1000, [ 5, 4, 0 ] )
             , test "somebody else signs in: nothing of the one before, nor of their ask still on its way" <|
                 \_ ->
                     let
                         bo =
                             { who = Just "bo", here = Just "x", others = True }
                     in
-                    [ told ++ [ At bo ], told ++ [ MenuOpened, At bo, Answered 3 (Just [ ( "oskol", 9 ) ]) ] ]
+                    [ told ++ [ At bo ], told ++ [ MenuOpened, At bo, Answered 3 (counted 5 9 0) ] ]
                         |> List.map says
                         |> Expect.equal [ [ 0, 0, 0 ], [ 0, 0, 0 ] ]
             ]
-        , fuzz moves "whatever comes first, the last ask's answer is what is shown" <|
+        , fuzz moves "whatever comes first, one ask at a time, and the last one's answer is what is shown" <|
             \events ->
                 let
-                    -- Every answer but the last says 99.
-                    play event ( news, sent ) =
-                        case event of
-                            Land n ->
-                                case List.drop (modBy (max 1 (List.length sent)) n) sent |> List.head of
-                                    Just number ->
-                                        ( News.step (Answered number (Just [ ( "a", 99 ), ( "b", 99 ) ])) news |> Tuple.first, List.filter ((/=) number) sent )
+                    -- Every answer but the last says 99, and names what the last does not.
+                    play event ( news, sent, most ) =
+                        case ( event, sent ) of
+                            ( Land, number :: rest ) ->
+                                ( News.step (Answered number (Just [ ( "a", Just 99 ), ( "b", Just 99 ), ( "gone", Just 99 ) ])) news |> Tuple.first, rest, most )
 
-                                    Nothing ->
-                                        ( news, sent )
+                            ( Land, [] ) ->
+                                ( news, sent, most )
 
-                            Do it ->
+                            ( Do it, _ ) ->
                                 case News.step it news of
                                     ( next, Ask number ) ->
-                                        ( next, sent ++ [ number ] )
+                                        ( next, sent ++ [ number ], max most (List.length sent + 1) )
 
                                     ( next, _ ) ->
-                                        ( next, sent )
+                                        ( next, sent, most )
 
-                    ( mixed, pending ) =
-                        List.foldl play (after [ At (at (Just "c")) ] |> (\( news, _ ) -> ( news, [] ))) events
+                    ( mixed, pending, atOnce ) =
+                        List.foldl play (after [ At (at (Just "c")) ] |> (\( news, _ ) -> ( news, [], 0 ))) (events ++ [ Land ])
 
                     ( ready, last ) =
-                        -- (the page moved, so nothing of before is waited for)
                         run [ Looked False, At (at (Just "d")), Looked True ] mixed
                 in
-                case last of
-                    Ask number ->
-                        List.foldl (\old news -> News.step (Answered old (Just [ ( "a", 99 ), ( "b", 99 ) ])) news |> Tuple.first)
-                            (News.step (Answered number (Just [ ( "a", 1 ), ( "b", 2 ) ])) ready |> Tuple.first)
-                            pending
-                            |> (\news -> List.map (News.unread news) [ "a", "b" ])
-                            |> Expect.equal [ 1, 2 ]
+                case ( pending, last ) of
+                    ( [], Ask number ) ->
+                        News.step (Answered number (Just [ ( "a", Just 1 ), ( "b", Just 2 ) ])) ready
+                            |> Tuple.first
+                            |> (\news -> ( List.map (News.unread news) [ "a", "b", "gone" ], atOnce <= 1 ))
+                            |> Expect.equal ( [ 1, 2, 0 ], True )
 
                     _ ->
-                        Expect.fail "asks as the tab is seen again"
+                        Expect.fail "asks as the tab is seen again, nothing else on its way"
         ]
 
 
 type Move
     = Do Event
-    | Land Int
+    | Land
 
 
 moves : Fuzz.Fuzzer (List Move)
@@ -233,11 +257,11 @@ moves =
     Fuzz.listOfLengthBetween 0
         25
         (Fuzz.oneOf
-            [ Fuzz.map Land (Fuzz.intRange 0 5)
+            [ Fuzz.constant Land
             , Fuzz.constant (Do MenuOpened)
             , Fuzz.map (Looked >> Do) Fuzz.bool
             , Fuzz.map (Due >> Do) (Fuzz.intRange 1 12)
             , Fuzz.map (\here -> Do (At (at here))) (Fuzz.oneOfValues [ Just "a", Just "b", Just "c", Nothing ])
-            , Fuzz.map2 (\slug n -> Do (Left slug n)) (Fuzz.oneOfValues [ "a", "b" ]) (Fuzz.intRange 0 3)
+            , Fuzz.map2 (\slug n -> Do (Left slug n)) (Fuzz.oneOfValues [ "a", "b", "gone" ]) (Fuzz.intRange 0 3)
             ]
         )

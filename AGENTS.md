@@ -288,6 +288,7 @@ lib/aveline/workspaces/          rules, member_rules and member_refusal (pure), 
                                  logo_rules and logo_refusal (pure), logos (store), logo_doors (a workspace's logo),
                                  place, invite, member, member_event, logo_change, new_workspace, schemas
 lib/aveline/limiter.ex           the rate limiter's process; limiter/rules.ex (pure), bucket
+lib/aveline/slots.ex             how many of one kind of work a node does at once (docs searches, news counts)
 lib/aveline/mail.ex, mailer.ex   the sign-in mail; mail/off.ex (no mail), mail/last_login.ex (dev)
 lib/aveline/release.ex           operator tasks (dry runs unless write: true): migrate, doctor, sign_in_link,
                                  create_workspace, mint_deployer, grant, revoke, move_files, sweep_files;

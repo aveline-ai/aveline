@@ -51,7 +51,10 @@ a door that needs an account is `401 signed_out`.
 `GET /papi/me/news` (`Aveline.Chat.News`): for each workspace the reader
 holds a role in as they ask, and no other, how many things its bell has
 for them: the `unread` that workspace's `GET /bell` says, the agents'
-part included (one definition: `Aveline.Chat.People.bell_unread/2`). The
+part included (one definition: `Aveline.Chat.People.bell_unread/2`).
+Every one of them is named: `unread` is `null` for one that could not be
+counted this time (not 0: what was known of it still stands), and a
+workspace not named is one the reader is not in. The
 switcher's badges are drawn from it. A person's door only: signed out,
 and an agent's key, are `401 signed_out`, and `/api` has none.
 
@@ -60,9 +63,14 @@ It costs one workspace's count after another, on one connection: about
 workspaces: 0.55 to 0.75 s an ask, on a laptop's Postgres). So it is
 bounded: half a second a statement (a workspace's count is a few), no
 workspace begun past two seconds, 20 asks a minute an account (`429
-rate_limited`). A workspace that could not be counted in
-that, or whose count failed, is not in the answer (it is not 0), and the
-others are; who is counted first changes every minute.
+rate_limited`). A workspace not counted in that, or whose count failed, is
+`null` and the others stand; who is counted first changes every minute.
+And two asks count at once on a node (`Aveline.Slots`): one more waits for
+nothing and is answered with `null` for all, so however many ask, the
+pool's other connections are the chat's. Measured with 50 asks at once on
+a pool of 10, beside small queries from 16 loops: without that limit their
+p95 was 135 to 169 ms (20 workspaces at 30 ms a count) and 0.9 to 1.5 s (5
+at 300 ms, up to 48 of 629 refused); with it 0.7 to 1.1 ms and none refused.
 
 ### The default workspace
 

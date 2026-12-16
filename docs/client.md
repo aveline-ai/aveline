@@ -210,9 +210,13 @@ after each answer, plus up to ten seconds that differ by reader; after a
 failure twice as long each time, half an hour at most, and nothing is
 said. Never while the tab is hidden, outside a workspace, or by a reader
 with one workspace. So what is read in another tab shows within about a
-minute. Asks are numbered, as `Workspace.Pins` does: an answer older than
-one taken is dropped, and the workspace just left keeps what its own bell
-said until an ask sent after that is answered. Tests: `NewsTest`,
+minute. One ask is on its way at a time; when the reader has moved since it
+was sent, the next follows a second after its answer. A workspace the
+answer says `null` of keeps the number it had; one it does not name is one
+the reader is no longer in, and its badge goes (its row stays until the
+page is loaded again, and leads home, which says they are no longer a
+member). The workspace just left keeps what its own bell said until an ask
+sent after that is answered. Tests: `NewsTest`,
 `ShellTest` ("news in another workspace"), playwright/test-team.
 
 ## Every section's frame (`Ui.TwoPane`)

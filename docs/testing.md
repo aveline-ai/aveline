@@ -396,7 +396,8 @@ leave; at 1024 the row is all six sections, under it (1023, 900, 768) the slim b
 browser home with one line; news in another workspace: the switcher's dot
 and the row's badge (the number that workspace's bell says), nothing moved
 by either, gone once switched to, there again on leaving, and on a clock of
-the smoke's the ask a minute, none while the tab is hidden. The lane's server runs `SIGNUP=open` (one
+the smoke's the ask a minute, none while the tab is hidden; a person
+removed from a workspace with another's page open loses its badge. The lane's server runs `SIGNUP=open` (one
 server a lane; a setting per smoke would need a server per smoke), so the
 sign-up proves the flow and the held link, not an invite-only instance
 (the server's tests do). `bin/smokes-for` picks it when
