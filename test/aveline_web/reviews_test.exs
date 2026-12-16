@@ -98,7 +98,7 @@ defmodule AvelineWeb.ReviewsTest do
 
       assert said["body"] ==
                "Review of the mocks in message #{a.grid}\n" <>
-                 "1. picked | cell: \"Calm\" / \"Home\" | no note\n" <>
+                 "1. picked | variant: \"Calm\" | all 2 pages\n" <>
                  "2. not picked | cell: \"Bold\" / \"Settings\" | note: \"Too loud for a settings page\"\n" <>
                  "3. picked | cell: \"Calm\" / \"Settings\" | note: \"This one\"\n" <>
                  "Comment (the reviewer's words, 1 line):\n" <>
@@ -637,7 +637,8 @@ defmodule AvelineWeb.ReviewsTest do
         grid_message_id: a.grid,
         items: [],
         comment: "Once.",
-        draft_id: "draft-race-0001"
+        draft_id: "draft-race-0001",
+        whole: []
       }
 
       post = fn body -> fn -> {:ok, Aveline.Chat.Store.Messages.post(a.ws.scope, draft.(body))} end end
@@ -891,6 +892,7 @@ defmodule AvelineWeb.ReviewsTest do
         grid_message_id: b.grid,
         comment: nil,
         draft_id: nil,
+        whole: [],
         items: [
           %Aveline.Chat.Reviews.Review.Item{
             variant: 0,
