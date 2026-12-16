@@ -44,7 +44,7 @@ config =
 
 context : Docs.Context
 context =
-    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, seen = True }
+    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True }
 
 
 step : Msg -> Docs.Model -> Docs.Model
@@ -86,7 +86,7 @@ start at =
     Docs.init context at
         |> Tuple.first
         |> step (GotTags (Ok theTags))
-        |> step (ViewsMsg (V.GotViews (Ok ( [ view "api" "API" [ "area:api" ], view "runs" "Runbooks" [ "runbook" ] ], Just 30 ))))
+        |> step (ViewsMsg (V.GotViews (Ok { views = [ view "api" "API" [ "area:api" ], view "runs" "Runbooks" [ "runbook" ] ], total = Just 30, pins = { at = 0, found = [] } })))
 
 
 item : Docs.Item
@@ -98,7 +98,7 @@ item =
 -}
 answer : List Docs.Item -> Maybe Tally -> Docs.Model -> Docs.Model
 answer items tally model =
-    step (GotList model.asked False (Ok { docs = items, more = Nothing, answers = [], tally = tally, view = Nothing })) model
+    step (GotList model.asked False (Ok { docs = items, more = Nothing, answers = [], pins = Nothing, tally = tally, view = Nothing })) model
 
 
 counts : Int -> Int -> Maybe Tally
@@ -179,7 +179,7 @@ now, or is gone: what another page's edit leaves.
 -}
 viewsNow : List V.View -> Docs.Model -> Docs.Model
 viewsNow views =
-    step (ViewsMsg (V.GotViews (Ok ( views, Just 30 ))))
+    step (ViewsMsg (V.GotViews (Ok { views = views, total = Just 30, pins = { at = 0, found = [] } })))
 
 
 oneFilter : Test
@@ -226,7 +226,7 @@ oneFilter =
             \_ ->
                 let
                     told =
-                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, answers = [], tally = counts 2 2, view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
+                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, answers = [], pins = Nothing, tally = counts 2 2, view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
                 in
                 Expect.all
                     [ named "The API"
@@ -328,7 +328,7 @@ tags =
                 in
                 Expect.all
                     [ rail >> Query.find [ id "av-docs-rows" ] >> Query.has [ aria "busy" "true", text "Deploys" ]
-                    , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, answers = [], tally = Nothing, view = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
+                    , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
                     , answer [] (counts 0 30) >> rail >> Query.find [ id "av-docs-none" ] >> Query.has [ text "No doc matches." ]
                     ]
                     asked
@@ -495,9 +495,9 @@ viewsMenu =
                         start DocList |> step OpenViews
                 in
                 Expect.all
-                    [ .menu >> Expect.equal (Menus.ViewsOpen 0)
-                    , step (MenuKey Up) >> .menu >> Expect.equal (Menus.ViewsOpen 3)
-                    , step (MenuKey (Letter "r")) >> .menu >> Expect.equal (Menus.ViewsOpen 2)
+                    [ .menu >> Expect.equal (Menus.ViewsOpen { at = 0, pin = False })
+                    , step (MenuKey Up) >> .menu >> Expect.equal (Menus.ViewsOpen { at = 3, pin = False })
+                    , step (MenuKey (Letter "r")) >> .menu >> Expect.equal (Menus.ViewsOpen { at = 2, pin = False })
                     , step (MenuKey Down) >> goes (MenuKey Press) >> Expect.equal (Just "/workspace/docs?view=api")
                     , step (MenuKey Away) >> missing "av-views-menu"
                     ]
@@ -508,7 +508,7 @@ viewsMenu =
                     narrowed =
                         start DocList |> step (Filter "decision") |> step OpenViews
                 in
-                case Menus.choices narrowed.views narrowed.viewSlug of
+                case Menus.choices narrowed.views narrowed.viewPins narrowed.viewSlug of
                     first :: _ ->
                         narrowed |> step (PickView first) |> .filter |> Expect.equal []
 
@@ -700,7 +700,7 @@ again =
             \_ ->
                 let
                     pick m =
-                        Menus.choices m.views m.viewSlug |> List.filter .current |> List.head |> Maybe.map (\c -> (step (PickView c) m).asked - m.asked)
+                        Menus.choices m.views m.viewPins m.viewSlug |> List.filter .current |> List.head |> Maybe.map (\c -> (step (PickView c) m).asked - m.asked)
                 in
                 Expect.all
                     [ \_ -> failed (DocView "api" Nothing) |> pick |> Expect.equal (Just 1)

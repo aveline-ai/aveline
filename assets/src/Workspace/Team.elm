@@ -1,4 +1,4 @@
-module Workspace.Team exposing (Event, Member, Model, Msg(..), Out(..), contentView, eventWords, init, railView, refresh, show, update)
+module Workspace.Team exposing (Event, Member, Model, Msg(..), Out(..), contentView, eventWords, init, lost, railView, refresh, show, update)
 
 {-| Team (`<base>/team`, `<base>/team/<user id>`), a section on the shared
 frame (`Ui.TwoPane`): the rail lists the workspace's members (name, role,
@@ -481,3 +481,19 @@ historyView ctx model =
 
         _ ->
             []
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe String
+lost msg =
+    case msg of
+        Done r ->
+            Api.lost "a member was not changed" r
+
+        LeftIt r ->
+            Api.lost "you did not leave" r
+
+        _ ->
+            Nothing

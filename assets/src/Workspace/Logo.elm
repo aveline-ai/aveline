@@ -1,4 +1,4 @@
-module Workspace.Logo exposing (Model, Msg, heard, init, update, view)
+module Workspace.Logo exposing (Model, Msg(..), heard, init, lost, update, view)
 
 {-| The settings' "Workspace" panel, an owner's: the workspace's logo (the
 small square shown wherever the workspace is: the switcher, home's list).
@@ -213,3 +213,16 @@ factsLine now load =
 
                 _ ->
                     "No logo yet: Aveline's mark stands in."
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe String
+lost msg =
+    case msg of
+        Changed r ->
+            Api.lost "the logo was not changed" r
+
+        _ ->
+            Nothing

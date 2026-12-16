@@ -106,6 +106,33 @@ async function section(page, key) {
   }
 }
 
+// The page reads the threads again (`cause`); the server answers at once,
+// and the page has the answer when the returned function is called.
+async function lateList(page, slug, cause) {
+  const at = (url) => url.pathname === `/papi/workspaces/${slug}`;
+  let letGo;
+  const gate = new Promise((done) => (letGo = done));
+  let read = 0;
+  let came = 0;
+  const handler = async (route) => {
+    const response = await route.fetch();
+    read += 1;
+    await gate;
+    await route.fulfill({ response });
+    came += 1;
+  };
+  await page.route(at, handler);
+  await cause();
+  await until("the list to be read", async () => read > 0);
+  return async () => {
+    letGo();
+    await until("the late list", async () => came === read);
+    await page.unroute(at, handler);
+    // Two frames: drawn, if it were to be.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+}
+
 async function main() {
   await serverUp();
   const browser = await launch();
@@ -233,14 +260,20 @@ async function main() {
     const memberRow = owner.page.locator(".av-member-row", { hasText: memberName });
     await memberRow.click();
     await owner.page.waitForSelector("#av-member-promote");
+    const asMember = await lateList(member.page, ws.slug, () => deployer("POST", "/approvals", { thread_id: threadId, title: "Another", body: "b", ref: "another" }));
     await owner.page.click("#av-member-promote");
     await member.page.waitForSelector(`#av-ship-${cardId}`, { timeout: 8000 });
     check(true, "promoted: the member's Ship it appears live");
+    await asMember();
+    check((await member.page.locator(`#av-ship-${cardId}`).count()) === 1, "and a list read before it, come after, does not take it away");
     await shoot(member.page, "05-member-promoted-live");
     await owner.page.waitForSelector("#av-member-demote");
+    const asOwner = await lateList(member.page, ws.slug, () => deployer("POST", "/approvals", { thread_id: threadId, title: "A third", body: "b", ref: "a-third" }));
     await owner.page.click("#av-member-demote");
     await until("Ship it to go", async () => (await member.page.locator(`#av-ship-${cardId}`).count()) === 0);
     check(true, "demoted: it goes, live");
+    await asOwner();
+    check((await member.page.locator(`#av-ship-${cardId}`).count()) === 0, "nor does a late one bring it back");
 
     // ---- The member's own agent: asked, approved, revealed once, used.
     await member.page.goto(`${base}/w/${ws.slug}/settings`);

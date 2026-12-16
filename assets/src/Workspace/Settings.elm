@@ -1,4 +1,4 @@
-module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), forgetShown, init, logoChanged, panels, refreshAgents, update, view, visiblePanels)
+module Workspace.Settings exposing (Model, Msg(..), Out(..), Panel(..), forgetShown, init, logoChanged, lost, panels, refreshAgents, update, view, visiblePanels)
 
 {-| A workspace's settings (`<base>/settings`, reached from the account
 menu): one column of titled panels, in the order of `panels`, the one list
@@ -306,3 +306,31 @@ panelView who model panel =
                 _ ->
                     Html.text ""
             ]
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe String
+lost msg =
+    case msg of
+        DeployerMsg m ->
+            DeployerKey.lost m
+
+        MineMsg m ->
+            AgentPanel.lost m
+
+        InvitesMsg m ->
+            Invites.lost m
+
+        ConnectionsMsg m ->
+            Conns.lost m
+
+        LogoMsg m ->
+            Logo.lost m
+
+        GotRevoked r ->
+            Api.lost "the agents' keys were not revoked" r
+
+        _ ->
+            Nothing

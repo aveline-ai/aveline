@@ -260,6 +260,8 @@ type Key
     | Up
     | Home
     | End
+    | Right
+    | Left
     | Press
     | Letter String
     | Away
@@ -286,6 +288,12 @@ move key n at =
 
             End ->
                 Just (n - 1)
+
+            Right ->
+                at
+
+            Left ->
+                at
 
             Press ->
                 at

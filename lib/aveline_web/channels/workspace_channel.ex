@@ -6,7 +6,7 @@ defmodule AvelineWeb.WorkspaceChannel do
   (`card`), the agent's status (`status`), a rename (`thread`), reactions
   and typing; `w:<workspace id>:lobby` pushes `activity`, one line per
   message anywhere in the workspace (and per archive, status, withdrawal
-  and release), and to the reader's own lobby channels `read`, `pinned`
+  and release), and to the reader's own lobby channels `read`, `pinned`, `doc_pinned`
   and `note` (`reader:<workspace id>:<user id>` on the PubSub). Every
   broadcast names its workspace, so one workspace never reaches
   another's page.

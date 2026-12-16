@@ -302,8 +302,8 @@ lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
                                  address_rules (pure); connections, store (scoped), dial, guard, runner, runs
 lib/aveline/docs.ex, docs/       docs (lifted from the Workshop): the doors; rules, commands, refusal, json,
-                                 search_rules, sections (pure); version, tag, view (the facts); store,
-                                 store/tags, search, views, links (scoped stores), search_slots
+                                 search_rules, pin_rules, sections (pure); version, tag, view (the facts); store,
+                                 store/tags, search, views, links, pins (scoped stores), search_slots
 lib/aveline/agents.ex, agents/   agent keys: by_key, mint_deployer; rules, builder_rules and refusal (pure),
                                  doors, builders (store), my_agent_doors ("My agent"), agent, request
 lib/aveline/skills.ex, skills/   a workspace's skills, sent up by its deployer (docs/api.md, "Skills"): the doors;
@@ -324,7 +324,7 @@ lib/aveline_web/                 envelope, unknown, shell, title, who, session_c
                                  api/skills, ...)
 assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
-                                 Username,Dialog,Focus,Logo} (Shell: the plain bar or a workspace's frame; Topbar and
+                                 Username,Dialog,Focus,Logo,Pin} (Shell: the plain bar or a workspace's frame; Topbar and
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,

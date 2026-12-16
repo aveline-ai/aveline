@@ -50,9 +50,9 @@ searched items answers =
     Page.init Config.defaults (Route.Docs DocList)
         |> Tuple.first
         |> step (Tick (Time.millisToPosix now))
-        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+        |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
         |> step (DocsMsg (Docs.Typed "approves deploy"))
-        |> step (DocsMsg (Docs.GotList 1 False (Ok { docs = items, more = Nothing, answers = answers, tally = Nothing, view = Nothing })))
+        |> step (DocsMsg (Docs.GotList 1 False (Ok { docs = items, more = Nothing, answers = answers, pins = Nothing, tally = Nothing, view = Nothing })))
         |> Page.view
         |> Query.fromHtml
 
@@ -189,7 +189,7 @@ pause =
                         Page.init Config.defaults (Route.Docs DocList)
                             |> Tuple.first
                             |> step (Tick (Time.millisToPosix now))
-                            |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+                            |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
                             |> step (DocsMsg (Docs.Typed "a"))
                             |> step (DocsMsg (Docs.Typed "ap"))
                             |> step (DocsMsg (Docs.Typed "app"))
@@ -199,7 +199,7 @@ pause =
                 Expect.all
                     [ \_ ->
                         typed
-                            |> step (DocsMsg (Docs.GotList 2 False (Ok { docs = [ row ], more = Nothing, answers = [], tally = Nothing, view = Nothing })))
+                            |> step (DocsMsg (Docs.GotList 2 False (Ok { docs = [ row ], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })))
                             |> Page.view
                             |> Query.fromHtml
                             |> Query.findAll [ id "av-doc-row-shipping" ]
@@ -207,7 +207,7 @@ pause =
                     , \_ ->
                         typed
                             |> step (DocsMsg (Docs.Settled 3))
-                            |> step (DocsMsg (Docs.GotList 3 False (Ok { docs = [ row ], more = Nothing, answers = [], tally = Nothing, view = Nothing })))
+                            |> step (DocsMsg (Docs.GotList 3 False (Ok { docs = [ row ], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })))
                             |> Page.view
                             |> Query.fromHtml
                             |> Query.findAll [ id "av-doc-row-shipping" ]

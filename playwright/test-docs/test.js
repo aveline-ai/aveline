@@ -19,7 +19,13 @@
 // doc of it is read (back and forward, and a reload), Save as view, Manage
 // tags and its way back. Then a board's cards moved (`moves`, below), by
 // mouse at 1280 and by finger at 390, and a board that follows another
-// person and an agent (`live`). Then what the tab asks before it
+// person and an agent (`live`). Then the reader's own pins (`pins`, below),
+// at both widths, on 31 docs: a doc from the second page and one open, two
+// views (by key in the menu), as drawn from the first paint after a reload,
+// live in a second tab, never to a second person or an agent, and a press
+// that fails put back and said. Then answers that come late (`late`, below):
+// a board changed between its reading and the lobby's join, a list from
+// before a press, and one workspace's in the next. Then what the tab asks before it
 // closes for (`guards`, below), and where a file can be dropped (`drops`).
 // Then Skills (`skills`, below): an owner at
 // 1280, a member at 390 and a stranger; the deployer syncs two skills
@@ -1133,6 +1139,9 @@ async function live(browser, width) {
   let cut = false;
   const sockets = new Set();
   page.on("request", (r) => r.url().includes("/docs-board") && (reads += 1));
+  // What the page asks for as it opens: each once.
+  const opening = [];
+  page.on("request", (r) => /\/(doc-views|doc-tags|docs-board|docs)(\?|$)/.test(r.url()) && r.url().includes("/papi/") && opening.push(r.url().split("/").pop().split("?")[0]));
   await page.routeWebSocket(/\/socket\//, (ws) => {
     if (cut) return ws.close();
     ws.connectToServer();
@@ -1164,6 +1173,8 @@ async function live(browser, width) {
     }
   };
   await settled();
+  // The board alone is read again when the lobby was joined while it was on its way.
+  check([...opening].sort().join().replace("docs-board,docs-board", "docs-board") === "doc-tags,doc-views,docs,docs-board", `opening a board reads the views, the tags and the list once, the board at most twice (${opening.join()})`);
 
   // Of the other's: a column grown by More, the page scrolled, a card with
   // the focus, and what is on screen the same element after.
@@ -1358,6 +1369,334 @@ async function live(browser, width) {
 // A file dragged over the page, and dropped, as the browser does it (a file
 // of this machine): a thread being written takes it; everywhere else there
 // is no "Drop images", and the page is still there after.
+// ---- The reader's own pins (docs/client.md, "Pins"): a doc's and a view's.
+async function pins(browser, width) {
+  console.log(`walk pins ${width}`);
+  const touch = width < 600;
+  const id = `${Date.now().toString(36)}${width}`;
+  const reader = await browserFor(browser, width, `pins-${id}@example.test`, touch);
+  const { page } = reader;
+  const slug = (await papi(reader, "POST", "/papi/workspaces", { name: `Pins ${id}` })).workspace.slug;
+  reader.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+  const W = `/papi/workspaces/${slug}`;
+  const other = await browserFor(browser, width, `pins-b-${id}@example.test`, touch);
+  psql(database, `INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) SELECT w.id, u.id, 'member', now(), now() FROM workspaces w, users u WHERE w.slug = '${slug}' AND u.email = 'pins-b-${id}@example.test'`);
+  const key = (await papi(reader, "POST", `${W}/agents/deployer`, {})).key;
+  psql(
+    database,
+    `INSERT INTO docs (id, workspace_id, base_id, version, slug, title, body, tags, why, actor_kind, inserted_at)
+     SELECT nextval('docs_id_seq'), w.id, currval('docs_id_seq'), 1, 'd' || g, 'Doc ' || g, 'b', '{}', 'w', 'library', now() AT TIME ZONE 'UTC' - make_interval(hours => g)
+     FROM workspaces w, generate_series(1, 30) g WHERE w.slug = '${slug}'`,
+  );
+  for (const name of ["First", "Second", "Third"]) await papi(reader, "POST", `${W}/doc-views`, { name, tags: [] });
+
+  const rows = (p) => p.locator("#av-docs-rows .av-doc-row").evaluateAll((all) => all.map((e) => e.id.replace("av-doc-row-", "")));
+  const menu = (p) => p.locator("#av-views-menu [role=menuitem]").evaluateAll((all) => all.map((e) => e.textContent.replace(/\d+$/, "").trim()).filter((t) => t !== "New view"));
+  const focused = (p) => p.evaluate(() => document.activeElement.id);
+  const leads = (p, want) => until(`${want} to lead`, async () => (await rows(p)).slice(0, want.length).join() === want.join());
+  const open = async (p, rest = "") => {
+    await p.goto(`${base}/w/${slug}/docs${rest}`);
+    await p.waitForSelector("#av-docs-rows .av-doc-item");
+  };
+
+  // Another tab of the same person, and the other person, watch.
+  const tab = await reader.ctx.newPage();
+  await open(tab);
+  await open(other.page);
+  await open(page);
+  const plain = await rows(page);
+
+  // From the second page of the list: the row goes to the top, once, with
+  // the focus on its pin and the scroll where it was.
+  while (!(await page.locator("#av-doc-row-d28").count())) {
+    const had = (await rows(page)).length;
+    await page.click("#av-docs-more");
+    await until("the next page", async () => (await rows(page)).length > had);
+  }
+  const body = () => page.locator("#av-doc-row-d28").evaluate((e) => { let n = e; while (n && !(n.scrollHeight > n.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(n).overflowY))) n = n.parentElement; return (n || document.scrollingElement).scrollTop; });
+  await page.locator("#av-doc-row-d28").scrollIntoViewIfNeeded();
+  const before = await body();
+  if (!touch) await page.hover("#av-doc-row-d28");
+  await page.click("#av-doc-pin-d28");
+  await leads(page, ["d28", "orientation"]);
+  check((await rows(page)).filter((s) => s === "d28").length === 1, "a doc pinned from the second page leads the list, and is there once");
+  await until("the focus on its pin", async () => (await focused(page)) === "av-doc-pin-d28");
+  // Off the top by at most the row that left (the browser may hold what is in sight).
+  check(before > 0 && Math.abs((await body()) - before) <= 90, `the focus goes with its pin and the list stays scrolled (${before}, ${await body()})`);
+  check((await page.getAttribute("#av-doc-pin-d28", "aria-pressed")) === "true", "and its pin says pressed");
+
+  // An open doc's, beside Edit.
+  await page.goto(`${base}/w/${slug}/docs/d3`);
+  await page.click("#av-doc-pin");
+  await until("the open doc's pin on", async () => (await page.getAttribute("#av-doc-pin", "aria-pressed")) === "true");
+  await leads(tab, ["d28", "d3", "orientation"]);
+  check(true, "an open doc is pinned beside Edit, and the person's other tab follows, live");
+
+  // An edit moves neither.
+  const d28 = (await papi(reader, "GET", `${W}/docs/d28`)).doc;
+  await papi(reader, "POST", `${W}/docs/d28`, { base: d28.version, why: "Edit it", body: "c" });
+  const d3 = (await papi(reader, "GET", `${W}/docs/d3`)).doc;
+  await papi(reader, "POST", `${W}/docs/d3`, { base: d3.version, why: "Edit it", body: "c" });
+
+  // A reload: as pinned from the first row drawn.
+  await page.addInitScript(() => {
+    window.firsts = [];
+    new MutationObserver(() => {
+      const row = document.querySelector("#av-docs-rows .av-doc-row");
+      if (row && window.firsts.at(-1) !== row.id) window.firsts.push(row.id);
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["id"] });
+  });
+  await open(page);
+  await leads(page, ["d28", "d3", "orientation"]);
+  check((await page.evaluate(() => window.firsts.join())) === "av-doc-row-d28", "after a reload the pinned lead from the first paint, an edited one in its place");
+  await shoot(page, `pins-${width}-01-list`);
+
+  // A search: its own order, the pin still shown.
+  await page.fill("#av-docs-q", "doc 3");
+  await until("the search's rows", async () => (await rows(page)).length < 10);
+  check((await page.getAttribute("#av-doc-pin-d3", "aria-pressed")) === "true", "a search's rows show which are pinned");
+  await page.fill("#av-docs-q", "");
+  await leads(page, ["d28", "d3", "orientation"]);
+
+  // A view, by key: Right to its pin, Space; the menu stays, on that row.
+  await page.focus("#av-views-button");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#av-views-menu");
+  for (const k of ["ArrowDown", "ArrowDown", "ArrowDown"]) await page.keyboard.press(k);
+  await page.keyboard.press("ArrowRight");
+  await until("the focus on the third view's pin", async () => (await focused(page)) === "av-views-pin-third");
+  await page.keyboard.press("Space");
+  await until("the pinned view first", async () => (await menu(page)).join() === "All docs,Third,First,Second");
+  await until("the focus still on it", async () => (await focused(page)) === "av-views-pin-third");
+  check((await page.getAttribute("#av-views-pin-third", "aria-checked")) === "true", "a view is pinned by key and leads the menu, under All docs, the focus with it");
+  await shoot(page, `pins-${width}-02-menu`);
+  await page.keyboard.press("ArrowDown");
+  await until("the next row's pin", async () => (await focused(page)) === "av-views-pin-first");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-views-menu", { state: "detached" });
+  await until("the focus back on the button", async () => (await focused(page)) === "av-views-button");
+  check(true, "and the arrows and Escape go on as they did");
+
+  // The open view's, beside its name.
+  await open(page, "?view=third");
+  await page.waitForSelector("#av-view-pin.is-on");
+  await open(page, "?view=second");
+  await page.click("#av-view-pin");
+  await page.waitForSelector("#av-view-pin.is-on");
+  await tab.click("#av-views-button");
+  await until("the other tab's menu", async () => (await menu(tab)).join() === "All docs,Third,Second,First");
+  check(true, "an open view is pinned beside its name, and the other tab's menu follows");
+
+  // Nobody else: not live, not read, not an agent.
+  check((await rows(other.page)).join() === plain.join(), "the second person's open page did not move");
+  await open(other.page);
+  check((await other.page.locator(".av-doc-item .av-pin.is-on").count()) === 0 && (await rows(other.page)).at(0) === "orientation", "and they see no pin of hers");
+  await other.page.click("#av-views-button");
+  await other.page.waitForSelector("#av-views-menu");
+  await until("the second person's menu in the views' own order", async () => (await menu(other.page)).join() === "All docs,First,Second,Third");
+  check((await other.page.locator("#av-views-menu .av-pin.is-on").count()) === 0, "nor in the menu");
+  const heard = await (await fetch(`${base}/api/workspaces/${slug}/agent/docs`, { headers: { authorization: `Bearer ${key}` } })).text();
+  check(/"d3"/.test(heard) && !/pin/i.test(heard), "an agent's list of docs has no word of pins");
+
+  // Refused: as it was, and said.
+  await open(page);
+  await leads(page, ["d28", "d3", "orientation"]);
+  await page.route("**/docs/d3/unpin", (route) => route.abort());
+  await page.click("#av-doc-pin-d3");
+  await until("why", async () => /Still pinned\. Lost the connection/.test(await page.textContent("#av-pin-said")));
+  await leads(page, ["d28", "d3", "orientation"]);
+  await until("the focus back on its pin", async () => (await focused(page)) === "av-doc-pin-d3");
+  check(true, "a press that fails is put back in its place, and said, the focus still on its pin");
+  await shoot(page, `pins-${width}-03-failed`);
+  await page.click("#av-pin-said-close");
+  await page.unroute("**/docs/d3/unpin");
+  for (const s of ["d28", "d3"]) {
+    await page.click(`#av-doc-pin-${s}`);
+    await page.waitForSelector(`#av-doc-pin-${s}.is-on`, { state: "detached" });
+  }
+  await leads(tab, ["orientation"]);
+  check((await rows(page))[0] === "orientation", "unpinned, the list is as it was for everybody");
+
+  for (const who of [reader, other]) {
+    check(who.errors.length === 0, `no page errors (${who.errors.join(" | ")})`);
+    await who.ctx.close();
+  }
+}
+
+// ---- Answers that come late: each was read by the server before something
+// that the page has drawn since.
+async function late(browser) {
+  console.log("walk late");
+  const id = Date.now().toString(36);
+  const reader = await browserFor(browser, 1280, `late-${id}@example.test`);
+  const { page } = reader;
+  const here = [];
+  for (const name of ["Birch", "Cedar"]) here.push((await papi(reader, "POST", "/papi/workspaces", { name: `${name} ${id}` })).workspace.slug);
+  const [a, b] = here;
+  reader.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+  const A = `/papi/workspaces/${a}`;
+  const member = await browserFor(browser, 1280, `acorn-${id}@example.test`);
+  await member.ctx.close();
+  psql(database, `INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) SELECT w.id, u.id, 'member', now(), now() FROM workspaces w, users u WHERE w.slug = '${a}' AND u.email = 'acorn-${id}@example.test'`);
+  psql(database, `UPDATE users SET username = 'acorn${id.slice(-6)}' WHERE email = 'acorn-${id}@example.test'`);
+  const key = (await papi(reader, "POST", `${A}/agents/deployer`, {})).key;
+  const said = await fetch(`${base}/api/workspaces/${a}/agent/messages`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ title: "Acorn", text: "Acorn" }) });
+  check(said.ok, "a thread in the first workspace");
+  for (const [i, v] of ["todo", "done"].entries()) await papi(reader, "POST", `${A}/doc-tags`, { slug: `stage:${v}`, description: v, position: i + 1 });
+  for (const title of ["Acorn one", "Acorn two"]) await papi(reader, "POST", `${A}/docs`, { title, body: "b", why: "w", tags: ["stage:todo"] });
+  await papi(reader, "POST", `${A}/doc-views`, { name: "Stages", tags: [], group_by: "stage", layout: "board" });
+
+  // The server answers at once; the page has it when it is let go.
+  const hold = async (pattern) => {
+    let release;
+    const gate = new Promise((done) => (release = done));
+    const read = [];
+    let left = 0;
+    const handler = async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      left += 1;
+      const response = await route.fetch();
+      read.push(route.request().url());
+      await gate;
+      await route.fulfill({ response });
+      left -= 1;
+    };
+    await page.route(pattern, handler);
+    return {
+      read,
+      letGo: async () => {
+        release();
+        await until("the late answers", async () => left === 0);
+        await page.unroute(pattern, handler);
+        // Two frames: drawn, if it were to be.
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      },
+    };
+  };
+
+  // The board is read, somebody moves a card, the lobby is joined, the
+  // board's answer comes: the card is where it was moved to.
+  let open = false;
+  let joined = false;
+  const kept = [];
+  await page.routeWebSocket(/\/socket\//, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => (open ? server.send(m) : kept.push(() => server.send(m))));
+    server.onMessage((m) => {
+      if (/lobby/.test(String(m)) && /"status":"ok"/.test(String(m))) joined = true;
+      ws.send(m);
+    });
+  });
+  const board = await hold("**/docs-board?**");
+  await page.goto(`${base}/w/${a}/docs?view=stages`);
+  await until("the board to be read", async () => board.read.length === 1);
+  const one = (await papi(reader, "GET", `${A}/docs/acorn-one`)).doc;
+  await papi(reader, "POST", `${A}/docs/acorn-one`, { base: one.version, why: "Done", tags: ["stage:done"] });
+  open = true;
+  kept.forEach((send) => send());
+  await until("the lobby to be joined", async () => joined);
+  await board.letGo();
+  await page.waitForSelector("#av-board");
+  await until("the card where it is now", async () => /Acorn one/.test(await page.textContent('[id="av-board-col-stage:done"]')));
+  check(true, "a board overtaken by a move as it opened is read once more");
+
+  // A list read before a press, come after its answer.
+  const list = await hold("**/docs?**");
+  await page.goto(`${base}/w/${a}/docs/acorn-two`);
+  await page.waitForSelector("#av-doc-pin");
+  await until("the list to be read", async () => list.read.length >= 1);
+  const pressed = page.waitForResponse((r) => r.url().endsWith("/pin"));
+  await page.click("#av-doc-pin");
+  await pressed;
+  await list.letGo();
+  await page.waitForSelector("#av-docs-rows .av-doc-item");
+  check((await page.locator("#av-doc-pin.is-on").count()) === 1 && (await page.locator("#av-docs-rows .av-doc-row").first().getAttribute("id")) === "av-doc-row-acorn-two", "a list read before a press undoes nothing when it comes after");
+
+  // One workspace's answers, come in the next, at every section.
+  const to = (address) =>
+    page.evaluate((url) => {
+      history.pushState({}, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, address);
+  const asks = { "": "/bell", "/releases": "/releases", "/docs": "/docs", "/docs/queries": "/queries", "/team": "/members", "/skills": "/skills", "/settings": "/agents" };
+  for (const [section, ask] of Object.entries(asks)) {
+    const old = await hold(`**${A}**`);
+    await page.goto(`${base}/w/${a}${section}`, { waitUntil: "domcontentloaded" });
+    await until(`${section || "the threads"} to be asked`, async () => [A, `${A}${ask}`].every((of) => old.read.some((u) => new URL(u).pathname === of)));
+    // This one's own answers first, so nothing draws over a late one.
+    const B = `/papi/workspaces/${b}`;
+    const asked = new Set();
+    const ours = (r) => new URL(r.url()).pathname.startsWith(B);
+    const went = (r) => ours(r) && asked.add(r);
+    const came = (r) => ours(r) && asked.delete(r) && done.add(new URL(r.url()).pathname);
+    const done = new Set();
+    page.on("request", went);
+    page.on("requestfinished", came);
+    await to(`/w/${b}${section}`);
+    await until(`${section || "the threads"} of the next workspace`, async () => asked.size === 0 && done.has(B) && done.has(`${B}${ask}`));
+    page.off("request", went);
+    page.off("requestfinished", came);
+    await old.letGo();
+    const words = await page.evaluate(() => document.body.innerText);
+    check(!/acorn/i.test(words), `at ${section || "/"}, the last workspace's late answers are not drawn in this one`);
+  }
+
+  // A press there that fails once the reader is here: said here.
+  await page.goto(`${base}/w/${a}/docs/acorn-one`);
+  let fail;
+  const failing = new Promise((done) => (fail = done));
+  await page.route("**/docs/acorn-one/pin", async (route) => {
+    await failing;
+    await route.abort();
+  });
+  await page.click("#av-doc-pin");
+  await to(`/w/${b}/docs`);
+  await page.waitForSelector("#av-docs-rows .av-doc-item");
+  fail();
+  await until("why", async () => (await page.textContent("#av-pin-said")).includes(`In ${a}, a pin was not put on. Lost the connection.`));
+  check((await page.locator("#av-docs-rows .av-pin.is-on").count()) === 0, "a press in the last workspace that fails is said in this one, and changes nothing of it");
+
+  // A key made there as the reader goes is said to be made, and not shown;
+  // a workspace left as the reader goes leaves the switcher.
+  const overtake = async (pattern, section, press, next) => {
+    let answer;
+    let made;
+    let body = "";
+    const gate = new Promise((done) => (answer = done));
+    const done = new Promise((d) => (made = d));
+    await page.route(pattern, async (route) => {
+      const response = await route.fetch();
+      body = await response.text();
+      made(response.ok());
+      await gate;
+      await route.fulfill({ response });
+    });
+    await page.goto(`${base}/w/${a}${section}`);
+    for (const it of press) await page.click(it);
+    check(await done, `${pattern} was done`);
+    await to(`/w/${b}${next}`);
+    await page.waitForFunction((slug) => document.querySelector("#workspace-button")?.textContent.includes(slug), "Cedar");
+    answer();
+    return body;
+  };
+  for (const next of ["/docs", "/team", ""]) {
+    const { key: secret } = JSON.parse(await overtake("**/agents/deployer", "/settings", ["#av-connect-mint", "#av-connect-confirm"], next));
+    await until("the key to be said", async () => (await page.locator("#av-pin-said").allInnerTexts()).join().includes(`In ${a}, a new deployer's key was made but not shown: make another.`));
+    check(!(await page.content()).includes(secret), `at ${next || "/"}, a key made in the last workspace is said to be made, and not shown`);
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  psql(database, `UPDATE memberships SET role = 'owner' WHERE user_id = (SELECT id FROM users WHERE email = 'acorn-${id}@example.test')`);
+  await overtake("**/leave", "/team", [".av-member-row:has-text('(you)')", "#av-member-leave", "#av-member-leave-yes"], "/docs");
+  await page.click("#workspace-button");
+  await page.waitForSelector(`#workspace-menu [data-slug="${b}"]`);
+  await until("the workspace left to go from the list", async () => (await page.locator(`#workspace-menu [data-slug="${a}"]`).count()) === 0);
+  check(new URL(page.url()).pathname === `/w/${b}/docs`, "a workspace left as the reader goes on leaves the switcher, and the reader where they are");
+
+  check(reader.errors.length === 0, `no page errors (${reader.errors.join(" | ")})`);
+  await reader.ctx.close();
+}
+
 async function drops(browser) {
   console.log("walk drops");
   const id = Date.now().toString(36);
@@ -1571,6 +1910,9 @@ async function skills(browser) {
     await moves(browser, 390);
     await live(browser, 1280);
     await live(browser, 390);
+    await pins(browser, 1280);
+    await pins(browser, 390);
+    await late(browser);
     await guards(browser);
     await drops(browser);
     await skills(browser);

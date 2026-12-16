@@ -10,6 +10,7 @@ defmodule Aveline.Docs.Refusal do
   """
 
   alias Aveline.Chat.Json
+  alias Aveline.Docs.PinRules
   alias Aveline.Line
   alias Aveline.Refusal
 
@@ -71,6 +72,7 @@ defmodule Aveline.Docs.Refusal do
           | {:conflict, :tags_full}
           | {:conflict, :scope_clash}
           | {:conflict, :views_full}
+          | {:conflict, {:pins_full, PinRules.thing()}}
           | {:over_cap, pos_integer()}
           | {:search_limited, pos_integer()}
           | :search_slow
@@ -220,6 +222,9 @@ defmodule Aveline.Docs.Refusal do
 
   def render({:conflict, :views_full}),
     do: {:conflict, "views_full", "#{Rules.max_views()} views at most: delete one first."}
+
+  def render({:conflict, {:pins_full, thing}}),
+    do: {:conflict, "pins_full", "You can pin #{PinRules.max_pins()} #{thing} at most: unpin one first."}
 
   def render({:over_cap, cap}),
     do: {:limited, "docs_budget", "#{cap} doc versions a day for each writer. Try again tomorrow.", 3600}

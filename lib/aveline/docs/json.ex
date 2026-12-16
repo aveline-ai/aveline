@@ -122,16 +122,18 @@ defmodule Aveline.Docs.Json do
     ])
   end
 
-  @doc "A doc's head in its history: its address, title, latest version and state."
-  @spec history_head(Version.t()) :: json()
-  def history_head(current) do
-    object([
-      {"slug", current.slug},
-      {"title", current.title},
-      {"latest", current.version},
-      {"orientation", current.orientation},
-      {"deleted", current.deleted}
-    ])
+  @doc "A doc's head in its history: its address, title, latest version and state, with any extra fields after."
+  @spec history_head(Version.t(), [{String.t(), term()}]) :: json()
+  def history_head(current, extra) do
+    object(
+      [
+        {"slug", current.slug},
+        {"title", current.title},
+        {"latest", current.version},
+        {"orientation", current.orientation},
+        {"deleted", current.deleted}
+      ] ++ extra
+    )
   end
 
   @doc "One section of a doc (`?section=`)."
@@ -194,6 +196,22 @@ defmodule Aveline.Docs.Json do
     %Jason.OrderedObject{values: values} = view(v)
     object(values ++ [{"count", count}])
   end
+
+  @doc """
+  What a person pinned for themselves, as a field of their own answer;
+  none on an agent's (nil), which is told nothing of pins.
+  """
+  @spec pins([json() | String.t()] | nil) :: [{String.t(), term()}]
+  def pins(nil), do: []
+  def pins(pins), do: [{"pins", pins}]
+
+  @doc """
+  A pin pressed (`kind` doc or view), as its door answers it and as the
+  person's other tabs hear it; `doc`, the row of a doc pinned.
+  """
+  @spec pressed(:doc | :view, String.t(), boolean(), Version.t() | nil) :: [{String.t(), term()}]
+  def pressed(kind, slug, pinned, doc),
+    do: [{"kind", Atom.to_string(kind)}, {"slug", slug}, {"pinned", pinned}, {"doc", doc && item(doc)}]
 
   @doc "A list's counts, `{count, total}`, as fields of its answer; none when it was not asked for them, or they could not be had."
   @spec counts({non_neg_integer(), non_neg_integer()} | nil) :: [{String.t(), term()}]

@@ -3,15 +3,18 @@ port module Workspace.Page exposing
     , Msg(..)
     , Out(..)
     , Row(..)
+    , behind
     , chips
     , compose
     , draftKeys
     , init
     , leave
     , liveVersion
+    , lost
     , mentionChoices
     , open
     , outgoing
+    , receive
     , refChoices
     , rows
     , subscriptions
@@ -64,6 +67,7 @@ import Json.Encode as Enc
 import Set exposing (Set)
 import Task
 import Time
+import Ui.Pin as Pin
 import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
@@ -74,12 +78,14 @@ import Workspace.Follow as Follow
 import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
+import Workspace.Logo as Logo
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Review as Review
 import Workspace.Route as Route
 import Workspace.Sections as Sections
 import Workspace.Settings as Settings
+import Workspace.Since as Since exposing (Since)
 import Workspace.Skills as Skills
 import Workspace.Team as Team
 import Workspace.Text as Text
@@ -105,6 +111,13 @@ port workspaceScroll : String -> Cmd msg
 
 
 port workspaceFocus : String -> Cmd msg
+
+
+{-| Elm to JS, as rows change places: what has the focus has it after they
+are drawn again (a row moved in the page loses it), unless the reader has
+put it elsewhere.
+-}
+port workspaceKeep : () -> Cmd msg
 
 
 port workspaceIn : (D.Value -> msg) -> Sub msg
@@ -222,6 +235,9 @@ type alias Model =
     , listLoad : Load
     , threadLoad : Load
     , role : String
+
+    -- What was heard or done since each read was sent (`Workspace.Since`).
+    , since : Since
     , me : String
     , shortcuts : List Shortcut
     , threads : List Thread
@@ -258,6 +274,13 @@ type alias Model =
 
     -- Whether the tab shows.
     , visible : Bool
+
+    -- Whether the lobby was joined since the page began.
+    , joined : Bool
+
+    -- Why the last pin pressed is back as it was, or what was not done in
+    -- the workspace before this one.
+    , said : Maybe String
     , notice : Maybe String
 
     -- Where the bar's camera took its picture ("Page: /games/123456 ·
@@ -416,7 +439,7 @@ docsFor at model =
 
 
 {-| What the Docs pane is told: where things are, the time, and the
-page's focus and guard ports.
+page's focus, guard and keep ports.
 -}
 docsContext : Model -> Docs.Context
 docsContext model =
@@ -424,6 +447,7 @@ docsContext model =
     , now = model.now
     , focus = workspaceFocus
     , guard = workspaceGuard
+    , keep = workspaceKeep ()
     , seen = model.visible && onDocs model
     }
 
@@ -549,6 +573,7 @@ initPlain config at =
                 else
                     Loading
             , role = Config.roleWord config.reader.role
+            , since = Since.start
             , me = ""
             , shortcuts = []
             , threads = []
@@ -574,6 +599,8 @@ initPlain config at =
             , zone = Time.utc
             , dragging = False
             , visible = True
+            , joined = False
+            , said = Nothing
             , notice = Nothing
             , context = Nothing
             , people = []
@@ -599,7 +626,7 @@ initPlain config at =
     in
     ( model
     , Cmd.batch
-        [ W.fetchThreads config Nothing GotListing
+        [ W.fetchThreads config Nothing (GotListing (Since.now model.since))
         , R.fetch config Nothing GotReleases
         , fetchOpen model
         , workspaceOpen { topic = config.topicPrefix, thread = Maybe.withDefault 0 selected }
@@ -613,7 +640,7 @@ fetchOpen : Model -> Cmd Msg
 fetchOpen model =
     case model.selected of
         Just id ->
-            W.fetchThread model.config id Nothing GotThread
+            W.fetchThread model.config id Nothing (GotThread (Since.now model.since))
 
         Nothing ->
             Cmd.none
@@ -635,7 +662,7 @@ open at model =
             docsFor at opened
     in
     -- A file dragged over the last one is over no thread now.
-    ( { withDocs | dragging = False }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    ( { withDocs | dragging = False, said = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -773,7 +800,7 @@ liveVersion model =
 
 withConfig : Config -> Model -> Model
 withConfig config model =
-    { model | config = config }
+    { model | config = { config | visit = model.config.visit } }
 
 
 {-| Which tab is up: Releases only while nothing of the Inbox's is open
@@ -834,11 +861,13 @@ detailOpen model =
 -- UPDATE
 
 
-type Msg
-    = GotListing (Result Api.Error W.Listing)
-    | GotMoreThreads Bool (Result Api.Error W.Listing)
+type
+    Msg
+    -- Each read with its number from when it was sent (`Workspace.Since`).
+    = GotListing Int (Result Api.Error W.Listing)
+    | GotMoreThreads Int Bool (Result Api.Error W.Listing)
     | MoreThreads
-    | GotThread (Result Api.Error W.ThreadPage)
+    | GotThread Int (Result Api.Error W.ThreadPage)
     | GotOlder (Result Api.Error W.ThreadPage)
     | Incoming D.Value
     | Tick Time.Posix
@@ -878,7 +907,7 @@ type Msg
     | Archive
     | Archived (Result Api.Error ())
     | Marked (Result Api.Error ())
-    | GotAll (Result Api.Error W.Listing)
+    | GotAll Int (Result Api.Error W.Listing)
     | ToggleArchived
     | InboxTab
     | Unarchive
@@ -904,7 +933,8 @@ type Msg
     | Reacted (Result Api.Error W.Reactions)
     | Mention W.Named
     | TogglePin Int Bool
-    | PinSaid (Result Api.Error ())
+    | PinSaid Bool (Result Api.Error ())
+    | CloseSaid
     | Refer Thread
     | GotRefThreads (Result Api.Error W.Listing)
     | GotRefLinks (Result Api.Error (List ( String, String, String )))
@@ -930,6 +960,41 @@ type Msg
     | ViewerToggleMode String
     | ViewerScroll Viewer.Scroll
     | ViewerScrolled
+
+
+{-| What the page of `from` asked for or heard, come here. This page's own
+is an `update`. Another's (the reader went on to another workspace, or left
+and came back, before it was answered) is dropped: it is nothing of this
+page's. Only something they asked to be changed and that was not is said.
+-}
+receive : Config.From -> Msg -> Model -> ( Model, Cmd Msg, Out )
+receive from msg model =
+    if from.visit == model.config.visit then
+        update msg model
+
+    else
+        case lost msg of
+            Just said ->
+                ( { model | said = Just ("In " ++ from.slug ++ ", " ++ said) }, Cmd.none, NoOut )
+
+            Nothing ->
+                ( model, Cmd.none, NoOut )
+
+
+{-| What was done in a workspace the reader has gone on from, for the shell's
+list of them: they left it, or its logo changed.
+-}
+behind : Msg -> Out
+behind msg =
+    case msg of
+        TeamMsg (Team.LeftIt (Ok ())) ->
+            Gone
+
+        SettingsMsg (Settings.LogoMsg (Logo.Changed (Ok now))) ->
+            LogoChanged now.logo
+
+        _ ->
+            NoOut
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -974,29 +1039,29 @@ update msg model =
 updatePage : Msg -> Model -> ( Model, Cmd Msg, Out )
 updatePage msg model =
     case msg of
-        GotListing (Ok listing) ->
+        GotListing at (Ok listing) ->
             if model.leaving then
                 -- The lobby closed and came back: still in here.
-                update (GotListing (Ok listing)) { model | leaving = False }
+                update (GotListing at (Ok listing)) { model | leaving = False }
 
             else if model.showArchived then
                 -- Asked before the toggle: the open list alone is not shown.
                 ( model, Cmd.none, NoOut )
 
             else
-                landList listing model
+                landList at listing model
 
-        GotListing (Err err) ->
+        GotListing _ (Err err) ->
             refused err { model | listLoad = Failed }
 
-        GotAll (Ok listing) ->
+        GotAll at (Ok listing) ->
             if model.showArchived then
-                landList listing model
+                landList at listing model
 
             else
                 ( model, Cmd.none, NoOut )
 
-        GotAll (Err err) ->
+        GotAll _ (Err err) ->
             refused err { model | listLoad = Failed }
 
         -- The Inbox tab: always the page as a fresh landing shows it (the
@@ -1017,7 +1082,7 @@ updatePage msg model =
                         , loadingMore = False
                     }
             in
-            ( next, fetchList next Nothing, NoOut )
+            relist next
 
         MoreThreads ->
             case ( model.listMore, model.loadingMore ) of
@@ -1031,14 +1096,14 @@ updatePage msg model =
                       )
                         model.config
                         (Just cursor)
-                        (GotMoreThreads model.showArchived)
+                        (GotMoreThreads (Since.now model.since) model.showArchived)
                     , NoOut
                     )
 
                 _ ->
                     ( model, Cmd.none, NoOut )
 
-        GotMoreThreads archived (Ok listing) ->
+        GotMoreThreads at archived (Ok listing) ->
             -- A page asked for the other list (before a toggle) is not
             -- this list's.
             if archived /= model.showArchived || not model.loadingMore then
@@ -1046,8 +1111,9 @@ updatePage msg model =
 
             else
                 ( { model
-                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) listing.threads
+                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) (Since.rows { at = at, open = not archived, whole = listing.more == Nothing } model.since [] listing.threads)
                     , listMore = listing.more
+                    , since = Since.have listing.threads model.since
                     , listPaged = True
                     , loadingMore = False
                   }
@@ -1055,54 +1121,111 @@ updatePage msg model =
                 , NoOut
                 )
 
-        GotMoreThreads archived (Err _) ->
+        GotMoreThreads _ archived (Err _) ->
             if archived == model.showArchived then
                 ( { model | loadingMore = False }, Cmd.none, NoOut )
 
             else
                 ( model, Cmd.none, NoOut )
 
-        GotThread (Ok page) ->
-            if Just page.thread.id /= model.selected then
-                ( model, Cmd.none, NoOut )
-
-            else
-                let
-                    landed =
-                        { model
-                            | threadLoad = Ready
-                            , role = page.role
-                            , me = page.me
-                            , shortcuts = page.shortcuts
-                            , people = page.people
-                            , reactionKinds = page.reactionKinds
-                            , current = Just { thread = page.thread, messages = keepNewer model.current page, more = page.more, loadingOlder = False, docEvents = page.docEvents }
-                            , threads =
-                                List.map
-                                    (\t ->
-                                        if t.id == page.thread.id then
-                                            { t | unread = 0, status = page.thread.status }
+        GotThread at (Ok read) ->
+            case ( Just read.thread.id == model.selected, Since.page at model.since ) of
+                ( True, Just since ) ->
+                    let
+                        held =
+                            model.current
+                                |> Maybe.andThen
+                                    (\o ->
+                                        if o.thread.id == read.thread.id then
+                                            Just o
 
                                         else
-                                            t
+                                            Nothing
                                     )
-                                    model.threads
-                            , below = 0
-                        }
-                in
-                ( landed
-                , Cmd.batch
-                    (workspaceScroll "bottom"
-                        :: markNewest landed
-                        -- Each open form's draft, if this browser kept one,
-                        -- under the account as the page now knows it (on a
-                        -- cold load the people's list may not have answered).
-                        :: List.map workspaceUnstash (draftKeys landed page.messages)
-                    )
-                , NoOut
-                )
 
-        GotThread (Err err) ->
+                        -- What was heard since it was asked is newer.
+                        page =
+                            case held of
+                                Just o ->
+                                    { read
+                                        | thread = Since.thread at since (Just o.thread) read.thread
+                                        , messages = Since.messages at since o.messages read.messages
+                                    }
+
+                                Nothing ->
+                                    read
+
+                        landed =
+                            { model
+                                | threadLoad = Ready
+                                , since = Since.read page.thread.id since
+                                , role = roleOf at page.role model
+                                , me = page.me
+                                , shortcuts = page.shortcuts
+                                , people = page.people
+                                , reactionKinds = page.reactionKinds
+                                , current = Just { thread = page.thread, messages = keepNewer model.current page, more = page.more, loadingOlder = False, docEvents = page.docEvents }
+                                , threads =
+                                    List.map
+                                        (\t ->
+                                            if t.id == page.thread.id then
+                                                { t
+                                                    | unread = 0
+                                                    , status =
+                                                        if Since.newer at (Since.Status t.id) since then
+                                                            t.status
+
+                                                        else
+                                                            page.thread.status
+                                                }
+
+                                            else
+                                                t
+                                        )
+                                        model.threads
+                                , below = 0
+                            }
+
+                        -- Heard of before there was a thread here to keep
+                        -- it on: read once more.
+                        overtaken =
+                            held
+                                == Nothing
+                                && (Since.missed at since page.thread.id
+                                        || Since.newer at (Since.Written page.thread.id) since
+                                        || Since.newer at (Since.Archived page.thread.id) since
+                                        || List.any (\m -> Since.newer at (Since.Words m.id) since) page.messages
+                                   )
+
+                        next =
+                            if overtaken then
+                                { landed | since = Since.ask landed.since }
+
+                            else
+                                landed
+                    in
+                    ( next
+                    , Cmd.batch
+                        (workspaceScroll "bottom"
+                            :: (if overtaken then
+                                    refetch next
+
+                                else
+                                    Cmd.none
+                               )
+                            :: markNewest landed
+                            -- Each open form's draft, if this browser kept one,
+                            -- under the account as the page now knows it (on a
+                            -- cold load the people's list may not have answered).
+                            :: List.map workspaceUnstash (draftKeys landed page.messages)
+                        )
+                    , NoOut
+                    )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        GotThread _ (Err err) ->
             refused err { model | threadLoad = Failed }
 
         GotOlder (Ok page) ->
@@ -1277,17 +1400,33 @@ updatePage msg model =
 
         TogglePin threadId on ->
             -- At once in this tab; the server says so to the reader's others.
-            ( setPinned threadId on model
-            , W.pin model.config threadId on PinSaid
+            ( setPinned threadId on { model | said = Nothing }
+            , W.pin model.config threadId on (PinSaid on)
             , NoOut
             )
 
-        PinSaid (Ok ()) ->
+        PinSaid _ (Ok ()) ->
             ( model, Cmd.none, NoOut )
 
-        PinSaid (Err err) ->
+        CloseSaid ->
+            ( { model | said = Nothing }, Cmd.none, NoOut )
+
+        PinSaid on (Err err) ->
             -- Refused or lost: the list as the server has it.
-            refused err model |> (\( m, c, o ) -> ( m, Cmd.batch [ c, fetchList m Nothing ], o ))
+            refused err
+                { model
+                    | said =
+                        Just
+                            ((if on then
+                                "Not pinned. "
+
+                              else
+                                "Still pinned. "
+                             )
+                                ++ Api.errorMessage err
+                            )
+                }
+                |> (\( m, c, o ) -> relist m |> (\( next, again, _ ) -> ( next, Cmd.batch [ c, again ], o )))
 
         MentionMove by ->
             let
@@ -1364,6 +1503,7 @@ updatePage msg model =
                         | pending = List.filter (\p -> p.ref /= ref) model.pending
                         , threads = shown model.threads
                     }
+                        |> changed [ Since.Written thread.id ]
                         |> addMessage message
             in
             if wasNew then
@@ -1938,7 +2078,7 @@ updatePage msg model =
         Archive ->
             case model.selected of
                 Just id ->
-                    ( { model | threads = archivedRow id True model }, W.archive model.config id Archived, Go (pathTo model Route.Inbox) )
+                    ( { model | threads = archivedRow id True model, since = Since.archived id True model.since }, W.archive model.config id Archived, Go (pathTo model Route.Inbox) )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -1957,14 +2097,7 @@ updatePage msg model =
         Unarchived (Ok thread) ->
             -- It reads as before; only its row changes: back in the open
             -- list (asked again), or undimmed where archived ones show.
-            ( markArchived thread.id False { model | threads = archivedRow thread.id False model }
-            , if model.showArchived then
-                Cmd.none
-
-              else
-                fetchList model Nothing
-            , NoOut
-            )
+            { model | threads = archivedRow thread.id False model } |> markArchived thread.id False |> backInList
 
         Unarchived (Err _) ->
             ( model, Cmd.none, NoOut )
@@ -2121,7 +2254,19 @@ updatePage msg model =
                         ( next, cmd, go ) =
                             Docs.update (docsContext model) m d
                     in
-                    ( { model | docs = Just next }
+                    ( { model
+                        | docs = Just next
+                        , said =
+                            case ( m, Docs.pinRefused m ) of
+                                ( Docs.Pin _ _ _ _, _ ) ->
+                                    Nothing
+
+                                ( _, Just words ) ->
+                                    Just words
+
+                                ( _, Nothing ) ->
+                                    model.said
+                      }
                     , Cmd.map DocsMsg cmd
                     , case go of
                         Just path ->
@@ -2142,10 +2287,51 @@ together.
 fetchList : Model -> Maybe String -> Cmd Msg
 fetchList model before =
     if model.showArchived then
-        W.fetchAll model.config before GotAll
+        W.fetchAll model.config before (GotAll (Since.now model.since))
 
     else
-        W.fetchThreads model.config before GotListing
+        W.fetchThreads model.config before (GotListing (Since.now model.since))
+
+
+{-| The list's first page once more, newer than any asked before it.
+-}
+relist : Model -> ( Model, Cmd Msg, Out )
+relist model =
+    let
+        next =
+            { model | since = Since.ask model.since }
+    in
+    ( next, fetchList next Nothing, NoOut )
+
+
+{-| A thread back from the archive: asked again for the open list, which may
+have it pages away; where archived ones show, its row is there.
+-}
+backInList : Model -> ( Model, Cmd Msg, Out )
+backInList model =
+    if model.showArchived then
+        ( model, Cmd.none, NoOut )
+
+    else
+        relist model
+
+
+{-| Heard live, or done here: newer than any read already on its way.
+-}
+changed : List Since.Fact -> Model -> Model
+changed what model =
+    { model | since = Since.heard what model.since }
+
+
+{-| The reader's role as a read has it, unless it changed since.
+-}
+roleOf : Int -> String -> Model -> String
+roleOf at read model =
+    if Since.newer at Since.Role model.since then
+        model.role
+
+    else
+        read
 
 
 {-| A thread archived or back, as the list shows it: where archived ones
@@ -2384,16 +2570,45 @@ leaveComposer model =
 {-| The first page, again or for the first time: once further pages are
 in, it is merged into them (and the cursor kept).
 -}
-landList : W.Listing -> Model -> ( Model, Cmd Msg, Out )
-landList listing model =
-    landListPlain listing model
+landList : Int -> W.Listing -> Model -> ( Model, Cmd Msg, Out )
+landList at listing model =
+    case Since.landed at listing.threads model.since of
+        Just since ->
+            let
+                next =
+                    listed at listing { model | since = since }
+
+                new t =
+                    not (List.any (\h -> h.id == t.id) model.threads)
+            in
+            if List.any (\t -> new t && Since.missed at since t.id) next.threads then
+                relist next
+
+            else
+                ( next, Cmd.none, NoOut )
+
+        Nothing ->
+            -- One asked after it has landed.
+            ( model, Cmd.none, NoOut )
 
 
-landListPlain : W.Listing -> Model -> ( Model, Cmd Msg, Out )
-landListPlain listing model =
-    ( { model
+listed : Int -> W.Listing -> Model -> Model
+listed at listing model =
+    let
+        fresh =
+            Since.rows { at = at, open = not model.showArchived, whole = listing.more == Nothing } model.since model.threads listing.threads |> List.map seen
+
+        -- The thread on the screen is read, whatever the list knew.
+        seen t =
+            if Just t.id == Maybe.map (.thread >> .id) model.current then
+                { t | unread = 0 }
+
+            else
+                t
+    in
+    { model
         | listLoad = Ready
-        , role = listing.role
+        , role = roleOf at listing.role model
         , me = listing.me
         , shortcuts = listing.shortcuts
         , people =
@@ -2407,22 +2622,23 @@ landListPlain listing model =
                 -- Pins all come on the first page (either list): one not
                 -- on it any more has been answered.
                 model.threads
-                    |> List.filter (\t -> not t.needsYou && not t.pinned)
-                    |> (\kept -> List.foldl upsertListed kept listing.threads)
+                    |> List.filter (\t -> not t.needsYou && (not t.pinned || Since.newer at (Since.Pinned t.id) model.since))
+                    |> (\kept -> List.foldl upsertListed kept fresh)
                     |> ordered
 
+            else if Since.quiet at model.since then
+                -- Nothing since: the server's order.
+                fresh
+
             else
-                listing.threads
+                ordered fresh
         , listMore =
             if model.listPaged then
                 model.listMore
 
             else
                 listing.more
-      }
-    , Cmd.none
-    , NoOut
-    )
+    }
 
 
 {-| A thread's read, with the messages the page already holds that are
@@ -2452,7 +2668,7 @@ refetch : Model -> Cmd Msg
 refetch model =
     case model.selected of
         Just t ->
-            W.fetchThread model.config t Nothing GotThread
+            W.fetchThread model.config t Nothing (GotThread (Since.now model.since))
 
         Nothing ->
             Cmd.none
@@ -2694,6 +2910,7 @@ retitle id newTitle model =
                 )
                 model.current
     }
+        |> changed [ Since.Title id ]
 
 
 {-| A referenced thread's title as this page knows it now (a rename heard
@@ -2757,6 +2974,7 @@ replaceMessage message model =
                 )
                 model.current
     }
+        |> changed [ Since.Words message.id ]
 
 
 {-| A form's draft this browser kept, read back: taken unless one is
@@ -2944,10 +3162,19 @@ incoming value model =
                                 Agent _ ->
                                     False
 
+                        -- The thread itself still on its way: its answer
+                        -- may be from before this, and is asked for again.
+                        before =
+                            if model.current == Nothing then
+                                changed [ Since.Written message.threadId ] model
+
+                            else
+                                model
+
                         -- Their words landed: their dots go at once.
                         added =
                             addMessage message
-                                { model
+                                { before
                                     | typing =
                                         case message.author of
                                             Person p ->
@@ -3034,24 +3261,30 @@ incoming value model =
                         next =
                             setPinned threadId on model
                     in
-                    ( next
-                    , if on && not (List.any (\t -> t.id == threadId) model.threads) then
+                    if on && not (List.any (\t -> t.id == threadId) model.threads) then
                         -- Pinned where this list has not got it: the first page again.
-                        fetchList next Nothing
+                        relist next
 
-                      else
-                        Cmd.none
-                    , NoOut
-                    )
+                    else
+                        ( next, Cmd.none, NoOut )
 
                 Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- The same of a doc or a view.
+        Ok ( "doc_pinned", payload ) ->
+            case ( D.decodeValue Docs.pressDecoder payload, model.docs ) of
+                ( Ok press, Just docs ) ->
+                    docsTold model (Just (Docs.pinHeard (docsContext model) press docs))
+
+                _ ->
                     ( model, Cmd.none, NoOut )
 
         Ok ( "activity", payload ) ->
             if D.decodeValue (D.field "kind" D.string) payload == Ok "release" then
                 -- The agent wrote a deploy up: the tag and the releases
                 -- again, and the list (its rows count the releases).
-                ( model, Cmd.batch [ R.fetch model.config Nothing GotReleases, fetchList model Nothing ], NoOut )
+                relist model |> (\( next, again, _ ) -> ( next, Cmd.batch [ R.fetch model.config Nothing GotReleases, again ], NoOut ))
 
             else if D.decodeValue (D.field "kind" D.string) payload == Ok "status" then
                 -- The agent's status on a thread the list holds: its row
@@ -3141,7 +3374,7 @@ incoming value model =
                             config.reader
 
                         ( withTeam, teamCmd, _ ) =
-                            refreshTeam { model | role = role, config = { config | reader = { reader | role = Config.roleOf role } } }
+                            refreshTeam (changed [ Since.Role ] { model | role = role, config = { config | reader = { reader | role = Config.roleOf role } } })
                     in
                     ( withTeam, teamCmd, RoleChanged role )
 
@@ -3151,12 +3384,27 @@ incoming value model =
         -- The lobby closed under the page (`workspace.js`): if the next
         -- read is the unknown answer, the reader is no longer in here.
         Ok ( "left", _ ) ->
-            ( { model | leaving = True }, W.fetchThreads model.config Nothing GotListing, NoOut )
+            let
+                next =
+                    { model | leaving = True, since = Since.ask model.since }
+            in
+            ( next, W.fetchThreads model.config Nothing (GotListing (Since.now next.since)), NoOut )
 
         -- The lobby joined, or joined again after a drop (a laptop woken):
         -- whatever was said meanwhile was said to nobody.
         Ok ( "lobby", _ ) ->
-            docsHeard Follow.Joined model
+            if model.joined then
+                let
+                    ( next, list, _ ) =
+                        relist model
+
+                    ( told, docs, out ) =
+                        docsHeard Follow.Joined next
+                in
+                ( told, Cmd.batch [ list, docs ], out )
+
+            else
+                docsHeard Follow.Opened { model | joined = True }
 
         -- As the page begins: a tab may be opened behind another.
         Ok ( "visible", payload ) ->
@@ -3167,10 +3415,14 @@ incoming value model =
             -- join, even while the thread's first read is still on its way:
             -- that read may have been answered before the channel joined,
             -- and a message written between the two came on no channel.
-            ( model
+            let
+                next =
+                    { model | since = Since.ask model.since }
+            in
+            ( next
             , Cmd.batch
-                [ if model.selected /= Nothing then
-                    refetch model
+                [ if next.selected /= Nothing then
+                    refetch next
 
                   else
                     Cmd.none
@@ -3269,7 +3521,7 @@ reactionsLanded r model =
                                )
                     )
     in
-    ( { model | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) model.current }
+    ( { model | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) model.current } |> changed [ Since.Words r.messageId ]
     , Cmd.batch
         [ if model.atBottom then
             workspaceScroll "bottom"
@@ -3560,6 +3812,7 @@ setStatus threadId status model =
                 )
                 model.current
     }
+        |> changed [ Since.Status threadId ]
 
 
 {-| The open thread, archived or back: its head's button follows.
@@ -3582,6 +3835,7 @@ markArchived threadId archived model =
                 )
                 model.current
     }
+        |> (\next -> { next | since = Since.archived threadId archived next.since })
 
 
 activity : W.Activity -> Model -> ( Model, Cmd Msg, Out )
@@ -3594,14 +3848,7 @@ activity a model =
         "unarchived" ->
             -- Back in the open list (asked again: it may be pages away);
             -- undimmed where archived ones show.
-            ( markArchived a.threadId False { model | threads = archivedRow a.threadId False model }
-            , if model.showArchived then
-                Cmd.none
-
-              else
-                fetchList model Nothing
-            , NoOut
-            )
+            { model | threads = archivedRow a.threadId False model } |> markArchived a.threadId False |> backInList
 
         "status" ->
             -- (The row's status: `listStatus`, before this.)
@@ -3639,11 +3886,28 @@ activity a model =
 
                 counts =
                     (kind == "text" || kind == "approval") && a.authorId /= Just model.me && not isOpen
+
+                -- Kept, for a list read before it and come after.
+                noted =
+                    case a.messageId of
+                        Just id ->
+                            if kind == "text" || kind == "approval" then
+                                { model | since = Since.line a.threadId { id = id, unread = counts } model.since }
+
+                            else
+                                model
+
+                        Nothing ->
+                            model
             in
             if not known || kind == "approval" || kind == "answer" || kind == "withdrawn" then
                 -- A thread the list has not got, or a card asked,
                 -- answered or withdrawn (the pins move): the first page again.
-                ( model, fetchList model Nothing, NoOut )
+                relist noted
+
+            else if Maybe.map (\id -> Since.counted a.threadId id model.since) a.messageId == Just True then
+                -- The list has it: it was read after the message was in.
+                ( noted, Cmd.none, NoOut )
 
             else
                 let
@@ -3692,7 +3956,7 @@ activity a model =
                                 )
                             |> ordered
                 in
-                ( { model | threads = bumped }, Cmd.none, NoOut )
+                ( { noted | threads = bumped }, Cmd.none, NoOut )
 
 
 
@@ -4004,8 +4268,25 @@ view model =
             else
                 []
         , content = contentView model
-        , over = [ whoView model, viewerView model ]
+        , over = [ whoView model, viewerView model, saidView model.said ]
         }
+
+
+{-| Why a pin is back as it was, where the board says why a card is: a
+line at the foot of the page, said aloud, until it is closed or another
+pin is pressed.
+-}
+saidView : Maybe String -> Html Msg
+saidView said =
+    Html.div [ class "av-board-said av-pin-said", classList [ ( "is-loud", said /= Nothing ) ], id "av-pin-said" ]
+        [ Html.p [ A.attribute "role" "status" ] [ Html.text (Maybe.withDefault "" said) ]
+        , if said == Nothing then
+            Html.text ""
+
+          else
+            Html.button [ A.type_ "button", class "av-board-said-close", id "av-pin-said-close", A.attribute "aria-label" "Close", E.onClick CloseSaid ]
+                [ Icon.icon "x-mark" Icon.S16 ]
+        ]
 
 
 {-| Who reacted, after a long press on a reaction chip (a touch screen
@@ -4320,7 +4601,7 @@ threadItem model thread =
                     ]
                 ]
             ]
-        , pinToggle thread
+        , Pin.toggle { place = Pin.Row, id = "av-pin-" ++ String.fromInt thread.id, name = Just thread.title, on = thread.pinned, press = TogglePin thread.id (not thread.pinned) }
         ]
 
 
@@ -4501,6 +4782,7 @@ reowned thread model =
                 )
                 model.threads
     }
+        |> changed [ Since.Owner thread.id ]
 
 
 {-| The list's threads in the order drawn (for tests and hosts).
@@ -4508,51 +4790,6 @@ reowned thread model =
 threadsOf : Model -> List Thread
 threadsOf model =
     model.threads
-
-
-{-| The reader's own pin on a row: a toggle floating over the row's room
-for it, quiet until the row is hovered or focused (always there, faint,
-on a touch screen), lit while the thread is pinned (why it leads).
--}
-pinToggle : Thread -> Html Msg
-pinToggle thread =
-    let
-        words =
-            if thread.pinned then
-                "Unpin"
-
-            else
-                "Pin"
-    in
-    Html.button
-        [ A.type_ "button"
-        , class "av-pin"
-        , classList [ ( "is-on", thread.pinned ) ]
-        , id ("av-pin-" ++ String.fromInt thread.id)
-        , A.attribute "data-tip" words
-        , A.attribute "aria-label" (words ++ " " ++ thread.title)
-        , A.attribute "aria-pressed"
-            (if thread.pinned then
-                "true"
-
-             else
-                "false"
-            )
-        , E.onClick (TogglePin thread.id (not thread.pinned))
-        ]
-        [ pinIcon thread.pinned Icon.S16 ]
-
-
-{-| The pin's state is its shape: a filled pushpin while pinned, the
-outline while not (the same box, so nothing moves as it flips).
--}
-pinIcon : Bool -> Icon.Size -> Html msg
-pinIcon pinned size =
-    if pinned then
-        Icon.icon "pin-solid" size
-
-    else
-        Icon.icon "pin" size
 
 
 {-| A thread pinned or unpinned for the reader: its row, in its place
@@ -4572,6 +4809,7 @@ setPinned threadId on model =
         | threads = model.threads |> List.map set |> ordered
         , current = Maybe.map (\o -> { o | thread = set o.thread }) model.current
     }
+        |> changed [ Since.Pinned threadId ]
 
 
 {-| A list line's one line of the newest message: "Agent: ..." (a builder's
@@ -4970,35 +5208,7 @@ headView model =
             ]
         , case thread of
             Just t ->
-                Html.button
-                    [ A.type_ "button"
-                    , class "av-icon-btn av-head-pin"
-                    , classList [ ( "is-on", t.pinned ) ]
-                    , id "av-head-pin"
-                    , A.attribute "data-tip"
-                        (if t.pinned then
-                            "Unpin"
-
-                         else
-                            "Pin"
-                        )
-                    , A.attribute "aria-label"
-                        (if t.pinned then
-                            "Unpin"
-
-                         else
-                            "Pin"
-                        )
-                    , A.attribute "aria-pressed"
-                        (if t.pinned then
-                            "true"
-
-                         else
-                            "false"
-                        )
-                    , E.onClick (TogglePin t.id (not t.pinned))
-                    ]
-                    [ pinIcon t.pinned Icon.S20 ]
+                Pin.toggle { place = Pin.Head, id = "av-head-pin", name = Nothing, on = t.pinned, press = TogglePin t.id (not t.pinned) }
 
             Nothing ->
                 Html.span [ class "av-icon-btn is-blank" ] []
@@ -6538,3 +6748,62 @@ viewerView model =
 
         Nothing ->
             Html.text ""
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`receive`).
+-}
+lost : Msg -> Maybe String
+lost msg =
+    case msg of
+        Sent _ r ->
+            Api.lost "a message was not sent" r
+
+        Answered _ r ->
+            Api.lost "a card was not answered" r
+
+        Renamed r ->
+            Api.lost "a thread was not renamed" r
+
+        Archived r ->
+            Api.lost "a thread was not archived" r
+
+        Unarchived r ->
+            Api.lost "a thread was not unarchived" r
+
+        Moved r ->
+            Api.lost "a message was not moved" r
+
+        Reacted r ->
+            Api.lost "a reaction was not added" r
+
+        FormSent _ r ->
+            Api.lost "your answers were not sent" r
+
+        ReviewSent _ r ->
+            Api.lost "your review was not sent" r
+
+        PinSaid on r ->
+            Api.lost
+                (if on then
+                    "a pin was not put on"
+
+                 else
+                    "a pin was not taken off"
+                )
+                r
+
+        DocsMsg m ->
+            Docs.lost m
+
+        TeamMsg m ->
+            Team.lost m
+
+        SkillsMsg m ->
+            Skills.lost m
+
+        SettingsMsg m ->
+            Settings.lost m
+
+        _ ->
+            Nothing

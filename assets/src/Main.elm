@@ -102,6 +102,10 @@ type alias Model =
     -- The bell of the workspace on screen, a member's alone.
     , bell : Maybe { slug : String, bell : Bell.Model }
 
+    -- How many addresses were gone to: a workspace's page is known by the
+    -- one that began it (`Workspace.Config.visit`)
+    , visits : Int
+
     -- The workspace frame's drawer (`Ui.Chrome`), and the window's width,
     -- which says whether a workspace draws its top bar or the phone's
     -- slim bar and drawer
@@ -129,8 +133,9 @@ type Msg
     | PickedSection Section
     | Trapped String
     | Resized Int
-    | ChatMsg Chat.Msg
-    | BellMsg Bell.Msg
+      -- A workspace's page and bell, and whose each message is
+    | ChatMsg Workspace.Config.From Chat.Msg
+    | BellMsg Workspace.Config.From Bell.Msg
     | LoginMsg Login.Msg
     | InviteMsg Invite.Msg
     | Focused
@@ -169,6 +174,7 @@ init raw url key =
                 , notice = Nothing
                 , origin = originOf url
                 , bell = Nothing
+                , visits = 0
                 , chrome = Chrome.init
                 , width = flags.width
                 }
@@ -180,8 +186,11 @@ init raw url key =
 workspace's page left if this is no workspace's, and the bell after it.
 -}
 go : Maybe String -> Route -> Model -> ( Model, Cmd Msg )
-go loginFlags route model =
+go loginFlags route old =
     let
+        model =
+            { old | visits = old.visits + 1 }
+
         ( page, cmd ) =
             enter model loginFlags route
 
@@ -191,7 +200,7 @@ go loginFlags route model =
                     Cmd.none
 
                 ( WorkspacePage _, _ ) ->
-                    Cmd.map ChatMsg Chat.leave
+                    Chat.leave
 
                 _ ->
                     Cmd.none
@@ -222,8 +231,7 @@ enter model loginFlags route =
         Route.Workspace slug at ->
             let
                 start place =
-                    Chat.init (workspaceConfig model place) at
-                        |> Tuple.mapBoth (\chat -> WorkspacePage { slug = slug, chat = chat }) (Cmd.map ChatMsg)
+                    Chat.init (workspaceConfig model place) at |> paged slug
             in
             case ( session.me, placeOf session slug, model.page ) of
                 ( Nothing, _, _ ) ->
@@ -231,8 +239,7 @@ enter model loginFlags route =
 
                 ( Just _, Just place, WorkspacePage current ) ->
                     if current.slug == slug then
-                        Chat.open at current.chat
-                            |> Tuple.mapBoth (\chat -> WorkspacePage { slug = slug, chat = chat }) (Cmd.map ChatMsg)
+                        Chat.open at current.chat |> paged slug
 
                     else
                         start place
@@ -260,6 +267,23 @@ enter model loginFlags route =
 
         Route.NotFound ->
             ( NotFoundPage, Cmd.none )
+
+
+{-| A workspace's page with what it asks for, under its own name.
+-}
+paged : String -> ( Chat.Model, Cmd Chat.Msg ) -> ( Page, Cmd Msg )
+paged slug ( chat, cmd ) =
+    ( WorkspacePage { slug = slug, chat = chat }, Cmd.map (chatMsg chat) cmd )
+
+
+chatMsg : Chat.Model -> Chat.Msg -> Msg
+chatMsg chat =
+    ChatMsg (Workspace.Config.from chat.config)
+
+
+bellMsg : Bell.Model -> Bell.Msg -> Msg
+bellMsg bell =
+    BellMsg (Workspace.Config.from bell.config)
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -296,7 +320,7 @@ update msg model =
                         ( next, chatCmd, _ ) =
                             Chat.update Chat.InboxTab current.chat
                     in
-                    ( { closedModel | page = WorkspacePage { current | chat = next } }, Cmd.batch [ cmd, Cmd.map ChatMsg chatCmd ] )
+                    ( { closedModel | page = WorkspacePage { current | chat = next } }, Cmd.batch [ cmd, Cmd.map (chatMsg current.chat) chatCmd ] )
 
                 _ ->
                     ( closedModel, cmd )
@@ -438,31 +462,39 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        ChatMsg sub ->
+        ChatMsg from sub ->
             case model.page of
                 WorkspacePage current ->
                     let
                         ( next, cmd, out ) =
-                            Chat.update sub current.chat
+                            Chat.receive from sub current.chat
 
                         withPage =
-                            { model | page = WorkspacePage { current | chat = next } }
+                            { model
+                                | page = WorkspacePage { current | chat = next }
+                                , session =
+                                    if from.visit == current.chat.config.visit then
+                                        model.session
+
+                                    else
+                                        behind from sub model.session
+                            }
                     in
                     case out of
                         Chat.NoOut ->
-                            ( withPage, Cmd.map ChatMsg cmd )
+                            ( withPage, Cmd.map (chatMsg next) cmd )
 
                         Chat.Go path ->
-                            ( withPage, Cmd.batch [ Cmd.map ChatMsg cmd, Nav.pushUrl model.key path ] )
+                            ( withPage, Cmd.batch [ Cmd.map (chatMsg next) cmd, Nav.pushUrl model.key path ] )
 
                         Chat.LogOutEverywhere ->
-                            ( { withPage | menu = Nothing }, Cmd.batch [ Cmd.map ChatMsg cmd, Auth.logoutEverywhere model.session GotLogout ] )
+                            ( { withPage | menu = Nothing }, Cmd.batch [ Cmd.map (chatMsg next) cmd, Auth.logoutEverywhere model.session GotLogout ] )
 
                         Chat.NotFound ->
                             -- A door said 404: for this reader the workspace
                             -- is no address, and its page is the unknown page.
                             ( { model | page = NotFoundPage, route = Route.NotFound }
-                            , Cmd.map ChatMsg (Cmd.batch [ cmd, Chat.leave ])
+                            , Cmd.map (chatMsg next) (Cmd.batch [ cmd, Chat.leave ])
                             )
                                 |> andThen syncBell
 
@@ -472,11 +504,11 @@ update msg model =
                                 | session = Session.dropPlace current.slug model.session
                                 , notice = Just "You're no longer a member of that workspace."
                               }
-                            , Cmd.batch [ Cmd.map ChatMsg (Cmd.batch [ cmd, Chat.leave ]), Nav.pushUrl model.key "/" ]
+                            , Cmd.batch [ Cmd.map (chatMsg next) (Cmd.batch [ cmd, Chat.leave ]), Nav.pushUrl model.key "/" ]
                             )
 
                         Chat.LogoChanged logo ->
-                            ( { withPage | session = Session.withLogo current.slug logo model.session }, Cmd.map ChatMsg cmd )
+                            ( { withPage | session = Session.withLogo current.slug logo model.session }, Cmd.map (chatMsg next) cmd )
 
                         Chat.RoleChanged role ->
                             ( { withPage
@@ -490,18 +522,18 @@ update msg model =
                                         )
                                         model.session
                               }
-                            , Cmd.map ChatMsg cmd
+                            , Cmd.map (chatMsg next) cmd
                             )
 
                 _ ->
-                    ( model, Cmd.none )
+                    ( { model | session = behind from sub model.session }, Cmd.none )
 
-        BellMsg sub ->
+        BellMsg from sub ->
             case model.bell of
                 Just b ->
                     let
                         ( next, cmd ) =
-                            Bell.update sub b.bell
+                            Bell.receive from sub b.bell
                     in
                     ( { model
                         | bell = Just { b | bell = next }
@@ -512,7 +544,7 @@ update msg model =
                             else
                                 model.menu
                       }
-                    , Cmd.map BellMsg cmd
+                    , Cmd.map (bellMsg next) cmd
                     )
 
                 Nothing ->
@@ -653,7 +685,7 @@ settle model =
                     syncBell { model | page = WorkspacePage { current | chat = Chat.withConfig (workspaceConfig model place) current.chat } }
 
                 Nothing ->
-                    ( { model | page = NotFoundPage }, Cmd.map ChatMsg Chat.leave ) |> andThen syncBell
+                    ( { model | page = NotFoundPage }, Chat.leave ) |> andThen syncBell
 
         _ ->
             syncBell model
@@ -686,7 +718,7 @@ syncBell model =
             startBell place model
 
         ( Nothing, Just _ ) ->
-            ( { model | bell = Nothing }, Cmd.map BellMsg Bell.leave )
+            ( { model | bell = Nothing }, Bell.leave )
 
         ( Nothing, Nothing ) ->
             ( model, Cmd.none )
@@ -694,8 +726,11 @@ syncBell model =
 
 startBell : Session.Place -> Model -> ( Model, Cmd Msg )
 startBell place model =
-    Bell.init (workspaceConfig model place) 0
-        |> Tuple.mapBoth (\bell -> { model | bell = Just { slug = place.slug, bell = bell } }) (Cmd.map BellMsg)
+    let
+        ( bell, cmd ) =
+            Bell.init (workspaceConfig model place) 0
+    in
+    ( { model | bell = Just { slug = place.slug, bell = bell } }, Cmd.map (bellMsg bell) cmd )
 
 
 {-| The workspace a reader holds by its slug (a member's alone).
@@ -742,6 +777,7 @@ workspaceConfig model place =
             }
         , deployerName = Workspace.Config.deployerDefault
         , sections = Sections.shipped
+        , visit = model.visits
     }
 
 
@@ -791,13 +827,13 @@ subscriptions model =
         , Browser.Events.onResize (\w _ -> Resized w)
         , case model.page of
             WorkspacePage current ->
-                Sub.map ChatMsg (Chat.subscriptions current.chat)
+                Sub.map (chatMsg current.chat) (Chat.subscriptions current.chat)
 
             _ ->
                 Sub.none
         , case model.bell of
             Just b ->
-                Sub.map BellMsg (Bell.subscriptions b.bell)
+                Sub.map (bellMsg b.bell) (Bell.subscriptions b.bell)
 
             Nothing ->
                 Sub.none
@@ -844,7 +880,7 @@ view model =
             , bell =
                 case ( model.bell, model.session.me ) of
                     ( Just b, _ ) ->
-                        Shell.Bell (Html.map BellMsg (Bell.view b.bell))
+                        Shell.Bell (Html.map (bellMsg b.bell) (Bell.view b.bell))
 
                     ( Nothing, Nothing ) ->
                         Shell.HeldBell
@@ -938,7 +974,7 @@ viewPage model =
             Html.map NewMsg (NewWorkspace.view model.session new)
 
         WorkspacePage current ->
-            Html.map ChatMsg (Chat.view current.chat)
+            Html.map (chatMsg current.chat) (Chat.view current.chat)
 
         WorkspaceHeld ->
             Html.div [ class "av-chat-held", Html.Attributes.attribute "aria-busy" "true" ] []
@@ -951,3 +987,19 @@ viewPage model =
 
         NotFoundPage ->
             Html.p [ id "not-found", class "av-missing" ] [ Html.text "Nothing is here." ]
+
+
+{-| The list of workspaces after something done in one the reader has gone on
+from (`Workspace.Page.behind`).
+-}
+behind : Workspace.Config.From -> Chat.Msg -> Session -> Session
+behind from sub session =
+    case Chat.behind sub of
+        Chat.Gone ->
+            Session.dropPlace from.slug session
+
+        Chat.LogoChanged logo ->
+            Session.withLogo from.slug logo session
+
+        _ ->
+            session

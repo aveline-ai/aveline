@@ -144,7 +144,7 @@ opened role messages =
 
         ( landed, _, _ ) =
             Page.update
-                (GotThread
+                (GotThread 0
                     (Ok
                         { role = role
                         , me = "sam"
@@ -410,7 +410,7 @@ viewerSuite =
                         gallery
                             |> step (OpenImage 12)
                             |> step
-                                (GotThread
+                                (GotThread 0
                                     (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], docEvents = [] })
                                 )
 
@@ -566,7 +566,7 @@ suite =
                         ( model, _ ) =
                             Page.init config (Route.Thread 7)
                     in
-                    step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
+                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.has [ text "A line of a kind from later." ]
@@ -910,7 +910,7 @@ suite =
                             m |> Page.view |> Query.fromHtml |> Query.find [ id "av-archived" ]
 
                         both =
-                            step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 9, title = "Old", archived = True }, thread ], more = Nothing, people = [] })) on
+                            step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 9, title = "Old", archived = True }, thread ], more = Nothing, people = [] })) on
 
                         items m =
                             m |> Page.view |> Query.fromHtml |> Query.findAll [ class "av-item" ]
@@ -926,11 +926,11 @@ suite =
                         , \_ -> items both |> Query.index 1 |> Query.findAll [ class "av-archived-tag" ] |> Query.count (Expect.equal 0)
                         , \_ ->
                             -- The open list alone, asked before the toggle, is not shown.
-                            step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) on
+                            step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) on
                                 |> .threads
                                 |> Expect.equal []
                         , \_ ->
-                            step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [], more = Nothing, people = [] })) on
+                            step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [], more = Nothing, people = [] })) on
                                 |> Page.view
                                 |> Query.fromHtml
                                 |> Query.find [ class "av-list-empty" ]
@@ -944,7 +944,7 @@ suite =
                         shown =
                             listed []
                                 |> step ToggleArchived
-                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread, { thread | id = 8 } ], more = Nothing, people = [] }))
+                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread, { thread | id = 8 } ], more = Nothing, people = [] }))
 
                         archived =
                             step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "archived" ) ])) shown
@@ -967,18 +967,18 @@ suite =
 
                         land m =
                             m
-                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
 
                         on =
                             model
                                 |> step ToggleArchived
-                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
+                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
                                 |> land
                                 |> step Archive
 
                         off =
                             model
-                                |> step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
+                                |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
                                 |> land
                                 |> step Archive
                     in
@@ -991,7 +991,7 @@ suite =
                 \_ ->
                     listed []
                         |> step ToggleArchived
-                        |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 8, lastMessageMs = 5000 }, { thread | lastMessageMs = 1000, archived = True } ], more = Nothing, people = [] }))
+                        |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 8, lastMessageMs = 5000 }, { thread | lastMessageMs = 1000, archived = True } ], more = Nothing, people = [] }))
                         |> step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "text" ), ( "at_ms", E.int 9000 ), ( "message_id", E.int 40 ) ]))
                         |> .threads
                         |> List.map (\t -> ( t.id, t.archived ))
@@ -1009,8 +1009,8 @@ suite =
                             asked |> step ToggleArchived |> step MoreThreads
                     in
                     Expect.all
-                        [ \_ -> step (GotMoreThreads False (Ok more)) toggled |> .threads |> Expect.equal []
-                        , \_ -> step (GotMoreThreads False (Ok more)) asked |> .threads |> List.map .id |> Expect.equal [ 7, 12 ]
+                        [ \_ -> step (GotMoreThreads 0 False (Ok more)) toggled |> .threads |> Expect.equal []
+                        , \_ -> step (GotMoreThreads 0 False (Ok more)) asked |> .threads |> List.map .id |> Expect.equal [ 7, 12 ]
                         ]
                         ()
             , test "an archived thread reads as any other, with Unarchive where Archive sits" <|
@@ -1020,7 +1020,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         page t =
-                            step (GotThread (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
+                            step (GotThread 0 (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -1044,8 +1044,8 @@ suite =
                         opened_ =
                             model
                                 |> step ToggleArchived
-                                |> step (GotAll (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [] }))
-                                |> step (GotThread (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [] }))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
 
                         back =
                             step (Unarchived (Ok thread)) opened_
@@ -1097,7 +1097,7 @@ suite =
                 \_ ->
                     let
                         ( back, _ ) =
-                            releasesOpen (live Nothing False) [] |> step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) |> Page.open Route.Inbox
+                            releasesOpen (live Nothing False) [] |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) |> Page.open Route.Inbox
 
                         html =
                             back |> Page.view |> Query.fromHtml
@@ -1308,7 +1308,7 @@ listedMore threads more =
         ( model, _ ) =
             Page.init config Route.Inbox
     in
-    step (GotListing (Ok { role = "owner", me = "sam", shortcuts = [], threads = threads, more = more, people = [] })) model
+    step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = threads, more = more, people = [] })) model
 
 
 sha553 : String

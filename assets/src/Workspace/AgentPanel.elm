@@ -6,6 +6,7 @@ port module Workspace.AgentPanel exposing
     , copy
     , forget
     , init
+    , lost
     , panelDecoder
     , refresh
     , update
@@ -588,3 +589,19 @@ tokenView model t =
             ++ AgentSetup.view model.config "av-agent"
             ++ [ Html.button [ A.type_ "button", class "av-link-btn", id "av-agent-done", E.onClick Dismiss ] [ Html.text "Done: forget it" ] ]
         )
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe String
+lost msg =
+    case msg of
+        Minted r ->
+            Api.unshown "a new key for your agent" r
+
+        Done r ->
+            Api.lost "your agent was not changed" r
+
+        _ ->
+            Nothing

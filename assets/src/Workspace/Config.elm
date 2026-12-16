@@ -1,4 +1,4 @@
-module Workspace.Config exposing (Config, Reader, defaults, deployerDefault, ownerRole, roleOf, roleWord)
+module Workspace.Config exposing (Config, From, Reader, defaults, deployerDefault, from, ownerRole, roleOf, roleWord)
 
 {-| What the shell tells a workspace's page: everything the page would
 otherwise read from the shell's own session, routes and design.
@@ -6,28 +6,42 @@ otherwise read from the shell's own session, routes and design.
   - `csrf`: the page's CSRF token, sent as `x-csrf-token` on every request.
     Hand the page a fresh one with `Workspace.Page.withConfig` whenever the
     shell learns it.
+
   - `csrfRefresh`: where a write refused as forged (403, code `csrf`) asks
     for the token the session has now (a GET answering `{"csrf": "..."}`),
     before it is sent once more. `Nothing`: no second try.
+
   - `apiBase`: the workspace's people's API (`/papi/workspaces/<slug>`, no
     trailing slash).
+
   - `pageBase`: the workspace's page (`/w/<slug>`): the list is
     `pageBase`, a thread `pageBase ++ "/t/:id"`, the releases
     `pageBase ++ "/releases"`.
+
   - `topicPrefix`: the workspace's socket topics (`w:<workspace id>`): the
     lobby is `<prefix>:lobby`, a thread `<prefix>:t:<id>`.
+
   - `slug`, `origin`: the workspace's slug and the instance's address
     (`https://host`), for the lines "Connect agent" shows.
+
   - `reader`: who is reading and their role in THIS workspace, as the
     shell knows it (the server's answers say it again, and win).
+
   - `deployerName`: what the workspace calls its deployer wherever the
     page names who wrote (a builder is always "<username>'s agent", the
     server's words).
+
   - `sections`: which sections are drawn (`Workspace.Sections`; the shell
     passes `Sections.shipped`).
+
   - `ownerName`: the owner's name, for a member's "Waiting for ..." under a
     card. Give it only while the workspace has exactly one owner.
     `Nothing`: "Waiting for an owner", which fits whatever the names.
+
+  - `visit`: which page since the app began this is, a number of its own
+    each time a workspace is come to. What a page asks for goes out under
+    it (`from`), so an answer that comes after the reader has gone on to
+    another workspace is not taken for that one's.
 
 -}
 
@@ -47,7 +61,19 @@ type alias Config =
     , deployerName : String
     , sections : List Section
     , ownerName : Maybe String
+    , visit : Int
     }
+
+
+{-| Whose a message is: the page it was asked by, and its workspace.
+-}
+type alias From =
+    { visit : Int, slug : String }
+
+
+from : Config -> From
+from config =
+    { visit = config.visit, slug = config.slug }
 
 
 {-| Who is reading: their username and their role in this workspace.
@@ -112,4 +138,5 @@ defaults =
     , deployerName = deployerDefault
     , sections = Sections.all
     , ownerName = Nothing
+    , visit = 0
     }

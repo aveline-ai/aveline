@@ -15,8 +15,10 @@ module Workspace.Views exposing
     , isBoard
     , learn
     , look
+    , lost
     , moved
     , moving
+    , opening
     , orderOf
     , overBoard
     , refresh
@@ -55,6 +57,7 @@ import Workspace.Config exposing (Config)
 import Workspace.Follow as Follow exposing (Follow)
 import Workspace.Http as Api
 import Workspace.Icon as Icon
+import Workspace.Pins as Pins
 import Workspace.Route as Route exposing (DocsAt(..))
 import Workspace.TagFilter as TagFilter exposing (Key(..))
 
@@ -65,6 +68,10 @@ type alias Context =
 
     -- Whether the Docs are what the reader sees.
     , seen : Bool
+
+    -- How many changes of the pinned views are known (`Pins.now`), for the
+    -- views asked for now to carry.
+    , pins : Int
     }
 
 
@@ -149,8 +156,15 @@ type alias MoveMenu =
     { slug : String, at : Int, place : Board.Place }
 
 
+{-| An answer to `doc-views`: the views, how many docs there are, and the
+slugs of those the reader pinned (`Workspace.DocsPane` keeps them).
+-}
+type alias Listed =
+    { views : List View, total : Maybe Int, pins : Pins.Read (List String) }
+
+
 type Msg
-    = GotViews (Result Api.Error ( List View, Maybe Int ))
+    = GotViews (Result Api.Error Listed)
     | GotBoard String (Result Api.Error Board)
     | ShowAll String
     | GotPage String String Int (Result Api.Error ( List Card, Maybe String ))
@@ -190,7 +204,11 @@ refresh : Context -> Cmd Msg
 refresh ctx =
     Api.get ctx.config
         (ctx.config.apiBase ++ "/doc-views")
-        (D.map2 Tuple.pair (D.field "views" (D.list viewDecoder)) (optionalInt "total"))
+        (D.map3 Listed
+            (D.field "views" (D.list viewDecoder))
+            (optionalInt "total")
+            (TagFilter.optional "pins" (D.list D.string) |> D.map (Maybe.withDefault [] >> Pins.Read ctx.pins))
+        )
         GotViews
 
 
@@ -434,6 +452,25 @@ sight ctx at model =
     , seen = ctx.seen && (board || wanted)
     , asking = model.desk.asking || (board && model.board == Waiting)
     }
+
+
+{-| What was asked for to show this address and has not come.
+-}
+opening : DocsAt -> Model -> Follow.Out
+opening at model =
+    case ( model.views, at ) of
+        ( Waiting, _ ) ->
+            Follow.ViewsOut
+
+        ( _, DocView slug layout ) ->
+            if isBoard model slug layout && model.board == Waiting then
+                Follow.BoardOut
+
+            else
+                Follow.NothingOut
+
+        _ ->
+            Follow.NothingOut
 
 
 {-| Something was written in the workspace: a board up is asked for again,
@@ -908,8 +945,8 @@ update ctx at msg model =
                 ( Err e, _ ) ->
                     retry ctx at { model | views = Failed (Api.errorMessage e) } |> still
 
-                ( Ok ( views, total ), _ ) ->
-                    arrived ctx at { model | views = Got views, total = total } model
+                ( Ok listed, _ ) ->
+                    arrived ctx at { model | views = Got listed.views, total = listed.total } model
 
         GotBoard slug result ->
             if boardAt at == Just slug then
@@ -1078,6 +1115,12 @@ update ctx at msg model =
                             step_
 
                         End ->
+                            step_
+
+                        Right ->
+                            step_
+
+                        Left ->
                             step_
 
                 _ ->
@@ -1764,3 +1807,22 @@ formView { back } tags scopes model wrap =
                     ]
                 ]
             ]
+
+
+{-| What was asked to be changed and was not, and why, when this is that answer:
+for a page that is gone by then (`Workspace.Page.receive`).
+-}
+lost : Msg -> Maybe String
+lost msg =
+    case msg of
+        Moved _ r ->
+            Api.lost "a card was not moved" r
+
+        Saved _ r ->
+            Api.lost "a view was not saved" r
+
+        Deleted _ r ->
+            Api.lost "a view was not deleted" r
+
+        _ ->
+            Nothing

@@ -3,11 +3,13 @@ module Workspace.Http exposing
     , errorCode
     , errorMessage
     , get
+    , lost
     , parseBody
     , post
     , refusedAsForged
     , send
     , sendParts
+    , unshown
     )
 
 {-| The Workspace's HTTP: JSON reads and writes and the multipart send,
@@ -37,6 +39,31 @@ type Error
     = ApiError { code : String, message : String }
     | NetworkError
     | DecodeError String
+
+
+{-| A write's answer, when it failed: what was not done, and why.
+-}
+lost : String -> Result Error a -> Maybe String
+lost what result =
+    case result of
+        Ok _ ->
+            Nothing
+
+        Err e ->
+            Just (what ++ ". " ++ errorMessage e)
+
+
+{-| The same of a key or a link, shown once as it is made: what was made and
+is not to be seen any more, and never the thing itself.
+-}
+unshown : String -> Result Error a -> Maybe String
+unshown what result =
+    case result of
+        Ok _ ->
+            Just (what ++ " was made but not shown: make another.")
+
+        Err _ ->
+            lost (what ++ " was not made") result
 
 
 {-| What to show the reader. An API error is already a sentence.

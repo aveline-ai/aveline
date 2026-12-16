@@ -221,6 +221,21 @@ defmodule Aveline.Docs.Store do
     |> List.first()
   end
 
+  @doc """
+  The docs a person pinned (`Aveline.Docs.Pins`), as they are now, the
+  deleted ones left out, in the order they were pinned.
+  """
+  @spec pinned(Scope.t(), String.t()) :: [Version.t()]
+  def pinned(scope, user_id) do
+    rows(
+      scope,
+      "SELECT #{@cols} FROM doc_pins p JOIN docs d ON d.workspace_id = p.workspace_id AND d.base_id = p.doc_base_id " <>
+        "AND NOT d.superseded AND d.deleted_at IS NULL " <>
+        "WHERE p.workspace_id = $W AND p.user_id = $1::text::uuid ORDER BY p.pinned_at, p.doc_base_id",
+      [user_id]
+    )
+  end
+
   @doc "A doc's current row by its slug (deleted ones too), or nil."
   @spec current(Scope.t(), String.t()) :: Version.t() | nil
   def current(scope, slug) do
