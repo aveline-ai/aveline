@@ -527,9 +527,11 @@ Under `/papi/workspaces/<slug>`, behind the workspace door (docs/agents.md,
 
 And for the account: `POST /papi/me/agents/revoke` ("Revoke my agent
 keys", every workspace): `{revoked: n}`. The bell (`GET /bell`) carries
-agent events as items of `kind: "agent"`, `subject: "agent:<id>"`, `path:
-/w/<slug>/agent`; marking them read is `POST /bell/read` with those
-subjects. An agent's line names its writer: `author.agent_id`,
+agent events as items of `kind: "agent"`, `subject: "agent:<id>"`, `line`
+what happened ("bob asked for an agent"), `path: /w/<slug>/agent`;
+marking one read (`POST /bell/read` with its subject) marks the older
+ones too, so the first page holds every unread one, however many
+threads are newer. No item's words are ever null. An agent's line names its writer: `author.agent_id`,
 `agent_kind`, `minted_by` and `for` (a builder's person).
 
 ### A workspace's logo

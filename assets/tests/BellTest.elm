@@ -81,6 +81,22 @@ suite =
 
                     Err e ->
                         Expect.fail (D.errorToString e)
+        , test "an unread entry it cannot draw is marked read with the rest, first; a read one, or one of no subject, is not" <|
+            \_ ->
+                let
+                    newer fields =
+                        E.object (( "kind", E.string "x" ) :: ( "line", E.null ) :: fields)
+
+                    at subject unread =
+                        [ ( "subject", E.string subject ), ( "latest_ms", E.int 7 ), ( "unread", E.bool unread ) ]
+                in
+                case page [ item "1" True, newer (at "agent:9" True), newer (at "agent:8" False), newer [], item "2" False ] of
+                    Ok p ->
+                        Expect.equal ( subjects p.items, Bell.marks p.items p )
+                            ( [ "1", "2" ], [ { subject = "agent:9", atMs = 7 }, { subject = "1", atMs = 1000 } ] )
+
+                    Err e ->
+                        Expect.fail (D.errorToString e)
         , test "an entry without `card` is not a card" <|
             \_ ->
                 D.decodeValue Bell.itemDecoder

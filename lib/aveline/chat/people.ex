@@ -43,6 +43,7 @@ defmodule Aveline.Chat.People do
   import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Cards.Commands, as: CardCommands
+  alias Aveline.Chat.Bell.Page, as: BellPage
   alias Aveline.Chat.Bell.Rules, as: BellRules
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Forms.Store, as: Forms
@@ -768,12 +769,12 @@ defmodule Aveline.Chat.People do
   @doc """
   `GET /bell?before=`: the bell's entries for the reader in this
   workspace, newest first, twenty a page, each older than `before` (epoch
-  ms; none: the newest), and how many threads have news: `{unread, items,
-  more}`. A `before` that is not a bounded whole number names nothing.
+  ms; none: the newest, and every unread agent event with them), and how
+  many things have news: `{unread, items, more}`. A `before` that is not a bounded whole number names nothing.
   """
   @spec bell_json(Scope.t(), Member.t(), String.t() | nil) :: answer()
   def bell_json(scope, %Member{user_id: user_id}, before) do
-    items =
+    {items, more?} =
       case Commands.bell_before(before) do
         {:ok, ms} ->
           threads =
@@ -785,17 +786,17 @@ defmodule Aveline.Chat.People do
           agents =
             Aveline.Agents.MyAgentDoors.bell_items(scope, user_id, BellRules.clamp_ms(ms), bell_page_size() + 1)
 
-          Enum.sort_by(threads ++ agents, & &1.latest_ms, :desc)
+          BellPage.of(threads, agents, bell_page_size(), ms == 0)
 
         :error ->
-          []
+          {[], false}
       end
 
     {:ok,
      ok([
        {"unread", bell_unread(scope, user_id)},
-       {"items", items |> Enum.take(bell_page_size()) |> Enum.map(&bell_item_json/1)},
-       {"more", length(items) > bell_page_size()}
+       {"items", Enum.map(items, &bell_item_json/1)},
+       {"more", more?}
      ])}
   end
 

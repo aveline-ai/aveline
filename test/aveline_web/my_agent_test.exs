@@ -65,7 +65,7 @@ defmodule AvelineWeb.MyAgentTest do
       # the owners' bell rings with the request
       %{"unread" => unread, "items" => items} = person_get(ctx.ws, ctx.owner, "/bell") |> ok!()
       assert unread >= 1
-      assert Enum.any?(items, &(&1["kind"] == "agent" and &1["note"] =~ "asked for an agent"))
+      assert Enum.any?(items, &(&1["kind"] == "agent" and &1["line"] =~ "asked for an agent"))
 
       # a member cannot answer it; an owner can, once
       assert unknown?(person_post(ctx.ws, ctx.member, "/agents/requests/#{id}/approve"))
@@ -259,6 +259,91 @@ defmodule AvelineWeb.MyAgentTest do
       %{"request" => %{"id" => id}} = person_post(ctx.ws, ctx.member, "/agents/requests") |> ok!()
       assert unknown?(person_post(ctx.ws, theirs_owner, "/agents/requests/#{id}/approve"))
       assert unknown?(person_get(ctx.ws, theirs_owner, "/agents"))
+    end
+  end
+
+  describe "the bell" do
+    defp bell(ws, who), do: person_get(ws, who, "/bell") |> ok!()
+    defp agent_items(bell), do: Enum.filter(bell["items"], &(&1["kind"] == "agent"))
+    defp agent_lines(ws, who), do: bell(ws, who) |> agent_items() |> Enum.map(& &1["line"])
+
+    defp read_all(ws, who) do
+      items = for i <- bell(ws, who)["items"], do: %{"subject" => i["subject"], "at_ms" => i["latest_ms"]}
+      person_post(ws, who, "/bell/read", %{"items" => items}) |> ok!()
+    end
+
+    # What `Workspace.Bell.itemDecoder` needs to draw an entry.
+    defp drawable!(item) do
+      for field <- ~w(kind subject line sub path excerpt),
+          do: assert(is_binary(item[field]), "#{field} of #{inspect(item)}")
+
+      for field <- ~w(line sub path), do: assert(item[field] != "", "#{field} of #{inspect(item)}")
+      for field <- ~w(unread card note), do: assert(is_boolean(item[field]), "#{field} of #{inspect(item)}")
+      assert is_integer(item["latest_ms"])
+    end
+
+    test "every kind is a line to owners, and to the member it is about; read once, all are", ctx do
+      %{ws: ws, owner: ann, member: bob} = ctx
+      two = member!(ws, account("two"), "owner")
+      cat = member!(ws, account("cat"), "member")
+
+      ask = fn -> (person_post(ws, bob, "/agents/requests") |> ok!())["request"]["id"] end
+      %{"agent" => %{"id" => twos}} = person_post(ws, two, "/agents/mine") |> ok!()
+      person_post(ws, two, "/agents/#{twos}/revoke") |> ok!()
+      person_post(ws, ann, "/agents/requests/#{ask.()}/decline") |> ok!()
+      person_post(ws, ann, "/agents/requests/#{ask.()}/approve") |> ok!()
+      %{"agent" => %{"id" => bobs}} = person_post(ws, bob, "/agents/reveal") |> ok!()
+      person_post(ws, ann, "/agents/#{bobs}/revoke") |> ok!()
+
+      by_ann = ["#{ann.name} removed #{bob.name}'s agent", "#{ann.name} approved #{bob.name}'s agent"]
+      declined = "#{ann.name} declined #{bob.name}'s agent"
+      asked = "#{bob.name} asked for an agent"
+
+      assert Enum.filter(agent_lines(ws, two), &(&1 in [asked, declined | by_ann])) ==
+               by_ann ++ [asked, declined, asked]
+
+      assert Enum.filter(agent_lines(ws, bob), &(&1 in [asked, declined | by_ann])) == by_ann ++ [declined]
+      assert ["#{two.name} removed their agent", "#{two.name} added their agent"] -- agent_lines(ws, ann) == []
+      assert agent_lines(ws, cat) == []
+
+      for who <- [ann, two, bob] do
+        %{"unread" => unread, "items" => items} = bell(ws, who)
+        assert unread > 0
+        Enum.each(items, &drawable!/1)
+        agents = Enum.filter(items, &(&1["kind"] == "agent"))
+        assert Enum.all?(agents, &(&1["path"] == "/w/#{ws.slug}/agent" and &1["unread"]))
+
+        assert %{"unread" => 0} = read_all(ws, who)
+        assert %{"unread" => 0, "items" => again} = bell(ws, who)
+        refute Enum.any?(again, & &1["unread"])
+      end
+    end
+
+    test "an unread event under a page of newer threads is on the first page, so opening the bell clears it", ctx do
+      person_post(ctx.ws, ctx.member, "/agents/requests") |> ok!()
+
+      for n <- 1..21 do
+        agent_post(ctx.ws, ctx.deployer, "/messages", %{"title" => "T#{n}", "text" => "Number #{n}"}) |> ok!()
+      end
+
+      # A test is one transaction, so one moment: the threads a second
+      # apart, the event an hour before.
+      Repo.query!(
+        "UPDATE messages SET inserted_at = inserted_at - make_interval(secs => (SELECT max(id) FROM messages) - id)",
+        []
+      )
+
+      Repo.query!("UPDATE agent_events SET inserted_at = inserted_at - interval '1 hour'", [])
+
+      %{"items" => items, "more" => true} = bell(ctx.ws, ctx.owner)
+      assert [%{"unread" => true}] = agent_items(%{"items" => items})
+      assert List.last(items)["kind"] != "agent"
+      assert %{"unread" => 1} = read_all(ctx.ws, ctx.owner)
+      assert agent_items(bell(ctx.ws, ctx.owner)) == []
+
+      before = List.last(items)["latest_ms"]
+      %{"items" => older, "more" => false} = person_get(ctx.ws, ctx.owner, "/bell?before=#{before}") |> ok!()
+      assert [%{"unread" => false}] = agent_items(%{"items" => older})
     end
   end
 end

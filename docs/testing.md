@@ -399,8 +399,9 @@ no token in the address) and joins; Team's rail
 controls); the owner promotes the member and Ship it appears in the
 member's open thread with no reload, then a demote takes it away (and a
 list of threads read before either, held back, undoes neither); the
-member asks for an agent, the owner approves it in Settings, the member
-reveals the key once with the CLI's login line and a line written with it
+member asks for an agent, the owner reads it in the bell (its badge gone,
+after a reload too) and approves it in Settings, the member reveals the
+key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor
 leave; at 1024 the row is all six sections, under it (1023, 900, 768) the slim bar and its drawer; a removal sends the member's
 browser home with one line; news in another workspace: the switcher's dot

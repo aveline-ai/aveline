@@ -160,7 +160,7 @@ suite =
                         Bell.init now 0 |> Tuple.first
 
                     count =
-                        Bell.GotCount 1 (Ok { unread = 4, items = [], more = False })
+                        Bell.GotCount 1 (Ok { unread = 4, items = [], more = False, unreadable = [] })
                 in
                 Expect.equal ( 4, 0 )
                     ( Bell.receive (Config.from now) count bell |> Tuple.first |> Bell.unread

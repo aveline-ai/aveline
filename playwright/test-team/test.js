@@ -5,7 +5,8 @@
 // member at /invite/continue (no token in the address).
 // Team: the owner promotes the member and the card's Ship it appears in
 // the member's open thread with no reload; a demote takes it away. The
-// member asks for an agent of their own, the owner approves it in
+// member asks for an agent of their own, the owner reads it in the bell
+// (its badge gone, after a reload too) and approves it in
 // Settings, the member reveals the key once (with the CLI's login line)
 // and a line written with it reads as "<them>'s agent", AGENT. The owner
 // removes the member: the member's browser lands home with one line. The
@@ -290,10 +291,25 @@ async function main() {
     await member.page.waitForSelector("#av-agent-asked");
     check(/waiting for an owner/.test(await member.page.textContent("#av-agent-asked")), "asked: waiting for an owner");
     await shoot(member.page, "06-member-asked");
-    await owner.page.goto(`${base}/w/${ws.slug}/settings`);
+    // The owner's bell says it, leads to where it is answered, and opened
+    // has cleared its badge, after a reload too.
+    await owner.page.goto(`${base}/w/${ws.slug}`);
+    await owner.page.waitForSelector("#av-bell-count");
+    await owner.page.click("#av-bell");
+    const asking = owner.page.locator('.av-bell-item[data-kind="agent"]', { hasText: `${memberName} asked for an agent` });
+    await asking.waitFor();
+    check((await asking.locator(".av-bell-sub").innerText()).endsWith("· Agents"), "the owner's bell says who asked for an agent");
+    await owner.page.waitForSelector("#av-bell-count", { state: "detached" });
+    await shoot(owner.page, "07-owner-bell");
+    await asking.click();
     await owner.page.waitForSelector("#av-agent-requests button[id^='av-req-approve-']");
     await owner.page.locator("#av-agent-requests").scrollIntoViewIfNeeded();
     await shoot(owner.page, "07-owner-request");
+    const counted = owner.page.waitForResponse((r) => r.url().endsWith(`${ws.slug}/bell`));
+    await owner.page.reload();
+    check((await (await counted).json()).unread === 0, "opened, its badge is gone, and stays gone after a reload");
+    await owner.page.waitForSelector("#av-agent-requests button[id^='av-req-approve-']");
+    check((await owner.page.locator("#av-bell-count").count()) === 0, "with none drawn");
     await owner.page.locator("#av-agent-requests button[id^='av-req-approve-']").first().click();
     await member.page.waitForSelector("#av-agent-reveal", { timeout: 8000 });
     await member.page.click("#av-agent-reveal");

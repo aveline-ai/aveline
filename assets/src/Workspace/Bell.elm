@@ -1,6 +1,7 @@
 port module Workspace.Bell exposing
     ( Entries(..)
     , Item
+    , Mark
     , Model
     , Msg(..)
     , Page
@@ -12,6 +13,7 @@ port module Workspace.Bell exposing
     , itemDecoder
     , known
     , leave
+    , marks
     , pageDecoder
     , receive
     , subscriptions
@@ -99,10 +101,23 @@ type alias Item =
     }
 
 
+{-| `unreadable`: the entries this page cannot draw (a newer server's
+kind). They are in the count, so they are marked read with the rest, or
+the badge would stay on with nothing to show for it.
+-}
 type alias Page =
     { unread : Int
     , items : List Item
     , more : Bool
+    , unreadable : List Mark
+    }
+
+
+{-| What marks an entry read: its subject, up to its own newest.
+-}
+type alias Mark =
+    { subject : String
+    , atMs : Int
     }
 
 
@@ -257,7 +272,7 @@ update msg model =
         -- as it came (the unread ones under NEW) for as long as it is open.
         GotPage (Ok page) ->
             if model.open then
-                markRead page.items
+                markRead (marks page.items page)
                     { model
                         | entries = Ready { items = page.items, first = List.length page.items, more = page.more, older = False }
                         , unread = page.unread
@@ -297,7 +312,7 @@ update msg model =
                             fresh =
                                 List.filter (\i -> not (List.member i.subject shown)) page.items
                         in
-                        markRead fresh { model | entries = Ready { entries | items = entries.items ++ fresh, more = page.more, older = False } }
+                        markRead (marks fresh page) { model | entries = Ready { entries | items = entries.items ++ fresh, more = page.more, older = False } }
 
                     else
                         ( model, Cmd.none )
@@ -394,12 +409,20 @@ heard value =
             False
 
 
-{-| Mark these read, if any is unread. The count it answers is the
-reader's now; any count asked before it is stale.
+{-| What a page marks read: these entries of it, if unread, and the ones
+it cannot draw (first: only fifty go in one mark).
 -}
-markRead : List Item -> Model -> ( Model, Cmd Msg )
-markRead items model =
-    case List.filter .unread items of
+marks : List Item -> Page -> List Mark
+marks items page =
+    page.unreadable ++ (List.filter .unread items |> List.map (\i -> Mark i.subject i.latestMs))
+
+
+{-| Mark these read, if any. The count it answers is the reader's now; any
+count asked before it is stale.
+-}
+markRead : List Mark -> Model -> ( Model, Cmd Msg )
+markRead read model =
+    case read of
         [] ->
             ( model, Cmd.none )
 
@@ -410,7 +433,7 @@ markRead items model =
                 (E.object
                     [ ( "items"
                       , E.list
-                            (\i -> E.object [ ( "kind", E.string i.kind ), ( "subject", E.string i.subject ), ( "at_ms", E.int i.latestMs ) ])
+                            (\i -> E.object [ ( "subject", E.string i.subject ), ( "at_ms", E.int i.atMs ) ])
                             (List.take 50 news)
                       )
                     ]
@@ -438,14 +461,44 @@ fetch config before toMsg =
 
 pageDecoder : Decoder Page
 pageDecoder =
-    D.map3 Page
-        (D.field "unread" D.int)
-        (D.field "items" (D.list (D.maybe itemDecoder) |> D.map (List.filterMap identity)))
-        (D.oneOf [ D.field "more" D.bool, D.succeed False ])
+    D.map2
+        (\toPage entries -> toPage (List.filterMap Result.toMaybe entries) (List.filterMap leftOut entries))
+        (D.map2 (\count more items left -> Page count items more left)
+            (D.field "unread" D.int)
+            (D.oneOf [ D.field "more" D.bool, D.succeed False ])
+        )
+        (D.field "items" (D.list (D.oneOf [ D.map Ok itemDecoder, D.map Err markDecoder ])))
+
+
+leftOut : Result (Maybe Mark) Item -> Maybe Mark
+leftOut entry =
+    case entry of
+        Ok _ ->
+            Nothing
+
+        Err mark ->
+            mark
+
+
+{-| The mark of an entry that cannot be drawn, unless it says it is read.
+-}
+markDecoder : Decoder (Maybe Mark)
+markDecoder =
+    D.map3
+        (\subject atMs new ->
+            if new then
+                Maybe.map (\s -> Mark s atMs) subject
+
+            else
+                Nothing
+        )
+        (D.maybe (D.field "subject" D.string))
+        (D.oneOf [ D.field "latest_ms" D.int, D.succeed 0 ])
+        (D.oneOf [ D.field "unread" D.bool, D.succeed True ])
 
 
 {-| One entry. One that cannot be read is left out rather than failing the
-panel.
+panel (`Page.unreadable`).
 -}
 itemDecoder : Decoder Item
 itemDecoder =
