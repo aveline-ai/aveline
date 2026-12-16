@@ -20,13 +20,14 @@ create session { name, slug } toMsg =
 
 
 {-| What each of the reader's workspaces' bells says now (`GET
-/papi/me/news`), by slug; one that could not be counted is not named.
+/papi/me/news`), by slug: every one they are in, Nothing
+for one that could not be counted.
 -}
-news : Session -> (Result Error (List ( String, Int )) -> msg) -> Cmd msg
+news : Session -> (Result Error (List ( String, Maybe Int )) -> msg) -> Cmd msg
 news session toMsg =
     Api.get session
         "/papi/me/news"
-        (D.field "workspaces" (D.list (D.map2 Tuple.pair (D.field "slug" D.string) (D.field "unread" D.int))))
+        (D.field "workspaces" (D.list (D.map2 Tuple.pair (D.field "slug" D.string) (D.field "unread" (D.nullable D.int)))))
         toMsg
 
 

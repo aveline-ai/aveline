@@ -17,7 +17,8 @@
 // still lists, cleared it lists again. News in another workspace: the
 // closed switcher's dot (the phone's menu button's too), the row's badge,
 // the number that workspace's bell says, nothing moved by either; switched
-// to, it is gone, and back again it is there until it is read. The top bar is drawn from 1024
+// to, it is gone, and back again it is there until it is read; a person
+// removed from a workspace with another's page open loses both. The top bar is drawn from 1024
 // (all six sections in its row, room for the longest names); at 1023, 900
 // and 768 it is the phone's slim bar and drawer. Dark (the one scheme). It throws on the first
 // thing that is wrong.
@@ -591,6 +592,30 @@ async function main() {
     await dot(timed, "#workspace-button").waitFor({ state: "detached" });
     check(asks === 4, "and once as the menu opens: read elsewhere, the dot is gone");
     await timed.close();
+
+    // Removed from a workspace while a page of another is open: its badge
+    // and the dot go at the next answer. (Its row stays until the page is
+    // loaded again; pressed, it leads home, which says so.)
+    await member.page.setViewportSize({ width: 1280, height: 800 });
+    const own = (await papi(member, "POST", "/papi/workspaces", { name: `Own ${id}`, slug: `own-${id}` })).json.workspace;
+    const again = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/invites`, {})).json;
+    const accepted = await papi(member, "POST", `/papi/invites/${again.token}/accept`, {});
+    check(accepted.status === 200, "the member has a workspace of their own, and is let into the first again");
+    await deployer("POST", "/messages", { title: "For everybody", text: "One more." });
+    await member.page.goto(`${base}/w/${own.slug}`);
+    await dot(member.page, "#workspace-button").waitFor();
+    await member.page.click("#workspace-button");
+    await badge(member.page, ws.slug).waitFor();
+    check(Number(await badge(member.page, ws.slug).innerText()) > 0, "its news is said on a page of their own");
+    await member.page.keyboard.press("Escape");
+    const removed = await papi(owner, "DELETE", `/papi/workspaces/${ws.slug}/members/${memberId}`);
+    check(removed.status === 200, "the owner removes them, their page of the other still open");
+    await member.page.click("#workspace-button");
+    await dot(member.page, "#workspace-button").waitFor({ state: "detached" });
+    check((await badge(member.page, ws.slug).count()) === 0, "the badge and the dot are gone at the next answer");
+    await member.page.click(`#workspace-menu [data-slug="${ws.slug}"]`);
+    await member.page.waitForSelector("#home-notice");
+    check(/no longer a member/.test(await member.page.textContent("#home-notice")), "its row, pressed, leads home with one line");
 
     for (const [w, name] of [[owner, "owner"], [member, "member"]]) {
       check(w.errors.length === 0, `no page errors for the ${name} (${w.errors.join("; ")})`);

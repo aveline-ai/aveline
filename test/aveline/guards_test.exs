@@ -99,6 +99,7 @@ defmodule Aveline.GuardsTest do
     :Presence,
     :UploadSlots,
     :SearchSlots,
+    :Slots,
     :Builders
   ]
 

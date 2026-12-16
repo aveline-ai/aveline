@@ -11,19 +11,20 @@ is come to, as the switcher opens, as the tab comes back on screen, and a
 while after each answer (`wait`); never while the tab is hidden, outside a
 workspace, or by a reader who has no other to switch to.
 
-Answers come in any order, so they are numbered as `Workspace.Since` and
-`Workspace.Pins` number theirs: an ask carries its number, an answer older
-than one taken is dropped, and of the workspace just left what its own
-bell said stays until an ask sent after it is answered.
+One ask is on its way at a time. An ask carries its number in the order of
+the changes (`count`), as `Workspace.Since` and `Workspace.Pins` number
+theirs: of the workspace just left what its own bell said stays until an
+ask sent after it is answered, an ask sent for somebody else says nothing,
+and the answer of one sent before a change is followed by the next soon.
 
 -}
 
 import Dict exposing (Dict)
 
 
-{-| `count`: how many asks and changes there were; `read`: the number of the
-newest answer taken; `left`: the one each workspace was left at; `asking`:
-the ask on its way, if one is; `timer`: the one that holds (a later one, or
+{-| `count`: how many asks and changes there were; `since`: the one this
+reader came at; `left`: the one each workspace was left at; `asking`:
+whether an ask is on its way; `timer`: the one that holds (a later one, or
 none wanted, makes it nothing); `failed`: how many in a row.
 -}
 type alias News =
@@ -31,9 +32,9 @@ type alias News =
     , hidden : Bool
     , counts : Dict String Int
     , count : Int
-    , read : Int
+    , since : Int
     , left : Dict String Int
-    , asking : Maybe Int
+    , asking : Bool
     , timer : Int
     , failed : Int
     }
@@ -52,7 +53,9 @@ type Event
     | MenuOpened
     | Looked Bool
     | Due Int
-    | Answered Int (Maybe (List ( String, Int )))
+      -- An ask's number, and each workspace the reader is in: Nothing for
+      -- one that could not be counted. Nothing at all: the ask failed.
+    | Answered Int (Maybe (List ( String, Maybe Int )))
 
 
 {-| `Wait`: a timer's number, and for how many milliseconds.
@@ -69,9 +72,9 @@ start { hidden } =
     , hidden = hidden
     , counts = Dict.empty
     , count = 0
-    , read = 0
+    , since = 0
     , left = Dict.empty
-    , asking = Nothing
+    , asking = False
     , timer = 0
     , failed = 0
     }
@@ -112,81 +115,88 @@ step event news =
             else if at.who /= news.at.who then
                 -- Somebody else: nothing of the one before, nor of an ask
                 -- of theirs still on its way.
-                waitFor soon { news | at = at, counts = Dict.empty, left = Dict.empty, count = news.count + 1, read = news.count + 1, asking = Nothing, failed = 0 }
+                waitFor soon { news | at = at, counts = Dict.empty, left = Dict.empty, count = news.count + 1, since = news.count + 1, failed = 0 }
 
             else
-                -- (An ask on its way is of the page before: its answer is
-                -- taken, and this page's own is sent all the same.)
-                waitFor soon { news | at = at, asking = Nothing }
+                waitFor soon { news | at = at, count = news.count + 1 }
 
         Left slug n ->
             ( { news | counts = Dict.insert slug n news.counts, count = news.count + 1, left = Dict.insert slug (news.count + 1) news.left }, NoEffect )
 
         MenuOpened ->
-            askUnless (news.asking /= Nothing) news
+            ask news
 
         Looked seen ->
             if seen then
-                askUnless (news.asking /= Nothing) { news | hidden = False }
+                ask { news | hidden = False }
 
             else
                 waitFor 0 { news | hidden = True }
 
         Due timer ->
-            askUnless (timer /= news.timer) news
+            if timer == news.timer then
+                ask news
+
+            else
+                ( news, NoEffect )
 
         Answered at found ->
             let
-                done =
-                    if news.asking == Just at then
-                        { news | asking = Nothing }
+                next =
+                    case found of
+                        Just counts ->
+                            take at counts { news | asking = False, failed = 0 }
 
-                    else
-                        news
+                        Nothing ->
+                            { news | asking = False, failed = news.failed + 1 }
             in
-            (case found of
-                Just counts ->
-                    { done | failed = 0 } |> take at counts
+            waitFor
+                (if news.count > at then
+                    soon
 
-                Nothing ->
-                    { done | failed = done.failed + 1 }
-            )
-                |> (\next ->
-                        -- Only the newest ask's answer sets the next.
-                        if news.asking == Just at then
-                            waitFor (wait { who = next.at.who, failed = next.failed }) next
-
-                        else
-                            ( next, NoEffect )
-                   )
+                 else
+                    wait { who = next.at.who, failed = next.failed }
+                )
+                next
 
 
-{-| An answer's counts, but of a workspace left since it was asked. One the
-answer does not name could not be counted: what is known of it stays.
+{-| An answer's counts. One that could not be counted keeps the number it
+had; a workspace the answer does not name is one the reader is not in, and
+its number goes. Neither touches a workspace left since it was asked.
 -}
-take : Int -> List ( String, Int ) -> News -> News
+take : Int -> List ( String, Maybe Int ) -> News -> News
 take at counts news =
-    if at < news.read then
+    let
+        found =
+            Dict.fromList counts
+
+        leftSince slug =
+            (Dict.get slug news.left |> Maybe.withDefault 0) > at
+
+        kept =
+            Dict.filter (\slug _ -> leftSince slug || Dict.get slug found == Just Nothing) news.counts
+
+        fresh =
+            List.filterMap (\( slug, n ) -> Maybe.map (Tuple.pair slug) n) counts
+                |> List.filter (Tuple.first >> leftSince >> not)
+                |> Dict.fromList
+    in
+    if at < news.since then
         news
 
     else
-        { news
-            | read = at
-            , counts =
-                counts
-                    |> List.filter (\( slug, _ ) -> (Dict.get slug news.left |> Maybe.withDefault 0) < at)
-                    |> Dict.fromList
-                    |> (\fresh -> Dict.union fresh news.counts)
-        }
+        { news | counts = Dict.union fresh kept }
 
 
-askUnless : Bool -> News -> ( News, Effect )
-askUnless not_ news =
-    if not_ || not (wanted news) then
+{-| The next ask, unless one is on its way or none is wanted.
+-}
+ask : News -> ( News, Effect )
+ask news =
+    if news.asking || not (wanted news) then
         ( news, NoEffect )
 
     else
-        ( { news | count = news.count + 1, asking = Just (news.count + 1), timer = news.timer + 1 }, Ask (news.count + 1) )
+        ( { news | count = news.count + 1, asking = True, timer = news.timer + 1 }, Ask (news.count + 1) )
 
 
 {-| The one timer that holds from here; none when nothing is wanted.

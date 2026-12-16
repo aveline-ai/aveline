@@ -24,6 +24,8 @@ defmodule Aveline.Application do
         Aveline.Chat.Presence,
         # How many docs searches this node runs at once.
         Aveline.Docs.SearchSlots,
+        # How many readers' news in every workspace it counts at once.
+        Aveline.Chat.News.slots(),
         # Saved queries' runs: the cache, single flight, the cap, the hard stop.
         Aveline.Queries.Runs,
         Application.get_env(:aveline, :sweeper, true) && Aveline.Sweeper,

@@ -82,7 +82,7 @@ defmodule AvelineWeb.NewsTest do
   end
 
   describe "gather/3" do
-    test "a workspace that cannot be counted is left out, the others stand", ctx do
+    test "a workspace that cannot be counted is there with no number, the others stand", ctx do
       places = Aveline.Workspaces.places_of(ctx.owner.id)
 
       count = fn place ->
@@ -93,26 +93,86 @@ defmodule AvelineWeb.NewsTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert News.gather(places, count, fn -> 1_000 end) == [%{slug: ctx.quiet.slug, unread: 1}]
+          assert News.gather(places, count, fn -> 1_000 end) |> Enum.sort_by(& &1.unread) ==
+                   [%{slug: ctx.quiet.slug, unread: 1}, %{slug: ctx.loud.slug, unread: nil}]
         end)
 
-      assert log =~ "left out"
+      assert log =~ "not counted"
     end
 
-    test "one that runs past its time is stopped and left out", ctx do
+    test "one that runs past its time is stopped, with no number", ctx do
       places = Aveline.Workspaces.places_of(ctx.owner.id)
       count = fn place -> if place.slug == ctx.loud.slug, do: Repo.query!("SELECT pg_sleep(20)", []), else: 2 end
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert News.gather(places, count, fn -> 40 end) == [%{slug: ctx.quiet.slug, unread: 2}]
+        assert News.gather(places, count, fn -> 40 end) |> Enum.sort_by(& &1.unread) ==
+                 [%{slug: ctx.quiet.slug, unread: 2}, %{slug: ctx.loud.slug, unread: nil}]
       end)
     end
 
-    test "no time left: what was counted is the answer, and no more is begun", ctx do
+    test "no time left: what was counted stands, and no more is begun", ctx do
       places = Aveline.Workspaces.places_of(ctx.owner.id)
       {:ok, left} = Agent.start_link(fn -> [10, 0] end)
       time = fn -> Agent.get_and_update(left, fn [now | rest] -> {now, rest} end) end
-      assert [%{unread: 7}] = News.gather(places, fn _ -> 7 end, time)
+      assert [%{unread: 7}, %{unread: nil}] = News.gather(places, fn _ -> 7 end, time)
+    end
+  end
+
+  describe "two asks at once" do
+    # An ask that has its place and does not go on until it is told to.
+    defp counting(places) do
+      test = self()
+
+      pid =
+        spawn(fn ->
+          News.gather(places, fn _ -> 0 end, fn ->
+            send(test, {:counting, self()})
+
+            receive do
+              :go -> 0
+              :crash -> raise "a crash"
+            end
+          end)
+        end)
+
+      assert_receive {:counting, ^pid}
+      pid
+    end
+
+    defp gone(pid, how) do
+      ref = Process.monitor(pid)
+      how.(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}
+    end
+
+    setup ctx do
+      on_exit(fn -> assert News.counting() == 0 end)
+      %{one_place: Enum.take(Aveline.Workspaces.places_of(ctx.owner.id), 1)}
+    end
+
+    test "a third is answered at once, every workspace named and none counted", ctx do
+      held = for _ <- 1..2, do: counting(ctx.one_place)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert news(ctx.owner) == %{ctx.loud.slug => nil, ctx.quiet.slug => nil}
+        end)
+
+      assert log =~ "2 at once already"
+      assert bell(ctx.loud, ctx.owner) == 3
+      for pid <- held, do: gone(pid, &send(&1, :go))
+      assert news(ctx.owner) == %{ctx.loud.slug => 3, ctx.quiet.slug => 0}
+    end
+
+    test "a place is given back by an ask that ends, crashes or is killed", ctx do
+      ExUnit.CaptureLog.capture_log(fn ->
+        for how <- [&send(&1, :go), &send(&1, :crash), &Process.exit(&1, :kill)] do
+          held = for _ <- 1..2, do: counting(ctx.one_place)
+          assert News.counting() == 2
+          for pid <- held, do: gone(pid, how)
+          assert News.counting() == 0
+        end
+      end)
     end
   end
 end
