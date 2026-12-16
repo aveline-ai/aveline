@@ -15,6 +15,11 @@
 // workspace it has left; signing out closes the page and the bell, and with
 // them the socket.
 //
+// The account's own channel (`me`) is on the same socket while it is open:
+// the server says there in which of the reader's workspaces their bell may
+// have changed (`look`), and `News` asks; a (re)join says anything may have
+// been missed.
+//
 // Joining is the server's decision: a browser without a role is refused
 // as an unknown topic, and nothing here retries a refusal.
 //
@@ -151,6 +156,11 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     socket.connect();
     socket.onOpen(() => send({ type: "connection", payload: { up: true } }));
     socket.onClose(() => send({ type: "connection", payload: { up: false } }));
+    const me = socket.channel("me", {});
+    me.on("look", ({ workspaces }) => app.ports.workspaceNews?.send(workspaces));
+    me.join()
+      .receive("ok", () => app.ports.workspaceNews?.send([]))
+      .receive("error", () => me.leave());
     return true;
   };
 

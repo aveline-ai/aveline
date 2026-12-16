@@ -41,10 +41,13 @@ defmodule Aveline.Chat.News do
   @spec counting() :: non_neg_integer()
   def counting, do: Slots.held(@slots)
 
-  @spec news(Reader.t() | nil, DateTime.t()) :: {:ok, [count()]} | {:error, :signed_out | :news_rate}
-  def news(nil, _now), do: {:error, :signed_out}
+  @doc "The reader's workspaces counted: all they are in, or those of `named` (slugs) that they are in."
+  @spec news(Reader.t() | nil, DateTime.t(), :all | [String.t()]) ::
+          {:ok, [count()]} | {:error, :signed_out | :news_rate}
+  def news(reader, now, named \\ :all)
+  def news(nil, _now, _named), do: {:error, :signed_out}
 
-  def news(%Reader{user_id: user_id}, now) do
+  def news(%Reader{user_id: user_id}, now, named) do
     at = DateTime.to_unix(now)
 
     case Aveline.Limiter.reserve([Rules.news_bucket(user_id)], at) do
@@ -57,6 +60,7 @@ defmodule Aveline.Chat.News do
         {:ok,
          user_id
          |> Aveline.Workspaces.places_of()
+         |> Enum.filter(&(named == :all or &1.slug in named))
          |> Rules.take_turns(div(at, 60))
          |> gather(&People.bell_unread(Scope.from_place(&1), user_id), fn -> until - monotonic_ms() end)}
     end

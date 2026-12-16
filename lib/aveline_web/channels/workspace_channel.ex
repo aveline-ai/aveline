@@ -131,14 +131,14 @@ defmodule AvelineWeb.WorkspaceChannel do
     end
   end
 
-  def handle_info({:aveline_reader, event, payload}, socket) do
+  def handle_info({:aveline_reader, _workspace_id, event, payload}, socket) do
     if still_in?(socket), do: pushed(socket, event, payload), else: {:stop, :normal, socket}
   end
 
   # Their role here changed: removed (or left), the channel leaves at once;
   # still in, the page is told the role now (`role`), so the card buttons
   # appear or go without a reload.
-  def handle_info(:aveline_role_changed, socket) do
+  def handle_info({:aveline_role_changed, _workspace_id}, socket) do
     if still_in?(socket) do
       role = Store.role(socket.assigns.chat_scope, socket.assigns.chat_reader)
       pushed(socket, "role", %{"role" => role})

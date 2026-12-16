@@ -6,8 +6,9 @@ defmodule Aveline.Workspaces.Live do
   workspace. Each channel of that person in that workspace asks its door
   again (`AvelineWeb.WorkspaceChannel.still_in?/1`): gone, it leaves;
   still in, it pushes `role` with the role now, so a page shows or hides
-  the card buttons live. And telling everyone there that who is in it
-  changed, or what they are called.
+  the card buttons live; and their own channel (`AvelineWeb.MeChannel`)
+  that their bell there may have changed. And telling everyone there that
+  who is in it changed, or what they are called.
   """
 
   import Aveline.Chat.Json, only: [object: 1]
@@ -26,7 +27,19 @@ defmodule Aveline.Workspaces.Live do
   """
   @spec tell_role_changed(Ecto.UUID.t(), Ecto.UUID.t(), atom()) :: boolean()
   def tell_role_changed(workspace_id, user_id, pubsub \\ Aveline.PubSub),
-    do: told(fn -> Phoenix.PubSub.broadcast(pubsub, topic(workspace_id, user_id), :aveline_role_changed) end)
+    do:
+      told(fn ->
+        Phoenix.PubSub.broadcast(pubsub, topic(workspace_id, user_id), {:aveline_role_changed, workspace_id})
+      end)
+
+  @doc """
+  Tell every open page of the workspace that agents' entries may be new
+  (`agents` on the lobby: each bell asks its count again). Said when
+  somebody is gone: the key of their agent went with them if they had one.
+  """
+  @spec tell_agents(Scope.t()) :: boolean()
+  def tell_agents(scope),
+    do: told(fn -> Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "agents"}])}) end)
 
   @doc """
   Tell every open page of the workspace that who is here changed
