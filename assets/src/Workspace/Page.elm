@@ -336,6 +336,10 @@ type alias Model =
     -- draft is sent
     , reviewIds : Dict.Dict Int String
     , reviewTray : Bool
+
+    -- The viewer's mini-map drawn at a finger's size (on a phone, where it
+    -- is small until it is tapped).
+    , viewerMap : Bool
     , viewerFrom : Maybe String
     , docsOpen : Bool
 
@@ -620,6 +624,7 @@ initPlain config at =
             , reviewDrafts = Dict.empty
             , reviewIds = Dict.empty
             , reviewTray = False
+            , viewerMap = False
             , viewerFrom = Nothing
             , docsOpen = False
             }
@@ -892,6 +897,7 @@ type
     | ViewerStep Int (Maybe String)
     | ViewerMove Int Int (Maybe String)
     | ViewerJump Int
+    | ViewerMap Bool
     | ViewerLoaded Int
     | ViewerFailed Int
     | ViewerFocus String
@@ -1023,7 +1029,7 @@ update msg model =
     case next.viewer of
         Just imageId ->
             if Viewer.indexOf imageId (shownImages next) == Nothing then
-                ( { next | viewer = Nothing, reviewTray = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
+                ( { next | viewer = Nothing, reviewTray = False, viewerMap = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
 
             else
                 ( next, cmd, out )
@@ -1701,7 +1707,10 @@ updatePage msg model =
                     ( model, Cmd.none, NoOut )
 
         ViewerJump imageId ->
-            ( { model | viewer = Just imageId }, Cmd.none, NoOut )
+            ( { model | viewer = Just imageId, viewerMap = False }, Cmd.none, NoOut )
+
+        ViewerMap large ->
+            ( { model | viewerMap = large }, Cmd.none, NoOut )
 
         ViewerLoaded imageId ->
             ( { model | viewerLoaded = Set.insert imageId model.viewerLoaded }, Cmd.none, NoOut )
@@ -1714,6 +1723,14 @@ updatePage msg model =
 
         ViewerKey pressed ->
             case pressed of
+                Review.PickWhole ->
+                    case viewerCell model of
+                        Just ( g, _ ) ->
+                            update (ReviewMsg g.messageId (Review.pickAll g g.variant)) model
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
                 Review.TogglePick ->
                     case viewerCell model of
                         Just ( g, imageId ) ->
@@ -2539,7 +2556,7 @@ closeViewer : Bool -> Model -> ( Model, Cmd Msg, Out )
 closeViewer goBack model =
     case model.viewer of
         Just imageId ->
-            ( { model | viewer = Nothing, reviewTray = False, viewerFrom = Nothing }
+            ( { model | viewer = Nothing, reviewTray = False, viewerMap = False, viewerFrom = Nothing }
             , Cmd.batch
                 [ if goBack then
                     workspaceViewer "close"
@@ -4172,15 +4189,14 @@ subscriptions model =
         , if viewerShown model then
             -- The viewer's keys: Escape closes, the arrows move (and stop
             -- at the ends); the arrow that had the focus says so.
-            -- On a grid under review (`Review.key`): P picks, the arrows
+            -- On a grid under review (`Review.key`): P picks the variant,
+            -- Shift and P just the page, the arrows
             -- are a text field's own while one has the focus, and Escape
             -- leaves a field, then the tray, then the viewer. And the
             -- viewer's own (`Viewer.key`): F for the image's mode, and
             -- the keys that scroll an image at its full width.
             Browser.Events.onKeyDown
-                (D.map2 (\pressed shift -> { pressed = pressed, shift = shift })
-                    Review.pressedDecoder
-                    (D.oneOf [ D.field "shiftKey" D.bool, D.succeed False ])
+                (Review.pressedDecoder
                     |> D.andThen
                         (\event ->
                             case
@@ -4199,7 +4215,7 @@ subscriptions model =
                                     D.succeed (ViewerScroll scroll)
 
                                 Viewer.ToggleMode ->
-                                    D.succeed (ViewerToggleMode event.pressed.id)
+                                    D.succeed (ViewerToggleMode event.id)
 
                                 Viewer.Shared Review.NoKey ->
                                     D.fail "other"
@@ -4209,7 +4225,7 @@ subscriptions model =
 
                                 -- The arrow that had the focus says so.
                                 Viewer.Shared (Review.Move dx dy) ->
-                                    D.succeed (ViewerMove dx dy (Just event.pressed.id))
+                                    D.succeed (ViewerMove dx dy (Just event.id))
 
                                 Viewer.Shared other ->
                                     D.succeed (ViewerKey other)
@@ -5481,7 +5497,7 @@ messageView model m =
                    )
                 ++ (case m.grid of
                         Just g ->
-                            gridView g m.images ++ reviewLine model m.id g
+                            gridView model m.id g m.images ++ reviewLine model m.id g
 
                         Nothing ->
                             imagesView 240 m.images
@@ -5889,28 +5905,18 @@ reviewView model m =
             let
                 shown =
                     shownImages model
-
-                itemId n =
-                    "av-review-item-" ++ String.fromInt m.id ++ "-" ++ String.fromInt n
-
-                idOf imageId =
-                    review.items
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, i ) -> Maybe.map .id i.image == Just imageId)
-                        |> List.head
-                        |> Maybe.map (Tuple.first >> itemId)
-                        |> Maybe.withDefault ""
             in
             [ Review.message
                 { open =
-                    \imageId ->
+                    \from imageId ->
                         if Viewer.indexOf imageId shown /= Nothing then
-                            Just (ReviewItem (idOf imageId) imageId)
+                            Just (ReviewItem from imageId)
 
                         else
                             Nothing
-                , itemId = itemId
+                , itemId = \row -> "av-review-item-" ++ String.fromInt m.id ++ "-" ++ row
                 }
+                (review.gridMessageId |> Maybe.andThen (\gridId -> reviewGrid gridId model))
                 review
             ]
 
@@ -5929,7 +5935,7 @@ reviewLine model gridId g =
             draft =
                 reviewDraft gridId model
         in
-        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } gridId (Review.progress (Review.rows g draft) draft) ]
+        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } gridId (Review.tally g draft) ]
 
     else
         []
@@ -5939,11 +5945,26 @@ reviewLine model gridId g =
 variants across, the pages down, each name on its axis (the variants row
 and the pages column stay in view as the table scrolls), each cell a
 thumbnail of fixed size (kept before it loads: nothing moves), a missing
-cell drawn empty. A thumbnail opens the viewer on its cell.
+cell drawn empty. A thumbnail opens the viewer on its cell. For who may
+review it, each variant's name has its pick under it (`Review.gridPick`)
+and a picked page says so on its thumbnail.
 -}
-gridView : W.Grid -> List Image -> List (Html Msg)
-gridView g images =
+gridView : Model -> Int -> W.Grid -> List Image -> List (Html Msg)
+gridView model gridId g images =
     let
+        draft =
+            reviewDraft gridId model
+
+        variantHead v name =
+            Html.th [ class "av-grid-variant", A.scope "col" ]
+                [ Html.span [ class "av-grid-name" ] [ Html.text name ]
+                , if reviewing model then
+                    Review.gridPick (ReviewMsg gridId) gridId g draft v
+
+                  else
+                    Html.text ""
+                ]
+
         cellAt v p =
             g.cells
                 |> List.filter (\c -> c.variant == v && c.page == p)
@@ -5955,7 +5976,7 @@ gridView g images =
             [ Html.thead []
                 [ Html.tr []
                     (Html.th [ class "av-grid-corner", A.scope "col" ] []
-                        :: List.map (\v -> Html.th [ class "av-grid-variant", A.scope "col" ] [ Html.text v ]) g.variants
+                        :: List.indexedMap variantHead g.variants
                     )
                 ]
             , Html.tbody []
@@ -5968,15 +5989,33 @@ gridView g images =
                                         Html.td [ class "av-grid-cell" ]
                                             [ case cellAt v p of
                                                 Just img ->
+                                                    let
+                                                        picked =
+                                                            (Review.markOf img.id draft).picked
+                                                    in
                                                     Html.button
                                                         [ A.type_ "button"
                                                         , class "av-grid-thumb"
+                                                        , classList [ ( "is-picked", picked ) ]
                                                         , id ("av-thumb-" ++ String.fromInt img.id)
-                                                        , A.attribute "aria-label" ("View " ++ variant ++ ", " ++ page)
+                                                        , A.attribute "aria-label"
+                                                            ("View "
+                                                                ++ variant
+                                                                ++ ", "
+                                                                ++ page
+                                                                ++ (if picked then
+                                                                        ", picked"
+
+                                                                    else
+                                                                        ""
+                                                                   )
+                                                            )
                                                         , A.attribute "data-tip" (variant ++ " · " ++ page)
                                                         , E.onClick (OpenImage img.id)
                                                         ]
-                                                        [ Html.img [ A.src img.url, A.alt "", A.attribute "loading" "lazy", A.attribute "decoding" "async" ] [] ]
+                                                        [ Html.img [ A.src img.url, A.alt "", A.attribute "loading" "lazy", A.attribute "decoding" "async" ] []
+                                                        , Html.span [ class "av-grid-check", A.attribute "aria-hidden" "true" ] [ Icon.icon "check" Icon.S12 ]
+                                                        ]
 
                                                 Nothing ->
                                                     Html.span [ class "av-grid-empty", A.attribute "aria-label" ("No " ++ variant ++ " for " ++ page) ] []
@@ -6729,6 +6768,8 @@ viewerView model =
                         , tab = ViewerFocus
                         , move = ViewerMove
                         , jump = ViewerJump
+                        , mapOpen = model.viewerMap
+                        , openMap = ViewerMap
                         , review =
                             if reviewing model then
                                 Just

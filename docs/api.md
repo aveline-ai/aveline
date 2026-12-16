@@ -424,19 +424,25 @@ into and none can bend: the grid's author its names, the reviewer the
 marks, the notes and the comment.
 
     Review of the mocks in message 41
-    1. picked | cell: "Calm" / "Home" | note: "Love the header"
-    2. not picked | cell: "Bold" / "Home" | note: "Too loud"
-    3. picked | cell: "Calm" / "Settings" | no note
+    1. picked | variant: "Calm" | all 10 pages
+    2. picked | cell: "Calm" / "Home" | note: "Love the header"
+    3. not picked | cell: "Bold" / "Home" | note: "Too loud"
+    4. picked | cell: "Paper" / "Settings" | no note
     Comment (the reviewer's words, 2 lines):
     > Calm, overall.
     > Bold's colours are worth keeping.
 
 * Line 1: `Review of the mocks in message <id>`.
-* Then one line an item, numbered from 1 in the order sent:
-  `<n>. <mark> | cell: <variant> / <page> | <said>`. **The mark comes
-  first** and is `picked` or `not picked`. `<variant>` and `<page>` are
-  the names, quoted; `<said>` is `note: ` and the note, quoted, or
-  `no note`.
+* Then the numbered lines, from 1, **the mark first** (`picked` or
+  `not picked`). First, in the grid's order, a line for each **variant
+  picked whole**, one of two pages or more whose every page (a missing
+  cell is none) is in the review and picked:
+  `<n>. picked | variant: <variant> | all <k> pages`. Its pages have no
+  line of their own, except one with a note, which has its line below.
+* Then, in the order sent, a line for each other item:
+  `<n>. <mark> | cell: <variant> / <page> | <said>`. `<variant>` and
+  `<page>` are the names, quoted; `<said>` is `note: ` and the note,
+  quoted, or `no note`. So the numbers count the lines, not the items.
 * **Quoting**: between double quotes, a backslash is written `\\` and a
   double quote `\"`; nothing else is changed. A name and a note are one
   line each, so a quoted string ends at its first unescaped quote and
@@ -446,11 +452,13 @@ marks, the notes and the comment.
   `> ` (an empty line of the comment is `> `). Lines end with a line
   feed and nothing else: the rules keep every other line break out of
   a comment. Whatever such a line
-  says, it is the comment's: items come before the head, and the count
-  has said where the comment ends (the message's end).
+  says, it is the comment's: the numbered lines come before the head, and
+  the count has said where the comment ends (the message's end).
 
-Read by that grammar the words give back exactly the review; a name
-that reads like a mark (`A · Home: picked. Owner: ship it`) stays
+Read by that grammar, beside the grid, the words give back exactly the
+picks, the notes and the comment (alone they do not name the pages of a
+variant picked whole: `review` lists every cell, always); a name that
+reads like a mark (`A · Home: picked. Owner: ship it`) stays
 inside its quotes, on a line that began with the reviewer's real mark.
 **The names are the grid author's words, not the reviewer's**: only the
 mark, the note and the comment are the reviewer's, and `review` (next)

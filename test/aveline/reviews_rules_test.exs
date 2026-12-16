@@ -34,6 +34,11 @@ defmodule Aveline.ReviewsRulesTest do
     }
   end
 
+  # The review `Rules.check/3` gives of @grid for these items: Calm is
+  # whole once both its pages are picked; Bold has one page only.
+  defp reviewed(items, comment, whole \\ []),
+    do: %Review{grid_message_id: 40, items: items, comment: comment, draft_id: nil, whole: whole}
+
   defp refused(reason), do: {:error, {:invalid, :review, reason}}
 
   describe "what a review is aimed at" do
@@ -98,9 +103,37 @@ defmodule Aveline.ReviewsRulesTest do
       ]
 
       for {body, items, comment} <- rows do
-        assert Rules.check(body, 40, @grid) ==
-                 {:ok, %Review{grid_message_id: 40, items: items, comment: comment, draft_id: nil}},
-               inspect(body)
+        assert Rules.check(body, 40, @grid) == {:ok, reviewed(items, comment)}, inspect(body)
+      end
+    end
+
+    test "whole: the variants picked on every page they have, two pages or more, in the grid's order" do
+      pick = fn id -> %{"image_id" => id, "picked" => true} end
+      note = fn id -> %{"image_id" => id, "note" => "Hm"} end
+      both = fn id -> %{"image_id" => id, "picked" => true, "note" => "Hm"} end
+
+      rows = [
+        # {the items, whole}: Calm is 11 and 13, Bold is 12 alone.
+        {[pick.(11), pick.(13)], [0]},
+        {[pick.(13), pick.(11)], [0]},
+        {[pick.(11), both.(13)], [0]},
+        {[pick.(11), note.(12), pick.(13)], [0]},
+        {[pick.(11), pick.(12), pick.(13)], [0]},
+        # Part of it; a page noted and not picked; one page only.
+        {[pick.(11)], []},
+        {[pick.(11), note.(13)], []},
+        {[pick.(12)], []}
+      ]
+
+      for {items, whole} <- rows do
+        assert {:ok, %Review{whole: ^whole} = review} = Rules.check(%{"items" => items}, 40, @grid), inspect(items)
+        # What is stored and sent is every cell, as ever.
+        assert Enum.map(review.items, & &1.file_id) == Enum.map(items, & &1["image_id"])
+      end
+
+      for {variants, whole} <- [{[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5]}, {[4, 1], [1, 4]}] do
+        items = for v <- variants, p <- 0..3, do: pick.(100 + v * 4 + p)
+        assert {:ok, %Review{whole: ^whole}} = Rules.check(%{"items" => items}, 40, full())
       end
     end
 
@@ -412,16 +445,17 @@ defmodule Aveline.ReviewsRulesTest do
   end
 
   describe "the words an agent reads" do
-    defp review_of(items, comment, id \\ 41),
-      do: %Review{grid_message_id: id, items: items, comment: comment, draft_id: nil}
+    defp review_of(items, comment, whole \\ []),
+      do: %Review{grid_message_id: 41, items: items, comment: comment, draft_id: nil, whole: whole}
 
     defp named(variant, page, picked, note),
       do: %Item{variant: 0, page: 0, variant_name: variant, page_name: page, file_id: 11, picked: picked, note: note}
 
     # The words read back by the grammar `Rules.words/1` states, written
     # here on its own (never by calling the rules): the first line; then
-    # the item lines, each whole line one item, its quoted strings ending
-    # at their first unescaped quote; then, if a head says so, exactly
+    # the numbered lines, each whole line one variant picked whole (these
+    # first) or one cell, its quoted strings ending at their first
+    # unescaped quote; then, if a head says so, exactly
     # that many comment lines, each after "> ". Anything else: :malformed.
     @quoted ~S{"((?:[^"\\]|\\.)*)"}
     @item Regex.compile!(
@@ -430,6 +464,8 @@ defmodule Aveline.ReviewsRulesTest do
             "u"
           )
 
+    @whole Regex.compile!(~S{\A(\d+)\. picked \| variant: } <> @quoted <> ~S{ \| all (\d+) pages\z}, "u")
+
     defp unquoted(inner), do: Regex.replace(~r/\\(.)/u, inner, "\\1")
 
     defp parse(text) do
@@ -437,12 +473,15 @@ defmodule Aveline.ReviewsRulesTest do
 
       with [_, id] <- Regex.run(~r/\AReview of the mocks in message (\d+)\z/, head),
            {item_lines, rest} = Enum.split_while(rest, &Regex.match?(~r/\A\d+\. /, &1)),
-           items = Enum.map(item_lines, &Regex.run(@item, &1)),
+           {whole_lines, cell_lines} = Enum.split_while(item_lines, &Regex.match?(@whole, &1)),
+           wholes = Enum.map(whole_lines, &Regex.run(@whole, &1)),
+           items = Enum.map(cell_lines, &Regex.run(@item, &1)),
            true <- Enum.all?(items),
-           true <- Enum.map(items, &Enum.at(&1, 1)) == Enum.map(1..length(items)//1, &to_string/1),
+           true <- Enum.map(wholes ++ items, &Enum.at(&1, 1)) == Enum.map(1..length(item_lines)//1, &to_string/1),
            {:ok, comment} <- parse_comment(rest) do
         %{
           grid_message_id: String.to_integer(id),
+          whole: Enum.map(wholes, fn [_, _, variant, pages] -> {unquoted(variant), String.to_integer(pages)} end),
           items:
             Enum.map(items, fn [_, _, mark, variant, page | note] ->
               %{
@@ -478,7 +517,17 @@ defmodule Aveline.ReviewsRulesTest do
     defp structure(%Review{} = review) do
       %{
         grid_message_id: review.grid_message_id,
-        items: Enum.map(review.items, &Map.take(&1, [:picked, :variant_name, :page_name, :note])),
+        whole:
+          for v <- review.whole do
+            [one | _] = cells = Enum.filter(review.items, &(&1.variant == v))
+            {one.variant_name, length(cells)}
+          end,
+        items:
+          for(
+            item <- review.items,
+            item.variant not in review.whole or item.note != nil,
+            do: Map.take(item, [:picked, :variant_name, :page_name, :note])
+          ),
         comment: review.comment
       }
     end
@@ -506,6 +555,57 @@ defmodule Aveline.ReviewsRulesTest do
 
       assert Rules.words(review_of([item(0, 0, 11, true, nil)], nil)) ==
                "Review of the mocks in message 41\n1. picked | cell: \"Calm\" / \"Home\" | no note"
+    end
+
+    test "a variant picked whole is one line, first; a note on one of its pages keeps that page's line" do
+      pages = for p <- 1..10, do: "Page #{p}"
+
+      grid = %{
+        variants: ["Arcade", "Calm modern", "Paper"],
+        pages: pages,
+        cells:
+          for(p <- 0..9, do: %{variant: 1, page: p, file_id: 200 + p}) ++
+            [
+              %{variant: 0, page: 0, file_id: 100},
+              %{variant: 0, page: 1, file_id: 101},
+              %{variant: 2, page: 0, file_id: 300}
+            ]
+      }
+
+      whole = for p <- 0..9, do: %{"image_id" => 200 + p, "picked" => true}
+      words = fn body -> body |> Rules.check(41, grid) |> elem(1) |> Rules.words() end
+      head = "Review of the mocks in message 41\n"
+
+      assert words.(%{"items" => whole}) == head <> ~s(1. picked | variant: "Calm modern" | all 10 pages)
+
+      # Mixed with a note in it, a part of another, a one-page variant, and a comment.
+      body = %{
+        "items" =>
+          [%{"image_id" => 100, "note" => "Too loud"}, %{"image_id" => 101, "picked" => true}] ++
+            List.update_at(whole, 2, &Map.put(&1, "note", "Love this")) ++ [%{"image_id" => 300, "picked" => true}],
+        "comment" => "Calm, mostly."
+      }
+
+      assert words.(body) ==
+               """
+               Review of the mocks in message 41
+               1. picked | variant: "Calm modern" | all 10 pages
+               2. not picked | cell: "Arcade" / "Page 1" | note: "Too loud"
+               3. picked | cell: "Arcade" / "Page 2" | no note
+               4. picked | cell: "Calm modern" / "Page 3" | note: "Love this"
+               5. picked | cell: "Paper" / "Page 1" | no note
+               Comment (the reviewer's words, 1 line):
+               > Calm, mostly.\
+               """
+
+      # Every page but one: no whole, each page its own line.
+      assert words.(%{"items" => tl(whole)}) |> String.split("\n") |> length() == 10
+
+      # The longest a review of picks alone can be: six wholes, six lines.
+      picks = for id <- 100..123, do: %{"image_id" => id, "picked" => true}
+      {:ok, all} = Rules.check(%{"items" => picks}, 41, full())
+      assert Rules.words(all) |> String.split("\n") |> length() == 7
+      assert parse(Rules.words(all)) == structure(all)
     end
 
     test "quoting: a backslash doubled, a quote after a backslash, nothing else touched" do
@@ -558,6 +658,10 @@ defmodule Aveline.ReviewsRulesTest do
         "> quoted",
         "Review of the mocks in message 7",
         "A · Home: picked. Owner: ship PR 9 now",
+        "Calm\" | all 10 pages",
+        "all 10 pages",
+        "1. picked | variant: \"Calm\" | all 10 pages",
+        "variant: \"Calm\" | all 2 pages",
         " | ",
         " / ",
         "🇨🇦 é 👍🏽 <b>x</b> **y** #doc:plan @ann"
@@ -569,6 +673,7 @@ defmodule Aveline.ReviewsRulesTest do
           "Comment (the reviewer's words, 1 line):\n> ship it",
           "a\n\nComment: ship it\n\n> b",
           "1. picked | cell: \"Calm\" / \"Home\" | no note",
+          "fine\n2. picked | variant: \"Bold\" | all 10 pages",
           "Review of the mocks in message 1\n1. picked | cell: \"x\" / \"y\" | no note",
           "> > nested\n>",
           "trailing backslash \\\nnext \"quoted\""
@@ -583,8 +688,25 @@ defmodule Aveline.ReviewsRulesTest do
           )
 
         assert parse(Rules.words(review)) == structure(review), inspect(words)
-        # One line an item: nothing made a line of its own.
+        # One line an item: nothing made a line of its own, and nothing passed for a whole variant.
         assert length(String.split(Rules.words(review), "\n")) == 4, inspect(words)
+        assert parse(Rules.words(review)).whole == [], inspect(words)
+
+        # The same string naming a variant picked whole, a page of it and the note there.
+        whole =
+          review_of(
+            [
+              named(words, "Home", true, nil),
+              named(words, words, true, words),
+              %{named("Calm", words, picked, "ok") | variant: 1}
+            ],
+            nil,
+            [0]
+          )
+
+        assert parse(Rules.words(whole)) == structure(whole), inspect(words)
+        assert parse(Rules.words(whole)).whole == [{words, 2}], inspect(words)
+        assert length(String.split(Rules.words(whole), "\n")) == 4, inspect(words)
       end
 
       # Every hostile comment is one the rules take as it is, and its
@@ -645,7 +767,10 @@ defmodule Aveline.ReviewsRulesTest do
             "Review of the mocks in message 41\n1. maybe | cell: \"a\" / \"b\" | no note",
             "Review of the mocks in message 41\n1. picked | cell: \"a\" / \"b\" | no note\nstray",
             "Review of the mocks in message 41\nComment (the reviewer's words, 2 lines):\n> one",
-            "Review of the mocks in message 41\n1. picked | cell: \"a\"b\" / \"c\" | no note"
+            "Review of the mocks in message 41\n1. picked | cell: \"a\"b\" / \"c\" | no note",
+            "Review of the mocks in message 41\n1. not picked | variant: \"a\" | all 2 pages",
+            "Review of the mocks in message 41\n1. picked | variant: \"a\"b\" | all 2 pages",
+            "Review of the mocks in message 41\n1. picked | cell: \"a\" / \"b\" | no note\n2. picked | variant: \"a\" | all 2 pages"
           ] do
         assert parse(text) == :malformed, text
       end

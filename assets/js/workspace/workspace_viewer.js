@@ -153,7 +153,7 @@ class WorkspaceZoom extends Element_ {
     if (!viewer) return pad;
     const b = this.getBoundingClientRect();
     const left = b.left + (b.width - width) / 2;
-    for (const el of viewer.querySelectorAll(".av-viewer-nav.is-up, .av-viewer-nav.is-down, .av-viewer-map")) {
+    for (const el of viewer.querySelectorAll(".av-viewer-nav.is-up, .av-viewer-nav.is-down, .av-viewer-map:not(.is-open)")) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.right <= left || r.left >= left + width || r.bottom <= b.top || r.top >= b.bottom) continue;
       if (r.top + r.height / 2 < b.top + b.height / 2) pad.top = Math.max(pad.top, r.bottom - b.top + 8);

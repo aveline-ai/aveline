@@ -769,7 +769,9 @@ unchanged):
 | PageUp, Shift+Space | A screen up |
 | Home, End | Its top, its foot |
 | F | Fit or Full width, where the modes differ |
-| Escape, Enter, P, Tab | As they were (below, "Keys") |
+| P | On a grid under review: picks the whole variant, or clears its picks (below, "Keys") |
+| Shift+P | There: picks just this page, or clears its pick |
+| Escape, Enter, Tab | Below, "Keys" |
 
 None of the viewer's own is taken in a text field, while the tray is
 open, or with Ctrl, Alt or the command key. While the image scrolls the
@@ -781,28 +783,80 @@ those keys itself; they are then not taken a second time.
 
 A message with a `grid` draws its images as a table (variants across,
 pages down, a missing cell empty: `Page.gridView`); a thumbnail opens
-the viewer on its cell, where the bar says where it is, the arrows move
-across variants and down pages, and a mini-map shows every cell.
+the viewer on its cell, where the arrows move across variants and down
+pages, and a mini-map shows every cell.
 
-**A review of a grid.** On a grid's cell, for a signed-in member, the
-viewer carries a dock under the image: **Pick** (a toggle,
-`aria-pressed`; its two states take one box), **the note** on this cell
-(one line, 500 characters; under 600px the field grows upward to two
-lines while it has the focus, over the image's edge, so the image, Pick
-and the tray's button never move: its place in the dock is one size)
-and the **tray's button** with the number of
-cells marked (its room kept at zero). Moving between cells keeps what
+**The variant's name is the bar's.** A person skims the pages of one
+look, so which look it is stays in one place in large type: the bar's
+middle from 1024px (who and when at its left), its left under that; under
+it "1 of 3", the page's name and "page 2 of 5" (a count of one is not
+said). The bar's height is the grid's, not the open name's
+(`Viewer.nameRoom`): on a phone a grid with a name over 22 characters
+(over 15 under 360px) has a taller bar, two lines of name, for every one
+of its variants, so nothing moves from a short name to a long one. A
+name longer than its room ends with an ellipsis.
+
+**Where a move lands** (`Viewer.gridTarget`). Up and Down go to the next
+page this variant has. Left and Right go to the next variant on the same
+page; where it lacks that page, to its nearest one (of two as near, the
+one above). Only a variant with no cell at all is stepped over, so
+Left and Right stop only at the first and the last variant.
+
+**The mini-map on a phone** (under 600px, and on its side) would cover a
+corner of the mock, so there it is small and only shows; a tap on it
+draws it at a finger's size over the mock (`Page`'s `viewerMap`), and a
+tap on a cell (which goes there) or beside it puts it back.
+
+**A review of a grid.** A signed-in member picks whole variants, or
+single pages, and may note any page. **A variant picked whole is not
+kept as such anywhere**: it is one whose every page is picked
+(`Review.wholeOf`: none, some or all; a missing cell is no page). So the
+draft, the request and the stored review are lists of cells, as they
+were before a variant could be picked at once, and a draft from then
+opens as it was.
+
+On a grid's cell the viewer carries a dock under the image, one row, or
+two under 600px with the first button alone on the first:
+
+* **Pick <the variant>** (`#av-viewer-whole`), large, with "all 5 pages"
+  under the name, or "2 of 5 pages picked" (`aria-pressed` false, true or
+  mixed). On one that is partly picked a press picks the rest; on one
+  that is wholly picked it clears the picks (`Review.pickAll`). Notes
+  stay either way.
+* **Just this page** (`#av-viewer-pick`), small and plain. Where the
+  variant has one page the two would do the same thing: its room is kept
+  and it is not offered, and a grid none of whose variants has two pages
+  has no such button.
+* **The note** on this page (one line, 500 characters; under 600px the
+  field grows upward to two lines while it has the focus, over the
+  image's edge, so the image and the buttons never move: its place in the
+  dock is one size).
+* The **tray's button**, with the number of rows the tray has (its room
+  kept at zero).
+
+Each button is one box whatever it says. Moving between cells keeps what
 was entered. The mini-map marks a picked cell with a dot (8px) and a
 noted cell with a bar along its foot (3px), as large as its 20 by 16
-cells hold (two shapes, and each cell's name says
-"picked" and "has a note"). The tray is laid over the viewer (a sheet
-from the foot on a phone, a panel at the side from 700px; the image
-never moves, and the tray's height is its own): each marked cell as a
-row (thumbnail, "Variant · Page", the Picked chip, the note; the row
-goes to its cell, its cross clears it), one optional comment (2,000
-characters), **Discard** and **Send review** (disabled with nothing
-marked and no comment). An image that is no grid's cell has the viewer
-it always had.
+cells hold (two shapes, and each cell's name says "picked" and "has a
+note"); a variant picked whole is one unbroken bar down its column.
+
+The tray is laid over the viewer (a sheet from the foot on a phone, a
+panel at the side from 700px; the image never moves, and the tray's
+height is its own). Its rows (`Review.trayRows`): each variant picked
+whole is one, first ("Calm modern, all 5 pages", the Picked chip); a
+noted page of such a variant is a row of its own with its note and no
+chip; any other page marked is a row ("Variant · Page", the chip if it is
+picked, the note). A row goes to its cell; its cross takes away what the
+row says and no more (a variant's picks, its notes staying; such a page's
+note, its pick staying; else the page). Under them one optional comment
+(2,000 characters), **Discard** and **Send review** (disabled with
+nothing marked and no comment). An image that is no grid's cell has the
+viewer it always had.
+
+**In the thread** each variant's name stands over its column, with its
+pick under it (`Review.gridPick`: "Pick all 5", "2 of 5", "Picked"; the
+same press as the dock's), and a picked page has a ring and a check on
+its thumbnail. A reader who may not review sees the names alone.
 
 The draft is `Page`'s `reviewDrafts` (by the grid's message) and pure
 (`Review.update`). It is kept in this browser until it is sent or
@@ -821,8 +875,9 @@ leaves a draft in this browser**, as it leaves a form's: both are kept
 under the account's id, so another account on this browser never reads
 them, and the same person signing in again finds theirs. Under the
 grid in the thread one quiet line always keeps its room:
-"Open a mock to pick it or leave a note", or "Review in progress: 2
-picked, 1 note", which reopens the viewer's tray.
+"Pick one here, or open a mock to leave a note", or "Review in progress:
+1 variant and 2 pages picked, 1 note" (`Review.tally`), which reopens the
+viewer's tray.
 
 **A draft's id.** A draft carries a random id (`Draft.id`, 128 bits as
 hex, minted by `workspace.js` and handed over as `fresh` with every
@@ -855,7 +910,9 @@ Send posts `POST threads/:id/grids/:message_id/review` (docs/api.md, "A
 review of a grid"); the answer's message joins the thread, the draft is
 forgotten and the viewer closes. A refusal is said in the tray and the
 draft stays. A sent review is drawn for everyone by `Review.message`:
-the comment, then each item as a row; a row opens the viewer on that
+the comment, then rows as the tray's (`Review.sentRows`): a variant is
+one row, "all 5 pages", when the grid is on the page and every page it
+has was picked; without the grid each page is its own. A row opens the viewer on that
 cell of the grid (the focus comes back to the row), or is a link to the
 image when the grid is on an older page not loaded here; an item whose
 image is gone keeps its names, pick and note and says "The image is
@@ -868,13 +925,14 @@ then closes the tray, then the viewer; Enter in the note leaves it
 (never while an input method is composing: `isComposing`, or key code
 229, and then no key in a field is the viewer's); the
 arrows move across the grid only while no text field has the focus and
-the tray is shut (in a field they move the caret); **P** toggles the
-open cell's pick under the same condition, never with Ctrl, Alt or the
-command key (on a grid under review the arrows do nothing with one of
+the tray is shut (in a field they move the caret); **P** picks the whole
+variant or clears its picks, and **Shift+P** just the open page, under
+the same condition (Shift is the key held: Caps Lock changes nothing),
+never with Ctrl, Alt or the command key (on a grid under review the arrows do nothing with one of
 those held either; on any other image, and for a reader who may not
 review, the arrows move with or without them, as they always did). Tab
-stays inside the viewer: its own controls, then the
-dock's; while the tray is open, the tray's alone. While a phone's
+stays inside the viewer: its own controls (of the arrows, those that lead
+somewhere), then the dock's; while the tray is open, the tray's alone. While a phone's
 keyboard is up the viewer is the visual viewport's height (`--av-vh`),
 so the dock sits on the keyboard.
 

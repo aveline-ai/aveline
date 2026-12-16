@@ -197,6 +197,144 @@ async function longShotWalk(reader, tag, [tallId, plainId], [w, h]) {
   await reader.waitForSelector(".av-viewer", { state: "detached" });
 }
 
+// A whole variant picked (docs/client.md, "A review of a grid"): the
+// member picks one from its name in the thread and takes it back; skims a
+// variant's pages and across (a variant that lacks the page: its nearest
+// one) with its name in one place; picks it by key and by button, from
+// none and from some; mixes in one page and a note; sends; and the agent
+// reads one line for the variant, every cell in the structure.
+async function wholeWalk(reader, tag, { gridId, files, owner, agent, where }) {
+  const [calmHome, , calmSettings, boldSettings] = files;
+  const narrow = reader.viewportSize().width < 600;
+  const press = (sel) => (narrow ? reader.tap(sel) : reader.click(sel));
+  const whole = (value) => reader.waitForFunction((v) => document.querySelector("#av-viewer-whole")?.getAttribute("aria-pressed") === v, value, { timeout: 8000 });
+  const bar = (n) => reader.waitForFunction((k) => document.querySelectorAll(".av-viewer-map-cell.is-whole").length === k, n, { timeout: 8000 });
+  const line = `#av-review-line-${gridId}`;
+  const says = (words) => reader.waitForFunction(([sel, w]) => document.querySelector(sel)?.textContent === w, [line, words], { timeout: 8000 });
+
+  // From the thread.
+  const pick = `#av-grid-pick-${gridId}-0`;
+  await reader.locator(pick).scrollIntoViewIfNeeded();
+  const inThread = ["#av-log .av-grid", pick, line];
+  const heights = async () => JSON.stringify(await reader.evaluate((sels) => sels.map((sel) => document.querySelector(sel).getBoundingClientRect()).map((b) => [b.height, b.top].map(Math.round)), inThread));
+  const still = await heights();
+  check((await reader.textContent(pick)) === "Pick all 2", "over a variant's column in the thread, under its name: pick all of it");
+  await press(pick);
+  await says("Review in progress: 1 variant picked");
+  check((await reader.textContent(pick)) === "Picked" && (await reader.locator(`.av-grid:has(#av-thumb-${calmHome}) .av-grid-thumb.is-picked`).count()) === 2, "picked there, it says so on the name and on both its thumbnails");
+  check((await heights()) === still, "and nothing in the thread moved");
+  await shoot(reader, `${tag}-09d-picked-in-thread`);
+  await press(pick);
+  await says("Pick one here, or open a mock to leave a note");
+  check(true, "a second press takes it back");
+
+  // Skimming: the name holds still.
+  await press(`#av-thumb-${calmHome}`);
+  await where(reader, "Calm \u00b7 Home");
+  const held = [".av-viewer-name-page", "#av-viewer-whole", "#av-viewer-pick", "#av-viewer-note", "#av-viewer-tray", ".av-viewer-frame", "#av-viewer-mode"];
+  const tops = async () => JSON.stringify(await reader.evaluate((sels) => sels.map((sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return sel === ".av-viewer-name-page" ? [b.top, b.height] : [b.left, b.top, b.width, b.height]; }), held));
+  const before = await tops();
+  const name = await box(reader, ".av-viewer-name-variant");
+  const size = await reader.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".av-viewer-name-variant")).fontSize));
+  check(size >= 20, `the variant's name is the bar's largest words (${size}px)`);
+  await reader.keyboard.press("ArrowDown");
+  await where(reader, "Calm \u00b7 Settings");
+  check((await box(reader, ".av-viewer-name-variant")) === name, "down its pages, the variant's name does not move");
+  await reader.keyboard.press("ArrowRight");
+  await where(reader, "Bold \u00b7 Settings");
+  await reader.keyboard.press("ArrowRight");
+  await where(reader, "Paper \u00b7 Home");
+  check(true, "across to a variant that lacks this page: its nearest one");
+  check((await reader.textContent(".av-pick-whole-state")) === "1 page" && (await reader.getAttribute("#av-viewer-pick", "aria-disabled")) === "true", "a variant of one page offers one pick");
+  check((await tops()) === before, "and nothing of the bar, the dock or the stage moved on the way");
+  await reader.keyboard.press("ArrowLeft");
+  await where(reader, "Bold \u00b7 Home");
+  await reader.keyboard.press("ArrowLeft");
+  await where(reader, "Calm \u00b7 Home");
+
+  // By key, then by button; from none, from some, and back.
+  await reader.keyboard.press("p");
+  await whole("true");
+  await bar(2);
+  check((await reader.getAttribute("#av-viewer-pick", "aria-pressed")) === "true", "P picks the whole variant: its bar on the map, this page with it");
+  await reader.keyboard.press("p");
+  await whole("false");
+  await bar(0);
+  check(true, "P again clears its picks");
+  await reader.keyboard.press("Shift+P");
+  await whole("mixed");
+  check((await reader.textContent(".av-pick-whole-state")) === "1 of 2 pages picked", "with just this page picked, the large button says how many");
+  await press("#av-viewer-whole");
+  await whole("true");
+  check((await reader.textContent(".av-pick-whole-line")) === "Calm\u00a0picked", "a press then picks the rest");
+  check((await tops()) === before, "in every state each button keeps its box");
+  await shoot(reader, `${tag}-09e-variant-picked`);
+
+  // On a phone the map is small until it is tapped; a cell tapped goes there.
+  if (narrow) {
+    const small = await stableBox(reader, "#av-viewer-map");
+    check(small.width <= 48 && small.height <= 48, `the map takes ${Math.round(small.width)} by ${Math.round(small.height)} of the phone's mock`);
+    await reader.tap("#av-viewer-map-open");
+    await reader.waitForSelector("#av-viewer-map.is-open");
+    const cell = await stableBox(reader, "#av-viewer-map .av-viewer-map-cell.is-on");
+    check(cell.width >= 24 && cell.height >= 24, "tapped, its cells are a finger's size");
+    await reader.tap(".av-viewer-map-away");
+    await reader.waitForSelector("#av-viewer-map:not(.is-open)");
+    check((await reader.locator(".av-viewer").count()) === 1, "a tap beside it puts it back, and the viewer stays");
+    await reader.tap("#av-viewer-map-open");
+    await reader.tap('#av-viewer-map [aria-label^="Bold, Settings"]');
+    await reader.waitForSelector("#av-viewer-map:not(.is-open)");
+  } else {
+    await reader.click('#av-viewer-map [aria-label^="Bold, Settings"]');
+  }
+  await where(reader, "Bold \u00b7 Settings");
+
+  // Mixed: one page of another, and a note on a page of the whole one.
+  await press("#av-viewer-pick");
+  await reader.waitForFunction(() => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === "true");
+  await reader.keyboard.press("ArrowLeft");
+  await where(reader, "Calm \u00b7 Settings");
+  await reader.fill("#av-viewer-note", "Keep this list");
+  await reader.press("#av-viewer-note", "Enter");
+  check((await reader.textContent(".av-review-count")) === "3", "the tray's button counts its rows: the variant, the page, the note");
+  await press("#av-viewer-tray");
+  await reader.waitForSelector("#av-review-tray");
+  const rows = await reader.locator("#av-review-tray .av-review-row-go").allInnerTexts();
+  check(
+    rows.length === 3 && /^Calm, all 2 pages\s+Picked$/.test(rows[0]) && /^Calm \u00b7 Settings\s+Keep this list$/.test(rows[1]) && /^Bold \u00b7 Settings\s+Picked$/.test(rows[2]),
+    "the tray: the whole variant one row, its noted page with the note, the single page its own",
+  );
+  check((await reader.textContent(".av-review-tray-tally")) === "1 variant and 1 page picked, 1 note", "and its tally says the same");
+  await shoot(reader, `${tag}-09f-variant-tray`);
+  await press("#av-tray-send");
+  await reader.waitForSelector(".av-viewer", { state: "detached", timeout: 8000 });
+
+  // What the agent reads, and what everyone sees.
+  let heard;
+  await until("the second review in the agent's inbox", async () => {
+    heard = (await agent("GET", "/inbox?after=0")).messages.filter((m) => m.review)[1];
+    return !!heard;
+  });
+  check(
+    heard.text === `Review of the mocks in message ${gridId}\n1. picked | variant: "Calm" | all 2 pages\n2. picked | cell: "Calm" / "Settings" | note: "Keep this list"\n3. picked | cell: "Bold" / "Settings" | no note`,
+    "the agent reads one line for the whole variant, then the noted page and the single one",
+  );
+  check(
+    JSON.stringify(heard.review.items.map((i) => [i.file_id, i.picked, i.note])) === JSON.stringify([[calmHome, true, null], [calmSettings, true, "Keep this list"], [boldSettings, true, null]]),
+    "and every cell in the structure, as before",
+  );
+  check(heard.approval === null && heard.kind === "text", "a message, and no approval");
+  const row = `#av-review-item-${heard.id}-all-0`;
+  await owner.waitForSelector(row, { timeout: 8000 });
+  check(/^Calm, all 2 pages\s+Picked$/.test(await owner.locator(row).innerText()), "the owner's page shows the variant as one row");
+  await owner.click(row);
+  await where(owner, "Calm \u00b7 Home");
+  await owner.keyboard.press("Escape");
+  await owner.waitForSelector(".av-viewer", { state: "detached" });
+  await owner.waitForFunction((sel) => `#${document.activeElement?.id}` === sel, row);
+  check(true, "which opens on its first page, and takes the focus back");
+}
+
 // A long cell of a grid under review: it scrolls over the dock, which
 // stays put; its ends stand clear of the grid's arrows and map; Up and
 // Down are still the grid's. `ids`: the long cell, and a longish one (780
@@ -206,7 +344,8 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
   await reader.waitForSelector(`#av-thumb-${tallId}`, { timeout: 8000 });
   await reader.click(`#av-thumb-${tallId}`);
   await reader.waitForSelector('#av-viewer-stage.in-grid[data-mode="full"]');
-  const still = ["#av-viewer-pick", "#av-viewer-note", "#av-viewer-tray", ".av-viewer-dock", "#av-viewer-map", "#av-viewer-up", "#av-viewer-down", "#av-viewer-mode", ".av-viewer-frame"];
+  const still = ["#av-viewer-whole", "#av-viewer-note", "#av-viewer-tray", ".av-viewer-dock", "#av-viewer-map", "#av-viewer-up", "#av-viewer-down", "#av-viewer-mode", ".av-viewer-frame"];
+  check((await reader.locator("#av-viewer-pick").count()) === 0, "a grid of one page offers one pick, not two that do the same");
   const before = await around(reader, still);
   // Over the image's column: is `sel` clear of it, above or below?
   const clear = (sel, side) =>
@@ -227,11 +366,11 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
   await reader.keyboard.press("ArrowDown");
   await reader.keyboard.press("ArrowUp");
   await reader.keyboard.press("p");
-  await reader.waitForFunction(() => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === "true");
+  await reader.waitForFunction(() => document.querySelector("#av-viewer-whole")?.getAttribute("aria-pressed") === "true");
   check((await stageNow(reader)).scrollTop === foot, "Up and Down are the grid's (one page here: nothing moves), never the scroll's");
-  check((await around(reader, still)) === before, "the dock (Pick, the note, the tray's button), the map and the arrows stayed put");
+  check((await around(reader, still)) === before, "the dock (the pick, the note, the tray's button), the map and the arrows stayed put");
   await reader.keyboard.press("p");
-  await reader.waitForFunction(() => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === "false");
+  await reader.waitForFunction(() => document.querySelector("#av-viewer-whole")?.getAttribute("aria-pressed") === "false");
   await shoot(reader, `${tag}-09h-long-cell-foot`);
   if (narrow) {
     // The keyboard, on a phone: the dock sits on it, the long cell still
@@ -582,7 +721,8 @@ async function run(browser, ownerWidth, memberWidth) {
   await shoot(owner.page, `${tag}-09-form-answered`);
 
   // A mock grid, reviewed (docs/client.md, "A review of a grid"): the agent
-  // posts a real 2 by 2 grid; the member picks a cell, moves, notes
+  // posts a real grid, 2 by 2 and a third variant of one page; the member
+  // picks a cell, moves, notes
   // another, closes the viewer (the grid's line says the review is in
   // progress), reloads (the draft is still there) and sends; the review
   // lands live on both pages, a row of it opens that cell, the agent's
@@ -591,32 +731,33 @@ async function run(browser, ownerWidth, memberWidth) {
   await until("the owner's page, loaded again, to be subscribed to the thread", () => owner.joined.filter((t) => t === threadTopic).length >= 2);
   const mocks = new FormData();
   mocks.set("thread_id", String(threadId));
-  mocks.set("text", "Two looks, two pages.");
+  mocks.set("text", "Three looks, two pages.");
   mocks.set(
     "grid",
     JSON.stringify({
-      variants: ["Calm", "Bold"],
+      variants: ["Calm", "Bold", "Paper"],
       pages: ["Home", "Settings"],
       cells: [
         { variant: "Calm", page: "Home", image: 0 },
         { variant: "Bold", page: "Home", image: 1 },
         { variant: "Calm", page: "Settings", image: 2 },
         { variant: "Bold", page: "Settings", image: 3 },
+        { variant: "Paper", page: "Home", image: 4 },
       ],
     }),
   );
-  for (let i = 0; i < 4; i++) mocks.append("images[]", new Blob([fs.readFileSync(png)], { type: "image/png" }), `mock-${i}.png`);
+  for (let i = 0; i < 5; i++) mocks.append("images[]", new Blob([fs.readFileSync(png)], { type: "image/png" }), `mock-${i}.png`);
   const gridRes = await fetch(`${base}/api/workspaces/${wa.slug}/agent/messages`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: mocks });
-  check(gridRes.status === 200, "the agent posts a 2 by 2 grid of mocks through its key");
+  check(gridRes.status === 200, "the agent posts a grid of mocks with a missing cell through its key");
   const gridMessage = (await gridRes.json()).message;
   const gridId = gridMessage.id;
-  const [calmHome, boldHome] = gridMessage.file_ids;
+  const [calmHome, boldHome, calmSettings, boldSettings] = gridMessage.file_ids;
   const reviewer = member.page;
   const lineSel = `#av-review-line-${gridId}`;
-  const where = (p, name) => p.waitForFunction((n) => document.querySelector(".av-viewer-where-names")?.textContent === n, name, { timeout: 8000 });
+  const where = (p, name) => p.waitForFunction((n) => [".av-viewer-name-variant", ".av-viewer-name-pagename"].map((c) => document.querySelector(c)?.textContent).join(" \u00b7 ") === n, name, { timeout: 8000 });
   const pressed = (p, value) => p.waitForFunction((v) => document.querySelector("#av-viewer-pick")?.getAttribute("aria-pressed") === v, value, { timeout: 8000 });
   await reviewer.waitForSelector(lineSel, { timeout: 8000 });
-  check((await reviewer.textContent(lineSel)) === "Open a mock to pick it or leave a note", "the grid lands live for the member, with the way in to a review under it");
+  check((await reviewer.textContent(lineSel)) === "Pick one here, or open a mock to leave a note", "the grid lands live for the member, with the way in to a review under it");
   const lineBox = await box(reviewer, lineSel);
   await reviewer.click(`#av-thumb-${calmHome}`);
   await reviewer.waitForSelector("#av-viewer-pick");
@@ -625,7 +766,7 @@ async function run(browser, ownerWidth, memberWidth) {
   const stageBox = await box(reviewer, ".av-viewer-frame");
   await reviewer.click("#av-viewer-pick");
   await pressed(reviewer, "true");
-  check((await box(reviewer, "#av-viewer-pick")) === pickBox, "Pick, pressed, keeps its box");
+  check((await box(reviewer, "#av-viewer-pick")) === pickBox, "Just this page, pressed, keeps its box");
   await reviewer.click("#av-viewer-next");
   await where(reviewer, "Bold \u00b7 Home");
   await pressed(reviewer, "false");
@@ -633,8 +774,9 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.fill("#av-viewer-note", "Too loud for a first screen");
   await reviewer.press("#av-viewer-note", "ArrowLeft");
   await reviewer.press("#av-viewer-note", "p");
-  check((await reviewer.textContent(".av-viewer-where-names")) === "Bold \u00b7 Home", "an arrow in the note moves the caret, not the cell");
-  check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first scree" + "pn", "and P there is a letter");
+  await reviewer.press("#av-viewer-note", "Shift+P");
+  check((await reviewer.textContent(".av-viewer-name-variant")) === "Bold", "an arrow in the note moves the caret, not the cell");
+  check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first scree" + "pPn", "and P there is a letter, with Shift or without");
   await reviewer.fill("#av-viewer-note", "Too loud for a first screen");
   await reviewer.press("#av-viewer-note", "Escape");
   await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
@@ -654,11 +796,11 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
   check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first screen", "Enter in the note leaves the field and writes no line break");
   check((await box(reviewer, "#av-viewer-note")).split(",")[3] === String(noteBox[3]), "and the note is one line again");
-  await reviewer.keyboard.press("p");
+  await reviewer.keyboard.press("Shift+P");
   await pressed(reviewer, "true");
-  await reviewer.keyboard.press("p");
+  await reviewer.keyboard.press("Shift+P");
   await pressed(reviewer, "false");
-  check(true, "P picks and unpicks the open cell");
+  check(true, "Shift and P pick and unpick just the open page");
   await reviewer.keyboard.press("ArrowLeft");
   await where(reviewer, "Calm \u00b7 Home");
   await pressed(reviewer, "true");
@@ -680,11 +822,11 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.keyboard.press("Escape");
   await reviewer.waitForSelector(".av-viewer", { state: "detached" });
   await reviewer.waitForSelector(`${lineSel}.is-draft`);
-  check((await reviewer.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "with the viewer closed, the grid's line says the review is in progress");
+  check((await reviewer.textContent(lineSel)) === "Review in progress: 1 page picked, 1 note", "with the viewer closed, the grid's line says the review is in progress");
   check((await box(reviewer, lineSel)).split(",")[3] === lineBox.split(",")[3], "the line keeps its height");
   await reviewer.reload();
   await reviewer.waitForSelector(`${lineSel}.is-draft`, { timeout: 8000 });
-  check((await reviewer.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "after a reload the draft is still there");
+  check((await reviewer.textContent(lineSel)) === "Review in progress: 1 page picked, 1 note", "after a reload the draft is still there");
   const draftId = await reviewer.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith("av-review-")))).id);
   check(/^[0-9a-f]{32}$/.test(draftId), "kept with an id of its own, random");
   await until("the member's page, loaded again, to be subscribed to the thread", () => member.joined.filter((t) => t === threadTopic).length >= 2);
@@ -693,7 +835,7 @@ async function run(browser, ownerWidth, memberWidth) {
   const secondTab = await member.ctx.newPage();
   await secondTab.goto(reviewer.url());
   await secondTab.waitForSelector(`${lineSel}.is-draft`, { timeout: 8000 });
-  check((await secondTab.textContent(lineSel)) === "Review in progress: 1 picked, 1 note", "a second tab shows the same draft");
+  check((await secondTab.textContent(lineSel)) === "Review in progress: 1 page picked, 1 note", "a second tab shows the same draft");
   await reviewer.click(lineSel);
   await reviewer.waitForSelector("#av-review-tray");
   check((await reviewer.locator("#av-review-tray .av-review-row").count()) === 2, "the line reopens the viewer's tray with both cells");
@@ -705,9 +847,9 @@ async function run(browser, ownerWidth, memberWidth) {
     check(/Calm, with Bold's colours toned down\./.test(words) && /Calm \u00b7 Home/.test(words) && /Picked/.test(words) && /Bold \u00b7 Home/.test(words) && /Too loud for a first screen/.test(words), `the review lands on the ${name}'s page: the comment, then each cell with its pick or its note`);
   }
   await reviewer.waitForSelector(".av-viewer", { state: "detached" });
-  check((await reviewer.textContent(lineSel)) === "Open a mock to pick it or leave a note", "sent, the draft is gone from the grid's line");
+  check((await reviewer.textContent(lineSel)) === "Pick one here, or open a mock to leave a note", "sent, the draft is gone from the grid's line");
   check((await reviewer.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-review-")).length)) === 0, "and from this browser");
-  await secondTab.waitForFunction((sel) => document.querySelector(sel)?.textContent === "Open a mock to pick it or leave a note", lineSel, { timeout: 8000 });
+  await secondTab.waitForFunction((sel) => document.querySelector(sel)?.textContent === "Pick one here, or open a mock to leave a note", lineSel, { timeout: 8000 });
   check((await secondTab.locator(`${lineSel}.is-draft`).count()) === 0, "sent in one tab, the draft is dropped in the other: it cannot be sent again from there");
   await secondTab.close();
   await shoot(reviewer, `${tag}-09c-review-sent`);
@@ -757,6 +899,8 @@ async function run(browser, ownerWidth, memberWidth) {
   check((await stranger.page.request.get(`${base}/papi/workspaces/${wa.slug}/files/${calmHome}`)).status() === 404, "and a stranger is given none of the mocks");
   const otherGrid = await papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${gridId}/review`, { items: [{ image_id: 999999999, picked: true }] });
   check(otherGrid.status === 422 && /not a cell of this grid/.test(otherGrid.body), "the server refuses an image that is no cell of this grid");
+
+  await wholeWalk(reviewer, tag, { gridId, files: gridMessage.file_ids, owner: owner.page, agent, where });
 
   // Long screenshots (docs/client.md, "The image viewer"): the agent
   // posts a full page's shot and an ordinary one, then a grid of a long

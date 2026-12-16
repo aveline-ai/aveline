@@ -708,10 +708,11 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-viewer {
   position: fixed; inset: 0; z-index: 80; background: var(--surface-sunken); color: var(--fg);
   touch-action: none; overscroll-behavior: contain; outline: none; user-select: none; -webkit-user-select: none;
+  --av-bar-h: 56px; --av-dock-h: 0px;
 }
 .av-viewer-bar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 2; box-sizing: border-box;
-  height: calc(56px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px;
+  height: calc(var(--av-bar-h) + env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px;
   padding: env(safe-area-inset-top) calc(6px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
 }
 .av-viewer-count { flex: none; margin: 0; min-width: 5ch; font-weight: 700; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
@@ -730,7 +731,7 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 /* The stage: the screen under the bar, inside the safe area; from 640px
    the arrows have gutters of their own and never cover the image. */
 .av-viewer-frame {
-  position: absolute; top: calc(56px + env(safe-area-inset-top)); bottom: calc(8px + env(safe-area-inset-bottom));
+  position: absolute; top: calc(var(--av-bar-h) + env(safe-area-inset-top)); bottom: calc(8px + env(safe-area-inset-bottom));
   left: env(safe-area-inset-left); right: env(safe-area-inset-right);
 }
 @media (min-width: 640px) {
@@ -781,7 +782,7 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-viewer-stage.is-loaded .av-viewer-spin { display: none; }
 .av-viewer-failed { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--fg-muted); font-size: var(--fs-sm); pointer-events: none; }
 .av-viewer-nav {
-  position: absolute; z-index: 2; top: calc(50% + 28px + env(safe-area-inset-top) / 2); width: 44px; height: 44px; margin-top: -22px;
+  position: absolute; z-index: 2; top: calc(50% + (var(--av-bar-h) - var(--av-dock-h) + env(safe-area-inset-top)) / 2); width: 44px; height: 44px; margin-top: -22px;
   display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-raised);
   color: var(--fg); box-shadow: var(--elev-pop); cursor: pointer;
   transition: opacity var(--motion-fast) var(--motion-ease);
@@ -1953,14 +1954,39 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 /* ---- Mock grids (docs/client.md, "Mock grids"). In the thread: a table
    of fixed-size thumbnails, the variants across and the pages down, the
    pages' column held in view while it scrolls sideways; a missing cell is
-   an empty frame. In the viewer: where you are (variant and page, and
-   their counts), left and right across the variants, up and down across
-   the pages, and a mini-map of every cell. */
+   an empty frame. Each variant's name stands over its column with its pick
+   under it, the picks on one line however long the names are. In the
+   viewer: where you are (the variant's name, large, the page and their
+   counts), left and right across the variants, up and down across the
+   pages, and a mini-map of every cell. */
 .av-msg:has(.av-grid-wrap) { max-width: 100%; }
 .av-grid-wrap { max-width: 100%; overflow-x: auto; margin-top: 8px; overscroll-behavior-x: contain; }
 .av-grid { border-collapse: separate; border-spacing: 6px; margin: -6px; }
 .av-grid th { font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); text-align: left; white-space: nowrap; }
-.av-grid-variant { padding: 0 2px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.av-grid .av-grid-variant { width: 120px; padding: 0 0 2px; vertical-align: bottom; white-space: normal; }
+.av-grid-name { display: block; font-size: var(--fs-md); line-height: 17px; font-weight: 700; color: var(--fg-strong); overflow-wrap: anywhere; }
+/* The mark of a pick, here and in the viewer: a ring, a check for all of
+   it, a dash for some. */
+.av-pick-circle {
+  flex: none; position: relative; box-sizing: border-box; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%;
+  border: 2px solid var(--fg-muted); color: var(--fg-on-primary);
+}
+.av-pick-circle .av-ico { visibility: hidden; }
+.av-pick-circle.is-all { background: var(--surface-primary); border-color: var(--surface-primary); }
+.av-pick-circle.is-all .av-ico { visibility: visible; }
+.av-pick-circle.is-some { border-color: var(--link); }
+.av-pick-circle.is-some::after { content: ""; position: absolute; left: 20%; right: 20%; top: calc(50% - 1px); height: 2px; background: var(--link); }
+.av-grid-pick .av-pick-circle, .av-review-pick .av-pick-circle { width: 16px; height: 16px; }
+.av-grid-pick .av-ico, .av-review-pick .av-ico { width: 12px; height: 12px; }
+.av-grid-pick {
+  box-sizing: border-box; width: 120px; height: 32px; margin-top: 6px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 7px;
+  border-radius: var(--round-pill); border: 1px solid var(--border-strong); background: transparent; color: var(--fg);
+  font: inherit; font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; cursor: pointer;
+}
+.av-grid-pick:hover { background: var(--surface-hover); }
+.av-grid-pick.is-on { border-color: var(--link); background: var(--info-soft); }
+.av-grid-pick:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+@media (pointer: coarse) { .av-grid-pick { height: 44px; } }
 .av-grid-page {
   position: sticky; left: 0; z-index: 1; padding-right: 6px; min-width: 64px; max-width: 96px; white-space: normal !important;
   overflow-wrap: break-word; hyphens: auto; background: var(--av-theirs);
@@ -1970,20 +1996,65 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-grid-thumb, .av-grid-empty {
   display: block; width: 120px; height: 80px; box-sizing: border-box; border-radius: var(--round-sm, 6px); overflow: hidden;
 }
-.av-grid-thumb { padding: 0; border: 1px solid var(--av-line); background: var(--av-field); cursor: zoom-in; }
+.av-grid-thumb { position: relative; padding: 0; border: 1px solid var(--av-line); background: var(--av-field); cursor: zoom-in; }
 .av-grid-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .av-grid-thumb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .av-grid-empty { border: 1px dashed var(--border-strong); opacity: .5; }
+/* A picked page: a ring inside its edge (one outside is cut by what
+   scrolls) and a check, over the image. */
+.av-grid-thumb.is-picked::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--link); pointer-events: none;
+}
+.av-grid-check {
+  display: none; position: absolute; right: 4px; top: 4px; width: 18px; height: 18px; place-items: center; border-radius: 50%;
+  background: var(--surface-primary); color: var(--fg-on-primary);
+}
+.av-grid-thumb.is-picked .av-grid-check { display: grid; }
 @media (max-width: 480px) {
   .av-grid-thumb, .av-grid-empty { width: 84px; height: 58px; }
   .av-grid-page { min-width: 56px; max-width: 72px; }
+  .av-grid .av-grid-variant { width: 84px; }
+  .av-grid-name { font-size: var(--fs-body); line-height: 16px; }
+  .av-grid-pick { width: 84px; gap: 4px; padding: 0 2px; justify-content: center; font-size: var(--fs-xs); }
 }
 .av-viewer-arrows { display: contents; }
-.av-viewer-where { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); }
-.av-viewer-where-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.av-viewer-where-count { font-weight: 500; font-size: var(--fs-xs); color: var(--fg-muted); }
+/* Where the open cell is. The name's place is one place whatever it says:
+   the bar's middle from 1024px (who and when at its left, its buttons at
+   its right), its left under that. On a phone it may take two lines; the
+   bar is then as tall for every variant of the grid (`has-long`, and on
+   the narrowest `has-mid`: Workspace.Viewer, nameRoom). */
+.av-viewer-name { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.av-viewer-name p { margin: 0; }
+.av-viewer-name-variant {
+  font-size: var(--fs-2xl); line-height: 24px; font-weight: var(--weight-semibold); color: var(--fg-strong);
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
+.av-viewer-name-page { display: flex; gap: 8px; align-items: baseline; line-height: 18px; white-space: nowrap; min-width: 0; }
+.av-viewer-name-pagename { min-width: 0; font-size: var(--fs-md); font-weight: 500; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; }
+.av-viewer-name-of { flex: none; font-size: var(--fs-xs); color: var(--fg-hint); font-variant-numeric: tabular-nums; }
+.av-viewer.is-named .av-viewer-caption { display: none; }
+@media (min-width: 1024px) {
+  .av-viewer.is-named { --av-bar-h: 64px; }
+  .av-viewer.is-named .av-viewer-caption { display: flex; flex: 0 1 auto; max-width: calc(50% - 290px); order: -1; }
+  .av-viewer-name { position: absolute; left: 50%; transform: translateX(-50%); align-items: center; max-width: calc(100% - 340px); }
+  .av-viewer-name-variant { font-size: var(--fs-3xl); line-height: 28px; }
+  .av-viewer-name-page { gap: 10px; max-width: 100%; }
+  .av-viewer.is-named #av-viewer-mode { margin-left: auto; }
+}
+@media (max-width: 599px) {
+  .av-viewer.is-named .av-viewer-bar { gap: 0; }
+  .av-viewer.has-long { --av-bar-h: 76px; }
+  .av-viewer.has-long .av-viewer-name { height: 66px; }
+  .av-viewer.has-long .av-viewer-name-variant { -webkit-line-clamp: 2; }
+}
+@media (max-width: 359px) {
+  .av-viewer-name-variant { font-size: var(--fs-xl); line-height: 22px; }
+  .av-viewer.has-mid { --av-bar-h: 76px; }
+  .av-viewer.has-mid .av-viewer-name { height: 62px; }
+  .av-viewer.has-mid .av-viewer-name-variant { -webkit-line-clamp: 2; }
+}
 .av-viewer-nav.is-up, .av-viewer-nav.is-down { left: 50%; margin-left: -22px; margin-top: 0; }
-.av-viewer-nav.is-up { top: calc(72px + env(safe-area-inset-top)); }
+.av-viewer-nav.is-up { top: calc(var(--av-bar-h) + 16px + env(safe-area-inset-top)); }
 .av-viewer-nav.is-down { top: auto; bottom: calc(14px + env(safe-area-inset-bottom)); }
 @media (min-width: 640px) { .av-viewer-nav.is-up, .av-viewer-nav.is-down { margin-left: -24px; margin-top: 0; } }
 .av-viewer-map {
@@ -1994,16 +2065,19 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-viewer-map-cell { width: 16px; height: 11px; padding: 0; border: 0; border-radius: 2px; background: var(--border-strong); cursor: pointer; }
 .av-viewer-map-cell.is-on { background: var(--fg); box-shadow: 0 0 0 2px var(--focus-ring); }
 .av-viewer-map-cell.is-missing { background: transparent; outline: 1px dashed var(--border); outline-offset: -1px; cursor: default; }
+.av-viewer-map-open, .av-viewer-map-away { display: none; padding: 0; border: 0; background: none; }
 @media (orientation: landscape) and (max-height: 500px) {
-  .av-viewer-nav.is-up { top: calc(56px + env(safe-area-inset-top)); }
+  .av-viewer-nav.is-up { top: calc(var(--av-bar-h) + env(safe-area-inset-top)); }
 }
 
 /* ---- A review of a mock grid (docs/client.md, "A review of a grid";
    Workspace.Review). In the viewer, on a grid's cell: a dock under the
-   image (Pick, whose two states take one box; the note on this cell; the
-   tray's button, its count's room kept at zero), the stage ending above
-   it; marks on the mini-map (a dot for picked, a bar along the foot for
-   a note: two shapes, never colour alone); and the tray, laid over the
+   image (the variant's pick, large; just this page's, plain; each one box
+   whatever its state; the note on this cell; the tray's button, its
+   count's room kept at zero), the stage ending above it: one row, or on a
+   phone two, the variant's pick alone on the first; marks on the mini-map
+   (a dot for picked, a bar along the foot for a note, one unbroken bar
+   down a variant picked whole: shapes, never colour alone); and the tray, laid over the
    viewer so opening it moves nothing: a sheet from the foot on a phone,
    a panel at the side from 700px, its height its own whatever it lists.
    While a phone's keyboard is up the viewer is the visual viewport's
@@ -2023,17 +2097,28 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   border-radius: var(--round-pill); border: 1px solid var(--border-strong); background: transparent; color: var(--fg);
   font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer; white-space: nowrap;
 }
-.av-review-pick { width: 98px; padding: 0; }
+.av-review-pick { width: 138px; padding: 0; border-color: transparent; color: var(--fg-secondary); font-weight: 500; }
+.av-review-pick.is-on { color: var(--fg); }
+/* A variant of one page: its own pick is this page's. The room stays. */
+.av-review-pick.is-spare { opacity: 0; cursor: default; pointer-events: none; }
 .av-review-pick:hover, .av-review-open:hover { background: var(--surface-hover); }
-.av-review-pick-mark {
-  flex: none; box-sizing: border-box; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%;
-  border: 2px solid var(--fg-muted); color: var(--fg-on-primary);
+.av-review-pick-word { min-width: 14ch; text-align: left; }
+.av-pick-whole {
+  flex: none; box-sizing: border-box; width: clamp(200px, 36vw, 392px); height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px 0 12px;
+  border-radius: var(--round-pill); border: 1px solid var(--border-bold); background: var(--surface-press); color: var(--fg-strong);
+  font: inherit; text-align: left; cursor: pointer;
 }
-.av-review-pick-mark .av-ico { visibility: hidden; }
-.av-review-pick.is-on { border-color: var(--link); background: var(--info-soft); }
-.av-review-pick.is-on .av-review-pick-mark { border-color: var(--surface-primary); background: var(--surface-primary); }
-.av-review-pick.is-on .av-review-pick-mark .av-ico { visibility: visible; }
-.av-review-pick-word { min-width: 6ch; text-align: left; }
+.av-pick-whole.is-on { border-color: var(--link); background: var(--info-soft); }
+.av-pick-whole-words { min-width: 0; display: flex; flex-direction: column; }
+.av-pick-whole-line { display: flex; font-size: var(--fs-md); line-height: 18px; font-weight: 700; white-space: nowrap; }
+.av-pick-whole-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.av-pick-whole-state { font-size: var(--fs-xs); line-height: 14px; color: var(--fg-secondary); }
+@media (max-width: 599px) {
+  .av-viewer.has-review { --av-dock-h: 110px; }
+  .av-viewer-dock { flex-wrap: wrap; row-gap: 6px; }
+  .av-pick-whole { width: 100%; }
+  .av-review-pick { width: 124px; }
+}
 /* The note: its place in the dock is one size always (the box); the field
    is one line there. On a narrow screen one line shows about twenty
    characters, so while it has the focus the field grows upward to two
@@ -2060,13 +2145,14 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   background: var(--surface-primary); color: var(--fg-on-primary); font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
 }
 .av-review-count.is-zero { background: var(--surface-disabled); color: var(--fg-muted); }
-.av-review-pick:focus-visible, .av-review-open:focus-visible, .av-review-note:focus-visible, .av-review-comment:focus-visible,
+.av-pick-whole:focus-visible, .av-review-pick:focus-visible, .av-review-open:focus-visible, .av-review-note:focus-visible, .av-review-comment:focus-visible,
 .av-review-row-go:focus-visible, .av-review-row-clear:focus-visible, .av-review-line:focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
 @media (max-width: 359px) {
   .av-viewer-dock { gap: 6px; padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); }
-  .av-review-pick { width: 92px; }
+  .av-review-pick { width: 116px; gap: 4px; justify-content: flex-start; }
+  .av-review-pick-word { min-width: 0; }
   .av-review-open-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .av-review-open { padding: 0 8px; }
   .av-review-note { padding: 10px 12px; }
@@ -2084,6 +2170,30 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-viewer-map-cell.has-note .av-viewer-map-note { display: block; left: 2px; right: 2px; bottom: 2px; height: 3px; border-radius: 1.5px; background: var(--accent); }
 .av-viewer-map-cell.is-on.is-picked .av-viewer-map-pick { background: var(--surface-primary); }
 .av-viewer-map-cell.is-on.has-note .av-viewer-map-note { background: var(--fg-on-accent); }
+/* A variant picked whole: one bar, the gaps between its cells filled (but
+   over a missing one); its dots would say nothing more. */
+.av-viewer.has-review .av-viewer-map-cell.is-whole { background: var(--surface-primary); border-radius: 0; }
+.av-viewer-map-cell.is-whole:not(.is-first)::before { content: ""; position: absolute; left: 0; right: 0; top: -3px; height: 3px; background: var(--surface-primary); }
+.av-viewer-map-cell.is-whole:not(.is-on) .av-viewer-map-pick { display: none; }
+.av-viewer.has-review .av-viewer-map-cell.is-whole.is-on { background: var(--fg); z-index: 1; }
+
+/* On a phone the map only shows, small, in the mock's corner; a tap
+   anywhere on it (`-open`, over the cells) draws it at a finger's size,
+   and a tap beside it (`-away`) puts it back. */
+@media (max-width: 599px), (orientation: landscape) and (max-height: 500px) {
+  .av-viewer .av-viewer-map:not(.is-open) { gap: 2px; padding: 5px; border-radius: 6px; }
+  .av-viewer.av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-cell { width: 8px; height: 6px; border-radius: 1px; }
+  .av-viewer.av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-cell.is-whole { border-radius: 0; }
+  .av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-cell.is-whole::before { top: -2px; height: 2px; }
+  .av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-cell.is-on { box-shadow: 0 0 0 1px var(--focus-ring); }
+  .av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-pick { width: 4px; height: 4px; margin: -2px 0 0 -2px; }
+  .av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-cell.has-note .av-viewer-map-pick { top: 2px; }
+  .av-viewer .av-viewer-map:not(.is-open) .av-viewer-map-note { left: 1px; right: 1px; bottom: 0; height: 2px; }
+  .av-viewer-map:not(.is-open) .av-viewer-map-open { display: block; position: absolute; right: 0; bottom: 0; width: 100%; height: 100%; min-width: 44px; min-height: 44px; cursor: pointer; }
+  .av-viewer-map.is-open { z-index: 5; padding: 8px; }
+  .av-viewer.av-viewer .av-viewer-map.is-open .av-viewer-map-cell { width: 40px; height: clamp(16px, (100dvh - 260px) / 12, 32px); }
+  .av-viewer-map-away.is-open { display: block; position: absolute; inset: 0; z-index: 4; }
+}
 
 /* The tray. */
 .av-review-tray {
@@ -2095,7 +2205,7 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 }
 @media (min-width: 700px) {
   .av-review-tray {
-    left: auto; top: calc(56px + env(safe-area-inset-top)); width: 360px; height: auto;
+    left: auto; top: calc(var(--av-bar-h) + env(safe-area-inset-top)); width: 360px; height: auto;
     border-top: 0; border-left: 1px solid var(--border-strong); border-radius: 0; padding-top: 8px;
   }
 }
@@ -2149,13 +2259,19 @@ button.av-review-row-go:hover, a.av-review-row-go:hover { background: var(--surf
 
 /* In the thread: the grid's line, and a sent review. */
 .av-review-line {
-  display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; min-height: 32px; margin: 6px 0 0 -8px; padding: 0 8px;
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: calc(100% + 8px); min-height: 32px; margin: 6px 0 0 -8px; padding: 0 8px;
   border: 0; border-radius: var(--round-md); background: transparent; color: var(--av-muted); font: inherit; font-size: var(--fs-xs);
   text-align: left; cursor: pointer;
 }
 .av-review-line:hover { background: var(--av-active); color: var(--fg); }
 .av-review-line.is-draft { color: var(--link); font-weight: 700; }
 .av-review-line-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A phone's bubble is narrow: the line has room for two, always, so what
+   it says is read whole and the thread does not move as it changes. */
+@media (max-width: 480px) {
+  .av-review-line { min-height: 44px; }
+  .av-review-line-words { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+}
 .av-review-msg { display: flex; flex-direction: column; gap: 6px; min-width: min(280px, 100%); }
 .av-review-msg-head { margin: 0; font-size: var(--fs-xs); font-weight: 700; color: var(--fg-secondary); }
 .av-review-msg-comment { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

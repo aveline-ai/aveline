@@ -43,6 +43,24 @@ grid =
     }
 
 
+{-| A grid with holes: Wide on every page; Once on the second alone; Gap
+on the first and the last; Never on none. Ids 100 + variant \* 10 + page.
+-}
+holed : W.Grid
+holed =
+    { variants = [ "Wide", "Once", "Gap", "Never" ]
+    , pages = [ "One", "Two", "Three" ]
+    , cells = List.map (\( v, p ) -> { variant = v, page = p, imageId = 100 + v * 10 + p }) [ ( 2, 2 ), ( 0, 2 ), ( 0, 0 ), ( 1, 1 ), ( 0, 1 ), ( 2, 0 ) ]
+    }
+
+
+{-| One page: each variant's pick is its page's.
+-}
+onePage : W.Grid
+onePage =
+    { grid | pages = [ "Home" ], cells = List.take 2 grid.cells }
+
+
 image : Int -> W.Image
 image n =
     { id = n, url = "/i/" ++ String.fromInt n, width = 400, height = 800 }
@@ -67,9 +85,14 @@ marks =
 
 shown : List Viewer.Shown
 shown =
+    shownOf grid
+
+
+shownOf : W.Grid -> List Viewer.Shown
+shownOf g =
     List.map
-        (\c -> { image = image c.imageId, who = "Agent", words = "Mocks", grid = Just { messageId = 40, variants = grid.variants, pages = grid.pages, cells = grid.cells, variant = c.variant, page = c.page } })
-        grid.cells
+        (\c -> { image = image c.imageId, who = "Agent", words = "Mocks", grid = Just { messageId = 40, variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page } })
+        g.cells
 
 
 type Sent
@@ -80,10 +103,15 @@ type Sent
 
 
 viewer : Int -> Bool -> Review.Draft -> Query.Single Sent
-viewer imageId tray draft =
+viewer =
+    viewerOf grid
+
+
+viewerOf : W.Grid -> Int -> Bool -> Review.Draft -> Query.Single Sent
+viewerOf g imageId tray draft =
     Viewer.view
-        { shown = shown
-        , at = Viewer.indexOf imageId shown |> Maybe.withDefault 0
+        { shown = shownOf g
+        , at = Viewer.indexOf imageId (shownOf g) |> Maybe.withDefault 0
         , loaded = Set.empty
         , failed = Set.empty
         , stages = Viewer.noStages
@@ -97,6 +125,8 @@ viewer imageId tray draft =
         , tab = \_ -> Other
         , move = \_ _ _ -> Other
         , jump = Go
+        , mapOpen = False
+        , openMap = \_ -> Other
         , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go }
         }
         |> Query.fromHtml
@@ -116,23 +146,29 @@ review =
 
 sent : Query.Single Sent
 sent =
+    sentOn (Just grid) review
+
+
+sentOn : Maybe W.Grid -> W.Review -> Query.Single Sent
+sentOn on said =
     Review.message
         { open =
-            \imageId ->
+            \_ imageId ->
                 if imageId == 11 then
                     Just (Go imageId)
 
                 else
                     Nothing
-        , itemId = \n -> "item-" ++ String.fromInt n
+        , itemId = \row -> "item-" ++ row
         }
-        review
+        on
+        said
         |> Query.fromHtml
 
 
 key : Bool -> Bool -> String -> String -> Review.Key
 key reviewing tray pressed onTag =
-    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False, composing = False }
+    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False, shift = False, composing = False }
 
 
 message : Int -> W.Message
@@ -165,6 +201,11 @@ after msgs model =
 stashed : Int -> String -> Page.Msg
 stashed gridId value =
     Page.Incoming (E.object [ ( "type", E.string "stash" ), ( "payload", E.object [ ( "key", E.string ("av-review-u-ann-" ++ String.fromInt gridId) ), ( "value", E.string value ) ] ) ])
+
+
+cell : W.Grid -> Int -> Int -> Viewer.GridAt
+cell g v p =
+    { messageId = 40, variants = g.variants, pages = g.pages, cells = g.cells, variant = v, page = p }
 
 
 {-| This browser's answer about a grid's kept draft: the draft and an id
@@ -208,10 +249,101 @@ suite =
                         , \_ -> Review.isBlank some |> Expect.equal False
                         ]
                         ()
+            , test "a whole variant: one press picks every page of it, from none or from some; the next clears the picks; the notes stay" <|
+                \_ ->
+                    let
+                        calm =
+                            Review.pickAll grid 0
+
+                        picks d =
+                            marks d |> List.filter .picked |> List.map .imageId
+
+                        noted =
+                            apply [ Review.Note 13 "Keep", Review.Pick 14 ]
+                    in
+                    Expect.all
+                        [ \_ -> calm |> Expect.equal (Review.PickAll [ 11, 13 ])
+                        , \_ -> apply [ calm ] |> picks |> Expect.equal [ 11, 13 ]
+                        , \_ -> apply [ calm, calm ] |> Expect.equal Review.empty
+
+                        -- Some of it picked: the rest joins; nothing is lost on the way.
+                        , \_ -> apply [ Review.Pick 13, calm ] |> picks |> Expect.equal [ 11, 13 ]
+                        , \_ -> apply [ calm, Review.Pick 11, calm ] |> picks |> Expect.equal [ 11, 13 ]
+
+                        -- Another variant's pick, and a note on a page, stay through both presses.
+                        , \_ -> Review.update calm noted |> picks |> Expect.equal [ 11, 13, 14 ]
+                        , \_ -> Review.update calm noted |> Review.markOf 13 |> Expect.equal { picked = True, note = "Keep" }
+                        , \_ -> noted |> Review.update calm |> Review.update calm |> Expect.equal noted
+                        ]
+                        ()
+            , test "how much of a variant is picked: none, some, all; a missing cell is no page of it" <|
+                \_ ->
+                    [ ( [], 0, Review.NoneOf )
+                    , ( [ Review.Note 100 "x" ], 0, Review.NoneOf )
+                    , ( [ Review.Pick 100 ], 0, Review.SomeOf 1 )
+                    , ( [ Review.Pick 100, Review.Pick 102 ], 0, Review.SomeOf 2 )
+                    , ( [ Review.Pick 100, Review.Pick 101, Review.Pick 102 ], 0, Review.AllOf )
+                    , ( [ Review.Pick 111 ], 1, Review.AllOf )
+                    , ( [ Review.Pick 120, Review.Pick 122 ], 2, Review.AllOf )
+                    , ( [ Review.pickAll holed 0 ], 2, Review.NoneOf )
+                    , ( [], 3, Review.NoneOf )
+                    ]
+                        |> List.map (\( msgs, variant, is ) -> \_ -> Review.wholeOf holed (apply msgs) variant |> Expect.equal is)
+                        |> (\all -> Expect.all all ())
+            , test "the tray's rows: a whole variant is one, first; a noted page of it its own, saying no pick; other pages theirs" <|
+                \_ ->
+                    let
+                        said draft =
+                            Review.trayRows holed draft |> List.map (\row -> ( row.name, row.picked, row.note ))
+
+                        mixed =
+                            apply [ Review.Note 101 "Love this", Review.pickAll holed 2, Review.Pick 111, Review.pickAll holed 0, Review.Note 122 "Hm" ]
+                    in
+                    Expect.all
+                        [ \_ -> said Review.empty |> Expect.equal []
+                        , \_ -> said (apply [ Review.pickAll holed 0 ]) |> Expect.equal [ ( "Wide, all 3 pages", True, "" ) ]
+                        , \_ -> said (apply [ Review.Pick 100, Review.Pick 101 ]) |> Expect.equal [ ( "Wide · One", True, "" ), ( "Wide · Two", True, "" ) ]
+
+                        -- A variant of one page is that page.
+                        , \_ -> said (apply [ Review.pickAll holed 1 ]) |> Expect.equal [ ( "Once · Two", True, "" ) ]
+                        , \_ ->
+                            said mixed
+                                |> Expect.equal
+                                    [ ( "Wide, all 3 pages", True, "" )
+                                    , ( "Gap, all 2 pages", True, "" )
+                                    , ( "Wide · Two", False, "Love this" )
+                                    , ( "Once · Two", True, "" )
+                                    , ( "Gap · Three", False, "Hm" )
+                                    ]
+                        , \_ -> Review.trayRows holed mixed |> List.map .imageId |> Expect.equal [ 100, 120, 101, 111, 122 ]
+
+                        -- Its cross: the picks, the page's note, the page; each takes its own row away and no other.
+                        , \_ ->
+                            Review.trayRows holed mixed
+                                |> List.map (\row -> Review.update (Review.Clear row.clears) mixed |> said |> List.length)
+                                |> Expect.equal [ 4, 4, 4, 4, 4 ]
+                        , \_ -> Review.update (Review.Clear (Review.Picks [ 100, 101, 102 ])) mixed |> Review.markOf 101 |> Expect.equal { picked = False, note = "Love this" }
+                        , \_ -> Review.update (Review.Clear (Review.NoteOf 101)) mixed |> Review.markOf 101 |> Expect.equal { picked = True, note = "" }
+                        ]
+                        ()
+            , test "what is sent is every page of a whole variant, as it was before one could be picked at once" <|
+                \_ ->
+                    let
+                        draft =
+                            apply [ Review.pickAll grid 0 ]
+                    in
+                    Review.encodeBody (marks draft) draft
+                        |> E.encode 0
+                        |> Expect.equal """{"items":[{"image_id":11,"picked":true},{"image_id":13,"picked":true}]}"""
+            , test "a draft kept before this (its every page picked one by one) opens as it was, and reads as whole" <|
+                \_ ->
+                    Review.decodeDraft """{"v":1,"marks":[{"image":11,"picked":true,"note":""},{"image":12,"picked":false,"note":"Too loud"},{"image":13,"picked":true,"note":""}],"comment":"","id":"kept-kept-kept"}"""
+                        |> Maybe.map (\d -> ( marks d |> List.map .imageId, Review.wholeOf grid d 0, d.id ))
+                        |> Expect.equal (Just ( [ 11, 12, 13 ], Review.AllOf, "kept-kept-kept" ))
             , test "clear takes one cell out; discard takes everything" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Review.update (Review.Clear 11) some |> marks |> List.map .imageId |> Expect.equal [ 12, 14 ]
+                        [ \_ -> Review.update (Review.Clear (Review.Page 11)) some |> marks |> List.map .imageId |> Expect.equal [ 12, 14 ]
                         , \_ -> Review.update Review.Discard (Review.update (Review.Comment "x") some) |> Expect.equal Review.empty
                         , \_ -> Review.update Review.Send some |> Expect.equal some
                         ]
@@ -241,14 +373,18 @@ suite =
                 \_ ->
                     let
                         said draft =
-                            Review.progress (marks draft) draft
+                            Review.tally grid draft
                     in
                     Expect.all
                         [ \_ -> said Review.empty |> Expect.equal Nothing
-                        , \_ -> said some |> Expect.equal (Just "2 picked, 2 notes")
-                        , \_ -> said (apply [ Review.Pick 11, Review.Pick 12, Review.Note 13 "x" ]) |> Expect.equal (Just "2 picked, 1 note")
+                        , \_ -> said some |> Expect.equal (Just "2 pages picked, 2 notes")
+                        , \_ -> said (apply [ Review.Pick 11, Review.Pick 12, Review.Note 13 "x" ]) |> Expect.equal (Just "2 pages picked, 1 note")
                         , \_ -> said (apply [ Review.Comment "All fine" ]) |> Expect.equal (Just "a comment")
-                        , \_ -> said (apply [ Review.Pick 11, Review.Comment "ok" ]) |> Expect.equal (Just "1 picked, a comment")
+                        , \_ -> said (apply [ Review.Pick 11, Review.Comment "ok" ]) |> Expect.equal (Just "1 page picked, a comment")
+                        , \_ -> said (apply [ Review.pickAll grid 0 ]) |> Expect.equal (Just "1 variant picked")
+                        , \_ -> said (apply [ Review.pickAll grid 0, Review.Pick 12, Review.Note 11 "x", Review.Note 14 "y" ]) |> Expect.equal (Just "1 variant and 1 page picked, 2 notes")
+                        , \_ -> said (apply [ Review.pickAll grid 0, Review.pickAll grid 1 ]) |> Expect.equal (Just "2 variants picked")
+                        , \_ -> Review.tally onePage (apply [ Review.Pick 11 ]) |> Expect.equal (Just "1 variant picked")
                         ]
                         ()
             ]
@@ -423,7 +559,7 @@ suite =
                 \_ ->
                     let
                         held reviewing pressed =
-                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True, composing = False }
+                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True, shift = False, composing = False }
                     in
                     Expect.all
                         [ \_ -> held False "ArrowLeft" |> Expect.equal (Review.Move -1 0)
@@ -470,19 +606,31 @@ suite =
 
                         -- What the decoder reads: the tag, the id, the keys held.
                         , \_ ->
-                            D.decodeValue Review.pressedDecoder (event [ ( "key", E.string "p" ), ( "metaKey", E.bool True ) ])
-                                |> Expect.equal (Ok { key = "p", tag = "TEXTAREA", id = Review.noteId, held = True, composing = False })
+                            D.decodeValue Review.pressedDecoder (event [ ( "key", E.string "p" ), ( "metaKey", E.bool True ), ( "shiftKey", E.bool True ) ])
+                                |> Expect.equal (Ok { key = "p", tag = "TEXTAREA", id = Review.noteId, held = True, shift = True, composing = False })
                         , \_ ->
                             D.decodeValue Review.pressedDecoder (E.object [ ( "key", E.string "ArrowUp" ) ])
-                                |> Expect.equal (Ok { key = "ArrowUp", tag = "", id = "", held = False, composing = False })
+                                |> Expect.equal (Ok { key = "ArrowUp", tag = "", id = "", held = False, shift = False, composing = False })
                         ]
                         ()
-            , test "P toggles the pick, from the viewer or a button of it" <|
+            , test "P picks the variant, Shift and P just the page, from the viewer or a button of it; the letter's case (Caps Lock) is nothing" <|
                 \_ ->
+                    let
+                        pressed shift letter tag tray =
+                            Review.key { reviewing = True, tray = tray } { key = letter, tag = tag, id = "", held = False, shift = shift, composing = False }
+                    in
                     Expect.all
-                        [ \_ -> key True False "p" "DIV" |> Expect.equal Review.TogglePick
-                        , \_ -> key True False "P" "BUTTON" |> Expect.equal Review.TogglePick
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True, composing = False } |> Expect.equal Review.NoKey
+                        [ \_ -> pressed False "p" "DIV" False |> Expect.equal Review.PickWhole
+                        , \_ -> pressed False "P" "BUTTON" False |> Expect.equal Review.PickWhole
+                        , \_ -> pressed True "P" "DIV" False |> Expect.equal Review.TogglePick
+                        , \_ -> pressed True "p" "BUTTON" False |> Expect.equal Review.TogglePick
+
+                        -- Never while typing, nor under the tray.
+                        , \_ -> pressed True "P" "TEXTAREA" False |> Expect.equal Review.NoKey
+                        , \_ -> pressed True "P" "INPUT" False |> Expect.equal Review.NoKey
+                        , \_ -> pressed False "p" "TEXTAREA" False |> Expect.equal Review.NoKey
+                        , \_ -> pressed True "P" "DIV" True |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True, shift = False, composing = False } |> Expect.equal Review.NoKey
                         ]
                         ()
             , test "a text field keeps its keys: P is a letter, the arrows move the caret; Escape (and Enter in the note) leaves the field, the words kept" <|
@@ -496,8 +644,8 @@ suite =
                         , \_ -> key True False "Enter" "INPUT" |> Expect.equal Review.LeaveField
 
                         -- The note field is one line though it is drawn as a text area; the comment's Enter is a line break.
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, composing = False } |> Expect.equal Review.LeaveField
-                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, composing = False } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, shift = False, composing = False } |> Expect.equal Review.LeaveField
+                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, shift = False, composing = False } |> Expect.equal Review.NoKey
                         , \_ -> key True True "Enter" "TEXTAREA" |> Expect.equal Review.NoKey
                         ]
                         ()
@@ -514,27 +662,71 @@ suite =
                 \_ ->
                     Expect.all
                         [ \_ ->
-                            Viewer.tabIds { at = 0, count = 4, reviewing = True, toggles = False, scrolls = False, tray = Nothing }
-                                |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-next", "av-viewer-pick", "av-viewer-note", "av-viewer-tray" ]
-                        , \_ -> Viewer.tabIds { at = 0, count = 4, reviewing = False, toggles = False, scrolls = False, tray = Nothing } |> Expect.equal (Viewer.controls 0 4)
+                            Viewer.tabIds { own = Viewer.gridControlIds (cell holed 0 1), dock = Review.dockIds (cell holed 0 1), toggles = False, scrolls = False, tray = Nothing }
+                                |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-next", "av-viewer-up", "av-viewer-down", "av-viewer-whole", "av-viewer-pick", "av-viewer-note", "av-viewer-tray" ]
+
+                        -- The one page of its variant: one pick, and nowhere up or down.
+                        , \_ ->
+                            Viewer.gridControlIds (cell holed 1 1)
+                                ++ Review.dockIds (cell holed 1 1)
+                                |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-prev", "av-viewer-next", "av-viewer-whole", "av-viewer-note", "av-viewer-tray" ]
                         , \_ -> Review.trayIds [] Review.empty |> Expect.equal [ "av-tray-x", "av-tray-comment" ]
                         , \_ ->
-                            Review.trayIds (marks (apply [ Review.Pick 12 ])) (apply [ Review.Pick 12 ])
+                            Review.trayIds (Review.trayRows grid (apply [ Review.Pick 12 ])) (apply [ Review.Pick 12 ])
                                 |> Expect.equal [ "av-tray-x", "av-tray-row-12", "av-tray-clear-12", "av-tray-comment", "av-tray-discard", "av-tray-send" ]
-                        , \_ -> Review.trayIds (marks some) { some | sending = True } |> List.filter (\i -> i == "av-tray-send" || i == "av-tray-discard") |> Expect.equal []
+                        , \_ ->
+                            Review.trayIds (Review.trayRows grid (apply [ Review.pickAll grid 1 ])) (apply [ Review.pickAll grid 1 ])
+                                |> List.take 3
+                                |> Expect.equal [ "av-tray-x", "av-tray-row-all-1", "av-tray-clear-all-1" ]
+                        , \_ -> Review.trayIds (Review.trayRows grid some) { some | sending = True } |> List.filter (\i -> i == "av-tray-send" || i == "av-tray-discard") |> Expect.equal []
                         ]
                         ()
             ]
         , describe "in the viewer"
-            [ test "the dock: Pick says its state (pressed or not) in one box, the note holds this cell's words, the tray's button counts" <|
+            [ test "the dock's large pick: the variant's name, how many pages, how many of them are picked; a press picks the variant" <|
+                \_ ->
+                    let
+                        large g imageId msgs =
+                            viewerOf g imageId False (apply msgs) |> Query.find [ id "av-viewer-whole" ]
+
+                        pressedIs value =
+                            attribute (Html.Attributes.attribute "aria-pressed" value)
+                    in
+                    Expect.all
+                        [ \_ -> large holed 101 [] |> Query.has [ text "Wide", text "all 3 pages", pressedIs "false", attribute (Html.Attributes.attribute "aria-label" "Pick Wide, all 3 pages"), attribute (Html.Attributes.attribute "aria-keyshortcuts" "P") ]
+                        , \_ -> large holed 101 [ Review.Pick 100 ] |> Query.has [ text "1 of 3 pages picked", pressedIs "mixed", class "is-some" ]
+                        , \_ -> large holed 101 [ Review.pickAll holed 0 ] |> Query.has [ text "Wide", text "\u{00A0}picked", text "all 3 pages", pressedIs "true", class "is-on", class "is-all" ]
+                        , \_ -> large holed 111 [] |> Query.has [ text "Once", text "1 page", attribute (Html.Attributes.attribute "data-tip" "Pick 1 page (P)") ]
+                        , \_ -> large holed 122 [] |> Event.simulate Event.click |> Event.expect (Did (Review.PickAll [ 120, 122 ]))
+                        ]
+                        ()
+            , test "never two buttons that do the same: one page of a variant keeps the small one's room, empty; a grid of one page has none" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> viewer 11 False some |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "true"), attribute (Html.Attributes.attribute "aria-label" "Pick Calm · Home"), text "Picked", class "is-on" ]
-                        , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false"), text "Pick" ]
+                        [ \_ -> viewerOf holed 101 False Review.empty |> Query.find [ id "av-viewer-pick" ] |> Query.hasNot [ class "is-spare" ]
+                        , \_ -> viewerOf holed 111 False Review.empty |> Query.find [ id "av-viewer-pick" ] |> Query.has [ class "is-spare", attribute (Html.Attributes.attribute "aria-disabled" "true"), attribute (Html.Attributes.tabindex -1) ]
+                        , \_ -> viewerOf holed 111 False Review.empty |> Query.find [ id "av-viewer-pick" ] |> Event.simulate Event.click |> Event.toResult |> Expect.err
+                        , \_ -> viewerOf onePage 11 False Review.empty |> Query.findAll [ id "av-viewer-pick" ] |> Query.count (Expect.equal 0)
+                        , \_ -> viewerOf onePage 11 False Review.empty |> Query.findAll [ id "av-viewer-whole" ] |> Query.count (Expect.equal 1)
+                        ]
+                        ()
+            , test "the mini-map draws a whole variant as one bar, from its first page; a part of one is not" <|
+                \_ ->
+                    Expect.all
+                        [ Query.findAll [ class "is-whole" ] >> Query.count (Expect.equal 2)
+                        , Query.findAll [ class "is-whole", class "is-first" ] >> Query.count (Expect.equal 1)
+                        , Query.findAll [ class "is-picked" ] >> Query.count (Expect.equal 3)
+                        ]
+                        (viewerOf holed 101 False (apply [ Review.pickAll holed 2, Review.Pick 100 ]))
+            , test "the dock: the page's pick says its state (pressed or not) in one box, the note holds this cell's words, the tray's button counts" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> viewer 11 False some |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "true"), attribute (Html.Attributes.attribute "aria-label" "Pick just this page, Calm · Home"), attribute (Html.Attributes.attribute "aria-keyshortcuts" "Shift+P"), text "This page", class "is-on" ]
+                        , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false"), text "Just this page" ]
                         , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-pick" ] |> Query.hasNot [ class "is-on" ]
                         , \_ -> viewer 12 False some |> Query.find [ id "av-viewer-note" ] |> Query.has [ attribute (Html.Attributes.value "Too loud"), attribute (Html.Attributes.attribute "aria-label" "Note on Bold · Home") ]
                         , \_ -> viewer 13 False some |> Query.find [ id "av-viewer-note" ] |> Query.has [ attribute (Html.Attributes.value "") ]
-                        , \_ -> viewer 11 False some |> Query.find [ id "av-viewer-tray" ] |> Query.has [ text "3", attribute (Html.Attributes.attribute "aria-label" "Your review: 2 picked, 2 notes"), attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        , \_ -> viewer 11 False some |> Query.find [ id "av-viewer-tray" ] |> Query.has [ text "3", attribute (Html.Attributes.attribute "aria-label" "Your review: 2 pages picked, 2 notes"), attribute (Html.Attributes.attribute "aria-expanded" "false") ]
                         , \_ -> viewer 11 False Review.empty |> Query.find [ id "av-viewer-tray" ] |> Query.has [ text "0", attribute (Html.Attributes.attribute "aria-label" "Your review: nothing marked yet") ]
                         ]
                         ()
@@ -576,7 +768,7 @@ suite =
                         , Query.find [ id "av-tray-row-12" ] >> Query.has [ text "Bold · Home", text "Too loud" ]
                         , Query.find [ id "av-tray-row-12" ] >> Query.hasNot [ text "Picked" ]
                         , Query.find [ id "av-tray-row-14" ] >> Event.simulate Event.click >> Event.expect (Go 14)
-                        , Query.find [ id "av-tray-clear-12" ] >> Event.simulate Event.click >> Event.expect (Did (Review.Clear 12))
+                        , Query.find [ id "av-tray-clear-12" ] >> Event.simulate Event.click >> Event.expect (Did (Review.Clear (Review.Page 12)))
                         , Query.find [ id "av-tray-clear-12" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Remove Bold · Home from your review") ]
                         , Query.find [ id "av-tray-comment" ] >> Event.simulate (Event.input "Calm.") >> Event.expect (Did (Review.Comment "Calm."))
                         , Query.find [ id "av-tray-x" ] >> Event.simulate Event.click >> Event.expect (Tray False)
@@ -590,7 +782,7 @@ suite =
                     Expect.all
                         [ Query.find [ id "av-tray-send" ] >> Query.has [ attribute (Html.Attributes.disabled True) ]
                         , Query.find [ id "av-tray-discard" ] >> Query.has [ attribute (Html.Attributes.disabled True) ]
-                        , Query.has [ text "Pick a mock or write a note on one, and it is listed here.", text "Nothing marked yet" ]
+                        , Query.has [ text "Pick a variant or a page, or write a note on one, and it is listed here.", text "Nothing marked yet" ]
                         ]
                         (viewer 11 True Review.empty)
             , test "a comment alone is enough to send; while sending nothing is sent twice; a refusal is said in the tray" <|
@@ -605,7 +797,7 @@ suite =
             , test "without a review to write (an image's own viewer, a reader who cannot) there is no dock" <|
                 \_ ->
                     Viewer.view
-                        { shown = shown, at = 0, loaded = Set.empty, failed = Set.empty, stages = Viewer.noStages, chosen = Nothing, stagedMsg = \_ _ -> Other, setMode = \_ -> Other, close = Other, step = \_ _ -> Other, loadedMsg = \_ -> Other, failedMsg = \_ -> Other, tab = \_ -> Other, move = \_ _ _ -> Other, jump = Go, review = Nothing }
+                        { shown = shown, at = 0, loaded = Set.empty, failed = Set.empty, stages = Viewer.noStages, chosen = Nothing, stagedMsg = \_ _ -> Other, setMode = \_ -> Other, close = Other, step = \_ _ -> Other, loadedMsg = \_ -> Other, failedMsg = \_ -> Other, tab = \_ -> Other, move = \_ _ _ -> Other, jump = Go, mapOpen = False, openMap = \_ -> Other, review = Nothing }
                         |> Query.fromHtml
                         |> Expect.all
                             [ Query.findAll [ class "av-viewer-dock" ] >> Query.count (Expect.equal 0)
@@ -616,7 +808,7 @@ suite =
             [ test "under a grid, one line whose room is always kept: the way in, or the draft so far" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Query.has [ id "av-review-line-40", text "Open a mock to pick it or leave a note" ]
+                        [ \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Query.has [ id "av-review-line-40", text "Pick one here, or open a mock to leave a note" ]
                         , \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray False)
                         , \_ -> Review.line { open = Tray False, resume = Tray True } 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Query.has [ id "av-review-line-40", class "is-draft", text "Review in progress: 2 picked, 1 note" ]
                         , \_ -> Review.line { open = Tray False, resume = Tray True } 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray True)
@@ -640,6 +832,34 @@ suite =
                         , Query.findAll [ tag "strong" ] >> Query.count (Expect.equal 0)
                         ]
                         sent
+            , test "a variant picked whole is one row where its grid is on the page, first; its noted page is under it; without the grid, every page" <|
+                \_ ->
+                    let
+                        of_ v p picked note =
+                            { variant = v, page = p, variantName = "V" ++ String.fromInt v, pageName = "P" ++ String.fromInt p, image = Just (image (10 * v + p)), picked = picked, note = note }
+
+                        said =
+                            { gridMessageId = Just 40, comment = Nothing, items = [ of_ 1 1 True Nothing, of_ 0 0 True Nothing, of_ 0 1 True (Just "Nice"), of_ 0 2 True Nothing ] }
+
+                        rowsOf on =
+                            sentOn on said |> Query.findAll [ class "av-review-row" ]
+
+                        gone =
+                            { said | items = said.items |> List.map (\i -> { i | image = Nothing }) }
+                    in
+                    Expect.all
+                        [ \_ -> rowsOf (Just holed) |> Query.count (Expect.equal 3)
+                        , \_ -> rowsOf (Just holed) |> Query.index 0 |> Query.has [ id "item-all-0", text "V0, all 3 pages", text "Picked", attribute (Html.Attributes.src "/i/0") ]
+                        , \_ -> rowsOf (Just holed) |> Query.index 1 |> Query.has [ id "item-0", text "V1 · P1", text "Picked" ]
+                        , \_ -> rowsOf (Just holed) |> Query.index 2 |> Query.has [ id "item-2", text "V0 · P1", text "Nice" ]
+                        , \_ -> rowsOf (Just holed) |> Query.index 2 |> Query.hasNot [ text "Picked" ]
+                        , \_ -> rowsOf Nothing |> Query.count (Expect.equal 4)
+
+                        -- One page of it not picked: no row says all.
+                        , \_ -> sentOn (Just holed) { said | items = List.take 3 said.items } |> Query.hasNot [ text "V0, all 3 pages" ]
+                        , \_ -> sentOn (Just holed) gone |> Query.find [ id "item-all-0" ] |> Query.has [ text "The image is gone." ]
+                        ]
+                        ()
             , test "a row opens the viewer on its cell; a cell not on the page is a link to the image" <|
                 \_ ->
                     Expect.all
@@ -658,7 +878,7 @@ suite =
                         sent
             , test "a review with a comment alone draws no list; one whose grid is gone still draws" <|
                 \_ ->
-                    Review.message { open = \_ -> Nothing, itemId = String.fromInt } { gridMessageId = Nothing, comment = Just "Neither.", items = [] }
+                    Review.message { open = \_ _ -> Nothing, itemId = identity } (Just grid) { gridMessageId = Nothing, comment = Just "Neither.", items = [] }
                         |> Query.fromHtml
                         |> Expect.all
                             [ Query.has [ text "Neither." ]
@@ -703,11 +923,11 @@ suite =
                             Page.view model |> Query.fromHtml |> Query.find [ id "av-review-line-40" ]
                     in
                     Expect.all
-                        [ \_ -> line (page "u-ann") |> Query.has [ text "Open a mock to pick it or leave a note" ]
-                        , \_ -> line (page "u-ann" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 2 picked, 2 notes" ]
-                        , \_ -> line (page "u-ann" |> after [ stashed 40 "{{{" ]) |> Query.has [ text "Open a mock to pick it or leave a note" ]
-                        , \_ -> line (page "u-bo" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Open a mock to pick it or leave a note" ]
-                        , \_ -> line (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 12), stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 1 picked" ]
+                        [ \_ -> line (page "u-ann") |> Query.has [ text "Pick one here, or open a mock to leave a note" ]
+                        , \_ -> line (page "u-ann" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 2 pages picked, 2 notes" ]
+                        , \_ -> line (page "u-ann" |> after [ stashed 40 "{{{" ]) |> Query.has [ text "Pick one here, or open a mock to leave a note" ]
+                        , \_ -> line (page "u-bo" |> after [ stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Pick one here, or open a mock to leave a note" ]
+                        , \_ -> line (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 12), stashed 40 (Review.encodeDraft some) ]) |> Query.has [ text "Review in progress: 1 page picked" ]
                         ]
                         ()
             , test "a draft takes this browser's fresh id as it starts and keeps it; the next draft takes the next" <|
@@ -865,13 +1085,54 @@ suite =
                     in
                     Expect.all
                         [ \_ -> walked.viewer |> Expect.equal (Just 11)
-                        , \_ -> Page.view walked |> Query.fromHtml |> Query.find [ id "av-viewer-pick" ] |> Query.has [ text "Picked" ]
+                        , \_ -> Page.view walked |> Query.fromHtml |> Query.find [ id "av-viewer-pick" ] |> Query.has [ text "This page" ]
                         , \_ -> walked |> after [ Page.ViewerKey Review.TogglePick ] |> Page.view |> Query.fromHtml |> Query.find [ id "av-viewer-pick" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "false") ]
+                        , \_ -> walked |> after [ Page.ViewerKey Review.PickWhole ] |> (\m -> Dict.get 40 m.reviewDrafts |> Maybe.map (\d -> ( Review.wholeOf grid d 0, Review.wholeOf grid d 1 ))) |> Expect.equal (Just ( Review.AllOf, Review.NoneOf ))
+                        , \_ -> page "u-ann" |> after [ Page.ViewerKey Review.PickWhole ] |> .reviewDrafts |> Expect.equal Dict.empty
                         , \_ -> walked |> after [ Page.ReviewTray True ] |> .reviewTray |> Expect.equal True
                         , \_ -> walked |> after [ Page.ReviewTray True, Page.ViewerKey Review.CloseTray ] |> (\m -> ( m.reviewTray, m.viewer )) |> Expect.equal ( False, Just 11 )
                         , \_ -> walked |> after [ Page.ReviewTray True, Page.CloseImage ] |> (\m -> ( m.reviewTray, m.viewer )) |> Expect.equal ( False, Nothing )
-                        , \_ -> walked |> after [ Page.CloseImage ] |> Page.view |> Query.fromHtml |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "Review in progress: 1 picked, 1 note" ]
+                        , \_ -> walked |> after [ Page.CloseImage ] |> Page.view |> Query.fromHtml |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "Review in progress: 1 page picked, 1 note" ]
                         , \_ -> walked |> after [ Page.ReviewTray True, Page.ReviewGo 14 ] |> (\m -> ( m.reviewTray, m.viewer )) |> Expect.equal ( False, Just 14 )
+                        ]
+                        ()
+            , test "in the thread: over each variant its name and its pick; a press there picks it all, marks its thumbnails and starts the review" <|
+                \_ ->
+                    let
+                        button model =
+                            Page.view model |> Query.fromHtml |> Query.find [ id "av-grid-pick-40-1" ]
+
+                        picked =
+                            page "u-ann" |> after [ Page.ReviewMsg 40 (Review.pickAll grid 1) ]
+
+                        whole m =
+                            Page.view m |> Query.fromHtml
+                    in
+                    Expect.all
+                        [ \_ -> button (page "u-ann") |> Query.has [ text "Pick all 2", attribute (Html.Attributes.attribute "aria-label" "Pick Bold, all 2 pages"), attribute (Html.Attributes.attribute "aria-pressed" "false") ]
+                        , \_ -> button (page "u-ann") |> Event.simulate Event.click |> Event.expect (Page.ReviewMsg 40 (Review.PickAll [ 12, 14 ]))
+                        , \_ -> button (page "u-ann" |> after [ Page.ReviewMsg 40 (Review.Pick 12) ]) |> Query.has [ text "1 of 2", attribute (Html.Attributes.attribute "aria-pressed" "mixed") ]
+                        , \_ -> button picked |> Query.has [ text "Picked", attribute (Html.Attributes.attribute "aria-pressed" "true") ]
+                        , \_ -> whole picked |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "Review in progress: 1 variant picked" ]
+                        , \_ -> whole picked |> Query.findAll [ class "av-grid-thumb", class "is-picked" ] |> Query.count (Expect.equal 2)
+                        , \_ -> whole picked |> Query.find [ id "av-thumb-12" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "View Bold, Home, picked") ]
+
+                        -- Who may not review reads the names alone.
+                        , \_ -> whole (page "") |> Query.findAll [ class "av-grid-pick" ] |> Query.count (Expect.equal 0)
+                        , \_ -> whole (page "") |> Query.findAll [ class "av-grid-name" ] |> Query.count (Expect.equal 2)
+                        ]
+                        ()
+            , test "on a phone the mini-map opens by a tap, and a cell tapped (or the viewer closed) puts it back" <|
+                \_ ->
+                    let
+                        opened =
+                            page "u-ann" |> after [ Page.OpenImage 11, Page.ViewerMap True ]
+                    in
+                    Expect.all
+                        [ \_ -> Page.view opened |> Query.fromHtml |> Query.find [ id "av-viewer-map" ] |> Query.has [ class "is-open" ]
+                        , \_ -> opened |> after [ Page.ViewerMap False ] |> .viewerMap |> Expect.equal False
+                        , \_ -> opened |> after [ Page.ViewerJump 14 ] |> (\m -> ( m.viewerMap, m.viewer )) |> Expect.equal ( False, Just 14 )
+                        , \_ -> opened |> after [ Page.CloseImage ] |> .viewerMap |> Expect.equal False
                         ]
                         ()
             , test "the grid's line opens the viewer: on the first cell with no draft, on the first marked cell with the tray on one" <|

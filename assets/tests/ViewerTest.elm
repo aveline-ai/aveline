@@ -224,7 +224,7 @@ press on k =
 
 pressOn : On -> String -> String -> String -> Key
 pressOn on k tag elementId =
-    Viewer.key on { pressed = { key = k, tag = tag, id = elementId, held = False, composing = False }, shift = False }
+    Viewer.key on { key = k, tag = tag, id = elementId, held = False, shift = False, composing = False }
 
 
 keys : Test
@@ -236,7 +236,7 @@ keys =
                     [ \_ -> press image "PageDown" |> Expect.equal (ScrollBy (Screens 1))
                     , \_ -> press image "PageUp" |> Expect.equal (ScrollBy (Screens -1))
                     , \_ -> press image " " |> Expect.equal (ScrollBy (Screens 1))
-                    , \_ -> Viewer.key image { pressed = { key = " ", tag = "DIV", id = "", held = False, composing = False }, shift = True } |> Expect.equal (ScrollBy (Screens -1))
+                    , \_ -> Viewer.key image { key = " ", tag = "DIV", id = "", held = False, shift = True, composing = False } |> Expect.equal (ScrollBy (Screens -1))
                     , \_ -> press image "Home" |> Expect.equal (ScrollBy ToTop)
                     , \_ -> press image "End" |> Expect.equal (ScrollBy ToBottom)
                     , \_ -> press image "ArrowDown" |> Expect.equal (ScrollBy (Lines 1))
@@ -263,7 +263,7 @@ keys =
                     , \_ -> press cell "PageDown" |> Expect.equal (ScrollBy (Screens 1))
                     , \_ -> press cell " " |> Expect.equal (ScrollBy (Screens 1))
                     , \_ -> press cell "End" |> Expect.equal (ScrollBy ToBottom)
-                    , \_ -> press cell "p" |> Expect.equal (Shared Review.TogglePick)
+                    , \_ -> press cell "p" |> Expect.equal (Shared Review.PickWhole)
                     ]
                     ()
         , test "an image that does not scroll takes none of the scroll's keys" <|
@@ -276,7 +276,7 @@ keys =
             \_ ->
                 let
                     held k =
-                        Viewer.key image { pressed = { key = k, tag = "DIV", id = "", held = True, composing = False }, shift = False }
+                        Viewer.key image { key = k, tag = "DIV", id = "", held = True, shift = False, composing = False }
                 in
                 Expect.all
                     [ \_ -> [ " ", "Home", "End", "PageDown", "f" ] |> List.map (\k -> pressOn cell k "TEXTAREA" Review.noteId) |> List.filter (\got -> got /= NoKey) |> Expect.equal []
@@ -386,6 +386,8 @@ viewer state =
         , tab = \_ -> Other
         , move = \_ _ _ -> Other
         , jump = \_ -> Other
+        , mapOpen = False
+        , openMap = \_ -> Other
         , review = Nothing
         }
         |> Query.fromHtml
@@ -477,13 +479,13 @@ views =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Viewer.tabIds { at = 1, count = 3, reviewing = False, toggles = True, scrolls = True, tray = Nothing }
+                        Viewer.tabIds { own = Viewer.controls 1 3, dock = [], toggles = True, scrolls = True, tray = Nothing }
                             |> Expect.equal [ "av-viewer-mode", "av-viewer-orig", "av-viewer-x", "av-viewer-stage", "av-viewer-prev", "av-viewer-next" ]
                     , \_ ->
-                        Viewer.tabIds { at = 1, count = 3, reviewing = False, toggles = True, scrolls = False, tray = Nothing }
+                        Viewer.tabIds { own = Viewer.controls 1 3, dock = [], toggles = True, scrolls = False, tray = Nothing }
                             |> Expect.equal [ "av-viewer-mode", "av-viewer-orig", "av-viewer-x", "av-viewer-prev", "av-viewer-next" ]
-                    , \_ -> Viewer.tabIds { at = 1, count = 3, reviewing = False, toggles = False, scrolls = False, tray = Nothing } |> Expect.equal (Viewer.controls 1 3)
-                    , \_ -> Viewer.tabIds { at = 0, count = 3, reviewing = True, toggles = True, scrolls = True, tray = Just [ "av-tray-x" ] } |> Expect.equal [ "av-tray-x" ]
+                    , \_ -> Viewer.tabIds { own = Viewer.controls 1 3, dock = [], toggles = False, scrolls = False, tray = Nothing } |> Expect.equal (Viewer.controls 1 3)
+                    , \_ -> Viewer.tabIds { own = Viewer.controls 0 3, dock = [ "av-viewer-whole" ], toggles = True, scrolls = True, tray = Just [ "av-tray-x" ] } |> Expect.equal [ "av-tray-x" ]
                     , \_ -> viewer { at = 0, stages = onDesk, chosen = Nothing, failed = False } |> Query.find [ id "av-viewer-mode" ] |> Query.has [ attribute (Html.Attributes.tabindex 0) ]
                     , \_ -> viewer { at = 1, stages = onDesk, chosen = Nothing, failed = False } |> Query.find [ id "av-viewer-mode" ] |> Query.has [ attribute (Html.Attributes.tabindex -1) ]
                     ]
