@@ -1,4 +1,4 @@
-module Workspace.Follow exposing (At, Follow, Heard(..), Phase(..), counts, due, failed, hear, own, read, start, wake)
+module Workspace.Follow exposing (At, Follow, Heard(..), Out(..), Phase(..), due, failed, hear, opened, own, read, start, wake)
 
 {-| Pure: data in, data out. When a board that follows what others write
 is asked for again (docs/client.md, "A board follows").
@@ -19,14 +19,25 @@ import Dict exposing (Dict)
 
 {-| What the lobby says: this doc has this version now; anything else a
 board goes by (a tag or a view); that it is joined for the first time
-since the page began; or that it is joined again, so whatever was said
-before was said to nobody, and the server answers.
+since the page began; that it is, with the board asked for and not here
+(`opened`); or that it is joined again, so whatever was said before was
+said to nobody, and the server answers.
 -}
 type Heard
     = Doc String Int
     | Other
     | Opened
+    | Overtaken
     | Joined
+
+
+{-| What the page asked for as it began that is not here yet: the views
+(and so the board, which is asked for after them), the board, or nothing.
+-}
+type Out
+    = ViewsOut
+    | BoardOut
+    | NothingOut
 
 
 {-| `Gathering` and `Resting` have a wait on its way.
@@ -44,18 +55,19 @@ type alias At =
     { reader : String, seen : Bool, asking : Bool }
 
 
-{-| `docs` and `other`: heard and not asked for. `own`: the versions the
+{-| `docs` and `other`: heard and not asked for; `board`: the board alone
+may be older than what was said to nobody. `own`: the versions the
 reader's own moves made, as the server answered them: on the board
 already. `fails`: how many asks failed in a row before the last one;
 `failed`: the last one did.
 -}
 type alias Follow =
-    { docs : Dict String Int, other : Bool, own : Dict String Int, phase : Phase, fails : Int, failed : Bool, turn : Int }
+    { docs : Dict String Int, other : Bool, board : Bool, own : Dict String Int, phase : Phase, fails : Int, failed : Bool, turn : Int }
 
 
 start : Follow
 start =
-    { docs = Dict.empty, other = False, own = Dict.empty, phase = Quiet, fails = 0, failed = False, turn = 0 }
+    { docs = Dict.empty, other = False, board = False, own = Dict.empty, phase = Quiet, fails = 0, failed = False, turn = 0 }
 
 
 {-| 0 to 1 by who reads, so the pages of a workspace do not all ask in the
@@ -90,12 +102,22 @@ waiting phase ms f =
     ( { f | phase = phase, turn = f.turn + 1 }, Just ms )
 
 
-{-| Whether what is heard is news. The first join is not while what the
-page asked for as it began is still out (`opening`): that answer is as new.
+{-| What the first join means. What was written between the server's
+reading something for this page and the join was said to nobody, so a
+board on its way then may be old already: it is read once more. One not
+asked for yet will be asked for after the join, and is not.
 -}
-counts : Bool -> Heard -> Bool
-counts opening heard =
-    not (opening && heard == Opened)
+opened : Out -> Maybe Heard
+opened out =
+    case out of
+        ViewsOut ->
+            Nothing
+
+        BoardOut ->
+            Just Overtaken
+
+        NothingOut ->
+            Just Opened
 
 
 hear : At -> Heard -> Follow -> ( Follow, Maybe Float )
@@ -110,6 +132,9 @@ hear at heard f =
 
             Opened ->
                 { f | other = True }
+
+            Overtaken ->
+                { f | board = True }
 
             Joined ->
                 -- The server is back: no waiting out a failure's while.
@@ -131,7 +156,7 @@ hear at heard f =
 -}
 wake : At -> Follow -> ( Follow, Maybe Float )
 wake at f =
-    if f.phase == Quiet && at.seen && (f.other || not (Dict.isEmpty f.docs)) then
+    if f.phase == Quiet && at.seen && (f.other || f.board || not (Dict.isEmpty f.docs)) then
         waiting Gathering (gather at) f
 
     else
@@ -164,7 +189,7 @@ failed at f =
 -}
 read : Follow -> Follow
 read f =
-    { f | docs = Dict.empty, other = False }
+    { f | docs = Dict.empty, other = False, board = False }
 
 
 {-| A wait is over: whether to ask now, and how long to wait next.
@@ -194,7 +219,7 @@ due at turn f =
     else if at.asking then
         waiting Resting (rest at f.fails) f |> then_ False
 
-    else if f.other || not (Dict.isEmpty news) then
+    else if f.other || f.board || not (Dict.isEmpty news) then
         read { f | fails = fails, failed = False } |> waiting Resting (rest at fails) |> then_ True
 
     else

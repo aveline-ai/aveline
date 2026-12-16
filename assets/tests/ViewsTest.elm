@@ -470,6 +470,14 @@ board =
                     -- Before the first board is here: after it.
                     , \_ -> start (DocView "work-board" Nothing) |> wrote "doc-1" 2 |> due |> views (V.GotBoard "work-board" (Ok theirs)) |> due |> state |> asked
 
+                    -- Joined for the first time while the board is on its way:
+                    -- that board once more when it is here, and no views or
+                    -- tags; before the board is asked for, nothing more.
+                    , \_ -> start (DocView "work-board" Nothing) |> joined |> views (V.GotBoard "work-board" (Ok theirs)) |> due |> Expect.all [ state >> asked, the .later >> Expect.equal (Just False), pending >> Expect.equal (Just False) ]
+                    , \_ -> start (DocView "work-board" Nothing) |> joined |> due |> views (V.GotBoard "work-board" (Ok theirs)) |> due |> Expect.all [ state >> asked, the .later >> Expect.equal (Just False) ]
+                    , \_ -> start (DocView "work-board" Nothing) |> joined |> views (V.GotBoard "work-board" (Ok theirs)) |> due |> answer theirs |> due |> state |> none
+                    , \_ -> Page.init config onBoard |> Tuple.first |> joined |> again "Work board" |> views (V.GotBoard "work-board" (Ok theirs)) |> Expect.all [ state >> none, phase >> Expect.equal (Just Follow.Quiet) ]
+
                     -- The view changed: the board stays up, asked for again;
                     -- under the hand, the view as it was stays too.
                     , \_ -> withBoard |> again "Renamed" |> Expect.all [ state >> asked, name_ >> Expect.equal (Just "Renamed"), in_ "status:todo" ]

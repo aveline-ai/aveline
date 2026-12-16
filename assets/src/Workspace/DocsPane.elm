@@ -1993,12 +1993,19 @@ as it is, as its rows would move under a finger.
 -}
 heard : Context -> Follow.Heard -> Model -> ( Model, Cmd Msg )
 heard ctx what model =
-    if Follow.counts (V.opening model.at model.views) what then
-        V.hear (vctx ctx) model.at what model.views
-            |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
+    case
+        if what == Follow.Opened then
+            Follow.opened (V.opening model.at model.views)
 
-    else
-        ( model, Cmd.none )
+        else
+            Just what
+    of
+        Just news ->
+            V.hear (vctx ctx) model.at news model.views
+                |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
+
+        Nothing ->
+            ( model, Cmd.none )
 
 
 {-| The page is seen again.

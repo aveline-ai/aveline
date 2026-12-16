@@ -449,19 +449,23 @@ sight ctx at model =
     }
 
 
-{-| Whether what is in sight has not come yet: the views, or the board.
+{-| What was asked for to show this address and has not come.
 -}
-opening : DocsAt -> Model -> Bool
+opening : DocsAt -> Model -> Follow.Out
 opening at model =
     case ( model.views, at ) of
         ( Waiting, _ ) ->
-            True
+            Follow.ViewsOut
 
         ( _, DocView slug layout ) ->
-            isBoard model slug layout && model.board == Waiting
+            if isBoard model slug layout && model.board == Waiting then
+                Follow.BoardOut
+
+            else
+                Follow.NothingOut
 
         _ ->
-            False
+            Follow.NothingOut
 
 
 {-| Something was written in the workspace: a board up is asked for again,

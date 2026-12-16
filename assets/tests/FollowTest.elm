@@ -31,6 +31,7 @@ suite =
             , ( "a burst that goes on after the ask: one more, after the rest", [ Hear (Doc "a" 2), Due, Hear (Doc "b" 1), Hear (Doc "c" 1), Due, Due ], [ "wait", "ask, rest 3", "", "", "ask, rest 3", "" ] )
             , ( "a tag, a view, or a drop", [ Hear Other, Due, Due, Hear Joined, Due ], [ "wait", "ask, rest 3", "", "wait", "ask, rest 3" ] )
             , ( "joined for the first time, once the reads are in", [ Hear Opened, Due, Due ], [ "wait", "ask, rest 3", "" ] )
+            , ( "joined while the board is on its way: that board alone once more, once it is here", [ Asking True, Hear Overtaken, Due, Asking False, Due, Due ], [ "", "wait", "rest 3", "", "ask, rest 3", "" ] )
             , ( "one's own move, answered first: nothing", [ Own "a" 2, Hear (Doc "a" 2), Due ], [ "", "wait", "" ] )
             , ( "one's own move, heard first: nothing", [ Hear (Doc "a" 2), Own "a" 2, Due ], [ "wait", "", "" ] )
             , ( "one's own, and somebody's after it", [ Own "a" 2, Hear (Doc "a" 2), Hear (Doc "a" 3), Due ], [ "", "wait", "", "ask, rest 3" ] )
@@ -52,11 +53,11 @@ suite =
             , ( "the lobby is back while it waits out a failure: soon, and the old wait is nothing", [ Hear Other, Due, Fail, Hear Joined, Late, Due, Due ], [ "wait", "ask, rest 3", "", "wait", "", "ask, rest 3", "" ] )
             , ( "the lobby is back while it rests: after the rest", [ Hear Other, Due, Hear Joined, Due ], [ "wait", "ask, rest 3", "", "ask, rest 3" ] )
             ]
-            ++ [ test "the first join is no news while the page's first reads are out; everything else is" <|
+            ++ [ test "the first join: nothing before the board is asked for, the board alone while it is on its way, all of it after" <|
                     \_ ->
-                        [ Opened, Joined, Other, Doc "a" 2 ]
-                            |> List.map (\heard -> ( Follow.counts True heard, Follow.counts False heard ))
-                            |> Expect.equal [ ( False, True ), ( True, True ), ( True, True ), ( True, True ) ]
+                        [ Follow.ViewsOut, Follow.BoardOut, Follow.NothingOut ]
+                            |> List.map Follow.opened
+                            |> Expect.equal [ Nothing, Just Overtaken, Just Opened ]
                , test "the first ask is under a second after, and not everyone's at once; nor is one after a failure" <|
                     \_ ->
                         let

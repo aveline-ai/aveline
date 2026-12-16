@@ -483,9 +483,14 @@ or the view itself. Nobody is told; the cards glide.
 - **After a drop.** The lobby joined again (a lost connection, a laptop
   woken) counts as something heard, as what was said meanwhile was said to
   nobody. A laptop's dead socket is noticed by its heartbeat, every 30 s,
-  or sooner when the tab is looked at. The first join as the page opens is
-  not news while the page's first reads (the views, the board) are still
-  out: opening a board reads the views, the tags and the list once.
+  or sooner when the tab is looked at.
+- **The first join.** The page asks for what it shows at once, without
+  waiting for the socket, so something may be written after the server read
+  the board and before the lobby is joined, and is said to nobody. A board
+  on its way as the lobby joins is therefore read once more when it is
+  here. One not asked for yet (the views are still on their way, and say
+  whether it is a board) is asked for after the join, and read once. The
+  views, the tags and the list are read once either way.
 - **With no board up** what is heard is remembered: the next address reads
   the views again, so a view changed while a doc was read is drawn as it is.
 - **The docs list does not follow**: it is in sight beside what is read,
