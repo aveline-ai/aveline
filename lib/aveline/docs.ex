@@ -384,7 +384,8 @@ defmodule Aveline.Docs do
   color, count, docs, more}` with its first 20 docs, or as many as `rows`
   (`<tag>:<n>`, with commas) asks of it, so an open board is read again as
   far as it is shown; a column pages on its own (`GET
-  docs?view=&column=&offset=`).
+  docs?view=&column=&offset=`). A column sent whole says how many docs it
+  sends, whatever was written while the board was read.
   """
   @spec board_json(Scope.t(), who(), term()) :: answer()
   def board_json(scope, who, params) do
@@ -458,7 +459,7 @@ defmodule Aveline.Docs do
           {"tag", slug},
           {"description", description},
           {"color", color},
-          {"count", Map.get(counts, slug, 0)},
+          {"count", column_count(page, limit, Map.get(counts, slug, 0))},
           {"docs", page |> Enum.take(limit) |> Enum.map(&Json.item/1)},
           {"more", if(length(page) > limit, do: Integer.to_string(limit))}
         ])
@@ -470,6 +471,12 @@ defmodule Aveline.Docs do
          [{"view", Json.view(view)}, {"columns", json}, {"tags_in_scope", length(scoped)}]
      )}
   end
+
+  # The counts and each column are statements of their own, so a doc written
+  # between them is in one and not the other. A column here whole is its own
+  # count; of a longer one, no fewer than were read.
+  defp column_count(page, limit, _counted) when length(page) <= limit, do: length(page)
+  defp column_count(page, _limit, counted), do: max(counted, length(page))
 
   @doc """
   `GET doc-views`: `{views, total}`, in the order they were made, each with
