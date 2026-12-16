@@ -15,7 +15,8 @@ defmodule Aveline.Chat.Json do
   (`Aveline.Refusal` and each area's: `Aveline.Chat.Refusal`,
   `Aveline.Queries.Refusal`, `Aveline.Docs.Refusal`,
   `Aveline.Agents.Refusal`, `Aveline.Workspaces.MemberRefusal`,
-  `Aveline.Workspaces.LogoRefusal`, `Aveline.Skills.Refusal`; the
+  `Aveline.Workspaces.LogoRefusal`, `Aveline.Photos.Refusal`,
+  `Aveline.Skills.Refusal`; the
   sign-in and workspace doors use `AvelineWeb.Envelope.explain/1`): every
   other module returns a reason (`test/aveline/refusal_tuples_test.exs`):
 

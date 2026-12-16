@@ -43,3 +43,11 @@
 # a stranger's limits, removed); a removal sending the member home with a
 # line; the default workspace on home's list and a fresh load of /.
 1 test-team    # 7s (bin/check --browser on port 4784, a fresh database, 2026-12-11)
+# People's photos against the real server: what a file is by its first
+# bytes (assets/js/photo/picture.js, in Node); a picture taken sideways
+# framed with the mouse, the wheel, the slider and the keys, saved as the
+# square framed, seen live by another member in a thread and in another
+# workspace; changed, a save that fails, two tabs out of order, the
+# refusals, a photo that does not load; a phone's finger and two, the
+# drawer, 320 and 844x390; removed; a stranger, and someone who left.
+1 test-photos  # 9s (on port 4787, a fresh database, 2026-12-16)

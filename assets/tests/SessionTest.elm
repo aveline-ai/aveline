@@ -105,4 +105,21 @@ suite =
 
                     Err error ->
                         Expect.fail (D.errorToString error)
+        , test "the reader's photo rides on the shell's me; a change is theirs alone, and an older shell names none" <|
+            \_ ->
+                let
+                    read =
+                        D.decodeString Session.decoder
+
+                    with =
+                        """{"csrf":"t","me":{"signed_in":true,"id":"u-1","username":"arie","photo":7,"workspaces":[]}}"""
+                in
+                Expect.all
+                    [ \_ -> read with |> Result.map Session.photoUrl |> Expect.equal (Ok (Just "/papi/me/photo/7"))
+                    , \_ -> read with |> Result.map (Session.withPhoto "u-1" (Just 9) >> Session.photoUrl) |> Expect.equal (Ok (Just "/papi/me/photo/9"))
+                    , \_ -> read with |> Result.map (Session.withPhoto "u-1" Nothing >> Session.photoUrl) |> Expect.equal (Ok Nothing)
+                    , \_ -> read with |> Result.map (Session.withPhoto "u-2" Nothing >> Session.photoUrl) |> Expect.equal (Ok (Just "/papi/me/photo/7"))
+                    , \_ -> read flags |> Result.map Session.photoUrl |> Expect.equal (Ok Nothing)
+                    ]
+                    ()
         ]

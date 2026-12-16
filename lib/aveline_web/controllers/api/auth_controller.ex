@@ -69,7 +69,7 @@ defmodule AvelineWeb.Api.AuthController do
   @spec me(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def me(conn, _params) do
     reader = conn.assigns.reader
-    user = reader && Who.user(reader, Aveline.Workspaces.places(reader))
+    user = reader && told(reader, reader.user_id, Aveline.Workspaces.places(reader))
 
     conn
     |> put_resp_header("cache-control", "no-store")
@@ -80,7 +80,7 @@ defmodule AvelineWeb.Api.AuthController do
   def rename(conn, params) do
     result =
       with {:ok, user} <- SignIn.rename(conn.assigns.reader, params) do
-        {:ok, %{user: Who.user(user, Aveline.Workspaces.places_of(user.id))}}
+        {:ok, %{user: told(user, user.id, Aveline.Workspaces.places_of(user.id))}}
       end
 
     Doors.send_envelope(conn, result)
@@ -128,12 +128,15 @@ defmodule AvelineWeb.Api.AuthController do
          next: signed_in.next,
          new: signed_in.new?,
          csrf: csrf,
-         user: Who.user(user, Aveline.Workspaces.places_of(user.id))
+         user: told(user, user.id, Aveline.Workspaces.places_of(user.id))
        }}
     )
   end
 
   defp signed_in(conn, {:error, reason}), do: Doors.send_envelope(conn, {:error, reason})
+
+  # The account as its own browser is told it, with its photo's version.
+  defp told(account, id, places), do: Who.user(account, places, Aveline.Photos.version(id))
 
   defp fresh_csrf(conn) do
     Plug.CSRFProtection.delete_csrf_token()

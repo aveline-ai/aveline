@@ -12,6 +12,7 @@
 @import "./parts/04-signin.css";
 @import "./parts/05-workspace.css";
 @import "./parts/06-pages.css";
+@import "./parts/07-person.css";
 
 @source "../css";
 @source "../js";

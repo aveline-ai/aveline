@@ -1,0 +1,53 @@
+defmodule AvelineWeb.SmallBody do
+  @moduledoc """
+  A request's small body, read in pieces, for a door that takes a file as
+  it is. Each piece has its own time, so a slow line gets there; the whole
+  has one too, so a client that drips holds no process for longer; and no
+  more than a piece past `max` is ever read. A chunked body is refused
+  unread: the server times each of its chunks, not the piece, so chunks of
+  one byte would get round both times.
+  """
+
+  @piece 16_384
+
+  @type opts :: [piece_ms: pos_integer(), whole_ms: non_neg_integer()]
+
+  @doc """
+  The body, or why not: past `max` bytes, too slow (`whole_ms` gone), cut
+  off, or sent without its length. A piece that takes longer than `piece_ms` ends the request (the
+  server's 408).
+  """
+  @spec read(Plug.Conn.t(), pos_integer(), opts()) ::
+          {:ok, binary(), Plug.Conn.t()} | {:error, :too_big | :too_slow | :cut_off | :no_length}
+  def read(conn, max, opts \\ []) do
+    piece_ms = Keyword.get(opts, :piece_ms, 15_000)
+    until = now() + Keyword.get(opts, :whole_ms, 60_000)
+
+    if Plug.Conn.get_req_header(conn, "transfer-encoding") == [],
+      do: pieces(conn, max, piece_ms, until, []),
+      else: {:error, :no_length}
+  end
+
+  defp pieces(conn, max, piece_ms, until, read) do
+    case until - now() do
+      left when left <= 0 ->
+        {:error, :too_slow}
+
+      left ->
+        case Plug.Conn.read_body(conn, length: @piece, read_length: @piece, read_timeout: min(piece_ms, left)) do
+          {:error, _} -> {:error, :cut_off}
+          {state, piece, conn} -> piece(state, conn, max, piece_ms, until, [read, piece])
+        end
+    end
+  end
+
+  defp piece(state, conn, max, piece_ms, until, read) do
+    cond do
+      IO.iodata_length(read) > max -> {:error, :too_big}
+      state == :ok -> {:ok, IO.iodata_to_binary(read), conn}
+      true -> pieces(conn, max, piece_ms, until, read)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

@@ -62,6 +62,16 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   on real connections (unboxed: the sandbox's one transaction never
   waits on a lock), each held in place by a lock the test holds and
   checked in `pg_stat_activity`, its rows removed after.
+- `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
+  `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
+  `small_body_test.exs`: a person's
+  photo (docs/api.md): the JPEG rebuilt, on files made part by part
+  (`Aveline.Jpegs`) and on broken ones drawn at random, its work growing
+  with its length and no faster; every caller at every door; the bucket
+  as the main store (a put that fails, the old object gone, a read that
+  races a change, the mover both ways, the sweep, the doctor, an account
+  deleted) and the database; two changes at one moment on real
+  connections.
 - `test/aveline_web/workshop/*_test.exs`: the Workshop's web, channel and
   store tests, ported onto workspace fixtures (`AvelineWeb.WorkshopCase`);
   each file's moduledoc says what was dropped and why.
@@ -403,6 +413,24 @@ sign-up proves the flow and the held link, not an invite-only instance
 (the server's tests do). `bin/smokes-for` picks it when
 `lib/aveline/{workspaces,agents,sign_in}`, `lib/aveline_web/` or
 `assets/` change.
+
+`test-photos` (the fifth) is a person's photo against the real server.
+First `assets/js/photo/picture.js` in Node: what a file is by its first
+bytes, cut anywhere. Then a picture of four colours, so where a photo was
+taken from is in its pixels: one whose EXIF turns it is the right way up;
+framed with the keys, the slider, the wheel and the mouse, the photo
+served is that square, 512 by 512, with no EXIF; another member (390) sees
+it in an open thread and on Team in another workspace with no reload; a
+photo that does not load is the initial, moves nothing and is asked for
+once more; one still on its way never shows the last person's; a see-through
+PNG comes out on white; a save that fails keeps the picture; noise, the
+worst there is, still fits; a save answered after a newer one was heard
+does not bring the older back; five files refused, each in its words, and
+nothing sent; on the phone a finger, two, the drawer, 320 and 844x390;
+the `@` picker; removed, live; a stranger's unknown answer, and someone
+who left shown by their initial, live, as one who joined is by their
+photo. `bin/smokes-for` picks it when
+`lib/aveline/{photos,files}`, `lib/aveline_web/` or `assets/` change.
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

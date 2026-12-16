@@ -39,7 +39,7 @@ thread n title at archived =
 
 listing : List W.Thread -> W.Listing
 listing threads =
-    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ] }
+    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann", photo = Nothing }, { id = "bo", name = "Bo", photo = Nothing } ] }
 
 
 {-| Thread 7 open for Ann, the list holding the open threads, and the
@@ -55,7 +55,7 @@ opened messages =
             [ thread 7 "here" 9000 False, thread 12 "upload-retry-button" 8000 False, thread 15 "dark-mode-contrast" 7000 False ]
     in
     model
-        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann" }, { id = "bo", name = "Bo" } ], reactionKinds = [], docEvents = [] }))
+        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann", photo = Nothing }, { id = "bo", name = "Bo", photo = Nothing } ], reactionKinds = [], docEvents = [] }))
         |> step (GotListing 0 (Ok (listing open)))
         |> step (DraftChanged "#")
         |> step (GotRefThreads (Ok (listing (open ++ [ thread 21 "old-upload-test" 9500 True, thread 3 "Upload sound" 100 False ]))))

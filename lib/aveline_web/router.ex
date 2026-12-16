@@ -104,6 +104,12 @@ defmodule AvelineWeb.Router do
     # (Log out everywhere ends sessions, never agent keys).
     post "/me/agents/revoke", MyAgentController, :revoke_all
 
+    # One's own photo (docs/api.md, "A person's photo"): the body of a set
+    # is the JPEG, which the endpoint's parsers pass over unread.
+    post "/me/photo", PhotoController, :set
+    delete "/me/photo", PhotoController, :remove
+    get "/me/photo/:version", PhotoController, :own
+
     post "/workspaces", WorkspaceController, :create
     # The reader's own default workspace (the one `/` opens for them).
     post "/me/default-workspace", WorkspaceController, :set_default
@@ -139,6 +145,10 @@ defmodule AvelineWeb.Router do
     post "/logo", LogoController, :set, private: %{chat_files: :logo, owners_only: true}
     delete "/logo", LogoController, :remove, private: %{owners_only: true}
     get "/logo/:version", LogoController, :image
+
+    # The photo of someone who is in the workspace now (docs/api.md, "A
+    # person's photo"), under the version it has now.
+    get "/people/:user/photo/:version", PhotoController, :person
     get "/releases", ChatController, :releases
     # Skills (docs/api.md, "Skills"): any member reads them and may ask the
     # deployer for a sync; only the deployer's key writes them (below).

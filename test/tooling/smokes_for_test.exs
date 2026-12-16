@@ -104,6 +104,24 @@ defmodule Aveline.Tooling.SmokesForTest do
     refute "test-docs" in smokes_for(s, base)
   end
 
+  test "8. people's photos, the files, the web edge or the client: test-photos", %{s: s} do
+    S.write!(s, "playwright/lanes.txt", "1 test-signin\n1 test-photos\n")
+    S.write!(s, "playwright/test-photos/test.js", "// the photos\n")
+    S.commit!(s, "the photos' smoke")
+    base = S.head(s)
+
+    for path <-
+          ~w(lib/aveline/photos/jpeg.ex lib/aveline/photos.ex lib/aveline/files/store.ex lib/aveline_web/x.ex assets/src/Photo.elm) do
+      S.write!(s, path, "x")
+      assert "test-photos" in smokes_for(s, base), path
+      S.git!(s.checkout, ["checkout", "-q", "--", "."])
+      S.git!(s.checkout, ["clean", "-qfd"])
+    end
+
+    S.write!(s, "lib/aveline/chat/store.ex", "x")
+    refute "test-photos" in smokes_for(s, base)
+  end
+
   test "a smoke not in lanes.txt is never picked", %{s: s, base: base} do
     S.write!(s, "playwright/test-other/test.js", "page.click('#signin-email')\n")
     assert smokes_for(s, base) == []
