@@ -150,3 +150,11 @@ says where the work has since moved on from what a decision describes.
     not fit at 1024 is a reason to decide again, not to keep that code.
     Only the bar changes at 768 to 1023: the frame under it was already
     one pane at a time there.
+18. **People have photos, small, as rounded squares** (the owner, on
+    drawings of two sizes: "Small, as today"). In the chat a person's
+    picture is 24px, beside their name; with no photo it is their
+    initial on a colour of their own, fixed by their account. People are
+    rounded squares and an agent is the round amber mark, everywhere.
+    One photo for an account, the same in every workspace, seen only by
+    the people of the workspaces its person is in; its bytes live in the
+    bucket where an instance has one.

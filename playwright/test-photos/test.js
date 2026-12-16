@@ -79,21 +79,27 @@ async function papi(who, method, pathname, body) {
 // ---- Files, drawn here: quarters of red, green, blue and yellow, so where
 // a photo was taken from is in its colours.
 
-const draw = (page, { width, height, type, hole }) =>
+const draw = (page, { width, height, type, hole, noise }) =>
   page
     .evaluate(
-      async ({ width, height, type, hole }) => {
+      async ({ width, height, type, hole, noise }) => {
         const c = Object.assign(document.createElement("canvas"), { width, height });
         const ink = c.getContext("2d");
         ["#d02020", "#20a020", "#2020d0", "#d0c020"].forEach((colour, i) => {
           ink.fillStyle = colour;
           ink.fillRect((i % 2) * (width / 2), Math.floor(i / 2) * (height / 2), width / 2, height / 2);
         });
+        if (noise) {
+          const dots = ink.getImageData(0, 0, width, height);
+          let seed = 7;
+          for (let i = 0; i < dots.data.length; i += 1) if (i % 4 !== 3) dots.data[i] = (seed = (seed * 16807) % 2147483647) % 256;
+          ink.putImageData(dots, 0, 0);
+        }
         if (hole) ink.clearRect(width / 4, height / 4, width / 2, height / 2);
         const blob = await new Promise((done) => c.toBlob(done, type, 0.95));
         return [...new Uint8Array(await blob.arrayBuffer())];
       },
-      { width, height, type, hole }
+      { width, height, type, hole, noise }
     )
     .then((bytes) => Buffer.from(bytes));
 
@@ -397,8 +403,19 @@ async function main() {
     await framing(ann.page, file("a.jpg", "image/jpeg", wide));
     await ann.page.click("#photo-yes");
     await until("the first tab's, live", async () => (await photoOf(other, ann.user.id))?.version > two);
-    await framing(other, file("b.jpg", "image/jpeg", wide));
+    // Nothing but noise, the largest a photo can come out, in a browser
+    // whose best quality is over what may be sent.
+    await other.evaluate(() => {
+      const was = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+        const padded = (blob) => done(new Blob([blob, new Uint8Array(100_000)], { type }));
+        was.call(this, this.width === 512 && quality > 0.8 ? padded : done, type, quality);
+      };
+    });
+    await framing(other, file("b.png", "image/png", await draw(other, { width: 512, height: 512, type: "image/png", noise: true })));
     const four = await save(other);
+    const noise = (await served(other, four)).bytes.length;
+    check(noise > 100_000 && noise <= 200_000, `a picture of noise still fits, its quality a step down (${noise} bytes)`);
     await shows(ann.page, ann.user.id, four);
     letGo();
     await ann.page.waitForSelector("#photo-dialog", { state: "detached" });

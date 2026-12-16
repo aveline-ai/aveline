@@ -316,6 +316,8 @@ lib/aveline/settings.ex          the instance's settings, read at the edge
 lib/aveline/files.ex, files/     where file bytes live (FILE_STORE: database or an S3 bucket): keep/load (the
                                  one place the doors go through); rules, sig_v4, s3_request (pure); s3 and
                                  database (the two stores), store (rows), mover (move_files, the sweep)
+lib/aveline/photos.ex, photos/   a person's photo (docs/api.md): its doors; rules, jpeg (a JPEG rebuilt from its own
+                                 parts), refusal (pure); store
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
 lib/aveline/vault.ex             encryption at rest (cloak, AES-GCM): connections' passwords
 lib/aveline_web/router.ex        pipelines :browser, :papi, :papi_workspace, :papi_unknown, :agent, :api_unknown
@@ -324,21 +326,24 @@ lib/aveline_web/                 envelope, unknown, shell, title, who, session_c
                                  chat_uploads,sync_json,owners_only}, source_key, controllers/ (api/chat, api/agent,
                                  api/skills, ...)
 assets/src/                      Main, Route, Session, News (the other workspaces' unread, pure), Api, Api/{Auth,Workspaces},
-                                 Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
-                                 Username,Dialog,Focus,Logo,Pin,Count} (Shell: the plain bar or a workspace's frame; Topbar and
+                                 Page/{Home,NewWorkspace,Login,Invite}, Photo (the reader's own photo; Photo/Crop, pure),
+                                 Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
+                                 Username,Dialog,Focus,Logo,Person,Pin,Count} (Person: the one way a person is drawn; Shell:
+                                 the plain bar or a workspace's frame; Topbar and
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it),
                                  Skills (the repository's skills, read only), ...
-assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages
+assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages,
+                                 07-person
 assets/js/                       app.js (the Elm boot, the workspace's install), tips.js,
-                                 workspace/ (the socket, the viewer, charts, paste)
+                                 photo/ (a photo opened and cut), workspace/ (the socket, the viewer, charts, paste)
 priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test_support/fake_s3.ex          a fake S3 that checks SigV4 and misbehaves on demand (docs/testing.md, "File storage")
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
-playwright/                      the smokes test-signin, test-chat, test-docs, test-team (test-*/test.js, listed in lanes.txt;
+playwright/                      the smokes test-signin, test-chat, test-docs, test-team, test-photos (test-*/test.js, listed in lanes.txt;
                                  lib/: browser, guard, frame), and workspace/: the workspace page's walk against
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,
