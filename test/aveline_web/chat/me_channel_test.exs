@@ -132,6 +132,55 @@ defmodule AvelineWeb.Chat.MeChannelTest do
     assert unread.() == before + 1
   end
 
+  describe "a role changed" do
+    # An agent's entry waits for the owners: the member's own count follows their role.
+    setup ctx do
+      other = account("ask")
+      member!(ctx.ws, other, "member")
+      person_post(ctx.ws, other, "/agents/requests") |> ok!()
+      %{other: other}
+    end
+
+    defp role(ctx, role),
+      do: person_post(ctx.ws, ctx.owner, "/members/#{ctx.member.id}/role", %{"role" => role}) |> ok!()
+
+    defp operator(act),
+      do: assert(ExUnit.CaptureIO.capture_io(fn -> assert act.() == :ok end) =~ "Done")
+
+    test "is told to that person alone, made an owner or no longer one, by an owner or the operator", ctx do
+      mine = me(ctx.member)
+      unread = fn -> (person_get(ctx.ws, ctx.member, "/bell") |> ok!())["unread"] end
+      before = unread.()
+
+      for {act, count} <- [
+            {fn -> role(ctx, "owner") end, before + 1},
+            {fn -> role(ctx, "member") end, before},
+            {fn -> operator(fn -> Aveline.Release.grant(ctx.ws.slug, ctx.member.name, "owner", write: true) end) end,
+             before + 1},
+            {fn -> operator(fn -> Aveline.Release.grant(ctx.ws.slug, ctx.member.name, "member", write: true) end) end,
+             before}
+          ] do
+        assert looks(mine, act) == [ctx.ws.slug]
+        assert unread.() == count
+      end
+
+      others = me(ctx.other)
+      assert looks(others, fn -> role(ctx, "owner") end) == []
+    end
+
+    test "the operator's revoke: the owners' bells are asked, and the one put out hears nothing", ctx do
+      owner = me(ctx.owner)
+      revoke = fn -> operator(fn -> Aveline.Release.revoke(ctx.ws.slug, ctx.member.name, write: true) end) end
+      assert looks(owner, revoke) == [ctx.ws.slug]
+
+      put_out = me(ctx.other)
+
+      assert looks(put_out, fn ->
+               operator(fn -> Aveline.Release.revoke(ctx.ws.slug, ctx.other.name, write: true) end)
+             end) == []
+    end
+  end
+
   test "what no bell of theirs counts says nothing: another's talk, a tag of somebody else, a pin, a rename", ctx do
     %{ws: ws, owner: owner, member: member, key: key, thread: thread} = ctx
     third = account("thi")

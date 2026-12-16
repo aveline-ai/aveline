@@ -185,14 +185,14 @@ defmodule Aveline.Workspaces.MemberDoors do
 
     # Gone, the key of their agent went with them if they had one, and the
     # owners' bells say so; a bell does not ask for who is here.
-    if changed.to == nil, do: say(scope, "agents"), else: :ok
+    if changed.to == nil, do: Live.tell_agents(scope)
+    :ok
   end
 
   # Every open page of the workspace reads who is here again. (Not whoever
   # just left: their channel asks who they are before it passes this on.)
-  defp tell_all(scope), do: say(scope, "members")
-
-  defp say(scope, kind), do: Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", kind}])})
+  defp tell_all(scope),
+    do: Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "members"}])})
 
   defp member_after(scope, target) do
     case Enum.find(Members.list(scope), &(&1.id == target)) do

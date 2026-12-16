@@ -266,6 +266,7 @@ defmodule Aveline.Release do
 
           if write?(opts) do
             if effect != :unchanged, do: Aveline.Workspaces.Live.tell_role_changed(scope.workspace_id, user.id)
+            if after_role == nil, do: Aveline.Workspaces.Live.tell_agents(scope)
             say("Done: " <> line)
           else
             dry(line)
