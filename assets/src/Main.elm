@@ -25,18 +25,22 @@ follows the workspace on screen (`syncBell`).
 
 import Api
 import Api.Auth as Auth
+import Api.Workspaces as Workspaces
 import Browser
 import Browser.Events
 import Browser.Navigation as Nav
 import Html exposing (Html)
 import Html.Attributes exposing (class, id)
 import Json.Decode as D
+import News exposing (News)
 import Page.Home as Home
 import Page.Invite as Invite
 import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
+import Process
 import Route exposing (Route)
 import Session exposing (Session)
+import Task
 import Ui.Chrome as Chrome exposing (Chrome)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
@@ -57,16 +61,18 @@ type alias Flags =
     , login : Maybe String
     , invite : Maybe Invite.Info
     , width : Int
+    , hidden : Bool
     }
 
 
 flagsDecoder : D.Decoder Flags
 flagsDecoder =
-    D.map4 Flags
+    D.map5 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "invite" (D.nullable Invite.infoDecoder), D.succeed Nothing ])
         (D.oneOf [ D.field "width" D.int, D.succeed 1280 ])
+        (D.oneOf [ D.field "hidden" D.bool, D.succeed False ])
 
 
 type Page
@@ -111,6 +117,9 @@ type alias Model =
     -- slim bar and drawer
     , chrome : Chrome
     , width : Int
+
+    -- What there is to read in the reader's other workspaces
+    , news : News
     }
 
 
@@ -139,6 +148,7 @@ type Msg
     | LoginMsg Login.Msg
     | InviteMsg Invite.Msg
     | Focused
+    | NewsEvent News.Event
 
 
 main : Program D.Value Model Msg
@@ -158,7 +168,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280 }
+                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False }
 
         ( model, cmd ) =
             go flags.login
@@ -177,9 +187,10 @@ init raw url key =
                 , visits = 0
                 , chrome = Chrome.init
                 , width = flags.width
+                , news = News.start { hidden = flags.hidden }
                 }
     in
-    ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] )
+    ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] ) |> andThen syncNews
 
 
 {-| To a route: its page, what it asks for as it opens, the old
@@ -286,8 +297,15 @@ bellMsg bell =
     BellMsg (Workspace.Config.from bell.config)
 
 
+{-| Every change, then the news follows where the reader is.
+-}
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
+    updateApp msg model |> andThen (leftNews model) |> andThen syncNews
+
+
+updateApp : Msg -> Model -> ( Model, Cmd Msg )
+updateApp msg model =
     case msg of
         UrlRequested (Browser.Internal url) ->
             ( { model | menu = Nothing }, Nav.pushUrl model.key (Url.toString url) )
@@ -346,6 +364,12 @@ update msg model =
                 ( { model | menu = Just menu, bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell }
                 , Focus.after (Shell.menuId menu) Focused
                 )
+                    |> (if menu == Shell.Workspaces then
+                            andThen (newsStep News.MenuOpened)
+
+                        else
+                            identity
+                       )
 
         ClosedMenus ->
             ( { model | menu = Nothing }, Cmd.none )
@@ -613,6 +637,9 @@ update msg model =
         Focused ->
             ( model, Cmd.none )
 
+        NewsEvent event ->
+            newsStep event model
+
 
 {-| Where a sign-in's Continue goes: its `next`, and when that is only
 home, the reader's default workspace if they have one (a fresh load of
@@ -724,6 +751,63 @@ syncBell model =
             ( model, Cmd.none )
 
 
+{-| What there is to read elsewhere (`News`): an event in, its effect run.
+-}
+newsStep : News.Event -> Model -> ( Model, Cmd Msg )
+newsStep event model =
+    let
+        ( next, effect ) =
+            News.step event model.news
+    in
+    ( { model | news = next }
+    , case effect of
+        News.NoEffect ->
+            Cmd.none
+
+        News.Ask n ->
+            Workspaces.news model.session (Result.toMaybe >> News.Answered n >> NewsEvent)
+
+        News.Wait timer ms ->
+            Process.sleep (toFloat ms) |> Task.perform (\_ -> NewsEvent (News.Due timer))
+    )
+
+
+{-| Who reads, and where: a workspace's page is the one place with a
+switcher.
+-}
+syncNews : Model -> ( Model, Cmd Msg )
+syncNews model =
+    newsStep
+        (News.At
+            { who = Session.username model.session
+            , here = Maybe.map .slug model.bell
+            , others = List.length (Session.workspaces model.session) > 1
+            }
+        )
+        model
+
+
+{-| The workspace the reader has just gone from keeps what its bell said.
+-}
+leftNews : Model -> Model -> ( Model, Cmd Msg )
+leftNews before model =
+    case before.bell of
+        Just b ->
+            if Maybe.map .slug model.bell == Just b.slug then
+                ( model, Cmd.none )
+
+            else
+                case Bell.known b.bell of
+                    Just n ->
+                        newsStep (News.Left b.slug n) model
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
 startBell : Session.Place -> Model -> ( Model, Cmd Msg )
 startBell place model =
     let
@@ -825,6 +909,7 @@ subscriptions model =
     Sub.batch
         [ shellKeys model
         , Browser.Events.onResize (\w _ -> Resized w)
+        , Browser.Events.onVisibilityChange (\v -> NewsEvent (News.Looked (v == Browser.Events.Visible)))
         , case model.page of
             WorkspacePage current ->
                 Sub.map (chatMsg current.chat) (Chat.subscriptions current.chat)
@@ -938,6 +1023,8 @@ workspaceFrame model slug at live =
             Shell.InWorkspace
                 { place = place
                 , places = Session.workspaces model.session
+                , unread = News.unread model.news
+                , elsewhere = News.elsewhere model.news (List.map .slug (Session.workspaces model.session))
                 , pageBase = Route.workspaceBase slug
                 , entries = Sections.visible Sections.shipped
                 , active = Sections.activeFor at

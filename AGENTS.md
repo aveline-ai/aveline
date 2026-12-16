@@ -296,7 +296,7 @@ lib/aveline/boot_config.ex       the production settings, parsed and checked (pu
 lib/aveline/chat/                the Chat (lifted from the Workshop): store (every query scoped), people
                                  and agent_doors (the doors), rules, wire, json, text, image (pure),
                                  forms/, grids/ and reviews/ (rules + store; a review of a
-                                 mock grid), bell/rules, limiter, upload_slots,
+                                 mock grid), bell/rules, news (every workspace's bell count), limiter, upload_slots,
                                  presence, scope, member
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
@@ -322,9 +322,9 @@ lib/aveline_web/                 envelope, unknown, shell, title, who, session_c
                                  plugs/{reader,workspace_door,force_ssl,agent_door,parsers,chat_body,
                                  chat_uploads,sync_json,owners_only}, source_key, controllers/ (api/chat, api/agent,
                                  api/skills, ...)
-assets/src/                      Main, Route, Session, Api, Api/{Auth,Workspaces},
+assets/src/                      Main, Route, Session, News (the other workspaces' unread, pure), Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
-                                 Username,Dialog,Focus,Logo,Pin} (Shell: the plain bar or a workspace's frame; Topbar and
+                                 Username,Dialog,Focus,Logo,Pin,Count} (Shell: the plain bar or a workspace's frame; Topbar and
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,

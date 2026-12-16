@@ -10,6 +10,7 @@ port module Workspace.Bell exposing
     , init
     , isOpen
     , itemDecoder
+    , known
     , leave
     , pageDecoder
     , receive
@@ -59,6 +60,7 @@ import Json.Decode as D exposing (Decoder)
 import Json.Encode as E
 import Task
 import Time
+import Ui.Count as Count
 import Workspace.Config exposing (Config)
 import Workspace.Http as W
 import Workspace.Icon as Icon
@@ -121,6 +123,9 @@ type alias Model =
     , unread : Int
     , entries : Entries
     , asked : Int
+
+    -- Whether the server has said `unread` yet
+    , counted : Bool
     , now : Int
     }
 
@@ -146,7 +151,7 @@ init : Config -> Int -> ( Model, Cmd Msg )
 init config count =
     let
         model =
-            { config = config, open = False, unread = count, entries = Loading, asked = 0, now = 0 }
+            { config = config, open = False, unread = count, entries = Loading, asked = 0, counted = False, now = 0 }
     in
     refresh model
         |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, workspaceBell (Just config.topicPrefix) ])
@@ -181,11 +186,22 @@ isOpen model =
 
 
 {-| Threads with news the reader has not read, as last heard: the host's
-menu row may show the same (`Workspace.Menu.dot`).
+menu row may show the same.
 -}
 unread : Model -> Int
 unread model =
     model.unread
+
+
+{-| The same, or Nothing while the server has not said it.
+-}
+known : Model -> Maybe Int
+known model =
+    if model.counted then
+        Just model.unread
+
+    else
+        Nothing
 
 
 {-| Ask the count again; only the newest ask's answer counts.
@@ -229,7 +245,7 @@ update msg model =
 
         GotCount n (Ok page) ->
             if n == model.asked then
-                ( { model | unread = page.unread }, Cmd.none )
+                ( { model | unread = page.unread, counted = True }, Cmd.none )
 
             else
                 ( model, Cmd.none )
@@ -245,6 +261,7 @@ update msg model =
                     { model
                         | entries = Ready { items = page.items, first = List.length page.items, more = page.more, older = False }
                         , unread = page.unread
+                        , counted = True
                     }
 
             else
@@ -297,7 +314,7 @@ update msg model =
                     ( model, Cmd.none )
 
         Marked (Ok n) ->
-            ( { model | unread = n }, Cmd.none )
+            ( { model | unread = n, counted = True }, Cmd.none )
 
         Marked (Err _) ->
             ( model, Cmd.none )
@@ -483,12 +500,7 @@ view model =
             , id "av-bell"
             , class "av-bell-btn"
             , attribute "aria-label"
-                (if model.unread > 0 then
-                    "Notifications, " ++ String.fromInt model.unread ++ " new"
-
-                 else
-                    "Notifications"
-                )
+                (Count.words "Notifications" model.unread)
             , attribute "data-tip" "Notifications"
             , attribute "aria-haspopup" "dialog"
             , attribute "aria-expanded"
@@ -501,19 +513,7 @@ view model =
             , onClick Toggled
             ]
             [ Icon.icon "bell" Icon.S24
-            , if model.unread > 0 then
-                Html.span [ class "av-bell-count", id "av-bell-count", attribute "aria-hidden" "true" ]
-                    [ Html.text
-                        (if model.unread > 9 then
-                            "9+"
-
-                         else
-                            String.fromInt model.unread
-                        )
-                    ]
-
-              else
-                Html.text ""
+            , Count.badge [ class "av-bell-count", id "av-bell-count" ] model.unread
             ]
         , if model.open then
             Html.div [ class "av-bell-scrim", onClick Closed, attribute "aria-hidden" "true" ] []

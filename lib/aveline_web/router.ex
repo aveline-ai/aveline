@@ -107,6 +107,8 @@ defmodule AvelineWeb.Router do
     post "/workspaces", WorkspaceController, :create
     # The reader's own default workspace (the one `/` opens for them).
     post "/me/default-workspace", WorkspaceController, :set_default
+    # What each of the reader's workspaces' bells says (the switcher's badges).
+    get "/me/news", WorkspaceController, :news
   end
 
   scope "/papi/workspaces/:slug", AvelineWeb.Api do

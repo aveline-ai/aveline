@@ -61,5 +61,6 @@ defmodule Aveline.Limiter do
   defp policy("start:source:" <> _), do: "sign-in mail: source"
   defp policy("workspaces:create:" <> _), do: "workspace creation"
   defp policy("workspaces:default:" <> _), do: "default workspace"
+  defp policy("news:" <> _), do: "workspace news"
   defp policy(_other), do: "unknown bucket"
 end

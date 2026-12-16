@@ -34,6 +34,7 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `POST /papi/me/username` | `{username}` | `{user}` |
 | `POST /papi/workspaces` | `{name, slug?}` | `{workspace: {id, slug, name, role: "owner", logo: null, default: false}}` |
 | `POST /papi/me/default-workspace` | `{slug}` (`null`: none) | `{workspaces}` |
+| `GET /papi/me/news` | | `{workspaces: [{slug, unread}]}` (`no-store`) |
 
 `workspaces` are `[{id, slug, name, role, logo, default}]`, role `owner`
 or `member`, by name; `logo` is the workspace's logo's version or null
@@ -44,6 +45,23 @@ trigger refuses). A taken slug is `409 slug_taken`. An account makes at
 most 20 workspaces (`422 workspace_cap`) and 5 an hour (`429
 rate_limited`). A signed-out caller of
 a door that needs an account is `401 signed_out`.
+
+### News in your workspaces
+
+`GET /papi/me/news` (`Aveline.Chat.News`): for each workspace the reader
+holds a role in as they ask, and no other, how many things its bell has
+for them: the `unread` that workspace's `GET /bell` says, the agents'
+part included (one definition: `Aveline.Chat.People.bell_unread/2`). The
+switcher's badges are drawn from it. A person's door only: signed out,
+and an agent's key, are `401 signed_out`, and `/api` has none.
+
+It costs one workspace's count after another, on one connection: about
+30 ms each at 1,000 threads and 20,000 messages (measured with 20 such
+workspaces: 0.55 to 0.75 s an ask, on a laptop's Postgres). So it is
+bounded: half a second a workspace, two seconds in all, 20 asks a minute
+an account (`429 rate_limited`). A workspace that could not be counted in
+that, or whose count failed, is not in the answer (it is not 0), and the
+others are; who is counted first changes every minute.
 
 ### The default workspace
 

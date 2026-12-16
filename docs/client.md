@@ -151,7 +151,7 @@ before where the bell is with the longest account name).
 Under 1024px (a phone, and any narrower window: the owner uses a desktop
 and a phone, and a width between them gets the phone's bar, not a third
 design) a slim bar (the menu button `#nav-open`, the workspace's name,
-the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
+the bell; the menu button has the dot of "News in another workspace"), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
 `role="dialog"`): the switcher, the sections, Settings, the account. Focus
 moves to the switcher, is kept inside (an edge on either side sends it
 round), and goes back to the menu button when Escape or a tap beside it
@@ -183,10 +183,37 @@ workspace, or home, learns it at its next load.
 Home's cards each carry one quiet control, a fixed 104px box: "Make
 default" (`POST /papi/me/default-workspace`), or, on the default,
 "Default" (pressed; the same control clears it). The switcher's menu
-marks the default ("Default · Owner") and sets nothing. The server opens
+says neither the default nor the reader's role: home's cards do. The server opens
 the default on a fresh load of `/` (docs/api.md, "The default
 workspace"); the client only follows it after a sign-in whose `next` is
 `/` (`Main.arrival`), and never when the reader goes home inside the app.
+
+## News in another workspace (`News`, `Ui.Count`)
+
+The owner: "have a notification badge with a number if that workspace has
+notifications so you know to switch". In the switcher's menu each OTHER
+workspace with something unread has the bell's own badge at its row's
+right (`Ui.Count`: one look, one cap, "9+"; a screen reader hears "oskol,
+3 new", the number whole); none at 0, and none on the workspace on
+screen, whose bell says it. Closed, the switcher has a dot while any other
+workspace has something, with no number (`Workspace.Menu.dot`; its
+button's name ends "news in another workspace"). On a phone the switcher
+is in the drawer, so the menu button that opens it has the dot too.
+Nothing moves as they come and go: the dot is drawn over the button, and
+every row keeps the badge's room.
+
+The numbers are `GET /papi/me/news` (docs/api.md). `News` is pure (an
+event in, the state and at most one effect out; `Main` runs it) and says
+when to ask: a second after a workspace is come to, as the switcher opens
+(what is known is shown meanwhile), as the tab is seen again, and a minute
+after each answer, plus up to ten seconds that differ by reader; after a
+failure twice as long each time, half an hour at most, and nothing is
+said. Never while the tab is hidden, outside a workspace, or by a reader
+with one workspace. So what is read in another tab shows within about a
+minute. Asks are numbered, as `Workspace.Pins` does: an answer older than
+one taken is dropped, and the workspace just left keeps what its own bell
+said until an ask sent after that is answered. Tests: `NewsTest`,
+`ShellTest` ("news in another workspace"), playwright/test-team.
 
 ## Every section's frame (`Ui.TwoPane`)
 

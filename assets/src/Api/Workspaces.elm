@@ -1,4 +1,4 @@
-module Api.Workspaces exposing (create, setDefault)
+module Api.Workspaces exposing (create, news, setDefault)
 
 {-| Workspaces: making one (`POST /papi/workspaces`; its maker is its
 owner). A workspace's own doors are its page's (`Workspace.Page`).
@@ -16,6 +16,17 @@ create session { name, slug } toMsg =
         "/papi/workspaces"
         (E.object [ ( "name", E.string name ), ( "slug", E.string slug ) ])
         (D.field "workspace" Session.placeDecoder)
+        toMsg
+
+
+{-| What each of the reader's workspaces' bells says now (`GET
+/papi/me/news`), by slug; one that could not be counted is not named.
+-}
+news : Session -> (Result Error (List ( String, Int )) -> msg) -> Cmd msg
+news session toMsg =
+    Api.get session
+        "/papi/me/news"
+        (D.field "workspaces" (D.list (D.map2 Tuple.pair (D.field "slug" D.string) (D.field "unread" D.int))))
         toMsg
 
 

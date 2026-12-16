@@ -24,6 +24,7 @@ defmodule AvelineWeb.Envelope do
           | :workspace_cap
           | :workspace_rate
           | :default_rate
+          | :news_rate
           | :csrf
           | :not_found
 
@@ -70,6 +71,7 @@ defmodule AvelineWeb.Envelope do
     do: {429, "rate_limited", "That is five new workspaces this hour. Try again in a while."}
 
   def explain(:default_rate), do: {429, "rate_limited", "That's a lot at once. Try again in a minute."}
+  def explain(:news_rate), do: {429, "rate_limited", "That's a lot at once. Try again in a minute."}
   def explain(:csrf), do: {403, "csrf", "This page was open a while. Try again."}
   def explain(:not_found), do: {404, "not_found", "Nothing is here."}
 

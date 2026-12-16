@@ -39,6 +39,8 @@ const app = Elm.Main.init({
     // The window's width: a workspace draws its top bar from 1024px, the
     // phone's slim bar and drawer under it (Elm follows resizes itself).
     width: window.innerWidth,
+    // A tab opened behind another asks for nothing it does not need yet.
+    hidden: document.visibilityState === "hidden",
   },
 });
 

@@ -36,6 +36,7 @@ that sum done again: the smoke measures it (playwright/lib/frame.js,
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class, classList, href, id)
 import Html.Events exposing (onClick)
+import Ui.Count as Count
 import Workspace.Route as WRoute
 import Workspace.Sections as Sections exposing (Section)
 
@@ -100,14 +101,7 @@ counts : { unread : Int, live : Maybe String } -> Section -> Maybe String
 counts { unread, live } section =
     case section of
         Sections.Chat ->
-            if unread > 9 then
-                Just "9+"
-
-            else if unread > 0 then
-                Just (String.fromInt unread)
-
-            else
-                Nothing
+            Count.capped unread
 
         Sections.Releases ->
             live
