@@ -162,6 +162,8 @@ defmodule Aveline.Agents.BuilderRulesTest do
     assert R.event_line("approved", "ann", "bob") == "ann approved bob's agent"
     assert R.event_line("declined", "ann", "bob") == "ann declined bob's agent"
     assert R.event_line("removed", "ann", "bob") == "ann removed bob's agent"
+    assert R.event_line("removed", "bob", "bob") == "bob removed their agent"
+    assert R.event_line("removed", nil, nil) == "Someone removed someone's agent"
   end
 
   describe "parse and closed sets" do

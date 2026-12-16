@@ -35,7 +35,7 @@
 # deployer's key, read (Markdown, no frontmatter, the files), Sync pressed
 # by a member and seen pending by the owner live, cleared by a sync, a
 # skill removed while open, a stranger's unknown page.
-1 test-docs    # 22s (on port 4787, a fresh database, 2026-12-15)
+1 test-docs    # 166s (bin/check --smokes on port 4787, a fresh database, 2026-12-16)
 # A workspace's people against the real server: an invite link made in
 # Settings, a sign-up through it by code and a Join; Team's rail and a
 # member's row; promote and demote reaching the member's open thread live

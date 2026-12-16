@@ -356,8 +356,9 @@ one somebody else was ahead of, quick moves, one card moved on two views'
 boards, a column of more than a page (and a move while it is loading),
 Move to by the keyboard, a view a move leaves, a view set to oldest first
 and a click still a click.
-Then `live`, two people on one board at both widths: a move by one is on
-the other's, the scroll, the pages and the focus kept; docs, a tag and the
+Then `live`, two people on one board, whole at 390 (at 1280, what the
+mouse or the width changes: the opening, a move, the held card, the open
+menu, the list beside a doc): a move by one is on the other's, the scroll, the pages and the focus kept; docs, a tag and the
 view written; a column past its first page added to and taken from; reads
 that fail, made again; a view regrouped while a doc is read; an agent's twenty docs in a read or two; nothing moved
 under a held card or an open menu; the socket cut, and caught up.
@@ -401,8 +402,9 @@ no token in the address) and joins; Team's rail
 controls); the owner promotes the member and Ship it appears in the
 member's open thread with no reload, then a demote takes it away (and a
 list of threads read before either, held back, undoes neither); the
-member asks for an agent, the owner approves it in Settings, the member
-reveals the key once with the CLI's login line and a line written with it
+member asks for an agent, the owner reads it in the bell (its badge gone,
+after a reload too) and approves it in Settings, the member reveals the
+key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor
 leave; at 1024 the row is all six sections, under it (1023, 900, 768) the slim bar and its drawer; a removal sends the member's
 browser home with one line; news in another workspace: the switcher's dot

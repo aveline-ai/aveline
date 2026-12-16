@@ -208,5 +208,6 @@ defmodule Aveline.Agents.BuilderRules do
   def event_line("requested", actor, _subject), do: "#{actor || "Someone"} asked for an agent"
   def event_line("approved", actor, subject), do: "#{actor || "Someone"} approved #{subject || "someone"}'s agent"
   def event_line("declined", actor, subject), do: "#{actor || "Someone"} declined #{subject || "someone"}'s agent"
+  def event_line("removed", me, me) when is_binary(me), do: "#{me} removed their agent"
   def event_line("removed", actor, subject), do: "#{actor || "Someone"} removed #{subject || "someone"}'s agent"
 end

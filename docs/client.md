@@ -86,6 +86,9 @@ read from it at build or run time.
   a draft, storage or the address.
 - The bell (`Workspace.Bell`) belongs to the workspace on screen: started
   there, given the newest token, and gone (its lobby left) anywhere else.
+  What it shows is read; an entry it cannot draw (a newer server's kind)
+  is marked read with the rest, so the badge never counts what opening the
+  bell does not clear.
   Its panel and the account menu are never open together.
 
 ## The tab's title (`Route.title`, `AvelineWeb.Title`)
