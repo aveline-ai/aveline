@@ -168,7 +168,7 @@ defmodule AvelineWeb.Chat.MeChannelTest do
       assert looks(others, fn -> role(ctx, "owner") end) == []
     end
 
-    test "the operator's revoke: the owners' bells are asked, and the one put out hears nothing", ctx do
+    test "the operator's revoke: the owners' bells are asked, and the one put out is told once, for their badge", ctx do
       owner = me(ctx.owner)
       revoke = fn -> operator(fn -> Aveline.Release.revoke(ctx.ws.slug, ctx.member.name, write: true) end) end
       assert looks(owner, revoke) == [ctx.ws.slug]
@@ -177,7 +177,9 @@ defmodule AvelineWeb.Chat.MeChannelTest do
 
       assert looks(put_out, fn ->
                operator(fn -> Aveline.Release.revoke(ctx.ws.slug, ctx.other.name, write: true) end)
-             end) == []
+             end) == [ctx.ws.slug]
+
+      assert looks(put_out, fn -> thread(ctx.ws, ctx.key, "After") end) == []
     end
   end
 
@@ -218,14 +220,37 @@ defmodule AvelineWeb.Chat.MeChannelTest do
     say = fn -> agent_post(ctx.ws, ctx.key, "/messages", %{"thread_id" => ctx.thread, "text" => "x"}) |> ok!() end
     assert looks(channel, say) == [ctx.ws.slug]
 
-    # Removed with a line already gathered: it is not said either.
+    # Put out: named this once, for the badge to go, and nothing after.
     assert looks(channel, fn ->
              say.()
              unmember!(ctx.ws, ctx.member)
-           end) == []
+           end) == [ctx.ws.slug]
 
     assert looks(channel, say) == []
     assert Process.alive?(channel.channel_pid)
+  end
+
+  test "put out with nothing said: named at once by the door, else within the minute; once", ctx do
+    channel = me(ctx.member)
+
+    remove = fn ->
+      Phoenix.ConnTest.dispatch(
+        signed_in(ctx.owner),
+        @endpoint,
+        :delete,
+        papi(ctx.ws) <> "/members/#{ctx.member.id}",
+        nil
+      )
+    end
+
+    assert looks(channel, fn -> remove.() |> ok!() end) == [ctx.ws.slug]
+
+    member!(ctx.ws, ctx.member, "member")
+    send(channel.channel_pid, :recheck)
+    :sys.get_state(channel.channel_pid)
+    assert looks(channel, fn -> unmember!(ctx.ws, ctx.member) end) == []
+    assert looks(channel, fn -> send(channel.channel_pid, :recheck) end) == [ctx.ws.slug]
+    assert looks(channel, fn -> send(channel.channel_pid, :recheck) end) == []
   end
 
   test "a workspace joined since is heard from the next minute's check on", ctx do

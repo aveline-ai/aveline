@@ -1090,7 +1090,8 @@ a kind it does not know counts. Nothing is looked up as a line is said, so
 with nobody connected it costs nothing. Lines are gathered: a hint within
 0.4 s, then one every three seconds at most, and before each the session
 and the memberships are asked again (signed out, the channel ends; removed
-from a workspace, it is not named). A workspace joined since is listened to
+from a workspace, it is named once more, so that its badge goes, and never
+after). A workspace joined since is listened to
 within a minute. Measured with 50 such pages elsewhere, in a workspace of
 1,000 threads and 20,000 messages: 400 posts in 40 s became 700 hints and
 238 asks (not 20,000), none over an account's twenty a minute; the posts'

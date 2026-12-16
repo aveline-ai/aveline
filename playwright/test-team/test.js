@@ -605,7 +605,7 @@ async function main() {
     await timed.close();
 
     // Removed from a workspace while a page of another is open: its badge
-    // and the dot go at the next answer. (Its row stays until the page is
+    // and the dot go by themselves. (Its row stays until the page is
     // loaded again; pressed, it leads home, which says so.)
     await member.page.setViewportSize({ width: 1280, height: 800 });
     const own = (await papi(member, "POST", "/papi/workspaces", { name: `Own ${id}`, slug: `own-${id}` })).json.workspace;
@@ -656,9 +656,10 @@ async function main() {
     await member.page.keyboard.press("Escape");
     const removed = await papi(owner, "DELETE", `/papi/workspaces/${ws.slug}/members/${memberId}`);
     check(removed.status === 200, "the owner removes them, their page of the other still open");
+    await dot(member.page, "#workspace-button").waitFor({ state: "detached", timeout: 15000 });
     await member.page.click("#workspace-button");
-    await dot(member.page, "#workspace-button").waitFor({ state: "detached" });
-    check((await badge(member.page, ws.slug).count()) === 0, "the badge and the dot are gone at the next answer");
+    await member.page.waitForSelector("#workspace-menu");
+    check((await badge(member.page, ws.slug).count()) === 0, "the dot goes by itself, and the badge");
     await member.page.click(`#workspace-menu [data-slug="${ws.slug}"]`);
     await member.page.waitForSelector("#home-notice");
     check(/no longer a member/.test(await member.page.textContent("#home-notice")), "its row, pressed, leads home with one line");

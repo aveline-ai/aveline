@@ -11,7 +11,8 @@ defmodule AvelineWeb.MeChannel do
   (`Aveline.Chat.Bell.Nudges` decides, pure), so with nobody connected it
   costs nothing. Lines are gathered, and before each hint the session and
   the memberships are asked again: a signed-out reader's channel ends, a
-  workspace they are no longer in is not named. The same each minute, which
+  workspace they are no longer in is named once more, for its badge to go,
+  and never again. The same each minute, which
   is when a workspace joined since is listened to.
 
   Nothing is ever broadcast on the topic `me` itself: every account's
@@ -63,12 +64,8 @@ defmodule AvelineWeb.MeChannel do
         {:noreply, assign(socket, :gathered, gathered)}
 
       {{:say, ids}, gathered} ->
-        still(socket, fn socket ->
-          case for id <- ids, scope = socket.assigns.scopes[id], do: scope.slug do
-            [] -> :ok
-            slugs -> push(socket, "look", %{"workspaces" => Enum.sort(slugs)})
-          end
-
+        still(socket, fn socket, dropped ->
+          look(socket, dropped ++ for(id <- ids, scope = socket.assigns.scopes[id], do: scope.slug))
           Process.send_after(self(), :gathered, Nudges.gather_ms())
           assign(socket, :gathered, gathered)
         end)
@@ -76,7 +73,8 @@ defmodule AvelineWeb.MeChannel do
   end
 
   def handle_info(:recheck, socket) do
-    still(socket, fn socket ->
+    still(socket, fn socket, dropped ->
+      look(socket, dropped)
       Process.send_after(self(), :recheck, @recheck_ms)
       socket
     end)
@@ -90,12 +88,20 @@ defmodule AvelineWeb.MeChannel do
     assign(socket, :gathered, gathered)
   end
 
-  # While the session lives, with the workspaces as they are now.
+  defp look(_socket, []), do: :ok
+  defp look(socket, slugs), do: push(socket, "look", %{"workspaces" => Enum.sort(slugs)})
+
+  # While the session lives, with the workspaces as they are now, and the
+  # slugs of those it was in until now: named this once, so the page drops
+  # their number (the reader knew the slug; nothing is said of it after).
   defp still(socket, then) do
     if AvelineWeb.UserSocket.reader_now(socket) == socket.assigns.reader,
-      do: {:noreply, socket |> listen() |> then.()},
+      do: socket |> listen() |> then(&{:noreply, then.(&1, dropped(socket, &1))}),
       else: {:stop, :normal, socket}
   end
+
+  defp dropped(before, now),
+    do: for({id, scope} <- before.assigns.scopes, not is_map_key(now.assigns.scopes, id), do: scope.slug)
 
   defp listen(%{assigns: %{reader: reader, scopes: before}} = socket) do
     now = Map.new(Aveline.Workspaces.places_of(reader), &{&1.id, Scope.from_place(&1)})

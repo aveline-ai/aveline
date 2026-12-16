@@ -7,7 +7,7 @@ it is asked for, what an answer changes, what a row and the switcher say.
 import Expect
 import Fuzz
 import News exposing (Effect(..), Event(..), News)
-import Test exposing (Test, describe, fuzz, test)
+import Test exposing (Test, describe, fuzz, fuzz2, fuzz3, test)
 
 
 at : Maybe String -> News.Where
@@ -101,7 +101,12 @@ workspaces it names, as these events come at theirs: an answer takes a tenth
 of a second and is what the server says to the ask sent at that moment.
 -}
 asked : Int -> (Int -> List String -> Maybe (List ( String, Maybe Int ))) -> List ( Int, Event ) -> ( List ( Int, List String ), News )
-asked until server events =
+asked =
+    askedBy "ann"
+
+
+askedBy : String -> Int -> (Int -> List String -> Maybe (List ( String, Maybe Int ))) -> List ( Int, Event ) -> ( List ( Int, List String ), News )
+askedBy who until server events =
     let
         go now news timer flight coming sent =
             let
@@ -151,7 +156,7 @@ asked until server events =
                 ( Nothing, Nothing ) ->
                     ( [], News.start { hidden = False } )
     in
-    go 0 (News.start { hidden = False }) Nothing Nothing (( 0, At (at (Just "here")) ) :: events) []
+    go 0 (News.start { hidden = False }) Nothing Nothing (( 0, At { who = Just who, here = Just "here", others = True } ) :: events) []
 
 
 {-| A server that counts whatever it is asked to: the number is how many of
@@ -291,18 +296,14 @@ suite =
                         |> Expect.equal [ [ 0, 0, 0 ], [ 0, 0, 0 ] ]
             ]
         , describe "the server says where to look"
-            [ test "asked within three seconds, that workspace alone, and its number is there" <|
+            [ test "asked within three seconds: after a quiet while for all, just after an answer for that workspace alone" <|
                 \_ ->
                     let
-                        ( sent, news ) =
-                            asked 35000 (counts [ 30000 ]) [ ( 30000, Nudged [ "oskol" ] ) ]
+                        sent t =
+                            asked (t + 5000) (counts [ t ]) [ ( t, Nudged [ "oskol" ] ) ]
+                                |> Tuple.mapBoth (List.drop 1 >> List.map (Tuple.mapFirst (\at_ -> at_ > t && at_ <= t + 3000))) (\news -> News.unread news "oskol")
                     in
-                    case sent of
-                        [ ( 1000, [] ), ( t, [ "oskol" ] ) ] ->
-                            ( t > 30000 && t <= 33000, News.unread news "oskol" ) |> Expect.equal ( True, 1 )
-
-                        _ ->
-                            Expect.fail (Debug.toString sent)
+                    ( sent 30000, sent 3000 ) |> Expect.equal ( ( [ ( True, [] ) ], 1 ), ( [ ( True, [ "oskol" ] ) ], 1 ) )
             , test "one a second for ten minutes: ten asks a minute at most and then eight, the last after the last, every seventh for all" <|
                 \_ ->
                     let
@@ -344,41 +345,92 @@ suite =
                 \_ -> asked 20000 (counts []) [ ( 3000, Nudged [] ) ] |> Tuple.first |> List.map Tuple.second |> Expect.equal [ [], [] ]
             , test "and while an ask is on its way: all are asked about after it" <|
                 \_ -> asked 20000 (counts []) [ ( 1050, Nudged [] ) ] |> Tuple.first |> List.map Tuple.second |> Expect.equal [ [], [] ]
-            , test "news just after an answer, and read at once: both within three seconds; a third waits; a quiet minute later as before" <|
+            , test "news just after an answer, and read at once: both within three seconds; a third waits; after a quiet minute as before" <|
                 \_ ->
                     let
                         times =
                             [ 3000, 8000, 13000, 120000, 125000 ]
 
-                        delays =
-                            asked 135000 (counts times) (List.map (\t -> ( t, Nudged [ "oskol" ] )) times)
-                                |> Tuple.first
-                                |> List.filter (Tuple.second >> (/=) [])
-                                |> List.map2 (\t ( sent, _ ) -> sent - t <= 3000) times
+                        sent =
+                            asked 135000 (counts times) (List.map (\t -> ( t, Nudged [ "oskol" ] )) times) |> Tuple.first
+
+                        prompt t =
+                            List.any (\( at_, _ ) -> at_ > t && at_ <= t + 3000) sent
                     in
-                    delays |> Expect.equal [ True, True, False, True, True ]
-            , test "one nudge, not counted the first time: asked about again after the pause" <|
+                    List.map prompt times |> Expect.equal [ True, True, False, True, True ]
+            , test "one nudge, not counted the first time: that workspace is asked about again after the pause" <|
                 \_ ->
                     let
                         server now names =
-                            if now > 5000 && now < 35000 then
-                                Just (List.map (\slug -> ( slug, Nothing )) names)
+                            if now > 3000 && now < 8000 then
+                                Just [ ( "oskol", Nothing ) ]
 
                             else
-                                counts [ 30000 ] now names
-
-                        ( sent, news ) =
-                            asked 45000 server [ ( 30000, Nudged [ "oskol" ] ) ]
+                                counts [ 3000 ] now names
                     in
-                    ( List.map Tuple.second sent, News.unread news "oskol" ) |> Expect.equal ( [ [], [ "oskol" ], [ "oskol" ] ], 1 )
+                    asked 20000 server [ ( 3000, Nudged [ "oskol" ] ) ]
+                        |> Tuple.mapBoth (List.map Tuple.second) (\news -> News.unread news "oskol")
+                        |> Expect.equal ( [ [], [ "oskol" ], [ "oskol" ] ], 1 )
+            , fuzz3 (Fuzz.listOfLengthBetween 0 60 (Fuzz.intRange 500 75000)) (Fuzz.intRange 0 400000) Fuzz.string "a change whose hint was missed is shown within a minute and a half, whatever other workspaces say" <|
+                \gaps missed who ->
+                    let
+                        nudges =
+                            List.foldl (\ms times -> (ms + (List.head times |> Maybe.withDefault 0)) :: times) [] gaps |> List.reverse
+
+                        server now names =
+                            [ ( "here", Just 0 )
+                            , ( "oskol", Just 1 )
+                            , ( "quiet"
+                              , Just
+                                    (if now >= missed then
+                                        1
+
+                                     else
+                                        0
+                                    )
+                              )
+                            ]
+                                |> List.filter (\( slug, _ ) -> List.isEmpty names || List.member slug names)
+                                |> Just
+                    in
+                    askedBy who (missed + 90000) server (List.map (\t -> ( t, Nudged [ "oskol" ] )) nudges)
+                        |> Tuple.second
+                        |> (\news -> News.unread news "quiet")
+                        |> Expect.equal 1
+            , fuzz2 (Fuzz.listOfLengthBetween 0 80 (Fuzz.intRange 100 30000)) Fuzz.string "ten asks in a minute at most, whatever is said: two pages stay under the door's twenty" <|
+                \gaps who ->
+                    let
+                        nudges =
+                            List.foldl (\ms times -> (ms + (List.head times |> Maybe.withDefault 0)) :: times) [] gaps |> List.reverse
+
+                        sent =
+                            askedBy who 600000 (counts nudges) (List.map (\t -> ( t, Nudged [ "oskol" ] )) nudges) |> Tuple.first |> List.map Tuple.first
+                    in
+                    List.map (\t -> List.filter (\other -> other >= t && other < t + 60000) sent |> List.length) sent
+                        |> List.maximum
+                        |> Maybe.withDefault 0
+                        |> Expect.atMost 10
+            , test "an ask for all that failed is made good by the next, whatever it was for" <|
+                \_ ->
+                    let
+                        server now names =
+                            if now == 1000 then
+                                Nothing
+
+                            else
+                                counts [] now names
+                    in
+                    [ 1050, 5000 ]
+                        |> List.map (\t -> asked 15000 server [ ( t, Nudged [ "oskol" ] ) ] |> Tuple.first |> List.map Tuple.second)
+                        |> Expect.equal [ [ [], [] ], [ [], [] ] ]
             , test "an answer to some leaves the others as they were, and drops one the reader is no longer in" <|
                 \_ ->
                     let
                         nudged =
-                            told ++ [ Due 3, Nudged [ "oskol" ], Due 5 ]
+                            told ++ [ Nudged [ "oskol" ], Due 4 ]
                     in
                     [ nudged ++ [ Answered 4 (Just [ ( "oskol", Just 7 ) ]) ]
-                    , told ++ [ Due 3, Nudged [ "quiet" ], Due 5, Answered 4 (Just [ ( "quiet", Just 1 ) ]) ]
+                    , told ++ [ Nudged [ "quiet" ], Due 4, Answered 4 (Just [ ( "quiet", Just 1 ) ]) ]
                     , nudged ++ [ Answered 4 (Just []) ]
                     ]
                         |> List.map says

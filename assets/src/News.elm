@@ -219,7 +219,10 @@ step event news =
                 ( news, NoEffect )
 
             else if news.asking == Nothing && news.next == Resting then
-                waitFor Asking (settle news.at.who) heard
+                -- The minute's ask for all is cut short by this one, so it
+                -- is that: else a nudge now and then would put it off for
+                -- good, and with it the end of a hint that was missed.
+                waitFor Asking (settle news.at.who) { heard | everything = True }
 
             else if news.asking == Nothing && news.next == Cooling && mayBeQuick news then
                 waitFor Asking (settle news.at.who) { heard | quick = news.quick - 1 }
@@ -251,7 +254,16 @@ step event news =
                             ask news
 
                         else
-                            waitFor Resting (wait { who = news.at.who, failed = news.failed } - gap { who = news.at.who, failed = 0 }) news
+                            waitFor Resting
+                                (if news.named > 0 then
+                                    -- Some asks named theirs alone since the
+                                    -- last for all: that one is due sooner.
+                                    20000
+
+                                 else
+                                    wait { who = news.at.who, failed = news.failed } - gap { who = news.at.who, failed = 0 }
+                                )
+                                news
 
                     Resting ->
                         ask { news | everything = True, quick = quickAsks }
@@ -275,7 +287,7 @@ step event news =
                             take at asked counts { news | asking = Nothing, failed = failedAfter busy, everything = news.everything || (busy && List.isEmpty asked) }
 
                         Nothing ->
-                            { news | asking = Nothing, failed = news.failed + 1 }
+                            { news | asking = Nothing, failed = news.failed + 1, everything = news.everything || List.isEmpty asked }
 
                 failedAfter nothing =
                     if nothing then
@@ -286,6 +298,11 @@ step event news =
             in
             if news.moved > at then
                 waitFor Asking soon next
+
+            else if found == Nothing && not (pending news) then
+                -- Nothing was said meanwhile: the long wait, and whatever
+                -- cuts it asks for all that this one did not get.
+                waitFor Resting (wait { who = next.at.who, failed = next.failed }) next
 
             else if pending next && mayBeQuick next then
                 waitFor Asking (settle next.at.who) { next | quick = next.quick - 1 }
