@@ -536,6 +536,12 @@ older than an answer already taken is dropped. What was heard of a thread
 the page did not hold yet has nothing to be kept on: that read is sent once
 more. A new live word that changes a row says so with `Page.changed`.
 
+Two things are known without a row: whether a thread was archived or brought
+back, and the lines heard in it. A row's unread count is the read's, and the
+lines heard above its `last_message_id`; a line a list already has is not
+counted again. When the lobby is joined again after a drop, the list is read
+once more: what was said meanwhile was said to nobody.
+
 ## The config (`Workspace.Config`)
 
 ```elm

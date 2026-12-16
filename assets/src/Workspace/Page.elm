@@ -1093,8 +1093,9 @@ updatePage msg model =
 
             else
                 ( { model
-                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) (Since.rows at model.since [] listing.threads)
+                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) (Since.rows { at = at, open = not archived, whole = listing.more == Nothing } model.since [] listing.threads)
                     , listMore = listing.more
+                    , since = Since.have listing.threads model.since
                     , listPaged = True
                     , loadingMore = False
                   }
@@ -1129,7 +1130,7 @@ updatePage msg model =
                             case held of
                                 Just o ->
                                     { read
-                                        | thread = Since.thread at since o.thread read.thread
+                                        | thread = Since.thread at since (Just o.thread) read.thread
                                         , messages = Since.messages at since o.messages read.messages
                                     }
 
@@ -1139,7 +1140,7 @@ updatePage msg model =
                         landed =
                             { model
                                 | threadLoad = Ready
-                                , since = Since.heard [ Since.Unread page.thread.id ] since
+                                , since = Since.read page.thread.id since
                                 , role = roleOf at page.role model
                                 , me = page.me
                                 , shortcuts = page.shortcuts
@@ -1173,6 +1174,8 @@ updatePage msg model =
                             held
                                 == Nothing
                                 && (Since.missed at since page.thread.id
+                                        || Since.newer at (Since.Written page.thread.id) since
+                                        || Since.newer at (Since.Archived page.thread.id) since
                                         || List.any (\m -> Since.newer at (Since.Words m.id) since) page.messages
                                    )
 
@@ -1482,7 +1485,7 @@ updatePage msg model =
                         | pending = List.filter (\p -> p.ref /= ref) model.pending
                         , threads = shown model.threads
                     }
-                        |> changed [ Since.Counts thread.id ]
+                        |> changed [ Since.Written thread.id ]
                         |> addMessage message
             in
             if wasNew then
@@ -2057,7 +2060,7 @@ updatePage msg model =
         Archive ->
             case model.selected of
                 Just id ->
-                    ( { model | threads = archivedRow id True model } |> changed [ Since.Archived id ], W.archive model.config id Archived, Go (pathTo model Route.Inbox) )
+                    ( { model | threads = archivedRow id True model, since = Since.archived id True model.since }, W.archive model.config id Archived, Go (pathTo model Route.Inbox) )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -2551,7 +2554,7 @@ in, it is merged into them (and the cursor kept).
 -}
 landList : Int -> W.Listing -> Model -> ( Model, Cmd Msg, Out )
 landList at listing model =
-    case Since.landed at model.since of
+    case Since.landed at listing.threads model.since of
         Just since ->
             let
                 next =
@@ -2575,7 +2578,7 @@ listed : Int -> W.Listing -> Model -> Model
 listed at listing model =
     let
         fresh =
-            Since.rows at model.since model.threads listing.threads |> List.map seen
+            Since.rows { at = at, open = not model.showArchived, whole = listing.more == Nothing } model.since model.threads listing.threads |> List.map seen
 
         -- The thread on the screen is read, whatever the list knew.
         seen t =
@@ -3145,7 +3148,7 @@ incoming value model =
                         -- may be from before this, and is asked for again.
                         before =
                             if model.current == Nothing then
-                                changed [ Since.Counts message.threadId ] model
+                                changed [ Since.Written message.threadId ] model
 
                             else
                                 model
@@ -3372,14 +3375,18 @@ incoming value model =
         -- The lobby joined, or joined again after a drop (a laptop woken):
         -- whatever was said meanwhile was said to nobody.
         Ok ( "lobby", _ ) ->
-            docsHeard
-                (if model.joined then
-                    Follow.Joined
+            if model.joined then
+                let
+                    ( next, list, _ ) =
+                        relist model
 
-                 else
-                    Follow.Opened
-                )
-                { model | joined = True }
+                    ( told, docs, out ) =
+                        docsHeard Follow.Joined next
+                in
+                ( told, Cmd.batch [ list, docs ], out )
+
+            else
+                docsHeard Follow.Opened { model | joined = True }
 
         -- As the page begins: a tab may be opened behind another.
         Ok ( "visible", payload ) ->
@@ -3810,7 +3817,7 @@ markArchived threadId archived model =
                 )
                 model.current
     }
-        |> changed [ Since.Archived threadId ]
+        |> (\next -> { next | since = Since.archived threadId archived next.since })
 
 
 activity : W.Activity -> Model -> ( Model, Cmd Msg, Out )
@@ -3861,11 +3868,28 @@ activity a model =
 
                 counts =
                     (kind == "text" || kind == "approval") && a.authorId /= Just model.me && not isOpen
+
+                -- Kept, for a list read before it and come after.
+                noted =
+                    case a.messageId of
+                        Just id ->
+                            if kind == "text" || kind == "approval" then
+                                { model | since = Since.line a.threadId { id = id, unread = counts } model.since }
+
+                            else
+                                model
+
+                        Nothing ->
+                            model
             in
             if not known || kind == "approval" || kind == "answer" || kind == "withdrawn" then
                 -- A thread the list has not got, or a card asked,
                 -- answered or withdrawn (the pins move): the first page again.
-                relist model
+                relist noted
+
+            else if Maybe.map (\id -> Since.counted a.threadId id model.since) a.messageId == Just True then
+                -- The list has it: it was read after the message was in.
+                ( noted, Cmd.none, NoOut )
 
             else
                 let
@@ -3914,7 +3938,7 @@ activity a model =
                                 )
                             |> ordered
                 in
-                ( { model | threads = bumped } |> changed [ Since.Counts a.threadId, Since.Unread a.threadId ], Cmd.none, NoOut )
+                ( { noted | threads = bumped }, Cmd.none, NoOut )
 
 
 

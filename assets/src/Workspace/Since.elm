@@ -1,4 +1,4 @@
-module Workspace.Since exposing (Fact(..), Since, ask, heard, landed, messages, missed, newer, now, page, quiet, rows, start, thread)
+module Workspace.Since exposing (Fact(..), Since, archived, ask, counted, have, heard, landed, line, messages, missed, newer, now, page, quiet, read, rows, start, thread)
 
 {-| What changed since a read was sent. Pure: data in, data out.
 
@@ -24,25 +24,38 @@ type Fact
     | Pinned Int
     | Archived Int
     | Unread Int
-    | Counts Int
+    | Written Int
     | Owner Int
     | Words Int
 
 
 {-| `lists` and `threads`: the number of the newest read landed, of the list
 and of an open thread. One sent before it says nothing any more.
+`away`: whether a thread heard of was archived or brought back. `lines`: the
+messages heard in each, so a read's counts go on from its newest; `counted`:
+that newest, so a line heard after the list that has it is not counted twice.
 -}
 type alias Since =
     { count : Int
     , changed : Dict ( String, Int ) Int
     , lists : Int
     , threads : Int
+    , away : Dict Int Bool
+    , lines : Dict Int (List Line)
+    , counted : Dict Int Int
     }
+
+
+{-| A text or a card heard, at which number, and whether the reader has yet to
+read it.
+-}
+type alias Line =
+    { id : Int, unread : Bool, at : Int }
 
 
 start : Since
 start =
-    { count = 0, changed = Dict.empty, lists = 0, threads = 0 }
+    { count = 0, changed = Dict.empty, lists = 0, threads = 0, away = Dict.empty, lines = Dict.empty, counted = Dict.empty }
 
 
 {-| The number a read sent now carries.
@@ -67,6 +80,41 @@ heard facts since =
     }
 
 
+{-| A thread archived, or back.
+-}
+archived : Int -> Bool -> Since -> Since
+archived id on since =
+    heard [ Archived id ] { since | away = Dict.insert id on since.away }
+
+
+{-| A text or a card heard in a thread, `unread` or not.
+-}
+line : Int -> { id : Int, unread : Bool } -> Since -> Since
+line id it since =
+    heard [ Written id ] { since | lines = Dict.update id (Maybe.withDefault [] >> (::) { id = it.id, unread = it.unread, at = since.count + 1 } >> Just) since.lines }
+
+
+{-| Whether a list taken has the message already.
+-}
+counted : Int -> Int -> Since -> Bool
+counted id message since =
+    message <= (Dict.get id since.counted |> Maybe.withDefault 0)
+
+
+{-| Rows taken from a read: what is in them is counted.
+-}
+have : List Thread -> Since -> Since
+have found since =
+    { since | counted = List.foldl (\t -> Dict.insert t.id t.lastMessageId) since.counted found }
+
+
+{-| A thread read here: what was heard in it is read.
+-}
+read : Int -> Since -> Since
+read id since =
+    heard [ Unread id ] { since | lines = Dict.update id (Maybe.map (List.map (\it -> { it | unread = False }))) since.lines }
+
+
 {-| Whether the fact changed after a read of that number was sent.
 -}
 newer : Int -> Fact -> Since -> Bool
@@ -81,15 +129,22 @@ quiet at since =
     Dict.values since.changed |> List.all (\n -> n <= at)
 
 
-{-| A list's answer, or `Nothing` if one sent after it has landed.
+{-| A list's answer, or `Nothing` if one sent after it has landed. Lines heard
+before it was sent are in it, and in every one to come.
 -}
-landed : Int -> Since -> Maybe Since
-landed at since =
+landed : Int -> List Thread -> Since -> Maybe Since
+landed at found since =
     if at < since.lists then
         Nothing
 
     else
-        Just { since | lists = at }
+        Just
+            (have found
+                { since
+                    | lists = at
+                    , lines = Dict.map (\_ -> List.filter (\it -> it.at > at)) since.lines
+                }
+            )
 
 
 {-| The same of an open thread's.
@@ -124,8 +179,8 @@ key fact =
         Unread id ->
             ( "unread", id )
 
-        Counts id ->
-            ( "counts", id )
+        Written id ->
+            ( "written", id )
 
         Owner id ->
             ( "owner", id )
@@ -134,76 +189,109 @@ key fact =
             ( "words", id )
 
 
-{-| A thread as a read has it, but for what changed since on the one held.
+{-| The lines heard that a read of the thread has not got.
 -}
-thread : Int -> Since -> Thread -> Thread -> Thread
-thread at since held read =
+above : Thread -> List Line -> List Line
+above t =
+    List.filter (\it -> it.id > t.lastMessageId)
+
+
+{-| A thread as a read has it, but for what changed since: on the one held,
+or known without one (its archive, its counts).
+-}
+thread : Int -> Since -> Maybe Thread -> Thread -> Thread
+thread at since held found =
     let
         pick fact get =
-            if newer at (fact read.id) since then
-                get held
+            case ( held, newer at (fact found.id) since ) of
+                ( Just h, True ) ->
+                    get h
 
-            else
-                get read
+                _ ->
+                    get found
+
+        heardIn =
+            Dict.get found.id since.lines |> Maybe.withDefault []
+
+        count which =
+            List.length << List.filter which
+
+        -- The newest line, and who wrote: the held one's if it is further on.
+        latest =
+            case held of
+                Just h ->
+                    if h.lastMessageId > found.lastMessageId then
+                        { found
+                            | preview = h.preview
+                            , lastMessageMs = h.lastMessageMs
+                            , lastMessageId = h.lastMessageId
+                            , participants = found.participants ++ List.filter (\p -> not (List.any (\o -> o.id == p.id) found.participants)) h.participants
+                        }
+
+                    else
+                        found
+
+                Nothing ->
+                    found
     in
-    { read
+    { latest
         | title = pick Title .title
         , status = pick Status .status
         , pinned = pick Pinned .pinned
-        , archived = pick Archived .archived
-        , unread = pick Unread .unread
-        , messages = pick Counts .messages
-        , participants = pick Counts .participants
-        , preview = pick Counts .preview
-        , lastMessageMs = pick Counts .lastMessageMs
-        , lastMessageId = pick Counts .lastMessageId
         , agent = pick Owner .agent
+        , archived =
+            if newer at (Archived found.id) since then
+                Dict.get found.id since.away |> Maybe.withDefault found.archived
+
+            else
+                found.archived
+        , unread =
+            if newer at (Unread found.id) since then
+                count .unread heardIn
+
+            else
+                found.unread + count .unread (above found heardIn)
+        , messages = found.messages + List.length (above found heardIn)
     }
 
 
-{-| A list's rows, the same way: one archived since stays away, and one
-begun or written in since stays though the list has not got it. In no order.
+{-| A list's rows, the same way, in no order: the open list (`open`) has none
+archived since; one begun or written in since stays though the list has not
+got it, unless the list is `whole` (no page after it) and one before it had
+the thread: then it was archived while nobody here could hear.
 -}
-rows : Int -> Since -> List Thread -> List Thread -> List Thread
-rows at since held read =
+rows : { at : Int, open : Bool, whole : Bool } -> Since -> List Thread -> List Thread -> List Thread
+rows { at, open, whole } since held found =
     let
         mine =
             Dict.fromList (List.map (\t -> ( t.id, t )) held)
 
         theirs =
-            Dict.fromList (List.map (\t -> ( t.id, () )) read)
-
-        row t =
-            case Dict.get t.id mine of
-                Just h ->
-                    Just (thread at since h t)
-
-                Nothing ->
-                    if newer at (Archived t.id) since then
-                        Nothing
-
-                    else
-                        Just t
+            Dict.fromList (List.map (\t -> ( t.id, () )) found)
     in
-    List.filterMap row read ++ List.filter (\t -> not (Dict.member t.id theirs) && newer at (Counts t.id) since) held
+    (found
+        |> List.map (\t -> thread at since (Dict.get t.id mine) t)
+        |> List.filter (\t -> not (open && t.archived))
+    )
+        ++ List.filter (\t -> not (Dict.member t.id theirs) && newer at (Written t.id) since && not (whole && Dict.member t.id since.counted)) held
 
 
 {-| Whether something was heard of a thread after a read of that number was
 sent: with the thread not held yet there was nothing to keep it on, and the
-read has to be sent again.
+read has to be sent again. (Its archive and its counts are known without.)
 -}
 missed : Int -> Since -> Int -> Bool
 missed at since id =
-    List.any (\fact -> newer at (fact id) since) [ Title, Status, Pinned, Owner, Counts ]
+    List.any (\fact -> newer at (fact id) since) [ Title, Status, Pinned, Owner ]
 
 
 {-| An open thread's messages as a read has them, but for those whose card
 or reactions changed since.
 -}
 messages : Int -> Since -> List Message -> List Message -> List Message
-messages at since held read =
+messages at since held found =
     let
         mine =
             held |> List.filter (\m -> newer at (Words m.id) since) |> List.map (\m -> ( m.id, m )) |> Dict.fromList
     in
-    List.map (\m -> Dict.get m.id mine |> Maybe.withDefault m) read
+    List.map (\m -> Dict.get m.id mine |> Maybe.withDefault m) found

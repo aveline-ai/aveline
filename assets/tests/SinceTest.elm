@@ -52,6 +52,11 @@ activity kind id more =
     hear "activity" ([ ( "kind", E.string kind ), ( "thread_id", E.int id ) ] ++ more)
 
 
+line : Int -> Int -> Model -> Model
+line id message =
+    activity "text" id [ ( "author_id", E.string "bo" ), ( "message_id", E.int message ) ]
+
+
 at : Model -> Int
 at model =
     Since.now model.since
@@ -95,7 +100,7 @@ facts =
     , ( "pinned here", step (TogglePin 7 True), both (.pinned >> yes) )
     , ( "archived", activity "archived" 7 [], both (.archived >> yes) )
     , ( "another archived", activity "archived" 8 [], row 8 .title )
-    , ( "a message in another", activity "text" 8 [ ( "author_id", E.string "bo" ) ], row 8 (.unread >> String.fromInt) )
+    , ( "a message in another", line 8 2, row 8 (.unread >> String.fromInt) )
     ]
 
 
@@ -188,6 +193,86 @@ suite =
                     , \_ -> asks (GotThread (at cold) (Ok (opened "member" (thread 7) []))) cold |> Expect.equal 1
                     ]
                     ()
+        , describe "Show archived pressed, its list on its way, and a thread archived or brought back" <|
+            List.map
+                (\( kind, was ) ->
+                    test kind <|
+                        \_ ->
+                            let
+                                old =
+                                    thread 8
+
+                                asked =
+                                    step ToggleArchived page
+
+                                landed =
+                                    asked
+                                        |> activity kind 8 []
+                                        |> step (GotAll (at asked) (Ok (listing "member" [ thread 7, { old | archived = was } ])))
+
+                                second =
+                                    { landed | loadingMore = True }
+                                        |> activity kind 9 []
+                                        |> step (GotMoreThreads (at asked) True (Ok (listing "member" [ { old | id = 9, archived = was } ])))
+                            in
+                            second.threads |> List.map (\t -> ( t.id, t.archived )) |> Expect.equal [ ( 7, False ), ( 8, not was ), ( 9, not was ) ]
+                )
+                [ ( "archived", False ), ( "unarchived", True ) ]
+        , test "the lobby joined again after a drop: the list is read once more, the first join reads nothing" <|
+            \_ ->
+                let
+                    joined =
+                        hear "lobby" [] page
+                in
+                ( at joined - at page, at (hear "lobby" [] joined) - at joined ) |> Expect.equal ( 0, 1 )
+        , test "four lines missed while away, and one heard over the read that has them" <|
+            \_ ->
+                let
+                    old =
+                        thread 8
+
+                    back =
+                        page |> hear "lobby" [] |> line 8 2 |> hear "lobby" []
+                in
+                back
+                    |> line 8 7
+                    |> step (GotListing (at back) (Ok (listing "member" [ { old | unread = 7, messages = 6, lastMessageId = 6 } ])))
+                    |> line 8 8
+                    |> .threads
+                    |> List.map (\t -> ( t.unread, t.messages, t.lastMessageId ))
+                    |> Expect.equal [ ( 9, 8, 8 ) ]
+        , test "a thread read here before its row is: a list from before that marks nothing new, and asks nothing more" <|
+            \_ ->
+                let
+                    read =
+                        Page.init Config.defaults (Route.Thread 7)
+                            |> Tuple.first
+                            |> step (GotThread 0 (Ok (opened "member" (thread 7) [])))
+
+                    left =
+                        Page.open Route.Inbox read |> Tuple.first
+
+                    landed =
+                        left |> step (GotListing 0 (Ok (listing "member" [ thread 7, thread 8 ])))
+                in
+                ( landed.threads |> List.map .unread, at landed - at left ) |> Expect.equal ( [ 0, 2 ], 0 )
+        , test "fifty lines in ten new threads: the answers they overtook ask for nothing more" <|
+            \_ ->
+                let
+                    lines =
+                        List.range 0 49 |> List.foldl (\n -> line (10 + modBy 10 n) (100 + n)) page
+
+                    new n =
+                        let
+                            t =
+                                thread (10 + n)
+                        in
+                        { t | unread = 1, lastMessageId = 100 + n }
+
+                    landed =
+                        lines |> step (GotListing (at page + 1) (Ok (listing "member" (List.map new (List.range 0 9)))))
+                in
+                ( at landed - at lines, landed.threads |> List.map .unread ) |> Expect.equal ( 0, List.repeat 10 5 )
         , fuzz2 steps Fuzz.int "whatever order reads land in, the list ends as the server has it" <|
             \all seed ->
                 let
@@ -195,7 +280,7 @@ suite =
                         List.foldl run start all |> settle seed
                 in
                 ( end.page.role, end.page.threads |> List.map short |> List.sort )
-                    |> Expect.equal ( end.role, end.threads |> List.filter (not << .archived) |> List.map short |> List.sort )
+                    |> Expect.equal ( end.role, end.threads |> List.filter (\t -> end.page.showArchived || not t.archived) |> List.map short |> List.sort )
         ]
 
 
@@ -203,6 +288,13 @@ short : W.Thread -> ( Int, String, Int )
 short t =
     ( t.id
     , t.title
+        ++ String.fromInt t.unread
+        ++ (if t.archived then
+                " archived"
+
+            else
+                ""
+           )
     , if t.pinned then
         1
 
@@ -221,8 +313,9 @@ type alias World =
     , role : String
     , threads : List W.Thread
     , words : List (Model -> Model)
-    , asked : List Int
-    , found : List ( Int, W.Listing )
+    , down : Bool
+    , asked : List ( Bool, Int )
+    , found : List ( Bool, Int, W.Listing )
     }
 
 
@@ -231,6 +324,10 @@ type Step
     | Titled Int Int
     | Pins Int Bool
     | Archives Int Bool
+    | Line Int
+    | Down
+    | Up
+    | Toggle
     | Ask
     | Serve Int
     | Hear
@@ -239,7 +336,7 @@ type Step
 
 start : World
 start =
-    { page = Page.init Config.defaults Route.Inbox |> Tuple.first, role = "member", threads = List.map thread [ 1, 2, 3 ], words = [], asked = [ 0 ], found = [] }
+    { page = Page.init Config.defaults Route.Inbox |> Tuple.first |> hear "lobby" [], down = False, role = "member", threads = List.map thread [ 1, 2, 3 ], words = [], asked = [ ( False, 0 ) ], found = [] }
 
 
 take : Int -> List a -> Maybe ( a, List a )
@@ -264,7 +361,7 @@ moved change w =
         | page = next
         , asked =
             if at next /= at w.page && not (List.member (at next) (Dict.values next.since.changed)) then
-                w.asked ++ [ at next ]
+                w.asked ++ [ ( next.showArchived, at next ) ]
 
             else
                 w.asked
@@ -286,7 +383,11 @@ run it w =
                 w.threads
 
         say word next =
-            { next | words = w.words ++ [ word ] }
+            if w.down then
+                next
+
+            else
+                { next | words = w.words ++ [ word ] }
 
         with all next =
             Maybe.map next all |> Maybe.withDefault w
@@ -327,12 +428,33 @@ run it w =
                 )
                 { w | threads = put id (\t -> { t | archived = on }) }
 
+        Line id ->
+            let
+                newest =
+                    w.threads |> List.map .lastMessageId |> List.maximum |> Maybe.withDefault 0
+            in
+            say (line id (newest + 1)) { w | threads = put id (\t -> { t | unread = t.unread + 1, lastMessageId = newest + 1 }) }
+
+        -- The socket is gone, what it had not yet given with it.
+        Down ->
+            { w | down = True, words = [] }
+
+        Up ->
+            if w.down then
+                moved (hear "lobby" []) { w | down = False }
+
+            else
+                w
+
+        Toggle ->
+            moved (step ToggleArchived) w
+
         Ask ->
-            { w | asked = w.asked ++ [ at w.page ] }
+            moved (\next -> { next | since = Since.ask next.since }) w
 
         Serve n ->
             with (take n w.asked) <|
-                \( number, asked ) -> { w | asked = asked, found = w.found ++ [ ( number, listing w.role (List.filter (not << .archived) w.threads) ) ] }
+                \( ( all, number ), asked ) -> { w | asked = asked, found = w.found ++ [ ( all, number, listing w.role (List.filter (\t -> all || not t.archived) w.threads) ) ] }
 
         Hear ->
             with (take 0 w.words) <|
@@ -340,12 +462,25 @@ run it w =
 
         Land n ->
             with (take n w.found) <|
-                \( ( number, found ), rest ) -> moved (step (GotListing number (Ok found))) { w | found = rest }
+                \( ( all, number, found ), rest ) ->
+                    moved
+                        (step
+                            (if all then
+                                GotAll number (Ok found)
+
+                             else
+                                GotListing number (Ok found)
+                            )
+                        )
+                        { w | found = rest }
 
 
 settle : Int -> World -> World
 settle seed w =
-    if w.words == [] && w.asked == [] && w.found == [] then
+    if w.down then
+        settle seed (run Up w)
+
+    else if w.words == [] && w.asked == [] && w.found == [] then
         w
 
     else
@@ -362,12 +497,17 @@ steps =
             Fuzz.intRange 0 9
     in
     Fuzz.listOfLengthBetween 0
-        30
+        40
         (Fuzz.oneOf
             [ Fuzz.map Roles Fuzz.bool
             , Fuzz.map2 Titled id some
             , Fuzz.map2 Pins id Fuzz.bool
             , Fuzz.map2 Archives id Fuzz.bool
+            , Fuzz.map Line id
+            , Fuzz.map Line id
+            , Fuzz.constant Down
+            , Fuzz.constant Up
+            , Fuzz.constant Toggle
             , Fuzz.constant Ask
             , Fuzz.map Serve some
             , Fuzz.constant Hear
