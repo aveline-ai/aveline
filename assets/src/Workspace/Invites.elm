@@ -1,4 +1,4 @@
-module Workspace.Invites exposing (Model, Msg, forget, init, lost, update, view)
+module Workspace.Invites exposing (Model, Msg(..), forget, init, lost, update, view)
 
 {-| The settings' "Members and invites" panel, an owner's: the workspace's
 one invite link (who made it, when it stops), Create link (a new link
@@ -198,11 +198,11 @@ until t at =
 {-| What was asked to be changed and was not, and why, when this is that answer:
 for a page that is gone by then (`Workspace.Page.receive`).
 -}
-lost : Msg -> Maybe ( String, Api.Error )
+lost : Msg -> Maybe String
 lost msg =
     case msg of
         Created r ->
-            Api.lost "an invite link was not made" r
+            Api.unshown "a new invite link" r
 
         Revoked r ->
             Api.lost "the invite link was not revoked" r

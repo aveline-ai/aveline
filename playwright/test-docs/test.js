@@ -1657,6 +1657,42 @@ async function late(browser) {
   await until("why", async () => (await page.textContent("#av-pin-said")).includes(`In ${a}, a pin was not put on. Lost the connection.`));
   check((await page.locator("#av-docs-rows .av-pin.is-on").count()) === 0, "a press in the last workspace that fails is said in this one, and changes nothing of it");
 
+  // A key made there as the reader goes is said to be made, and not shown;
+  // a workspace left as the reader goes leaves the switcher.
+  const overtake = async (pattern, section, press, next) => {
+    let answer;
+    let made;
+    let body = "";
+    const gate = new Promise((done) => (answer = done));
+    const done = new Promise((d) => (made = d));
+    await page.route(pattern, async (route) => {
+      const response = await route.fetch();
+      body = await response.text();
+      made(response.ok());
+      await gate;
+      await route.fulfill({ response });
+    });
+    await page.goto(`${base}/w/${a}${section}`);
+    for (const it of press) await page.click(it);
+    check(await done, `${pattern} was done`);
+    await to(`/w/${b}${next}`);
+    await page.waitForFunction((slug) => document.querySelector("#workspace-button")?.textContent.includes(slug), "Cedar");
+    answer();
+    return body;
+  };
+  for (const next of ["/docs", "/team", ""]) {
+    const { key: secret } = JSON.parse(await overtake("**/agents/deployer", "/settings", ["#av-connect-mint", "#av-connect-confirm"], next));
+    await until("the key to be said", async () => (await page.locator("#av-pin-said").allInnerTexts()).join().includes(`In ${a}, a new deployer's key was made but not shown: make another.`));
+    check(!(await page.content()).includes(secret), `at ${next || "/"}, a key made in the last workspace is said to be made, and not shown`);
+    await page.unrouteAll({ behavior: "wait" });
+  }
+  psql(database, `UPDATE memberships SET role = 'owner' WHERE user_id = (SELECT id FROM users WHERE email = 'acorn-${id}@example.test')`);
+  await overtake("**/leave", "/team", [".av-member-row:has-text('(you)')", "#av-member-leave", "#av-member-leave-yes"], "/docs");
+  await page.click("#workspace-button");
+  await page.waitForSelector(`#workspace-menu [data-slug="${b}"]`);
+  await until("the workspace left to go from the list", async () => (await page.locator(`#workspace-menu [data-slug="${a}"]`).count()) === 0);
+  check(new URL(page.url()).pathname === `/w/${b}/docs`, "a workspace left as the reader goes on leaves the switcher, and the reader where they are");
+
   check(reader.errors.length === 0, `no page errors (${reader.errors.join(" | ")})`);
   await reader.ctx.close();
 }

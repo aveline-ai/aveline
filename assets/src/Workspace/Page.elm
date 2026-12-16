@@ -3,6 +3,7 @@ port module Workspace.Page exposing
     , Msg(..)
     , Out(..)
     , Row(..)
+    , behind
     , chips
     , compose
     , draftKeys
@@ -77,6 +78,7 @@ import Workspace.Follow as Follow
 import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
+import Workspace.Logo as Logo
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Review as Review
@@ -972,11 +974,27 @@ receive from msg model =
 
     else
         case lost msg of
-            Just ( what, err ) ->
-                ( { model | said = Just ("In " ++ from.slug ++ ", " ++ what ++ ". " ++ Api.errorMessage err) }, Cmd.none, NoOut )
+            Just said ->
+                ( { model | said = Just ("In " ++ from.slug ++ ", " ++ said) }, Cmd.none, NoOut )
 
             Nothing ->
                 ( model, Cmd.none, NoOut )
+
+
+{-| What was done in a workspace the reader has gone on from, for the shell's
+list of them: they left it, or its logo changed.
+-}
+behind : Msg -> Out
+behind msg =
+    case msg of
+        TeamMsg (Team.LeftIt (Ok ())) ->
+            Gone
+
+        SettingsMsg (Settings.LogoMsg (Logo.Changed (Ok now))) ->
+            LogoChanged now.logo
+
+        _ ->
+            NoOut
 
 
 {-| Every change, then one rule for the viewer: an open image the thread
@@ -6735,7 +6753,7 @@ viewerView model =
 {-| What was asked to be changed and was not, and why, when this is that answer:
 for a page that is gone by then (`receive`).
 -}
-lost : Msg -> Maybe ( String, Api.Error )
+lost : Msg -> Maybe String
 lost msg =
     case msg of
         Sent _ r ->

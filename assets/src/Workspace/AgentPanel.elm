@@ -594,11 +594,11 @@ tokenView model t =
 {-| What was asked to be changed and was not, and why, when this is that answer:
 for a page that is gone by then (`Workspace.Page.receive`).
 -}
-lost : Msg -> Maybe ( String, Api.Error )
+lost : Msg -> Maybe String
 lost msg =
     case msg of
         Minted r ->
-            Api.lost "your agent's key was not made" r
+            Api.unshown "a new key for your agent" r
 
         Done r ->
             Api.lost "your agent was not changed" r

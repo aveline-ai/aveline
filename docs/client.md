@@ -522,6 +522,9 @@ or left and come back, is dropped, whatever section asked: a section needs
 nothing of its own for it. A write that failed there is not lost silently:
 the page here says "In acorn, a doc was not saved." and why, in the line a
 failed pin is said in; a section with a new write adds it to its `lost`.
+A key or an invite link made there is shown once and now never: it is said to
+be made, not what it is (`Http.unshown`). A workspace left, or its new logo,
+reaches the switcher all the same (`Page.behind`).
 `workspace.js` passes on nothing of a channel that was left.
 
 ### A read that was overtaken (`Workspace.Since`)

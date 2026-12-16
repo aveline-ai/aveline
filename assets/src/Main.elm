@@ -470,7 +470,15 @@ update msg model =
                             Chat.receive from sub current.chat
 
                         withPage =
-                            { model | page = WorkspacePage { current | chat = next } }
+                            { model
+                                | page = WorkspacePage { current | chat = next }
+                                , session =
+                                    if from.visit == current.chat.config.visit then
+                                        model.session
+
+                                    else
+                                        behind from sub model.session
+                            }
                     in
                     case out of
                         Chat.NoOut ->
@@ -518,7 +526,7 @@ update msg model =
                             )
 
                 _ ->
-                    ( model, Cmd.none )
+                    ( { model | session = behind from sub model.session }, Cmd.none )
 
         BellMsg from sub ->
             case model.bell of
@@ -979,3 +987,19 @@ viewPage model =
 
         NotFoundPage ->
             Html.p [ id "not-found", class "av-missing" ] [ Html.text "Nothing is here." ]
+
+
+{-| The list of workspaces after something done in one the reader has gone on
+from (`Workspace.Page.behind`).
+-}
+behind : Workspace.Config.From -> Chat.Msg -> Session -> Session
+behind from sub session =
+    case Chat.behind sub of
+        Chat.Gone ->
+            Session.dropPlace from.slug session
+
+        Chat.LogoChanged logo ->
+            Session.withLogo from.slug logo session
+
+        _ ->
+            session

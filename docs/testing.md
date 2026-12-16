@@ -358,7 +358,8 @@ a press that fails, put back and said, the focus still on its pin.
 Then `late`, at 1280, answers held back once the server has given them: a
 board read, a card moved, the lobby joined, then the board's answer; a list
 from before a press; one workspace's reads come in the next, at every
-section; a press there that fails, said here.
+section; a press there that fails, said here; a key made there, said and not
+shown; a workspace left there, gone from the switcher.
 Then `guards`: the tab asks before it closes for a move not answered and
 for words not saved, and for neither once the reader went straight on to another workspace. Then `drops`: a file dragged
 and dropped on every section, taken by a thread being written alone.

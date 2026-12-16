@@ -7,11 +7,14 @@ asked for, the next page is as it was; a write that failed there is said.
 
 import Expect
 import Test exposing (Test, describe, test)
+import Workspace.AgentPanel as AgentPanel
 import Workspace.Bell as Bell
 import Workspace.Config as Config exposing (Config)
 import Workspace.DeployerKey as DeployerKey
 import Workspace.DocsPane as Docs
 import Workspace.Http as Api
+import Workspace.Invites as Invites
+import Workspace.Logo as Logo
 import Workspace.Page as Page exposing (Msg(..), Out(..))
 import Workspace.QueriesPane as Q
 import Workspace.Route as Route exposing (DocsAt(..), Route)
@@ -85,7 +88,7 @@ suite =
                         \_ ->
                             Expect.all
                                 [ \page -> received now msg page |> Expect.notEqual page
-                                , \page -> received before msg page |> Expect.equal page
+                                , \page -> received before msg page |> (\next -> { next | said = Nothing }) |> Expect.equal page
                                 ]
                                 (open now route)
                 )
@@ -121,8 +124,26 @@ suite =
                 , ( "a query", DocsMsg (Docs.QueriesMsg (Q.Saved "a" gone)), "a query was not saved" )
                 , ( "a member", TeamMsg (Team.Done gone), "a member was not changed" )
                 , ( "a sync", SkillsMsg (Skills.Asked gone), "the sync was not asked for" )
-                , ( "a key", SettingsMsg (Settings.DeployerMsg (DeployerKey.Got gone)), "the deployer's key was not made" )
+                , ( "a key", SettingsMsg (Settings.DeployerMsg (DeployerKey.Got gone)), "a new deployer's key was not made" )
                 ]
+        , describe "a key or a link made there and never shown is said, not itself" <|
+            List.map
+                (\( what, msg ) ->
+                    test what <|
+                        \_ ->
+                            received before (SettingsMsg msg) (open now Route.Inbox)
+                                |> .said
+                                |> Expect.equal (Just ("In acorn, " ++ what ++ " was made but not shown: make another."))
+                )
+                [ ( "a new deployer's key", Settings.DeployerMsg (DeployerKey.Got (Ok { key = "secret", revoked = True })) )
+                , ( "a new key for your agent", Settings.MineMsg (AgentPanel.Minted (Ok { name = "Bo's", token = "secret" })) )
+                , ( "a new invite link", Settings.InvitesMsg (Invites.Created (Ok { invite = Nothing, link = "secret" })) )
+                ]
+        , test "what the list of workspaces is to know of it: left, or a new logo" <|
+            \_ ->
+                [ TeamMsg (Team.LeftIt (Ok ())), TeamMsg (Team.LeftIt gone), SettingsMsg (Settings.LogoMsg (Logo.Changed (Ok { logo = Just 3, change = Nothing }))), TeamMsg (Team.Done (Ok ())) ]
+                    |> List.map Page.behind
+                    |> Expect.equal [ Gone, NoOut, LogoChanged (Just 3), NoOut ]
         , test "one that was done there says nothing, and takes nobody out of here" <|
             \_ ->
                 let

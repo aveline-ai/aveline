@@ -1079,7 +1079,7 @@ editor ctx model key =
 {-| What was asked to be changed and was not, and why, when this is that answer:
 for a page that is gone by then (`Workspace.Page.receive`).
 -}
-lost : Msg -> Maybe ( String, Api.Error )
+lost : Msg -> Maybe String
 lost msg =
     case msg of
         Saved _ r ->
