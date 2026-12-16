@@ -17,6 +17,7 @@ port module Workspace.Page exposing
     , ownPhoto
     , photoAsk
     , photoIs
+    , photoSrc
     , receive
     , refChoices
     , rows
@@ -83,6 +84,7 @@ import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Logo as Logo
+import Workspace.PersonCard as PersonCard
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Review as Review
@@ -312,6 +314,9 @@ type alias Model =
     -- screen; `workspace.js`): the chip and where it is on screen
     , who : Maybe Who
 
+    -- A person's card, open over the thread
+    , card : Maybe PersonCard.Open
+
     -- The `#` picker's threads beyond the list's (the open and archived
     -- ones together, asked once, the first time `#` is typed)
     , refThreads : List Thread
@@ -344,6 +349,10 @@ type alias Model =
     -- draft is sent
     , reviewIds : Dict.Dict Int String
     , reviewTray : Bool
+
+    -- The viewer's mini-map drawn at a finger's size (on a phone, where it
+    -- is small until it is tapped).
+    , viewerMap : Bool
     , viewerFrom : Maybe String
     , docsOpen : Bool
 
@@ -457,6 +466,7 @@ docsContext model =
     , guard = workspaceGuard
     , keep = workspaceKeep ()
     , seen = model.visible && onDocs model
+    , photo = photoSrc model
     }
 
 
@@ -623,12 +633,14 @@ initPlain config at =
             , refAsked = False
             , refLinks = []
             , who = Nothing
+            , card = Nothing
             , docs = Nothing
             , chat = Q.init
             , formDrafts = Dict.empty
             , reviewDrafts = Dict.empty
             , reviewIds = Dict.empty
             , reviewTray = False
+            , viewerMap = False
             , viewerFrom = Nothing
             , docsOpen = False
             }
@@ -670,8 +682,9 @@ open at model =
         ( withDocs, docsCmd ) =
             docsFor at opened
     in
-    -- A file dragged over the last one is over no thread now.
-    ( { withDocs | dragging = False, said = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    -- A file dragged over the last one is over no thread now, and a
+    -- person's card is closed.
+    ( { withDocs | dragging = False, said = Nothing, card = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -901,6 +914,7 @@ type
     | ViewerStep Int (Maybe String)
     | ViewerMove Int Int (Maybe String)
     | ViewerJump Int
+    | ViewerMap Bool
     | ViewerLoaded Int
     | ViewerFailed Int
     | ViewerFocus String
@@ -933,6 +947,8 @@ type
     | RetryReleases
     | GotOlderReleases (Result Api.Error R.Page)
     | Escape
+    | CardMsg PersonCard.Msg
+    | Ignored
     | TypedAt Time.Posix
     | TypingSeen W.Typing Time.Posix
     | TypingTick Time.Posix
@@ -1032,7 +1048,7 @@ update msg model =
     case next.viewer of
         Just imageId ->
             if Viewer.indexOf imageId (shownImages next) == Nothing then
-                ( { next | viewer = Nothing, reviewTray = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
+                ( { next | viewer = Nothing, reviewTray = False, viewerMap = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
 
             else
                 ( next, cmd, out )
@@ -1710,7 +1726,11 @@ updatePage msg model =
                     ( model, Cmd.none, NoOut )
 
         ViewerJump imageId ->
-            ( { model | viewer = Just imageId }, Cmd.none, NoOut )
+            ( { model | viewer = Just imageId, viewerMap = False }, Cmd.none, NoOut )
+
+        ViewerMap large ->
+            -- What was pressed is gone with either: the focus to the dialog.
+            ( { model | viewerMap = large }, workspaceFocus Viewer.dialogId, NoOut )
 
         ViewerLoaded imageId ->
             ( { model | viewerLoaded = Set.insert imageId model.viewerLoaded }, Cmd.none, NoOut )
@@ -1723,6 +1743,14 @@ updatePage msg model =
 
         ViewerKey pressed ->
             case pressed of
+                Review.PickWhole ->
+                    case viewerCell model of
+                        Just ( g, _ ) ->
+                            update (ReviewMsg g.messageId (Review.pickAll g g.variant)) model
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
                 Review.TogglePick ->
                     case viewerCell model of
                         Just ( g, imageId ) ->
@@ -1889,7 +1917,7 @@ updatePage msg model =
             )
 
         ReviewTray shown ->
-            ( { model | reviewTray = shown && viewerCell model /= Nothing }
+            ( { model | reviewTray = shown && viewerCell model /= Nothing, viewerMap = False }
             , workspaceFocus
                 (if shown then
                     Review.trayId
@@ -2005,8 +2033,30 @@ updatePage msg model =
             if viewerShown model then
                 closeViewer True model
 
+            else if model.card /= Nothing then
+                update (CardMsg PersonCard.Closed) model
+
             else
                 ( { model | renaming = Nothing, reacting = Nothing, who = Nothing }, Cmd.none, NoOut )
+
+        CardMsg (PersonCard.Pressed person from) ->
+            ( model, PersonCard.place CardMsg Ignored person from, NoOut )
+
+        CardMsg (PersonCard.Placed card) ->
+            ( { model | card = Just card, reacting = Nothing, who = Nothing }, workspaceFocus PersonCard.cardId, NoOut )
+
+        -- The focus back where it was.
+        CardMsg PersonCard.Closed ->
+            ( { model | card = Nothing }
+            , model.card |> Maybe.map (.from >> workspaceFocus) |> Maybe.withDefault Cmd.none
+            , NoOut
+            )
+
+        CardMsg (PersonCard.Wrapped to) ->
+            ( model, workspaceFocus to, NoOut )
+
+        Ignored ->
+            ( model, Cmd.none, NoOut )
 
         Jump ->
             ( { model | below = 0, atBottom = True }, Cmd.batch [ workspaceScroll "smooth", markNewest model ], NoOut )
@@ -2441,7 +2491,7 @@ shownImages model =
                                             "You"
 
                                         else
-                                            p.name
+                                            nameNow model p
 
                             words =
                                 case m.card of
@@ -2604,7 +2654,7 @@ closeViewer : Bool -> Model -> ( Model, Cmd Msg, Out )
 closeViewer goBack model =
     case model.viewer of
         Just imageId ->
-            ( { model | viewer = Nothing, reviewTray = False, viewerFrom = Nothing }
+            ( { model | viewer = Nothing, reviewTray = False, viewerMap = False, viewerFrom = Nothing }
             , Cmd.batch
                 [ if goBack then
                     workspaceViewer "close"
@@ -4271,15 +4321,14 @@ subscriptions model =
         , if viewerShown model then
             -- The viewer's keys: Escape closes, the arrows move (and stop
             -- at the ends); the arrow that had the focus says so.
-            -- On a grid under review (`Review.key`): P picks, the arrows
+            -- On a grid under review (`Review.key`): P picks the variant,
+            -- Shift and P just the page, the arrows
             -- are a text field's own while one has the focus, and Escape
             -- leaves a field, then the tray, then the viewer. And the
             -- viewer's own (`Viewer.key`): F for the image's mode, and
             -- the keys that scroll an image at its full width.
             Browser.Events.onKeyDown
-                (D.map2 (\pressed shift -> { pressed = pressed, shift = shift })
-                    Review.pressedDecoder
-                    (D.oneOf [ D.field "shiftKey" D.bool, D.succeed False ])
+                (Review.pressedDecoder
                     |> D.andThen
                         (\event ->
                             case
@@ -4287,6 +4336,7 @@ subscriptions model =
                                     { reviewing = viewerCell model /= Nothing
                                     , tray = model.reviewTray
                                     , grid = viewerOnGrid model
+                                    , map = model.viewerMap
                                     , look = viewerLook model
                                     }
                                     event
@@ -4298,7 +4348,10 @@ subscriptions model =
                                     D.succeed (ViewerScroll scroll)
 
                                 Viewer.ToggleMode ->
-                                    D.succeed (ViewerToggleMode event.pressed.id)
+                                    D.succeed (ViewerToggleMode event.id)
+
+                                Viewer.FoldMap ->
+                                    D.succeed (ViewerMap False)
 
                                 Viewer.Shared Review.NoKey ->
                                     D.fail "other"
@@ -4308,14 +4361,14 @@ subscriptions model =
 
                                 -- The arrow that had the focus says so.
                                 Viewer.Shared (Review.Move dx dy) ->
-                                    D.succeed (ViewerMove dx dy (Just event.pressed.id))
+                                    D.succeed (ViewerMove dx dy (Just event.id))
 
                                 Viewer.Shared other ->
                                     D.succeed (ViewerKey other)
                         )
                 )
 
-          else if model.renaming /= Nothing || model.reacting /= Nothing then
+          else if model.renaming /= Nothing || model.reacting /= Nothing || model.card /= Nothing then
             Browser.Events.onKeyDown
                 (D.field "key" D.string
                     |> D.andThen
@@ -4367,8 +4420,27 @@ view model =
             else
                 []
         , content = contentView model
-        , over = [ whoView model, viewerView model, saidView model.said ]
+        , over = [ whoView model, cardOver model, viewerView model, saidView model.said ]
         }
+
+
+{-| The card of the person pressed (`Workspace.PersonCard`), as they are now.
+-}
+cardOver : Model -> Html Msg
+cardOver model =
+    case model.card of
+        Just open_ ->
+            PersonCard.view
+                { pageBase = model.config.pageBase
+                , zone = model.zone
+                , src = photoSrc model { id = open_.id, photo = Nothing }
+                , here = List.filter (\p -> p.id == open_.id) model.people |> List.head
+                }
+                open_
+                |> Html.map CardMsg
+
+        Nothing ->
+            Html.text ""
 
 
 {-| Why a pin is back as it was, where the board says why a card is: a
@@ -4470,7 +4542,15 @@ nameOf model p =
         "You"
 
     else
-        p.name
+        nameNow model p
+
+
+{-| What someone here is called now, whatever a message was read with; someone
+no longer here, as they were.
+-}
+nameNow : Model -> { a | id : String, name : String } -> String
+nameNow model p =
+    List.filter (\someone -> someone.id == p.id) model.people |> List.head |> Maybe.map .name |> Maybe.withDefault p.name
 
 
 {-| "Show archived": the Inbox's one switch. Off (every visit starts
@@ -5428,36 +5508,35 @@ rowView model row =
                         [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
 
                      else
-                        [ avatar model g.author
-                        ]
-                            ++ (case g.author of
-                                    -- The AGENT chip comes from the author's
-                                    -- kind alone; a person's name always wears
-                                    -- the role they wrote in, so nobody passes
-                                    -- for an owner or the agent by name. A
-                                    -- builder's name (someone's own agent) goes
-                                    -- before its chip; the deployer's is the
-                                    -- workspace's name for it (Aveline:
-                                    -- every agent is named, decision 12).
-                                    Agent a ->
-                                        [ Html.span [ class "av-name av-agent-name" ]
-                                            [ Html.text
-                                                (case a.id of
-                                                    Just _ ->
-                                                        a.name
+                        (case g.author of
+                            -- The AGENT chip comes from the author's
+                            -- kind alone; a person's name always wears
+                            -- the role they wrote in, so nobody passes
+                            -- for an owner or the agent by name. A
+                            -- builder's name (someone's own agent) goes
+                            -- before its chip; the deployer's is the
+                            -- workspace's name for it (Aveline:
+                            -- every agent is named, decision 12).
+                            Agent a ->
+                                [ Html.span [ class "av-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
+                                , Html.span [ class "av-name av-agent-name" ]
+                                    [ Html.text
+                                        (case a.id of
+                                            Just _ ->
+                                                a.name
 
-                                                    Nothing ->
-                                                        Actor.deployerLabel model.config
-                                                )
-                                            ]
-                                        , Actor.chip Actor.Agent
-                                        ]
+                                            Nothing ->
+                                                Actor.deployerLabel model.config
+                                        )
+                                    ]
+                                , Actor.chip Actor.Agent
+                                ]
 
-                                    Person p ->
-                                        [ Html.span [ class "av-name" ] [ Html.text p.name ]
-                                        , roleChip p.role
-                                        ]
-                               )
+                            Person p ->
+                                [ personButton model (List.head g.messages |> Maybe.map .id |> Maybe.withDefault 0) { id = p.id, name = p.name }
+                                , roleChip p.role
+                                ]
+                        )
                             ++ [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
                     )
                 , Html.div [ class "av-group-body" ]
@@ -5465,14 +5544,22 @@ rowView model row =
                 ]
 
 
-avatar : Model -> Author -> Html msg
-avatar model author =
-    case author of
-        Agent _ ->
-            Html.span [ class "av-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
-
-        Person p ->
-            personAv Person.S24 model p
+{-| Who wrote a group, at its head: their picture and name, which open their
+card.
+-}
+personButton : Model -> Int -> W.Named -> Html Msg
+personButton model messageId person =
+    let
+        from =
+            PersonCard.fromId messageId
+    in
+    PersonCard.buttonView
+        { open = Maybe.map .from model.card == Just from
+        , from = from
+        , person = { person | name = nameNow model person }
+        , src = photoSrc model { id = person.id, photo = Nothing }
+        }
+        |> Html.map CardMsg
 
 
 {-| A person as they are shown everywhere (`Ui.Person`): someone no longer
@@ -5480,7 +5567,7 @@ here by their initial.
 -}
 personAv : Person.Size -> Model -> { a | id : String, name : String } -> Html msg
 personAv size model p =
-    Person.view size { id = p.id, name = p.name, src = photoSrc model { id = p.id, photo = Nothing } }
+    Person.view size { id = p.id, name = nameNow model p, src = photoSrc model { id = p.id, photo = Nothing } }
 
 
 {-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).
@@ -5553,7 +5640,7 @@ messageView model m =
                    )
                 ++ (case m.grid of
                         Just g ->
-                            gridView g m.images ++ reviewLine model m.id g
+                            gridView model m.id g m.images ++ reviewLine model m.id g
 
                         Nothing ->
                             imagesView 240 m.images
@@ -5961,28 +6048,18 @@ reviewView model m =
             let
                 shown =
                     shownImages model
-
-                itemId n =
-                    "av-review-item-" ++ String.fromInt m.id ++ "-" ++ String.fromInt n
-
-                idOf imageId =
-                    review.items
-                        |> List.indexedMap Tuple.pair
-                        |> List.filter (\( _, i ) -> Maybe.map .id i.image == Just imageId)
-                        |> List.head
-                        |> Maybe.map (Tuple.first >> itemId)
-                        |> Maybe.withDefault ""
             in
             [ Review.message
                 { open =
-                    \imageId ->
+                    \from imageId ->
                         if Viewer.indexOf imageId shown /= Nothing then
-                            Just (ReviewItem (idOf imageId) imageId)
+                            Just (ReviewItem from imageId)
 
                         else
                             Nothing
-                , itemId = itemId
+                , itemId = \row -> "av-review-item-" ++ String.fromInt m.id ++ "-" ++ row
                 }
+                (review.gridMessageId |> Maybe.andThen (\gridId -> reviewGrid gridId model))
                 review
             ]
 
@@ -6001,7 +6078,7 @@ reviewLine model gridId g =
             draft =
                 reviewDraft gridId model
         in
-        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } gridId (Review.progress (Review.rows g draft) draft) ]
+        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } gridId (Review.tally g draft) ]
 
     else
         []
@@ -6011,11 +6088,26 @@ reviewLine model gridId g =
 variants across, the pages down, each name on its axis (the variants row
 and the pages column stay in view as the table scrolls), each cell a
 thumbnail of fixed size (kept before it loads: nothing moves), a missing
-cell drawn empty. A thumbnail opens the viewer on its cell.
+cell drawn empty. A thumbnail opens the viewer on its cell. For who may
+review it, each variant's name has its pick under it (`Review.gridPick`)
+and a picked page says so on its thumbnail.
 -}
-gridView : W.Grid -> List Image -> List (Html Msg)
-gridView g images =
+gridView : Model -> Int -> W.Grid -> List Image -> List (Html Msg)
+gridView model gridId g images =
     let
+        draft =
+            reviewDraft gridId model
+
+        variantHead v name =
+            Html.th [ class "av-grid-variant", A.scope "col" ]
+                [ Html.span [ class "av-grid-name" ] [ Html.text name ]
+                , if reviewing model then
+                    Review.gridPick (ReviewMsg gridId) gridId g draft v
+
+                  else
+                    Html.text ""
+                ]
+
         cellAt v p =
             g.cells
                 |> List.filter (\c -> c.variant == v && c.page == p)
@@ -6027,7 +6119,7 @@ gridView g images =
             [ Html.thead []
                 [ Html.tr []
                     (Html.th [ class "av-grid-corner", A.scope "col" ] []
-                        :: List.map (\v -> Html.th [ class "av-grid-variant", A.scope "col" ] [ Html.text v ]) g.variants
+                        :: List.indexedMap variantHead g.variants
                     )
                 ]
             , Html.tbody []
@@ -6040,15 +6132,33 @@ gridView g images =
                                         Html.td [ class "av-grid-cell" ]
                                             [ case cellAt v p of
                                                 Just img ->
+                                                    let
+                                                        picked =
+                                                            (Review.markOf img.id draft).picked
+                                                    in
                                                     Html.button
                                                         [ A.type_ "button"
                                                         , class "av-grid-thumb"
+                                                        , classList [ ( "is-picked", picked ) ]
                                                         , id ("av-thumb-" ++ String.fromInt img.id)
-                                                        , A.attribute "aria-label" ("View " ++ variant ++ ", " ++ page)
+                                                        , A.attribute "aria-label"
+                                                            ("View "
+                                                                ++ variant
+                                                                ++ ", "
+                                                                ++ page
+                                                                ++ (if picked then
+                                                                        ", picked"
+
+                                                                    else
+                                                                        ""
+                                                                   )
+                                                            )
                                                         , A.attribute "data-tip" (variant ++ " · " ++ page)
                                                         , E.onClick (OpenImage img.id)
                                                         ]
-                                                        [ Html.img [ A.src img.url, A.alt "", A.attribute "loading" "lazy", A.attribute "decoding" "async" ] [] ]
+                                                        [ Html.img [ A.src img.url, A.alt "", A.attribute "loading" "lazy", A.attribute "decoding" "async" ] []
+                                                        , Html.span [ class "av-grid-check", A.attribute "aria-hidden" "true" ] [ Icon.icon "check" Icon.S12 ]
+                                                        ]
 
                                                 Nothing ->
                                                     Html.span [ class "av-grid-empty", A.attribute "aria-label" ("No " ++ variant ++ " for " ++ page) ] []
@@ -6801,6 +6911,8 @@ viewerView model =
                         , tab = ViewerFocus
                         , move = ViewerMove
                         , jump = ViewerJump
+                        , mapOpen = model.viewerMap
+                        , openMap = ViewerMap
                         , review =
                             if reviewing model then
                                 Just

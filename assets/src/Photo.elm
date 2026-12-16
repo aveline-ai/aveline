@@ -102,13 +102,15 @@ isOpen model =
     model.dialog /= Nothing
 
 
-{-| Whether there is a picture in it to frame.
+{-| Whether a save (or a removal) is on its way.
 -}
 isBusy : Model -> Bool
 isBusy model =
     Maybe.andThen .busy model.dialog /= Nothing
 
 
+{-| Whether there is a picture in it to frame.
+-}
 isFraming : Model -> Bool
 isFraming model =
     case Maybe.map .at model.dialog of

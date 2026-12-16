@@ -16,6 +16,7 @@ defmodule Aveline.Chat.Bell.Rules do
           kind: String.t(),
           subject: String.t(),
           note: boolean(),
+          by: %{id: String.t(), name: String.t()} | nil,
           line: String.t(),
           excerpt: String.t(),
           sub: String.t(),
@@ -64,7 +65,8 @@ defmodule Aveline.Chat.Bell.Rules do
   The words (and `excerpt/1`, what rang): for a reaction note
   `reacted_line/1`; "<name> left you a note" for a note, "The agent asks
   to ship" for a card still waiting, else "The agent wrote"; the
-  thread's title beneath. `note` is true for a note of either kind.
+  thread's title beneath. `note` is true for a note of either kind, and `by`
+  is whose it is (the newest to react; nil for an account that is gone).
   `page_base` is where the workspace's page lives (`/w/<slug>`).
   """
   @spec note(map(), String.t()) :: entry()
@@ -85,6 +87,7 @@ defmodule Aveline.Chat.Bell.Rules do
       kind: kind(),
       subject: id,
       note: is_binary(by) or is_binary(reacted),
+      by: whose(Map.get(bell, :by_id), reacted || by),
       line: line,
       excerpt: excerpt(bell),
       sub: bell.title,
@@ -94,6 +97,9 @@ defmodule Aveline.Chat.Bell.Rules do
       card: bell.approval
     }
   end
+
+  defp whose(id, name) when is_binary(id) and is_binary(name), do: %{id: id, name: name}
+  defp whose(_id, _name), do: nil
 
   @doc """
   What rang, in a few words: the first line of the agent's text (a card's

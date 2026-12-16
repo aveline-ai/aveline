@@ -84,6 +84,26 @@ defmodule AvelineWeb.ReleaseTest do
     assert Enum.all?(kinds, fn [_, actor] -> actor == nil end)
   end
 
+  test "grant and revoke: every open page is told who is here changed, once it has" do
+    owner = account("own")
+    ws = workspace(owner)
+    them = account("them")
+    AvelineWeb.Endpoint.subscribe("w:" <> ws.id <> ":lobby")
+
+    for {task, opts, told?} <- [
+          {&Release.grant(ws.slug, them.name, "member", &1), [], false},
+          {&Release.grant(ws.slug, them.name, "member", &1), [write: true], true},
+          {&Release.grant(ws.slug, them.name, "member", &1), [write: true], false},
+          {&Release.revoke(ws.slug, them.name, &1), [write: true], true}
+        ] do
+      {:ok, _} = quietly(fn -> task.(opts) end)
+
+      if told?,
+        do: assert_received(%{event: "activity", payload: %{"kind" => "members", "thread_id" => 0}}),
+        else: refute_received(%{event: "activity"})
+    end
+  end
+
   test "doctor names what it finds, writes nothing" do
     {result, out} = quietly(fn -> Release.doctor() end)
     assert out =~ "doctor:"

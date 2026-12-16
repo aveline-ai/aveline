@@ -82,7 +82,7 @@ it, no parser).
 -}
 postFile : Session -> String -> File -> Decoder a -> (Result Error a -> msg) -> Cmd msg
 postFile session path file decoder toMsg =
-    send session "POST" path (Http.fileBody file) decoder toMsg
+    sendFor 70000 session "POST" path (Http.fileBody file) decoder toMsg
 
 
 delete : Session -> String -> Decoder a -> (Result Error a -> msg) -> Cmd msg
@@ -101,13 +101,20 @@ after.
 
 -}
 send : Session -> String -> String -> Http.Body -> Decoder a -> (Result Error a -> msg) -> Cmd msg
-send session method path body decoder toMsg =
-    attempt session.csrf method path body
+send =
+    sendFor 30000
+
+
+{-| `send`, given up after so many milliseconds.
+-}
+sendFor : Float -> Session -> String -> String -> Http.Body -> Decoder a -> (Result Error a -> msg) -> Cmd msg
+sendFor patience session method path body decoder toMsg =
+    attempt patience session.csrf method path body
         |> Task.andThen
             (\response ->
                 if refusedAsForged response then
                     currentCsrf session.csrf
-                        |> Task.andThen (\csrf -> attempt csrf method path body)
+                        |> Task.andThen (\csrf -> attempt patience csrf method path body)
 
                 else
                     Task.succeed response
@@ -115,15 +122,15 @@ send session method path body decoder toMsg =
         |> Task.perform (readEnvelope decoder >> toMsg)
 
 
-attempt : String -> String -> String -> Http.Body -> Task Never (Http.Response String)
-attempt csrf method path body =
+attempt : Float -> String -> String -> String -> Http.Body -> Task Never (Http.Response String)
+attempt patience csrf method path body =
     Http.task
         { method = method
         , headers = [ Http.header "x-csrf-token" csrf, Http.header "accept" "application/json" ]
         , url = path
         , body = body
         , resolver = Http.stringResolver Ok
-        , timeout = Just 30000
+        , timeout = Just patience
         }
 
 

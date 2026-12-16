@@ -1,4 +1,4 @@
-module Workspace.Actor exposing (Actor(..), Writer, agentName, chip, deployerLabel, sentence, writerDecoder, writerName, writerView)
+module Workspace.Actor exposing (Actor(..), Writer, agentName, chip, deployerLabel, sentence, writerDecoder, writerName, writerSeen, writerView)
 
 {-| Who did something, said plainly (Aveline's decision 12: traceability).
 Every write is a person in a browser or an agent with a key, and the page
@@ -18,8 +18,10 @@ Where it shows: a message's group head and the list's preview (with
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class)
 import Json.Decode as D
+import Ui.Person as Person
 import Workspace.Api as W
 import Workspace.Config exposing (Config)
+import Workspace.Icon as Icon
 
 
 type Actor
@@ -73,12 +75,13 @@ sentence words =
 
 
 {-| Who wrote a version of a doc or a query (`by` on the wire): a person
-(`user`, their role when they wrote it), the deployer or a builder (an
+(`user`, their role when they wrote it; `id` theirs), the deployer or a builder (an
 agent, the person behind it), or Aveline itself (`library`: the starter
 orientation).
 -}
 type alias Writer =
     { kind : String
+    , id : Maybe String
     , name : String
     , role : Maybe String
     , for : Maybe String
@@ -87,8 +90,9 @@ type alias Writer =
 
 writerDecoder : D.Decoder Writer
 writerDecoder =
-    D.map4 Writer
+    D.map5 Writer
         (D.field "kind" D.string)
+        (D.oneOf [ D.field "id" (D.nullable D.string), D.succeed Nothing ])
         (D.field "name" D.string)
         (D.oneOf [ D.field "role_at_write" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "for" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])
@@ -137,3 +141,25 @@ writerView config w =
                         ]
                )
         )
+
+
+{-| The same, with who it is in front: a person's picture (`photo`: where it
+is read), the agent's mark.
+-}
+writerSeen : Config -> ({ id : String, photo : Maybe Int } -> Maybe String) -> Writer -> Html msg
+writerSeen config photo w =
+    Html.span [ class "av-writer is-seen" ]
+        [ case ( w.kind, w.id ) of
+            ( "user", Just person ) ->
+                Person.view Person.S20 { id = person, name = w.name, src = photo { id = person, photo = Nothing } }
+
+            ( "user", Nothing ) ->
+                Html.text ""
+
+            ( "library", _ ) ->
+                Html.text ""
+
+            _ ->
+                Html.span [ class "av-av is-agent is-20", attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S12 ]
+        , writerView config w
+        ]

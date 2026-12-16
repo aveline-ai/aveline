@@ -112,6 +112,19 @@ defmodule AvelineWeb.Chat.MeChannelTest do
     assert looks(channel, fn -> person_post(ws, owner, "/bell/read", read) |> ok!() end) == here
   end
 
+  test "a rename is told to the pages there, and asks no bell", ctx do
+    channel = me(ctx.owner)
+    theirs = me(ctx.member)
+    {:ok, _, _lobby} = subscribe_and_join(socket_of(ctx.owner), "w:#{ctx.ws.id}:lobby", %{})
+
+    assert looks(channel, fn ->
+             :ok = Aveline.Workspaces.Live.tell_renamed(ctx.member.id, Aveline.Workspaces.places_of(ctx.member.id))
+             assert_push "activity", %{"kind" => "members"}
+           end) == []
+
+    assert looks(theirs, fn -> :ok end) == []
+  end
+
   test "a person removed with their agent's key: the owners' bells are asked, elsewhere and in the workspace itself",
        ctx do
     person_post(ctx.ws, ctx.member, "/agents/requests") |> ok!()

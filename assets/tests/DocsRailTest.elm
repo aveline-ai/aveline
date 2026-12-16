@@ -44,7 +44,7 @@ config =
 
 context : Docs.Context
 context =
-    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True }
+    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True, photo = always Nothing }
 
 
 step : Msg -> Docs.Model -> Docs.Model
@@ -91,7 +91,7 @@ start at =
 
 item : Docs.Item
 item =
-    { slug = "deploys", title = "Deploys", tags = [ "area:api" ], version = 1, orientation = False, by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, matchedQuestions = [], snippets = [] }
+    { slug = "deploys", title = "Deploys", tags = [ "area:api" ], version = 1, orientation = False, by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0, matchedQuestions = [], snippets = [] }
 
 
 {-| The list's answer to its last ask.

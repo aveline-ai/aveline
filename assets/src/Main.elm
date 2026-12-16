@@ -1011,6 +1011,18 @@ samePhoto model =
             model
 
 
+{-| Where a person's photo is read, as the workspace's page has it.
+-}
+photoIn : Model -> { id : String, photo : Maybe Int } -> Maybe String
+photoIn model =
+    case model.page of
+        WorkspacePage current ->
+            Chat.photoSrc current.chat
+
+        _ ->
+            always Nothing
+
+
 {-| The account a sign-in (or a rename) just named, and the fresh
 session's CSRF token when a sign-in brought one.
 -}
@@ -1100,7 +1112,7 @@ view model =
             , bell =
                 case ( model.bell, model.session.me ) of
                     ( Just b, _ ) ->
-                        Shell.Bell (Html.map (bellMsg b.bell) (Bell.view b.bell))
+                        Shell.Bell (Html.map (bellMsg b.bell) (Bell.view (photoIn model) b.bell))
 
                     ( Nothing, Nothing ) ->
                         Shell.HeldBell

@@ -20,6 +20,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
 | `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial (below) |
+| `assets/src/Workspace/PersonCard.elm` | who someone is, after a press on them in a thread (below) |
 | `assets/src/Photo.elm`, `Photo/Crop.elm`, `assets/js/photo/photo.js`, `picture.js` | the reader's own photo: the dialog (a port module); which square (pure); the browser's half; what a file is by its first bytes (pure) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
 | `assets/src/Workspace/Skills.elm` | Skills: the repository's skills in the rail, Sync, the one picked read as Markdown (below) |
@@ -240,10 +241,11 @@ sent after that is answered. Tests: `NewsTest`,
 
 ## A person's photo (`Ui.Person`, `Photo`)
 
-**Shown.** Every person is drawn by `Ui.Person.view`, at one of six
-sizes: 18 in the thread list, 20 in the `@` picker, 24 in the chat and
-the bar, 32 in Team's list, 40 in the account menu, 96 on a member's
-page. A rounded square holds their photo, else the first letter of their
+**Shown.** Every person is drawn by `Ui.Person.view`, at one of a few
+sizes: 18 in the thread list, 20 in the `@` picker and a doc's history
+(`Actor.writerSeen`), 24 in the chat and the bar, 32 in Team's list, 34 in
+the bell (whose note it is, the entry's `by`), 40 in the account menu, 96
+on a member's page, and as wide as their card. A rounded square holds their photo, else the first letter of their
 name now on one of six colours, picked by the account's id alone
 (`Person.hue`): the same in every workspace, whoever joins or leaves,
 whatever they are called. An agent keeps its round amber mark, so no
@@ -293,11 +295,38 @@ are, the slider, and the keys while the stage has the focus, which it is
 given (arrows, a fifth as far with Shift; `+`, `-`). Save draws the square
 at 512 by 512 and sends it as a JPEG, the quality stepped down until it is
 under 200 KB. While it is sent nothing in it moves; one that fails says so
-and keeps the picture, the focus back on Save; closed by then, it still counts when it is done.
+and keeps the picture, the focus back on Save (it is given up after 70
+seconds, past the server's own 60); closed by then, it still counts when it is done.
 Escape closes the dialog and nothing under it (a phone's drawer stays);
 the focus goes back to the account button.
 
 "Remove photo" asks once, showing what will be there.
+
+## A person's card (`Workspace.PersonCard`)
+
+At the head of someone's messages their picture and name are one button.
+A press on it, or Enter, opens their card: the photo large, their name
+and role here now, since when they are here, who invited them, and "See in
+Team". Someone no longer here: their initial, and "No longer in this
+workspace". The reader's own messages have no such head, and an agent has
+no card.
+
+It is drawn from the page's `people`, so it is whole as it opens, with
+nothing to wait for, and goes on being true while it is open: a photo
+changed, a role, or that they left. It stands beside the picture pressed
+(`Browser.Dom.getElement`, once), pushed there by two empty boxes that
+shrink, so near the foot of the window it is higher up and still whole,
+with nothing measured. Under 600px wide or 500 high it is a sheet at the
+foot of the screen, over a dimmed page.
+
+A long name is cut at the head of the messages, so the role and the time
+keep their places, and whole on the card. Someone who takes another name
+has it at both as it happens (`members`, as above): a message is read with
+the name of that time, and shown with today's (`nameNow`).
+
+The focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
+too) and goes back to the button. Escape or a press beside it closes it;
+so does any other address. Nothing under it moves.
 
 ## Every section's frame (`Ui.TwoPane`)
 
@@ -850,7 +879,9 @@ unchanged):
 | PageUp, Shift+Space | A screen up |
 | Home, End | Its top, its foot |
 | F | Fit or Full width, where the modes differ |
-| Escape, Enter, P, Tab | As they were (below, "Keys") |
+| P | On a grid under review: picks the whole variant, or clears its picks (below, "Keys") |
+| Shift+P | There: picks just this page, or clears its pick |
+| Escape, Enter, Tab | Below, "Keys" |
 
 None of the viewer's own is taken in a text field, while the tray is
 open, or with Ctrl, Alt or the command key. While the image scrolls the
@@ -862,28 +893,82 @@ those keys itself; they are then not taken a second time.
 
 A message with a `grid` draws its images as a table (variants across,
 pages down, a missing cell empty: `Page.gridView`); a thumbnail opens
-the viewer on its cell, where the bar says where it is, the arrows move
-across variants and down pages, and a mini-map shows every cell.
+the viewer on its cell, where the arrows move across variants and down
+pages, and a mini-map shows every cell.
 
-**A review of a grid.** On a grid's cell, for a signed-in member, the
-viewer carries a dock under the image: **Pick** (a toggle,
-`aria-pressed`; its two states take one box), **the note** on this cell
-(one line, 500 characters; under 600px the field grows upward to two
-lines while it has the focus, over the image's edge, so the image, Pick
-and the tray's button never move: its place in the dock is one size)
-and the **tray's button** with the number of
-cells marked (its room kept at zero). Moving between cells keeps what
+**The variant's name is the bar's.** A person skims the pages of one
+look, so which look it is stays in one place in large type: the bar's
+middle from 1024px (who and when at its left), its left under that; under
+it "1 of 3", the page's name and "page 2 of 5" (a count of one is not
+said). The bar's height is the grid's, not the open name's
+(`Viewer.nameRoom`): on a phone a grid with a name over 17 characters
+(over 13 under 360px) has a taller bar, two lines of name, for every one
+of its variants, so nothing moves from a short name to a long one. A
+name longer than its room ends with an ellipsis.
+
+**Where a move lands** (`Viewer.gridTarget`). Up and Down go to the next
+page this variant has. Left and Right go to the next variant on the same
+page; where it lacks that page, to its nearest one (of two as near, the
+one above). Only a variant with no cell at all is stepped over, so
+Left and Right stop only at the first and the last variant.
+
+**The mini-map on a phone** (under 600px, and on its side) would cover a
+corner of the mock, so there it is small and only shows; a tap on it
+draws it at a finger's size over the mock (`Page`'s `viewerMap`), and a
+tap on a cell (which goes there), one beside it, or Escape puts it back.
+The browser's Back closes the viewer, as it does with the tray open. On
+its side the small map stands left of the right arrow's column.
+
+**A review of a grid.** A signed-in member picks whole variants, or
+single pages, and may note any page. **A variant picked whole is not
+kept as such anywhere**: it is one whose every page is picked
+(`Review.wholeOf`: none, some or all; a missing cell is no page). So the
+draft, the request and the stored review are lists of cells, as they
+were before a variant could be picked at once, and a draft from then
+opens as it was.
+
+On a grid's cell the viewer carries a dock under the image, one row, or
+two under 600px with the first button alone on the first:
+
+* **Pick <the variant>** (`#av-viewer-whole`), large, with "all 5 pages"
+  under the name, or "2 of 5 pages picked" (`aria-pressed` false, true or
+  mixed). On one that is partly picked a press picks the rest; on one
+  that is wholly picked it clears the picks (`Review.pickAll`). Notes
+  stay either way.
+* **Just this page** (`#av-viewer-pick`), small and plain. Where the
+  variant has one page the two would do the same thing: its room is kept
+  and it is not offered, and a grid none of whose variants has two pages
+  has no such button.
+* **The note** on this page (one line, 500 characters; under 600px the
+  field grows upward to two lines while it has the focus, over the
+  image's edge, so the image and the buttons never move: its place in the
+  dock is one size).
+* The **tray's button**, with the number of rows the tray has (its room
+  kept at zero).
+
+Each button is one box whatever it says. Moving between cells keeps what
 was entered. The mini-map marks a picked cell with a dot (8px) and a
 noted cell with a bar along its foot (3px), as large as its 20 by 16
-cells hold (two shapes, and each cell's name says
-"picked" and "has a note"). The tray is laid over the viewer (a sheet
-from the foot on a phone, a panel at the side from 700px; the image
-never moves, and the tray's height is its own): each marked cell as a
-row (thumbnail, "Variant · Page", the Picked chip, the note; the row
-goes to its cell, its cross clears it), one optional comment (2,000
-characters), **Discard** and **Send review** (disabled with nothing
-marked and no comment). An image that is no grid's cell has the viewer
-it always had.
+cells hold (two shapes, and each cell's name says "picked" and "has a
+note"); a variant picked whole is one unbroken bar down its column.
+
+The tray is laid over the viewer (a sheet from the foot on a phone, a
+panel at the side from 700px; the image never moves, and the tray's
+height is its own). Its rows (`Review.trayRows`): each variant picked
+whole is one, first ("Calm modern, all 5 pages", the Picked chip); a
+noted page of such a variant is a row of its own with its note and no
+chip; any other page marked is a row ("Variant · Page", the chip if it is
+picked, the note). A row goes to its cell; its cross takes away what the
+row says and no more (a variant's picks, its notes staying; such a page's
+note, its pick staying; else the page). Under them one optional comment
+(2,000 characters), **Discard** and **Send review** (disabled with
+nothing marked and no comment). An image that is no grid's cell has the
+viewer it always had.
+
+**In the thread** each variant's name stands over its column, with its
+pick under it (`Review.gridPick`: "Pick all 5", "2 of 5", "Picked"; the
+same press as the dock's), and a picked page has a ring and a check on
+its thumbnail. A reader who may not review sees the names alone.
 
 The draft is `Page`'s `reviewDrafts` (by the grid's message) and pure
 (`Review.update`). It is kept in this browser until it is sent or
@@ -902,8 +987,9 @@ leaves a draft in this browser**, as it leaves a form's: both are kept
 under the account's id, so another account on this browser never reads
 them, and the same person signing in again finds theirs. Under the
 grid in the thread one quiet line always keeps its room:
-"Open a mock to pick it or leave a note", or "Review in progress: 2
-picked, 1 note", which reopens the viewer's tray.
+"Pick one here, or open a mock to leave a note", or "Review in progress:
+1 variant and 2 pages picked, 1 note" (`Review.tally`), which reopens the
+viewer's tray.
 
 **A draft's id.** A draft carries a random id (`Draft.id`, 128 bits as
 hex, minted by `workspace.js` and handed over as `fresh` with every
@@ -936,7 +1022,9 @@ Send posts `POST threads/:id/grids/:message_id/review` (docs/api.md, "A
 review of a grid"); the answer's message joins the thread, the draft is
 forgotten and the viewer closes. A refusal is said in the tray and the
 draft stays. A sent review is drawn for everyone by `Review.message`:
-the comment, then each item as a row; a row opens the viewer on that
+the comment, then rows as the tray's (`Review.sentRows`): a variant is
+one row, "all 5 pages", when the grid is on the page and every page it
+has was picked; without the grid each page is its own. A row opens the viewer on that
 cell of the grid (the focus comes back to the row), or is a link to the
 image when the grid is on an older page not loaded here; an item whose
 image is gone keeps its names, pick and note and says "The image is
@@ -945,17 +1033,19 @@ gone." Notes and comments are drawn as text, never Markdown or HTML.
 **Keys** (`Review.key`, the review's part of the viewer's table: "The
 image viewer", above): Escape leaves a text
 field first (the words stay, the focus goes to the viewer or the tray),
-then closes the tray, then the viewer; Enter in the note leaves it
+then closes the tray, then a phone's opened map, then the viewer; Enter in the note leaves it
 (never while an input method is composing: `isComposing`, or key code
 229, and then no key in a field is the viewer's); the
 arrows move across the grid only while no text field has the focus and
-the tray is shut (in a field they move the caret); **P** toggles the
-open cell's pick under the same condition, never with Ctrl, Alt or the
-command key (on a grid under review the arrows do nothing with one of
+the tray is shut (in a field they move the caret); **P** picks the whole
+variant or clears its picks, and **Shift+P** just the open page, under
+the same condition (Shift is the key held: Caps Lock changes nothing;
+P held down is one press),
+never with Ctrl, Alt or the command key (on a grid under review the arrows do nothing with one of
 those held either; on any other image, and for a reader who may not
 review, the arrows move with or without them, as they always did). Tab
-stays inside the viewer: its own controls, then the
-dock's; while the tray is open, the tray's alone. While a phone's
+stays inside the viewer: its own controls (of the arrows, those that lead
+somewhere), then the dock's; while the tray is open, the tray's alone. While a phone's
 keyboard is up the viewer is the visual viewport's height (`--av-vh`),
 so the dock sits on the keyboard.
 

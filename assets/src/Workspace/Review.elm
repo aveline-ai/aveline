@@ -1,10 +1,12 @@
 module Workspace.Review exposing
-    ( Draft
+    ( Cleared(..)
+    , Draft
     , Key(..)
     , Mark
     , Msg(..)
     , Pressed
     , Row
+    , Whole(..)
     , canSend
     , cut
     , decodeDraft
@@ -15,6 +17,7 @@ module Workspace.Review exposing
     , encodeDraft
     , enterLeaves
     , goneElsewhere
+    , gridPick
     , isBlank
     , key
     , line
@@ -23,24 +26,32 @@ module Workspace.Review exposing
     , maxNote
     , message
     , noteId
+    , pickAll
     , pressedDecoder
-    , progress
     , resent
     , rows
     , stashGrid
     , stashKey
+    , tally
     , tray
     , trayId
     , trayIds
+    , trayRows
     , update
     , validId
+    , wholeOf
     , withId
     )
 
 {-| A person's review of a mock grid (docs/client.md, "A review of a
-grid"): in the viewer, on a grid's cell, they pick it, write a note on
-it, or both; a tray lists what they marked, takes one comment on the
-whole, and sends it as one message of theirs in the grid's thread.
+grid"): they pick a whole variant, in the viewer or from its name over
+the grid in the thread, or one page of it; write a note on a page; a tray
+lists what they marked, takes one comment on the whole, and sends it as
+one message of theirs in the grid's thread.
+
+A variant picked whole is not kept anywhere: it is one whose every page
+is picked (`wholeOf`), so a draft, a request and a stored review are
+lists of cells, as they were before a variant could be picked at once.
 
 The draft is the page's (`Workspace.Page`'s `reviewDrafts`, one a grid's
 message) and this browser's until it is sent or discarded
@@ -153,10 +164,20 @@ maxMarks =
     24
 
 
+{-| What a tray's row takes away: a page's pick and note, a whole
+variant's picks (its notes stay), or the note of a page of one.
+-}
+type Cleared
+    = Page Int
+    | Picks (List Int)
+    | NoteOf Int
+
+
 type Msg
     = Pick Int
+    | PickAll (List Int)
     | Note Int String
-    | Clear Int
+    | Clear Cleared
     | Comment String
     | Discard
     | Send
@@ -176,7 +197,8 @@ marked mark =
     mark.picked || String.trim mark.note /= ""
 
 
-{-| A pick toggled, a note written, a cell cleared, the comment written,
+{-| A pick toggled, several picked together (all of them, unless they all
+are already: then none; their notes stay either way), a note written, a tray's row cleared, the comment written,
 or the whole discarded. A cell with nothing left on it is forgotten.
 `Send` is the page's to act on.
 -}
@@ -202,6 +224,16 @@ update msg draft =
             in
             set imageId { mark | picked = not mark.picked }
 
+        PickAll ids ->
+            let
+                picked =
+                    not (List.all (\i -> (markOf i draft).picked) ids)
+
+                toggled =
+                    List.filter (\i -> (markOf i draft).picked /= picked) ids
+            in
+            List.foldl (\i d -> update (Pick i) d) draft toggled
+
         Note imageId words ->
             let
                 mark =
@@ -210,8 +242,14 @@ update msg draft =
             -- One line: a pasted line break is a space.
             set imageId { mark | note = words |> String.map oneLine |> cut maxNote }
 
-        Clear imageId ->
+        Clear (Page imageId) ->
             { draft | marks = Dict.remove imageId draft.marks, error = Nothing }
+
+        Clear (Picks ids) ->
+            List.filter (\i -> (markOf i draft).picked) ids |> List.foldl (\i d -> update (Pick i) d) draft
+
+        Clear (NoteOf imageId) ->
+            update (Note imageId "") draft
 
         Comment words ->
             -- A tab is a space: the server takes no tab in a comment.
@@ -278,12 +316,8 @@ type alias Row =
 each page's variants). A mark on an image that is no cell of this grid
 is left out.
 -}
-rows : { g | variants : List String, pages : List String, cells : List { variant : Int, page : Int, imageId : Int } } -> Draft -> List Row
+rows : Cells g -> Draft -> List Row
 rows grid draft =
-    let
-        nameAt names i =
-            List.drop i names |> List.head |> Maybe.withDefault ""
-    in
     grid.cells
         |> List.sortBy (\c -> ( c.page, c.variant ))
         |> List.filterMap
@@ -307,6 +341,127 @@ rows grid draft =
             )
 
 
+{-| A grid, as a review reads it: the names and the cells.
+-}
+type alias Cells g =
+    { g | variants : List String, pages : List String, cells : List { variant : Int, page : Int, imageId : Int } }
+
+
+nameAt : List String -> Int -> String
+nameAt names i =
+    List.drop i names |> List.head |> Maybe.withDefault ""
+
+
+{-| A variant's pages, by their images, down the grid (a missing cell is
+no page of it).
+-}
+variantCells : Cells g -> Int -> List Int
+variantCells grid variant =
+    grid.cells |> List.filter (\c -> c.variant == variant) |> List.sortBy .page |> List.map .imageId
+
+
+{-| The message that picks a whole variant, or clears its picks once all
+of it is picked.
+-}
+pickAll : Cells g -> Int -> Msg
+pickAll grid variant =
+    PickAll (variantCells grid variant)
+
+
+{-| How much of a variant is picked: no page of it, some (how many), or
+all.
+-}
+type Whole
+    = NoneOf
+    | SomeOf Int
+    | AllOf
+
+
+wholeOf : Cells g -> Draft -> Int -> Whole
+wholeOf grid draft variant =
+    let
+        ids =
+            variantCells grid variant
+
+        picked =
+            List.length (List.filter (\i -> (markOf i draft).picked) ids)
+    in
+    if picked == 0 then
+        NoneOf
+
+    else if picked == List.length ids then
+        AllOf
+
+    else
+        SomeOf picked
+
+
+{-| A row of the tray: where it goes, what it says and what its cross
+clears. `key` is its own among the rows.
+-}
+type alias TrayRow =
+    { key : String, imageId : Int, name : String, picked : Bool, note : String, clears : Cleared }
+
+
+{-| What the tray lists: each variant picked whole as one row, first;
+then the other pages marked, in reading order. A note on a page of a
+whole variant is a row of its own under its page's name, and says no pick
+(the variant's row has). Clearing a row takes away what the row says and
+no more: a whole variant's picks, such a page's note, else the page's
+pick and note. A variant of one page is that page.
+-}
+trayRows : Cells g -> Draft -> List TrayRow
+trayRows grid draft =
+    let
+        wholes =
+            List.range 0 (List.length grid.variants - 1)
+                |> List.filterMap
+                    (\v ->
+                        case ( variantCells grid v, wholeOf grid draft v ) of
+                            ( (first :: _ :: _) as ids, AllOf ) ->
+                                Just ( v, first, List.length ids )
+
+                            _ ->
+                                Nothing
+                    )
+
+        inWhole imageId =
+            List.any (\( v, _, _ ) -> List.member imageId (variantCells grid v)) wholes
+
+        whole ( v, first, count ) =
+            { key = "all-" ++ String.fromInt v
+            , imageId = first
+            , name = allOf (nameAt grid.variants v) count
+            , picked = True
+            , note = ""
+            , clears = Picks (variantCells grid v)
+            }
+
+        page r =
+            { key = String.fromInt r.imageId
+            , imageId = r.imageId
+            , name = r.variantName ++ " · " ++ r.pageName
+            , picked = r.picked && not (inWhole r.imageId)
+            , note = r.note
+            , clears =
+                if inWhole r.imageId then
+                    NoteOf r.imageId
+
+                else
+                    Page r.imageId
+            }
+    in
+    List.map whole wholes
+        ++ (rows grid draft |> List.filter (\r -> r.note /= "" || not (inWhole r.imageId)) |> List.map page)
+
+
+{-| A whole variant in words: "Calm modern, all 5 pages".
+-}
+allOf : String -> Int -> String
+allOf name count =
+    name ++ ", all " ++ String.fromInt count ++ " pages"
+
+
 {-| Nothing marked and nothing said: there is no draft to keep.
 -}
 isBlank : Draft -> Bool
@@ -317,38 +472,57 @@ isBlank draft =
 {-| Send is offered once a cell is marked or the comment has a word, and
 not while it is being sent.
 -}
-canSend : List Row -> Draft -> Bool
+canSend : List row -> Draft -> Bool
 canSend marks draft =
     not draft.sending && (marks /= [] || String.trim draft.comment /= "")
 
 
-{-| How far along a draft is, in words: "2 picked, 1 note" (and "a
-comment"); Nothing for a blank one.
+{-| How far along a draft is, in words: "1 variant and 2 pages picked, 1
+note" (and "a comment"); Nothing for a blank one. A variant is counted
+once all of it is picked.
 -}
-progress : List Row -> Draft -> Maybe String
-progress marks draft =
+tally : Cells g -> Draft -> Maybe String
+tally grid draft =
     let
-        picked =
-            List.length (List.filter .picked marks)
+        count one many n =
+            case n of
+                0 ->
+                    Nothing
 
-        notes =
-            List.length (List.filter (\r -> r.note /= "") marks)
+                1 ->
+                    Just ("1 " ++ one)
+
+                _ ->
+                    Just (String.fromInt n ++ " " ++ many)
+
+        ( variants, pages ) =
+            List.range 0 (List.length grid.variants - 1)
+                |> List.map (wholeOf grid draft)
+                |> List.foldl
+                    (\w ( all, some ) ->
+                        case w of
+                            AllOf ->
+                                ( all + 1, some )
+
+                            SomeOf n ->
+                                ( all, some + n )
+
+                            NoneOf ->
+                                ( all, some )
+                    )
+                    ( 0, 0 )
+
+        picked =
+            List.filterMap identity [ count "variant" "variants" variants, count "page" "pages" pages ]
 
         parts =
             List.filterMap identity
-                [ if picked > 0 then
-                    Just (String.fromInt picked ++ " picked")
+                [ if picked == [] then
+                    Nothing
 
                   else
-                    Nothing
-                , if notes == 1 then
-                    Just "1 note"
-
-                  else if notes > 1 then
-                    Just (String.fromInt notes ++ " notes")
-
-                  else
-                    Nothing
+                    Just (String.join " and " picked ++ " picked")
+                , rows grid draft |> List.filter (\r -> r.note /= "") |> List.length |> count "note" "notes"
                 , if String.trim draft.comment /= "" then
                     Just "a comment"
 
@@ -510,7 +684,8 @@ decodeDraft text =
 {-| What a key pressed in the viewer does.
 -}
 type Key
-    = TogglePick
+    = PickWhole
+    | TogglePick
     | Move Int Int
     | LeaveField
     | CloseTray
@@ -529,8 +704,11 @@ down.
     is composing there: then every key is the input method's).
   - The arrows move across the grid only while no text field has the
     focus and the tray is shut: in a field they move the caret.
-  - P toggles the open cell's pick, on a grid a person may review, under
-    the same condition (in a field it is a letter).
+  - P picks the whole variant the viewer is on, or clears its picks
+    (`pickAll`); Shift and P, just the open page. On a grid a person may
+    review, under the same condition (in a field it is a letter). Shift
+    is the key held, not the letter's case: Caps Lock changes nothing.
+    P held down is one press: its repeats do nothing.
 
 Without a review (an image that is no grid's cell, or a reader who may
 not review) this is the viewer as it always was: Escape closes, the
@@ -596,8 +774,12 @@ key state event =
             move 0 1
 
         _ ->
-            if (pressed.key == "p" || pressed.key == "P") && state.reviewing && free then
-                TogglePick
+            if (pressed.key == "p" || pressed.key == "P") && state.reviewing && free && not pressed.repeat then
+                if pressed.shift then
+                    TogglePick
+
+                else
+                    PickWhole
 
             else
                 NoKey
@@ -610,17 +792,17 @@ key state event =
 {-| A key pressed, as the viewer reads it.
 -}
 type alias Pressed =
-    { key : String, tag : String, id : String, held : Bool, composing : Bool }
+    { key : String, tag : String, id : String, held : Bool, shift : Bool, composing : Bool, repeat : Bool }
 
 
 {-| A `keydown` event read: the key, the focused element's tag and id,
-whether Ctrl, Alt or the command key is held, and whether an input
-method is composing (`isComposing`, or the key code 229 some browsers
-give in its place).
+whether Ctrl, Alt or the command key is held, whether Shift is,
+whether an input method is composing (`isComposing`, or the key code 229 some browsers
+give in its place), and whether it is a held key's repeat.
 -}
 pressedDecoder : D.Decoder Pressed
 pressedDecoder =
-    D.map5 Pressed
+    D.map7 Pressed
         (D.field "key" D.string)
         (D.oneOf [ D.at [ "target", "tagName" ] D.string, D.succeed "" ])
         (D.oneOf [ D.at [ "target", "id" ] D.string, D.succeed "" ])
@@ -629,10 +811,12 @@ pressedDecoder =
             (D.oneOf [ D.field "metaKey" D.bool, D.succeed False ])
             (D.oneOf [ D.field "altKey" D.bool, D.succeed False ])
         )
+        (D.oneOf [ D.field "shiftKey" D.bool, D.succeed False ])
         (D.map2 (||)
             (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
             (D.oneOf [ D.field "keyCode" D.int |> D.map ((==) 229), D.succeed False ])
         )
+        (D.oneOf [ D.field "repeat" D.bool, D.succeed False ])
 
 
 {-| On the note field's own `keydown`: succeeds only for an Enter that
@@ -658,11 +842,36 @@ enterLeaves =
 
 
 {-| The dock's controls, in the page's order: Tab walks them after the
-viewer's own.
+viewer's own. The one that picks just this page is there only where it
+does something else than the variant's (`aloneIn`).
 -}
-dockIds : List String
-dockIds =
-    [ "av-viewer-pick", noteId, "av-viewer-tray" ]
+dockIds : Cells { g | variant : Int } -> List String
+dockIds grid =
+    wholeId
+        :: (if aloneIn grid then
+                [ noteId, "av-viewer-tray" ]
+
+            else
+                [ pageId, noteId, "av-viewer-tray" ]
+           )
+
+
+wholeId : String
+wholeId =
+    "av-viewer-whole"
+
+
+pageId : String
+pageId =
+    "av-viewer-pick"
+
+
+{-| The open page is the only one its variant has: to pick the one is to
+pick the other.
+-}
+aloneIn : Cells { g | variant : Int } -> Bool
+aloneIn grid =
+    List.length (variantCells grid grid.variant) < 2
 
 
 {-| The note field's id. It is one line (Enter leaves it), drawn as a
@@ -684,10 +893,10 @@ trayId =
 {-| The tray's controls, in the page's order: while it is open Tab stays
 among them (a disabled one takes no focus).
 -}
-trayIds : List Row -> Draft -> List String
-trayIds marks draft =
+trayIds : List TrayRow -> Draft -> List String
+trayIds listed draft =
     [ "av-tray-x" ]
-        ++ List.concatMap (\r -> [ "av-tray-row-" ++ String.fromInt r.imageId, "av-tray-clear-" ++ String.fromInt r.imageId ]) marks
+        ++ List.concatMap (\r -> [ "av-tray-row-" ++ r.key, "av-tray-clear-" ++ r.key ]) listed
         ++ [ "av-tray-comment" ]
         ++ (if isBlank draft || draft.sending then
                 []
@@ -695,7 +904,7 @@ trayIds marks draft =
             else
                 [ "av-tray-discard" ]
            )
-        ++ (if canSend marks draft then
+        ++ (if canSend listed draft then
                 [ "av-tray-send" ]
 
             else
@@ -703,51 +912,80 @@ trayIds marks draft =
            )
 
 
-{-| Under the open cell: Pick (a toggle whose two states take the same
-box), the note on this cell, and the tray's button with how many cells
-are marked (its room kept at zero).
+{-| Under the open cell: pick the whole variant (`wholeButton`), pick
+just this page (smaller; its two states take the same box), the note on
+this page, and the tray's button with how many rows the tray has (its
+room kept at zero). Where the variant has this page alone the second
+would do what the first does: its room is kept, so nothing moves from one
+variant to the next, and it is gone from a grid none of whose variants
+has two pages.
 -}
-dock : { toMsg : Msg -> msg, openTray : Bool -> msg, trayOpen : Bool } -> { imageId : Int, name : String } -> List Row -> Draft -> Html msg
-dock cfg cell marks draft =
+dock : { toMsg : Msg -> msg, openTray : Bool -> msg, trayOpen : Bool } -> Cells { g | variant : Int, page : Int } -> Int -> Draft -> Html msg
+dock cfg grid imageId draft =
     let
         mark =
-            markOf cell.imageId draft
+            markOf imageId draft
+
+        name =
+            nameAt grid.variants grid.variant ++ " · " ++ nameAt grid.pages grid.page
 
         count =
-            List.length marks
+            List.length (trayRows grid draft)
 
         said =
-            progress marks draft |> Maybe.withDefault "nothing marked yet"
+            tally grid draft |> Maybe.withDefault "nothing marked yet"
+
+        alone =
+            aloneIn grid
+
+        onePagers =
+            List.range 0 (List.length grid.variants - 1) |> List.all (\v -> List.length (variantCells grid v) < 2)
     in
     Html.div [ class "av-viewer-dock" ]
-        [ Html.button
-            [ A.type_ "button"
-            , class "av-review-pick"
-            , classList [ ( "is-on", mark.picked ) ]
-            , id "av-viewer-pick"
-            , A.attribute "aria-pressed"
-                (if mark.picked then
-                    "true"
+        [ wholeButton cfg.toMsg grid draft
+        , if onePagers then
+            Html.text ""
 
-                 else
-                    "false"
+          else
+            Html.button
+                ([ A.type_ "button"
+                 , class "av-review-pick"
+                 , classList [ ( "is-on", mark.picked ), ( "is-spare", alone ) ]
+                 , id pageId
+                 , A.attribute "aria-pressed" (bool mark.picked)
+                 , A.attribute "aria-label" ("Pick just this page, " ++ name)
+
+                 -- Never `disabled`, which would drop the focus it may be
+                 -- holding when the viewer moves on.
+                 , A.attribute "aria-disabled" (bool alone)
+                 ]
+                    ++ (if alone then
+                            [ A.tabindex -1 ]
+
+                        else
+                            [ A.attribute "aria-keyshortcuts" "Shift+P"
+                            , A.attribute "data-tip" "Pick just this page (Shift+P)"
+                            , E.onClick (cfg.toMsg (Pick imageId))
+                            ]
+                       )
                 )
-            , A.attribute "aria-label" ("Pick " ++ cell.name)
-            , A.attribute "aria-keyshortcuts" "P"
-            , A.attribute "data-tip" "Pick this mock (P)"
-            , E.onClick (cfg.toMsg (Pick cell.imageId))
-            ]
-            [ Html.span [ class "av-review-pick-mark", A.attribute "aria-hidden" "true" ] [ Icon.icon "check" Icon.S16 ]
-            , Html.span [ class "av-review-pick-word" ]
-                [ Html.text
+                [ pickCircle
                     (if mark.picked then
-                        "Picked"
+                        AllOf
 
                      else
-                        "Pick"
+                        NoneOf
                     )
+                , Html.span [ class "av-review-pick-word" ]
+                    [ Html.text
+                        (if mark.picked then
+                            "This page"
+
+                         else
+                            "Just this page"
+                        )
+                    ]
                 ]
-            ]
         , -- The field's place in the dock never changes size: on a narrow
           -- screen the field itself grows upward over the image while it
           -- has the focus (two lines), and nothing beside it moves.
@@ -758,17 +996,17 @@ dock cfg cell marks draft =
                 , A.rows 1
                 , A.value mark.note
                 , A.maxlength maxNote
-                , A.placeholder "Note on this mock"
-                , A.attribute "aria-label" ("Note on " ++ cell.name)
+                , A.placeholder "Add a note"
+                , A.attribute "aria-label" ("Note on " ++ name)
                 , A.attribute "aria-multiline" "false"
                 , A.attribute "autocomplete" "off"
                 , A.attribute "enterkeyhint" "done"
-                , E.onInput (\words -> cfg.toMsg (Note cell.imageId words))
+                , E.onInput (\words -> cfg.toMsg (Note imageId words))
 
                 -- One line: Enter leaves the field (`key`) and writes
                 -- no line break.
                 , E.preventDefaultOn "keydown"
-                    (D.map (\_ -> ( cfg.toMsg (Note cell.imageId mark.note), True )) enterLeaves)
+                    (D.map (\_ -> ( cfg.toMsg (Note imageId mark.note), True )) enterLeaves)
                 ]
                 []
             ]
@@ -777,13 +1015,7 @@ dock cfg cell marks draft =
             , class "av-review-open"
             , id "av-viewer-tray"
             , A.attribute "aria-label" ("Your review: " ++ said)
-            , A.attribute "aria-expanded"
-                (if cfg.trayOpen then
-                    "true"
-
-                 else
-                    "false"
-                )
+            , A.attribute "aria-expanded" (bool cfg.trayOpen)
             , A.attribute "aria-controls" trayId
             , A.attribute "data-tip" "Your review"
             , E.onClick (cfg.openTray (not cfg.trayOpen))
@@ -794,44 +1026,140 @@ dock cfg cell marks draft =
         ]
 
 
-{-| The tray, over the viewer (it never moves the image): each cell
-marked as a row (its thumbnail, "Variant · Page", picked or not, the
-note; a tap goes to that cell, the cross clears it), one comment on the
+{-| The dock's large button: the variant's name in its words and under them
+how many pages that is, or how many of them are picked. One box whatever
+it says.
+-}
+wholeButton : (Msg -> msg) -> Cells { g | variant : Int } -> Draft -> Html msg
+wholeButton toMsg grid draft =
+    let
+        name =
+            nameAt grid.variants grid.variant
+
+        total =
+            List.length (variantCells grid grid.variant)
+
+        whole =
+            wholeOf grid draft grid.variant
+
+        pages =
+            pagesOf total
+    in
+    Html.button
+        [ A.type_ "button"
+        , class "av-pick-whole"
+        , classList [ ( "is-on", whole == AllOf ) ]
+        , id wholeId
+        , A.attribute "aria-pressed" (pressedOf whole)
+        , A.attribute "aria-label" ("Pick " ++ name ++ ", " ++ pages)
+        , A.attribute "aria-keyshortcuts" "P"
+        , A.attribute "data-tip" ("Pick " ++ pages ++ " (P)")
+        , E.onClick (toMsg (pickAll grid grid.variant))
+        ]
+        [ pickCircle whole
+        , Html.span [ class "av-pick-whole-words" ]
+            [ Html.span [ class "av-pick-whole-line" ]
+                (if whole == AllOf then
+                    [ Html.span [ class "av-pick-whole-name" ] [ Html.text name ], Html.text "\u{00A0}picked" ]
+
+                 else
+                    [ Html.text "Pick\u{00A0}", Html.span [ class "av-pick-whole-name" ] [ Html.text name ] ]
+                )
+            , Html.span [ class "av-pick-whole-state" ]
+                [ Html.text
+                    (case whole of
+                        SomeOf n ->
+                            String.fromInt n ++ " of " ++ String.fromInt total ++ " pages picked"
+
+                        _ ->
+                            pages
+                    )
+                ]
+            ]
+        ]
+
+
+pagesOf : Int -> String
+pagesOf total =
+    if total == 1 then
+        "1 page"
+
+    else
+        "all " ++ String.fromInt total ++ " pages"
+
+
+{-| `aria-pressed` for a variant: a page or more short of all is "mixed".
+-}
+pressedOf : Whole -> String
+pressedOf whole =
+    case whole of
+        AllOf ->
+            "true"
+
+        SomeOf _ ->
+            "mixed"
+
+        NoneOf ->
+            "false"
+
+
+{-| The mark of a pick: an empty ring, a check for all of it, a dash for
+some.
+-}
+pickCircle : Whole -> Html msg
+pickCircle whole =
+    Html.span
+        [ class "av-pick-circle"
+        , classList [ ( "is-all", whole == AllOf ), ( "is-some", pressedOf whole == "mixed" ) ]
+        , A.attribute "aria-hidden" "true"
+        ]
+        [ Icon.icon "check" Icon.S16 ]
+
+
+bool : Bool -> String
+bool b =
+    if b then
+        "true"
+
+    else
+        "false"
+
+
+{-| The tray, over the viewer (it never moves the image): a row for each
+thing marked (`trayRows`: its thumbnail, "Variant, all 5 pages" or
+"Variant · Page", picked or not, the note; a tap goes to that cell, the
+cross clears it), one comment on the
 whole, and Discard and Send review. Its height is its own, whatever it
 lists, so its buttons never move.
 -}
 tray :
     { toMsg : Msg -> msg, openTray : Bool -> msg, go : Int -> msg, thumb : Int -> Maybe String }
-    -> List Row
+    -> Cells g
     -> Draft
     -> Html msg
-tray cfg marks draft =
+tray cfg grid draft =
     let
-        row r =
-            let
-                name =
-                    r.variantName ++ " · " ++ r.pageName
+        listed =
+            trayRows grid draft
 
-                n =
-                    String.fromInt r.imageId
-            in
-            ( n
+        row r =
+            ( r.key
             , Html.li [ class "av-review-row" ]
                 [ Html.button
                     [ A.type_ "button"
                     , class "av-review-row-go"
-                    , id ("av-tray-row-" ++ n)
-                    , A.attribute "aria-label" ("Go to " ++ name)
+                    , id ("av-tray-row-" ++ r.key)
+                    , A.attribute "aria-label" ("Go to " ++ r.name)
                     , E.onClick (cfg.go r.imageId)
                     ]
-                    (thumbView (cfg.thumb r.imageId) :: rowWords name r.picked r.note False)
+                    (thumbView (cfg.thumb r.imageId) :: rowWords r.name r.picked r.note False)
                 , Html.button
                     [ A.type_ "button"
                     , class "av-review-row-clear"
-                    , id ("av-tray-clear-" ++ n)
-                    , A.attribute "aria-label" ("Remove " ++ name ++ " from your review")
+                    , id ("av-tray-clear-" ++ r.key)
+                    , A.attribute "aria-label" ("Remove " ++ r.name ++ " from your review")
                     , A.attribute "data-tip" "Remove"
-                    , E.onClick (cfg.toMsg (Clear r.imageId))
+                    , E.onClick (cfg.toMsg (Clear r.clears))
                     ]
                     [ Icon.icon "x-mark" Icon.S20 ]
                 ]
@@ -846,7 +1174,8 @@ tray cfg marks draft =
         [ Html.div [ class "av-review-tray-head" ]
             [ Html.h2 [ class "av-review-tray-title" ] [ Html.text "Your review" ]
             , Html.p [ class "av-review-tray-tally", A.attribute "aria-live" "polite" ]
-                [ Html.text (progress marks draft |> Maybe.withDefault "Nothing marked yet") ]
+                -- Not the comment: its field is in view here.
+                [ Html.text (tally grid { draft | comment = "" } |> Maybe.withDefault "Nothing marked yet") ]
             , Html.button
                 [ A.type_ "button"
                 , class "av-viewer-btn"
@@ -857,11 +1186,11 @@ tray cfg marks draft =
                 ]
                 [ Icon.icon "chevron-down" Icon.S24 ]
             ]
-        , if marks == [] then
-            Html.p [ class "av-review-rows is-empty" ] [ Html.text "Pick a mock or write a note on one, and it is listed here." ]
+        , if listed == [] then
+            Html.p [ class "av-review-rows is-empty" ] [ Html.text "Pick a variant or a page, or write a note on one, and it is listed here." ]
 
           else
-            Keyed.ul [ class "av-review-rows" ] (List.map row marks)
+            Keyed.ul [ class "av-review-rows" ] (List.map row listed)
         , Html.label [ class "av-review-comment-label", A.for "av-tray-comment" ] [ Html.text "Overall comment (optional)" ]
         , Html.textarea
             [ class "av-review-comment"
@@ -887,7 +1216,7 @@ tray cfg marks draft =
                 [ A.type_ "button"
                 , class "av-btn-primary"
                 , id "av-tray-send"
-                , A.disabled (not (canSend marks draft))
+                , A.disabled (not (canSend listed draft))
                 , E.onClick (cfg.toMsg Send)
                 ]
                 [ Html.text
@@ -948,8 +1277,54 @@ rowWords name picked note gone =
 -- IN THE THREAD
 
 
+{-| Over a variant's column in the thread, under its name: pick all of it
+from there, or clear its picks. One box whatever it says.
+-}
+gridPick : (Msg -> msg) -> Int -> Cells g -> Draft -> Int -> Html msg
+gridPick toMsg gridMessageId grid draft variant =
+    let
+        total =
+            List.length (variantCells grid variant)
+
+        whole =
+            wholeOf grid draft variant
+    in
+    if total == 0 then
+        Html.span [ class "av-grid-pick is-none", A.attribute "aria-hidden" "true" ] []
+
+    else
+        Html.button
+            [ A.type_ "button"
+            , class "av-grid-pick"
+            , classList [ ( "is-on", whole == AllOf ) ]
+            , id ("av-grid-pick-" ++ String.fromInt gridMessageId ++ "-" ++ String.fromInt variant)
+            , A.attribute "aria-pressed" (pressedOf whole)
+            , A.attribute "aria-label" ("Pick " ++ nameAt grid.variants variant ++ ", " ++ pagesOf total)
+            , E.onClick (toMsg (pickAll grid variant))
+            ]
+            [ pickCircle whole
+            , Html.span []
+                [ Html.text
+                    (case whole of
+                        AllOf ->
+                            "Picked"
+
+                        SomeOf n ->
+                            String.fromInt n ++ " of " ++ String.fromInt total
+
+                        NoneOf ->
+                            if total == 1 then
+                                "Pick"
+
+                            else
+                                "Pick all " ++ String.fromInt total
+                    )
+                ]
+            ]
+
+
 {-| Under a grid in the thread, one quiet line whose room is always
-kept: "Review in progress: 2 picked, 1 note" while this browser holds a
+kept: "Review in progress: 1 variant picked, 1 note" while this browser holds a
 draft (it opens the viewer's tray), else the way in.
 -}
 line : { open : msg, resume : msg } -> Int -> Maybe String -> Html msg
@@ -971,37 +1346,99 @@ line cfg gridMessageId said =
                 , id ("av-review-line-" ++ String.fromInt gridMessageId)
                 , E.onClick cfg.open
                 ]
-                [ Html.span [ class "av-review-line-words" ] [ Html.text "Open a mock to pick it or leave a note" ] ]
+                [ Html.span [ class "av-review-line-words" ] [ Html.text "Pick one here, or open a mock to leave a note" ] ]
+
+
+{-| What a sent review shows, a row each: as the tray's (`trayRows`), a
+variant picked whole is one row, first. Whether it was whole is read from
+the grid where that is on the page (`grid`): every page the variant has
+is an item, picked. Without the grid each page is its own row, as sent.
+`key` is the row's own; `image` the one it opens (Nothing once it is
+gone: a whole variant's is the first still there).
+-}
+sentRows : Maybe (Cells g) -> W.Review -> List { key : String, name : String, picked : Bool, note : String, image : Maybe W.Image }
+sentRows grid review =
+    let
+        pickedOf v =
+            review.items |> List.filter (\i -> i.variant == v && i.picked)
+
+        isWhole v =
+            case grid of
+                Just g ->
+                    let
+                        pages =
+                            g.cells |> List.filter (\c -> c.variant == v) |> List.map .page |> List.sort
+                    in
+                    List.length pages > 1 && List.sort (List.map .page (pickedOf v)) == pages
+
+                Nothing ->
+                    False
+
+        wholes =
+            case grid of
+                Just g ->
+                    List.range 0 (List.length g.variants - 1) |> List.filter isWhole
+
+                Nothing ->
+                    []
+
+        whole v =
+            let
+                items =
+                    pickedOf v
+            in
+            { key = "all-" ++ String.fromInt v
+            , name = allOf (items |> List.head |> Maybe.map .variantName |> Maybe.withDefault "") (List.length items)
+            , picked = True
+            , note = ""
+            , image = items |> List.filterMap .image |> List.head
+            }
+
+        page ( n, i ) =
+            { key = String.fromInt n
+            , name = i.variantName ++ " · " ++ i.pageName
+            , picked = i.picked && not (List.member i.variant wholes)
+            , note = i.note |> Maybe.withDefault ""
+            , image = i.image
+            }
+    in
+    List.map whole wholes
+        ++ (review.items
+                |> List.indexedMap Tuple.pair
+                |> List.filter (\( _, i ) -> i.note /= Nothing || not (List.member i.variant wholes))
+                |> List.map page
+           )
 
 
 {-| A sent review as everyone reads it: the comment if there is one,
-then each item as a row (its thumbnail, "Variant · Page", the Picked
-chip, the note). A row opens the viewer on that cell of the grid
-(`open`, Nothing when the cell is not on the page: then the row is a
-link to the image); once the image is gone the row says so and is no
-control. The words are text, whatever they hold.
+then its rows (`sentRows`: a thumbnail, the name, the Picked chip, the
+note). A row opens the viewer on its cell of the grid (`open`, given the
+row's id for the focus to come back to; Nothing when the cell is not on
+the page: then the row is a link to the image); once the image is gone
+the row says so and is no control. The words are text, whatever they
+hold.
 -}
-message : { open : Int -> Maybe msg, itemId : Int -> String } -> W.Review -> Html msg
-message cfg review =
+message : { open : String -> Int -> Maybe msg, itemId : String -> String } -> Maybe (Cells g) -> W.Review -> Html msg
+message cfg grid review =
     let
-        item n i =
+        item r =
             let
-                name =
-                    i.variantName ++ " · " ++ i.pageName
-
                 words =
-                    rowWords name i.picked (i.note |> Maybe.withDefault "") (i.image == Nothing)
+                    rowWords r.name r.picked r.note (r.image == Nothing)
+
+                itemId =
+                    cfg.itemId r.key
             in
             Html.li [ class "av-review-row" ]
-                [ case i.image of
+                [ case r.image of
                     Just img ->
-                        case cfg.open img.id of
+                        case cfg.open itemId img.id of
                             Just open ->
                                 Html.button
                                     [ A.type_ "button"
                                     , class "av-review-row-go"
-                                    , id (cfg.itemId n)
-                                    , A.attribute "aria-label" ("View " ++ name)
+                                    , id itemId
+                                    , A.attribute "aria-label" ("View " ++ r.name)
                                     , E.onClick open
                                     ]
                                     (thumbView (Just img.url) :: words)
@@ -1009,16 +1446,16 @@ message cfg review =
                             Nothing ->
                                 Html.a
                                     [ class "av-review-row-go"
-                                    , id (cfg.itemId n)
+                                    , id itemId
                                     , A.href img.url
                                     , A.target "_blank"
                                     , A.rel "noopener noreferrer"
-                                    , A.attribute "aria-label" ("Open " ++ name ++ " in a new tab")
+                                    , A.attribute "aria-label" ("Open " ++ r.name ++ " in a new tab")
                                     ]
                                     (thumbView (Just img.url) :: words)
 
                     Nothing ->
-                        Html.div [ class "av-review-row-go is-gone", id (cfg.itemId n) ]
+                        Html.div [ class "av-review-row-go is-gone", id itemId ]
                             (thumbView Nothing :: words)
                 ]
     in
@@ -1035,6 +1472,6 @@ message cfg review =
                     []
 
                 else
-                    [ Html.ul [ class "av-review-rows" ] (List.indexedMap item review.items) ]
+                    [ Html.ul [ class "av-review-rows" ] (List.map item (sentRows grid review)) ]
                )
         )

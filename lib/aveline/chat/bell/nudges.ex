@@ -11,7 +11,8 @@ defmodule Aveline.Chat.Bell.Nudges do
   """
 
   # The bell counts no status, rename, release, doc, skill, logo or photo, nor
-  # who is here: a key that goes with a person is said as `agents`.
+  # who is here or what they are called: a key that goes with a person is
+  # said as `agents`.
   @silent ~w(status thread release doc docs skills logo photo members)
 
   @doc """

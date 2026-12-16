@@ -101,7 +101,12 @@ defmodule AvelineWeb.Workshop.PeopleChatTest do
         |> json_response(200)
 
       assert Enum.map(page["messages"], & &1["aside"]) == [false, false, true]
-      assert Enum.any?(page["people"], &(&1 == %{"id" => member.id, "name" => member.name, "photo" => nil}))
+      # Who is here, as `GET members` says them.
+      assert %{"name" => name, "photo" => nil, "role" => "member", "joined_at_ms" => joined} =
+               Enum.find(page["people"], &(&1["id"] == member.id))
+
+      assert name == member.name and is_integer(joined)
+      assert page["people"] == (member |> signed_in() |> get("/papi/workshop/members") |> json_response(200))["members"]
 
       assert Enum.map(page["reactions"], & &1["reaction"]) ==
                ~w(up down laugh heart fire eyes skull)
@@ -368,6 +373,7 @@ defmodule AvelineWeb.Workshop.PeopleChatTest do
              } = item
 
       assert line == "#{owner.name} left you a note"
+      assert item["by"] == %{"id" => owner.id, "name" => owner.name}
       assert item["path"] == "#{page_base()}/t/#{thread}"
 
       refute Enum.any?(bell_notes(bystander.id), &(&1.subject == "#{thread}"))

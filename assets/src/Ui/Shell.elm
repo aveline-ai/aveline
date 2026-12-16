@@ -33,12 +33,13 @@ unseen.
 
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class, classList, href, id, type_)
-import Html.Events exposing (onClick, onFocus)
+import Html.Events exposing (onClick)
 import Session exposing (Place, Session)
 import Svg
 import Svg.Attributes as SvgAttr
 import Ui.Count as Count
 import Ui.Drawer as Drawer
+import Ui.Focus as Focus
 import Ui.Logo as Logo
 import Ui.Person as Person
 import Ui.Topbar as Topbar
@@ -238,7 +239,7 @@ narrow config frame content =
             ]
         , if frame.drawer then
             Html.aside [ id "drawer", class "av-drawer", attribute "role" "dialog", attribute "aria-modal" "true", attribute "aria-label" "Workspace" ]
-                [ trap (frame.onTrap "account-button")
+                [ Focus.trap (frame.onTrap "account-button")
                 , Drawer.view
                     { pageBase = frame.pageBase
                     , entries = frame.entries
@@ -251,7 +252,7 @@ narrow config frame content =
                     , switcher = switcher config frame "av-drawer-menu"
                     , account = accountButton config frame "av-drawer-menu is-up"
                     }
-                , trap (frame.onTrap "workspace-button")
+                , Focus.trap (frame.onTrap "workspace-button")
                 ]
 
           else
@@ -264,15 +265,6 @@ narrow config frame content =
         , scrim config
         , Html.main_ [ id "page", class "av-page is-chat" ] content
         ]
-
-
-{-| The drawer's focus trap: an edge that, focused (Tab past the last
-control, or Shift-Tab before the first), sends focus round to the other
-end.
--}
-trap : msg -> Html msg
-trap msg =
-    Html.span [ class "av-trap", attribute "tabindex" "0", onFocus msg, attribute "aria-hidden" "true" ] []
 
 
 {-| The workspace switcher: the workspace's logo (Aveline's mark where it

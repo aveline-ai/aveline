@@ -313,5 +313,29 @@ defmodule AvelineWeb.MembersTest do
       assert unknown?(person_post(ctx.ws, ctx.member, "/leave"))
       refute_received %{payload: %{"kind" => "members"}}
     end
+
+    test "a rename is told wherever they are, and nowhere else; the same name, and a refused one, to nobody", ctx do
+      second = workspace(ctx.member, "second")
+      apart = workspace(ctx.owner, "apart")
+      [here, there, elsewhere] = for ws <- [ctx.ws, second, apart], do: "w:" <> ws.id <> ":lobby"
+      for topic <- [here, there, elsewhere], do: AvelineWeb.Endpoint.subscribe(topic)
+      rename = fn name -> signed_in(ctx.member) |> post("/papi/me/username", %{"username" => name}) end
+
+      rename.("wren_renamed") |> ok!()
+      assert_received %{topic: ^here, payload: %{"kind" => "members", "thread_id" => 0}}
+      assert_received %{topic: ^there, payload: %{"kind" => "members"}}
+      refute_received %{event: "activity"}
+      %{"people" => people} = person_get(ctx.ws, ctx.owner, "/") |> ok!()
+      assert Enum.find(people, &(&1["id"] == ctx.member.id))["name"] == "wren_renamed"
+
+      rename.("wren_renamed") |> ok!()
+      assert rename.("ab").status == 422
+      refute_received %{event: "activity"}
+
+      # Ten a minute are told; a name past that is taken all the same.
+      for n <- 1..10, do: rename.("wren_#{n}") |> ok!()
+      for _ <- 1..9, do: assert_received(%{topic: ^here, event: "activity"})
+      refute_received %{topic: ^here, event: "activity"}
+    end
   end
 end
