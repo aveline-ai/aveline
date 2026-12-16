@@ -302,6 +302,11 @@ shrink, so near the foot of the window it is higher up and still whole,
 with nothing measured. Under 600px wide or 500 high it is a sheet at the
 foot of the screen, over a dimmed page.
 
+A long name is cut at the head of the messages, so the role and the time
+keep their places, and whole on the card. Someone who takes another name
+has it at both as it happens (`members`, as above): a message is read with
+the name of that time, and shown with today's (`nameNow`).
+
 The focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
 too) and goes back to the button. Escape or a press beside it closes it;
 so does any other address. Nothing under it moves.

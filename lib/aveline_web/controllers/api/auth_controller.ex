@@ -80,7 +80,12 @@ defmodule AvelineWeb.Api.AuthController do
   def rename(conn, params) do
     result =
       with {:ok, user} <- SignIn.rename(conn.assigns.reader, params) do
-        {:ok, %{user: told(user, user.id, Aveline.Workspaces.places_of(user.id))}}
+        places = Aveline.Workspaces.places_of(user.id)
+
+        if user.username != conn.assigns.reader.username,
+          do: Aveline.Workspaces.Live.tell_renamed(user.id, places)
+
+        {:ok, %{user: told(user, user.id, places)}}
       end
 
     Doors.send_envelope(conn, result)

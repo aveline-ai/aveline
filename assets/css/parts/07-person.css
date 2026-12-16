@@ -40,6 +40,9 @@
   position: relative; display: inline-flex; align-items: center; gap: 7px; min-width: 0; padding: 0; border: 0; border-radius: 6px;
   background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
+/* A long name gives way to the role and the time beside it; the card has it whole. */
+.av-person-btn .av-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-group-head > .av-role, .av-group-head > .av-time { flex: none; white-space: nowrap; }
 .av-person-btn:hover .av-name { text-decoration: underline; }
 .av-person-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @media (pointer: coarse) { .av-person-btn::after { content: ""; position: absolute; inset: -13px -6px -7px; } }
@@ -57,10 +60,10 @@
 }
 .av-person-card:focus { outline: none; }
 .av-person-words { min-width: 0; padding: 0 2px; }
-.av-person-title { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 12px 0 0; font-size: var(--fs-xl); font-weight: 600; color: var(--fg-strong); }
-.av-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.av-person-title .av-role { flex: none; }
-.av-person-fact { margin: 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); line-height: 1.45; color: var(--fg-muted); }
+.av-person-title { margin: 12px 0 0; overflow-wrap: anywhere; line-height: 1.3; font-size: var(--fs-xl); font-weight: 600; color: var(--fg-strong); }
+.av-person-name { margin-right: 8px; }
+.av-person-title .av-role { display: inline-block; white-space: nowrap; vertical-align: 2px; }
+.av-person-fact { margin: 4px 0 0; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.45; color: var(--fg-muted); }
 .av-person-fact + .av-person-fact { margin-top: 0; }
 .av-person-link { display: inline-flex; align-items: center; height: 32px; margin-top: 6px; font-size: var(--fs-body); font-weight: 600; color: var(--link); text-decoration: none; }
 .av-person-link:hover { text-decoration: underline; }
@@ -78,7 +81,6 @@
   }
   .av-person-card .av-av.is-240 { font-size: 56px; }
   .av-person-title { margin-top: 0; }
-  .av-person-fact { white-space: normal; overflow-wrap: anywhere; }
   .av-person-link { height: 44px; margin-top: 0; }
 }
 

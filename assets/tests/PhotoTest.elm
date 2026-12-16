@@ -597,6 +597,15 @@ card =
                         , step (listed 0 people) >> theCard >> Query.has [ text "MEMBER" ]
                         , step (listed 0 (List.filter (\p -> p.id == "sam") people)) >> theCard >> Query.has [ text "No longer in this workspace" ]
                         ]
+        , test "another name is at the head of what they wrote before, and on their open card; who left keeps theirs" <|
+            \_ ->
+                press "kim" "av-person-1" inThread
+                    |> step (listed 0 [ { kim | name = "wilhelmina" } ])
+                    |> Expect.all
+                        [ onPage >> Query.find [ id "av-person-1" ] >> Query.has [ text "wilhelmina", text "W" ]
+                        , theCard >> Query.has [ text "wilhelmina" ]
+                        , onPage >> Query.find [ id "av-person-2" ] >> Query.has [ text "gone" ]
+                        ]
         , test "Escape, a press beside it and another address close it" <|
             \_ ->
                 press "kim" "av-person-1" inThread

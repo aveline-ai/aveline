@@ -2473,7 +2473,7 @@ shownImages model =
                                             "You"
 
                                         else
-                                            p.name
+                                            nameNow model p
 
                             words =
                                 case m.card of
@@ -4521,7 +4521,15 @@ nameOf model p =
         "You"
 
     else
-        p.name
+        nameNow model p
+
+
+{-| What someone here is called now, whatever a message was read with; someone
+no longer here, as they were.
+-}
+nameNow : Model -> { a | id : String, name : String } -> String
+nameNow model p =
+    List.filter (\someone -> someone.id == p.id) model.people |> List.head |> Maybe.map .name |> Maybe.withDefault p.name
 
 
 {-| "Show archived": the Inbox's one switch. Off (every visit starts
@@ -5527,7 +5535,7 @@ personButton model messageId person =
     PersonCard.buttonView
         { open = Maybe.map .from model.card == Just from
         , from = from
-        , person = person
+        , person = { person | name = nameNow model person }
         , src = photoSrc model { id = person.id, photo = Nothing }
         }
         |> Html.map CardMsg
@@ -5538,7 +5546,7 @@ here by their initial.
 -}
 personAv : Person.Size -> Model -> { a | id : String, name : String } -> Html msg
 personAv size model p =
-    Person.view size { id = p.id, name = p.name, src = photoSrc model { id = p.id, photo = Nothing } }
+    Person.view size { id = p.id, name = nameNow model p, src = photoSrc model { id = p.id, photo = Nothing } }
 
 
 {-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).

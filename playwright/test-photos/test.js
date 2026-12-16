@@ -578,6 +578,39 @@ async function main() {
     const atFoot = async () => { const b = await around(bo.page); return b.left === 0 && b.right === b.w && b.bottom === b.h && b.top > 0; };
     check((await atFoot()) && (await bo.page.innerText(card)).includes("OWNER"), "on a phone it is a sheet at the foot of the screen");
     await shoot(bo.page, "15-card-phone");
+
+    // Ann takes the widest name there is: live on bo's page, cut at the head
+    // of what she wrote before, clear of the role and the time, whole on the
+    // card with her role after it.
+    const named = (name) => papi(ann, "POST", "/papi/me/username", { username: name });
+    const wideName = ("W".repeat(24) + id.toUpperCase()).slice(-24);
+    if ((await named(wideName)).status !== 200) throw new Error("FAILED: ann takes another name");
+    const heads = () =>
+      bo.page.evaluate((id) => {
+        const box = (e) => e.getBoundingClientRect();
+        return [...document.querySelectorAll(`.av-group-head:has(.av-person-btn [data-person="${id}"])`)].map((head) => {
+          const [name, role, time] = [".av-name", ".av-role", ".av-time"].map((s) => head.querySelector(s));
+          return { name: name.textContent, apart: box(name).right <= box(role).left && box(role).right <= box(time).left && box(time).right <= innerWidth && box(role).height < 24 && box(time).height < 24 };
+        });
+      }, ann.user.id);
+    const wholeName = () =>
+      bo.page.$eval("#av-person-card", (card) => {
+        const [name, role, b] = [card.querySelector(".av-person-name"), card.querySelector(".av-role"), card.getBoundingClientRect()];
+        const lines = [...name.getClientRects()];
+        const end = lines[lines.length - 1];
+        const chip = role.getBoundingClientRect();
+        const clipped = [name, name.parentElement].some((e) => getComputedStyle(e).overflow !== "visible");
+        return !clipped && [...lines, chip].every((r) => r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom) && (chip.left >= end.right || chip.top >= end.bottom);
+      });
+    await until("her new name, live", async () => (await heads()).every((h) => h.name === wideName) && (await bo.page.innerText(card)).includes(wideName));
+    for (const width of [390, 320]) {
+      await bo.page.setViewportSize({ width, height: 700 });
+      const all = await heads();
+      check(all.length > 0 && all.every((h) => h.apart) && (await wholeName()) && (await fitsAcross(bo.page)), `a name of 24 wide letters at ${width}: clear of the role at the head, whole on the card`);
+      await shoot(bo.page, `15-long-name-${width}`);
+    }
+    if ((await named(ann.user.username)).status !== 200) throw new Error("FAILED: ann takes her name back");
+    await until("her own name again", async () => (await heads()).every((h) => h.name === ann.user.username));
     await bo.page.setViewportSize({ width: 320, height: 568 });
     check((await atFoot()) && (await fitsAcross(bo.page)), "320 wide too");
     await shoot(bo.page, "16-card-320");
