@@ -427,10 +427,14 @@ PNG comes out on white; a save that fails keeps the picture; noise, the
 worst there is, still fits; a save answered after a newer one was heard
 does not bring the older back; five files refused, each in its words, and
 nothing sent; on the phone a finger, two, the drawer, 320 and 844x390;
-the `@` picker; removed, live; a stranger's unknown answer, and someone
-who left shown by their initial, live, as one who joined is by their
-photo. `bin/smokes-for` picks it when
-`lib/aveline/{photos,files}`, `lib/aveline_web/` or `assets/` change.
+the `@` picker; a note in the bell and a doc's history with the photo of
+whose they are; a person's card by a press and by Enter, whole on the
+screen from the last message, moving nothing, the focus kept in it and
+given back, on a phone a sheet (390, 320, 844x390); removed, live, on an
+open card too; a stranger's unknown answer, and someone who left shown by
+their initial, live, and said on their card, as one who joined is by
+their photo. `bin/smokes-for` picks it when `lib/aveline/{photos,files}`,
+`lib/aveline_web/` or `assets/` change.
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

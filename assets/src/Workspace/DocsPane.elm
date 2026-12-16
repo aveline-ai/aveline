@@ -105,6 +105,9 @@ type alias Context =
 
     -- Whether the reader sees this pane: the tab shows, and it is open.
     , seen : Bool
+
+    -- Where a person's photo is read (`Workspace.Page.photoSrc`)
+    , photo : { id : String, photo : Maybe Int } -> Maybe String
     }
 
 
@@ -3407,7 +3410,7 @@ historyView ctx model slug =
                                 , Html.div [ class "av-doc-ver-main" ]
                                     [ Html.p [ class "av-doc-ver-why" ] [ Html.text v.why ]
                                     , Html.p [ class "av-doc-meta" ]
-                                        (byView ctx v.by v.atMs
+                                        ([ Actor.writerSeen ctx.config ctx.photo v.by, Html.text (", " ++ WTime.ago ctx.now v.atMs) ]
                                             ++ (if v.deleted then
                                                     [ Html.text " · deleted" ]
 
@@ -3693,7 +3696,7 @@ mentionsView ctx d =
 
 emptyDoc : Doc
 emptyDoc =
-    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", name = "", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Nothing }
+    { slug = "", title = "", body = "", tags = [], version = 0, latest = 0, orientation = False, deleted = False, why = "", by = { kind = "", id = Nothing, name = "", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Nothing }
 
 
 tagDetail : Context -> Model -> List (Html Msg)

@@ -26,7 +26,6 @@ defmodule Aveline.Workspaces.MemberDoors do
   import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Chat.{Member, Scope}
-  alias Aveline.Chat.Store.Broadcasts
   alias Aveline.SignIn.Secrets
   alias Aveline.Workspaces.{Invite, Live, MemberEvent, MemberRefusal, MemberRules, Members}
 
@@ -162,7 +161,7 @@ defmodule Aveline.Workspaces.MemberDoors do
   def accept_json({scope, name, invite}, user_id, now) do
     case Members.join(scope, invite.id, user_id, now) do
       {:ok, joined_or_in} ->
-        if joined_or_in == :join, do: tell_all(scope)
+        if joined_or_in == :join, do: Live.tell_members(scope)
         role = Aveline.Chat.Store.role(scope, user_id)
 
         {:ok,
@@ -181,13 +180,9 @@ defmodule Aveline.Workspaces.MemberDoors do
 
   defp tell(scope, target, _changed) do
     _told = Live.tell_role_changed(scope.workspace_id, target)
-    tell_all(scope)
+    _told = Live.tell_members(scope)
+    :ok
   end
-
-  # Every open page of the workspace reads who is here again. (Not whoever
-  # just left: their channel asks who they are before it passes this on.)
-  defp tell_all(scope),
-    do: Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "members"}])})
 
   defp member_after(scope, target) do
     case Enum.find(Members.list(scope), &(&1.id == target)) do
@@ -196,7 +191,9 @@ defmodule Aveline.Workspaces.MemberDoors do
     end
   end
 
-  defp member_json(m) do
+  @doc "Someone in the workspace, as its people are told of them (`GET .../members`, and `people` in the chat's answers)."
+  @spec member_json(Aveline.Workspaces.Member.t()) :: Jason.OrderedObject.t()
+  def member_json(m) do
     object([
       {"id", m.id},
       {"name", m.name},

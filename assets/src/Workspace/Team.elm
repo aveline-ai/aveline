@@ -22,6 +22,7 @@ import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Enc
 import Ui.Person as Person
+import Workspace.Api as W
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 import Workspace.Route as Route
@@ -29,13 +30,7 @@ import Workspace.Time as WTime
 
 
 type alias Member =
-    { id : String
-    , name : String
-    , role : String
-    , joinedAt : Int
-    , invitedBy : Maybe String
-    , photo : Maybe Int
-    }
+    W.Someone
 
 
 type alias Event =
@@ -104,7 +99,7 @@ init config owner picked =
 fetch : Config -> Bool -> Cmd Msg
 fetch config owner =
     Cmd.batch
-        [ Api.get config (config.apiBase ++ "/members") (D.field "members" (D.list memberDecoder)) GotMembers
+        [ Api.get config (config.apiBase ++ "/members") (D.field "members" (D.list W.someoneDecoder)) GotMembers
         , if owner then
             Api.get config (config.apiBase ++ "/members/events") (D.field "events" (D.list eventDecoder)) GotEvents
 
@@ -126,17 +121,6 @@ refresh owner model =
 show : Maybe String -> Model -> Model
 show picked model =
     { model | picked = picked, acting = Idle, error = Nothing }
-
-
-memberDecoder : D.Decoder Member
-memberDecoder =
-    D.map6 Member
-        (D.field "id" D.string)
-        (D.field "name" D.string)
-        (D.field "role" D.string)
-        (D.oneOf [ D.field "joined_at_ms" D.int, D.succeed 0 ])
-        (D.oneOf [ D.field "invited_by" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])
-        (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
 
 
 eventDecoder : D.Decoder Event

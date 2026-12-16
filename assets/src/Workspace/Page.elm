@@ -17,6 +17,7 @@ port module Workspace.Page exposing
     , ownPhoto
     , photoAsk
     , photoIs
+    , photoSrc
     , receive
     , refChoices
     , rows
@@ -83,6 +84,7 @@ import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Logo as Logo
+import Workspace.PersonCard as PersonCard
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Review as Review
@@ -312,6 +314,9 @@ type alias Model =
     -- screen; `workspace.js`): the chip and where it is on screen
     , who : Maybe Who
 
+    -- A person's card, open over the thread
+    , card : Maybe PersonCard.Open
+
     -- The `#` picker's threads beyond the list's (the open and archived
     -- ones together, asked once, the first time `#` is typed)
     , refThreads : List Thread
@@ -457,6 +462,7 @@ docsContext model =
     , guard = workspaceGuard
     , keep = workspaceKeep ()
     , seen = model.visible && onDocs model
+    , photo = photoSrc model
     }
 
 
@@ -623,6 +629,7 @@ initPlain config at =
             , refAsked = False
             , refLinks = []
             , who = Nothing
+            , card = Nothing
             , docs = Nothing
             , chat = Q.init
             , formDrafts = Dict.empty
@@ -670,8 +677,9 @@ open at model =
         ( withDocs, docsCmd ) =
             docsFor at opened
     in
-    -- A file dragged over the last one is over no thread now.
-    ( { withDocs | dragging = False, said = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    -- A file dragged over the last one is over no thread now, and a
+    -- person's card is closed.
+    ( { withDocs | dragging = False, said = Nothing, card = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -933,6 +941,8 @@ type
     | RetryReleases
     | GotOlderReleases (Result Api.Error R.Page)
     | Escape
+    | CardMsg PersonCard.Msg
+    | Ignored
     | TypedAt Time.Posix
     | TypingSeen W.Typing Time.Posix
     | TypingTick Time.Posix
@@ -2005,8 +2015,30 @@ updatePage msg model =
             if viewerShown model then
                 closeViewer True model
 
+            else if model.card /= Nothing then
+                update (CardMsg PersonCard.Closed) model
+
             else
                 ( { model | renaming = Nothing, reacting = Nothing, who = Nothing }, Cmd.none, NoOut )
+
+        CardMsg (PersonCard.Pressed person from) ->
+            ( model, PersonCard.place CardMsg Ignored person from, NoOut )
+
+        CardMsg (PersonCard.Placed card) ->
+            ( { model | card = Just card, reacting = Nothing, who = Nothing }, workspaceFocus PersonCard.cardId, NoOut )
+
+        -- The focus back where it was.
+        CardMsg PersonCard.Closed ->
+            ( { model | card = Nothing }
+            , model.card |> Maybe.map (.from >> workspaceFocus) |> Maybe.withDefault Cmd.none
+            , NoOut
+            )
+
+        CardMsg (PersonCard.Wrapped to) ->
+            ( model, workspaceFocus to, NoOut )
+
+        Ignored ->
+            ( model, Cmd.none, NoOut )
 
         Jump ->
             ( { model | below = 0, atBottom = True }, Cmd.batch [ workspaceScroll "smooth", markNewest model ], NoOut )
@@ -4315,7 +4347,7 @@ subscriptions model =
                         )
                 )
 
-          else if model.renaming /= Nothing || model.reacting /= Nothing then
+          else if model.renaming /= Nothing || model.reacting /= Nothing || model.card /= Nothing then
             Browser.Events.onKeyDown
                 (D.field "key" D.string
                     |> D.andThen
@@ -4367,8 +4399,27 @@ view model =
             else
                 []
         , content = contentView model
-        , over = [ whoView model, viewerView model, saidView model.said ]
+        , over = [ whoView model, cardOver model, viewerView model, saidView model.said ]
         }
+
+
+{-| The card of the person pressed (`Workspace.PersonCard`), as they are now.
+-}
+cardOver : Model -> Html Msg
+cardOver model =
+    case model.card of
+        Just open_ ->
+            PersonCard.view
+                { pageBase = model.config.pageBase
+                , zone = model.zone
+                , src = photoSrc model { id = open_.id, photo = Nothing }
+                , here = List.filter (\p -> p.id == open_.id) model.people |> List.head
+                }
+                open_
+                |> Html.map CardMsg
+
+        Nothing ->
+            Html.text ""
 
 
 {-| Why a pin is back as it was, where the board says why a card is: a
@@ -5428,36 +5479,35 @@ rowView model row =
                         [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
 
                      else
-                        [ avatar model g.author
-                        ]
-                            ++ (case g.author of
-                                    -- The AGENT chip comes from the author's
-                                    -- kind alone; a person's name always wears
-                                    -- the role they wrote in, so nobody passes
-                                    -- for an owner or the agent by name. A
-                                    -- builder's name (someone's own agent) goes
-                                    -- before its chip; the deployer's is the
-                                    -- workspace's name for it (Aveline:
-                                    -- every agent is named, decision 12).
-                                    Agent a ->
-                                        [ Html.span [ class "av-name av-agent-name" ]
-                                            [ Html.text
-                                                (case a.id of
-                                                    Just _ ->
-                                                        a.name
+                        (case g.author of
+                            -- The AGENT chip comes from the author's
+                            -- kind alone; a person's name always wears
+                            -- the role they wrote in, so nobody passes
+                            -- for an owner or the agent by name. A
+                            -- builder's name (someone's own agent) goes
+                            -- before its chip; the deployer's is the
+                            -- workspace's name for it (Aveline:
+                            -- every agent is named, decision 12).
+                            Agent a ->
+                                [ Html.span [ class "av-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
+                                , Html.span [ class "av-name av-agent-name" ]
+                                    [ Html.text
+                                        (case a.id of
+                                            Just _ ->
+                                                a.name
 
-                                                    Nothing ->
-                                                        Actor.deployerLabel model.config
-                                                )
-                                            ]
-                                        , Actor.chip Actor.Agent
-                                        ]
+                                            Nothing ->
+                                                Actor.deployerLabel model.config
+                                        )
+                                    ]
+                                , Actor.chip Actor.Agent
+                                ]
 
-                                    Person p ->
-                                        [ Html.span [ class "av-name" ] [ Html.text p.name ]
-                                        , roleChip p.role
-                                        ]
-                               )
+                            Person p ->
+                                [ personButton model (List.head g.messages |> Maybe.map .id |> Maybe.withDefault 0) { id = p.id, name = p.name }
+                                , roleChip p.role
+                                ]
+                        )
                             ++ [ Html.span [ class "av-time" ] [ Html.text (clock model.zone g.at) ] ]
                     )
                 , Html.div [ class "av-group-body" ]
@@ -5465,14 +5515,22 @@ rowView model row =
                 ]
 
 
-avatar : Model -> Author -> Html msg
-avatar model author =
-    case author of
-        Agent _ ->
-            Html.span [ class "av-av is-agent", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S16 ]
-
-        Person p ->
-            personAv Person.S24 model p
+{-| Who wrote a group, at its head: their picture and name, which open their
+card.
+-}
+personButton : Model -> Int -> W.Named -> Html Msg
+personButton model messageId person =
+    let
+        from =
+            PersonCard.fromId messageId
+    in
+    PersonCard.buttonView
+        { open = Maybe.map .from model.card == Just from
+        , from = from
+        , person = person
+        , src = photoSrc model { id = person.id, photo = Nothing }
+        }
+        |> Html.map CardMsg
 
 
 {-| A person as they are shown everywhere (`Ui.Person`): someone no longer

@@ -182,12 +182,12 @@ step msg model =
 
 context : Docs.Context
 context =
-    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True }
+    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True, photo = always Nothing }
 
 
 item : String -> Docs.Item
 item slug =
-    { slug = slug, title = "The " ++ slug, tags = [], version = 1, orientation = slug == "orientation", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, matchedQuestions = [], snippets = [] }
+    { slug = slug, title = "The " ++ slug, tags = [], version = 1, orientation = slug == "orientation", by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0, matchedQuestions = [], snippets = [] }
 
 
 answer : Maybe (List String) -> List String -> Docs.Model -> Docs.Model
@@ -399,7 +399,7 @@ heads : Test
 heads =
     let
         doc =
-            { slug = "a", title = "The a", body = "b", tags = [], version = 2, latest = 2, orientation = False, deleted = False, why = "w", by = { kind = "user", name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Just { at = 0, found = True } }
+            { slug = "a", title = "The a", body = "b", tags = [], version = 2, latest = 2, orientation = False, deleted = False, why = "w", by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0, questions = [], mentions = [], links = [], pinned = Just { at = 0, found = True } }
 
         at route d =
             start DocList

@@ -20,6 +20,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
 | `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial (below) |
+| `assets/src/Workspace/PersonCard.elm` | who someone is, after a press on them in a thread (below) |
 | `assets/src/Photo.elm`, `Photo/Crop.elm`, `assets/js/photo/photo.js`, `picture.js` | the reader's own photo: the dialog (a port module); which square (pure); the browser's half; what a file is by its first bytes (pure) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
 | `assets/src/Workspace/Skills.elm` | Skills: the repository's skills in the rail, Sync, the one picked read as Markdown (below) |
@@ -223,10 +224,11 @@ sent after that is answered. Tests: `NewsTest`,
 
 ## A person's photo (`Ui.Person`, `Photo`)
 
-**Shown.** Every person is drawn by `Ui.Person.view`, at one of six
-sizes: 18 in the thread list, 20 in the `@` picker, 24 in the chat and
-the bar, 32 in Team's list, 40 in the account menu, 96 on a member's
-page. A rounded square holds their photo, else the first letter of their
+**Shown.** Every person is drawn by `Ui.Person.view`, at one of a few
+sizes: 18 in the thread list, 20 in the `@` picker and a doc's history
+(`Actor.writerSeen`), 24 in the chat and the bar, 32 in Team's list, 34 in
+the bell (whose note it is, the entry's `by`), 40 in the account menu, 96
+on a member's page, and as wide as their card. A rounded square holds their photo, else the first letter of their
 name now on one of six colours, picked by the account's id alone
 (`Person.hue`): the same in every workspace, whoever joins or leaves,
 whatever they are called. An agent keeps its round amber mark, so no
@@ -276,11 +278,33 @@ are, the slider, and the keys while the stage has the focus, which it is
 given (arrows, a fifth as far with Shift; `+`, `-`). Save draws the square
 at 512 by 512 and sends it as a JPEG, the quality stepped down until it is
 under 200 KB. While it is sent nothing in it moves; one that fails says so
-and keeps the picture, the focus back on Save; closed by then, it still counts when it is done.
+and keeps the picture, the focus back on Save (it is given up after 70
+seconds, past the server's own 60); closed by then, it still counts when it is done.
 Escape closes the dialog and nothing under it (a phone's drawer stays);
 the focus goes back to the account button.
 
 "Remove photo" asks once, showing what will be there.
+
+## A person's card (`Workspace.PersonCard`)
+
+At the head of someone's messages their picture and name are one button.
+A press on it, or Enter, opens their card: the photo large, their name
+and role here now, since when they are here, who invited them, and "See in
+Team". Someone no longer here: their initial, and "No longer in this
+workspace". The reader's own messages have no such head, and an agent has
+no card.
+
+It is drawn from the page's `people`, so it is whole as it opens, with
+nothing to wait for, and goes on being true while it is open: a photo
+changed, a role, or that they left. It stands beside the picture pressed
+(`Browser.Dom.getElement`, once), pushed there by two empty boxes that
+shrink, so near the foot of the window it is higher up and still whole,
+with nothing measured. Under 600px wide or 500 high it is a sheet at the
+foot of the screen, over a dimmed page.
+
+The focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
+too) and goes back to the button. Escape or a press beside it closes it;
+so does any other address. Nothing under it moves.
 
 ## Every section's frame (`Ui.TwoPane`)
 

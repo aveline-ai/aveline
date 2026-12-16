@@ -5,10 +5,11 @@ and the Connections panel's test said in sentences.
 -}
 
 import Expect
+import Html.Attributes
 import Json.Decode as D
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
-import Test.Html.Selector exposing (class, text)
+import Test.Html.Selector exposing (attribute, class, text)
 import Workspace.Actor as Actor
 import Workspace.Config as Config
 import Workspace.Connections as Connections
@@ -16,7 +17,7 @@ import Workspace.Connections as Connections
 
 writer : String -> Actor.Writer
 writer json =
-    D.decodeString Actor.writerDecoder json |> Result.withDefault { kind = "?", name = "?", role = Nothing, for = Nothing }
+    D.decodeString Actor.writerDecoder json |> Result.withDefault { kind = "?", id = Nothing, name = "?", role = Nothing, for = Nothing }
 
 
 drawn : Actor.Writer -> Query.Single msg
@@ -43,6 +44,32 @@ suite =
             \_ ->
                 drawn (writer """{"kind":"library","id":null,"name":"Aveline"}""")
                     |> Expect.all [ Query.has [ text "Aveline" ], Query.findAll [ class "av-chip-agent" ] >> Query.count (Expect.equal 0), Query.findAll [ class "av-chip-person" ] >> Query.count (Expect.equal 0) ]
+        , test "in a doc's history: a person's picture, or their initial; the agents' own mark; Aveline's none" <|
+            \_ ->
+                let
+                    seen json =
+                        Actor.writerSeen Config.defaults
+                            (\p ->
+                                if p.id == "u1" then
+                                    Just "/photo/3"
+
+                                else
+                                    Nothing
+                            )
+                            (writer json)
+                            |> Query.fromHtml
+
+                    marks n =
+                        Query.findAll [ class "av-av" ] >> Query.count (Expect.equal n)
+                in
+                Expect.all
+                    [ \_ -> seen """{"kind":"user","id":"u1","name":"ann","role_at_write":"owner"}""" |> Expect.all [ Query.has [ class "is-person", attribute (Html.Attributes.src "/photo/3"), text "ann", text "PERSON" ], marks 1 ]
+                    , \_ -> seen """{"kind":"user","id":"u2","name":"bo","role_at_write":"member"}""" |> Expect.all [ Query.has [ class "is-person", text "B" ], Query.hasNot [ class "has-photo" ] ]
+                    , \_ -> seen """{"kind":"builder","id":7,"name":"bo's agent","for":{"id":"u1","name":"ann"}}""" |> Expect.all [ Query.has [ class "is-agent", text "bo's agent" ], Query.hasNot [ class "is-person" ], marks 1 ]
+                    , \_ -> seen """{"kind":"deployer","id":null,"name":"The agent"}""" |> Expect.all [ Query.has [ class "is-agent" ], marks 1 ]
+                    , \_ -> seen """{"kind":"library","id":null,"name":"Aveline"}""" |> marks 0
+                    ]
+                    ()
         , test "a connection's test, said in sentences: reached, over TLS or not, may run, the warnings" <|
             \_ ->
                 Connections.testWords { reachable = True, tls = False, off = Nothing, warnings = [ "The role can call pg_logical_emit_message." ], server = Just "18.6", error = Nothing }

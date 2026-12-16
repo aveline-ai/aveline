@@ -501,12 +501,97 @@ async function main() {
     await shoot(ann.page, "11-picker");
     await ann.page.fill("#av-input", "");
 
+    // ---- The bell and a doc's history.
+    const talk = (who, text) => papi(who, "POST", `/papi/workspaces/${first.slug}/threads/${thread}/messages`, { text });
+    for (const n of [1, 2, 3, 4, 5, 6]) await talk(n % 2 ? ann : bo, `Line ${n}`);
+    const last = (await talk(bo, `@${ann.user.username} have a look`)).json.message.id;
+    await ann.page.waitForSelector(`[data-msg-id='${last}']`);
+    await ann.page.click("#av-bell");
+    const note = `.av-bell-item[data-subject="${thread}"]`;
+    await until("bo's photo in the bell", async () => (await photoOf(ann.page, bo.user.id, 34))?.drawn);
+    check((await ann.page.innerText(note)).includes("left you a note") && (await ann.page.locator(`${note} .av-bell-av`).count()) === 0, "a note in the bell wears the photo of whoever left it");
+    await shoot(ann.page, "12-bell");
+    await ann.page.keyboard.press("Escape");
+    await ann.page.waitForSelector("#av-bell-panel", { state: "detached" });
+    const wrote = await papi(bo, "POST", `/papi/workspaces/${first.slug}/docs`, { title: "Who we are", body: "Two people.", why: "First words", tags: [] });
+    const reader = await ann.ctx.newPage();
+    await reader.goto(`${base}/w/${first.slug}/docs/${wrote.json.doc.slug}/history`);
+    await until("bo's photo in the history", async () => (await photoOf(reader, bo.user.id, 20))?.drawn);
+    check((await reader.locator("#av-doc-ver-1 .av-writer").first().innerText()).includes(bo.user.username), "a doc's history shows it beside their name");
+    await shoot(reader, "13-history");
+    await reader.close();
+
+    // ---- A person's card. The last of bo's messages is at the thread's
+    // foot: the card is whole on the screen all the same.
+    const card = "#av-person-card";
+    const button = (who, id) => who.page.locator(`.av-person-btn:has([data-person="${id}"])`);
+    const bosButton = button(ann, bo.user.id).last();
+    const bosButtonId = await bosButton.getAttribute("id");
+    const around = (page) =>
+      page.evaluate(() => {
+        const b = document.querySelector("#av-person-card").getBoundingClientRect();
+        return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, w: innerWidth, h: innerHeight };
+      });
+    const inside = (b) => b.left >= 0 && b.top >= 0 && b.right <= b.w && b.bottom <= b.h;
+    const places = () => ann.page.$$eval(".av-group, .av-person-btn, #av-input", (els) => els.map((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; }));
+    const laid = await places();
+    await bosButton.locator(".av-name").click();
+    await ann.page.waitForSelector(card);
+    await focusIs(ann.page, "av-person-card");
+    const said1 = await ann.page.innerText(card);
+    check([bo.user.username, "MEMBER", "Here since", `Invited by ${ann.user.username}`].every((w) => said1.includes(w)), "a press on a name opens their card: who, their role, since when, invited by whom");
+    await until("the photo on it", async () => (await photoOf(ann.page, bo.user.id, 240))?.drawn);
+    const spot = await around(ann.page);
+    const face = await bosButton.locator(".av-av").boundingBox();
+    check(inside(spot) && Math.abs(spot.left - (face.x + face.width + 8)) < 1, "beside the picture, all of it on the screen");
+    check(same(await places(), laid), "and nothing under it moved");
+    await shoot(ann.page, "14-card-desktop");
+    await ann.page.keyboard.press("Tab");
+    await focusIs(ann.page, "av-person-team");
+    await ann.page.keyboard.press("Tab");
+    await focusIs(ann.page, "av-person-card");
+    await ann.page.keyboard.press("Shift+Tab");
+    await focusIs(ann.page, "av-person-team");
+    check(true, "Tab stays in it");
+    await ann.page.keyboard.press("Escape");
+    await ann.page.waitForSelector(card, { state: "detached" });
+    await focusIs(ann.page, bosButtonId);
+    check(true, "Escape closes it, the focus back on the button");
+    await ann.page.keyboard.press("Enter");
+    await ann.page.waitForSelector(card);
+    await focusIs(ann.page, "av-person-card");
+    await ann.page.mouse.click(1200, 120);
+    await ann.page.waitForSelector(card, { state: "detached" });
+    await focusIs(ann.page, bosButtonId);
+    check(true, "Enter opens it, a press beside it closes it");
+    await button(ann, bo.user.id).first().locator(".av-av").click();
+    await ann.page.click("#av-person-team");
+    await ann.page.waitForSelector("#av-member-page");
+    check(ann.page.url().endsWith(`/team/${bo.user.id}`) && (await ann.page.locator(card).count()) === 0, "See in Team goes there, the card gone");
+    await ann.page.goto(`${base}/w/${first.slug}/t/${thread}`);
+    await ann.page.waitForSelector(`[data-msg-id='${last}']`);
+
+    // On a phone, a sheet at its foot; on its side too.
+    await button(bo, ann.user.id).last().tap();
+    await bo.page.waitForSelector(card);
+    await until("the photo on the sheet", async () => (await photoOf(bo.page, ann.user.id, 240))?.drawn);
+    const atFoot = async () => { const b = await around(bo.page); return b.left === 0 && b.right === b.w && b.bottom === b.h && b.top > 0; };
+    check((await atFoot()) && (await bo.page.innerText(card)).includes("OWNER"), "on a phone it is a sheet at the foot of the screen");
+    await shoot(bo.page, "15-card-phone");
+    await bo.page.setViewportSize({ width: 320, height: 568 });
+    check((await atFoot()) && (await fitsAcross(bo.page)), "320 wide too");
+    await shoot(bo.page, "16-card-320");
+    await bo.page.setViewportSize({ width: 844, height: 390 });
+    check((await atFoot()) && (await fitsAcross(bo.page)), "and on its side");
+    await shoot(bo.page, "17-card-844x390");
+    await bo.page.setViewportSize({ width: 390, height: 844 });
+
     // ---- Removed: asked once, then the initial, live.
     await openMenu(ann.page);
     await ann.page.click("#account-photo-remove");
     await ann.page.waitForSelector("#photo-dialog");
     check((await ann.page.textContent("#photo-dialog .ph-note")) === "Your initial shows instead, in every workspace.", "Remove photo asks first");
-    await shoot(ann.page, "12-remove");
+    await shoot(ann.page, "19-remove");
     await ann.page.click("#photo-no");
     await ann.page.waitForSelector("#photo-dialog", { state: "detached" });
     check((await ann.page.locator("#account-button img").count()) === 1, "kept, it stays");
@@ -514,6 +599,10 @@ async function main() {
     await ann.page.click("#account-photo-remove");
     await ann.page.click("#photo-yes");
     await ann.page.waitForSelector("#photo-dialog", { state: "detached" });
+    await shows(bo.page, ann.user.id, null, 240);
+    check(true, "on an open card too");
+    await bo.page.touchscreen.tap(195, 120);
+    await bo.page.waitForSelector(card, { state: "detached" });
     await shows(bo.page, ann.user.id, null);
     await shows(boElsewhere, ann.user.id, null, 96);
     check((await ann.page.locator("#account-button img").count()) === 0, "removed: the initial on her button, and live wherever bo sees her");
@@ -565,6 +654,10 @@ async function main() {
     await until("bo home", () => bo.page.locator("#home-notice").count());
     check((await bo.page.textContent("#home-notice")) === "You're no longer a member of that workspace.", "he is off Team too, and his own page goes home with one line");
     check((await ann.page.request.get(base + door)).status() === 404, "and his photo is read through it no more");
+    await button(ann, bo.user.id).last().click();
+    await until("that he left, on his card", async () => (await ann.page.locator(card).allInnerTexts()).join("").includes("No longer in this workspace"));
+    check((await ann.page.locator("#av-person-team").count()) === 0 && (await photoOf(ann.page, bo.user.id, 240)).version === null, "his card says he is no longer here, with his initial");
+    await shoot(ann.page, "18-card-left");
 
     for (const who of [ann, bo, eve]) check(same(who.errors, []), "no script error");
   } finally {

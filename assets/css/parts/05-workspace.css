@@ -999,7 +999,7 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
   background: var(--av-agent); color: var(--av-agent-fg);
 }
-.av-bell-item.is-note .av-bell-av { background: var(--surface-sunken); color: var(--fg-muted); }
+.av-bell-item.is-note > .av-bell-av { background: var(--surface-sunken); color: var(--fg-muted); }
 .av-bell-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .av-bell-line { font-size: 13.5px; line-height: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av-bell-item.is-unread .av-bell-line { font-weight: 800; }

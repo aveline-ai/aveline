@@ -51,6 +51,7 @@ module Workspace.Api exposing
     , react
     , reactionsDecoder
     , rename
+    , someoneDecoder
     , statusEventDecoder
     , threadDecoder
     , typingDecoder
@@ -461,13 +462,16 @@ type alias Named =
     }
 
 
-{-| Someone in the workspace now: whom a message may tag. `photo`: their
-photo's version, if they have one (`Ui.Person`).
+{-| Someone in the workspace now, as `people` and Team's members say them.
+`photo`: their photo's version, if they have one (`Ui.Person`).
 -}
 type alias Someone =
     { id : String
     , name : String
     , photo : Maybe Int
+    , role : String
+    , joinedAt : Int
+    , invitedBy : Maybe String
     }
 
 
@@ -711,10 +715,13 @@ peopleDecoder =
 
 someoneDecoder : Decoder Someone
 someoneDecoder =
-    D.map3 Someone
+    D.map6 Someone
         (D.field "id" D.string)
         (D.field "name" D.string)
         (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "role" D.string, D.succeed "member" ])
+        (D.oneOf [ D.field "joined_at_ms" D.int, D.succeed 0 ])
+        (D.oneOf [ D.field "invited_by" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])
 
 
 shortcutDecoder : Decoder Shortcut
