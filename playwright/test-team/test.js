@@ -112,29 +112,41 @@ async function section(page, key) {
 }
 
 // The page reads the threads again (`cause`); the server answers at once,
-// and the page has the answer when the returned function is called.
+// and the page has the answer when the returned function is called, which
+// then looks (`look`). A list read after that one (a role change asks for
+// it again) is newer and would put right what the late one did, so it is
+// held until the look is done, and waited for: a route taken off with an
+// answer on its way has the answer throw.
 async function lateList(page, slug, cause) {
-  const at = (url) => url.pathname === `/papi/workspaces/${slug}`;
-  let letGo;
-  const gate = new Promise((done) => (letGo = done));
-  let read = 0;
-  let came = 0;
-  const handler = async (route) => {
-    const response = await route.fetch();
-    read += 1;
-    await gate;
-    await route.fulfill({ response });
-    came += 1;
+  const held = () => {
+    let letGo;
+    const gate = new Promise((done) => (letGo = done));
+    return { gate, letGo };
   };
-  await page.route(at, handler);
+  const late = held();
+  const newer = held();
+  let asked = 0;
+  let read = false;
+  let came = false;
+  await page.route((url) => url.pathname === `/papi/workspaces/${slug}`, async (route) => {
+    const first = (asked += 1) === 1;
+    const response = await route.fetch();
+    if (first) read = true;
+    await (first ? late : newer).gate;
+    await route.fulfill({ response });
+    if (first) came = true;
+  });
   await cause();
-  await until("the list to be read", async () => read > 0);
-  return async () => {
-    letGo();
-    await until("the late list", async () => came === read);
-    await page.unroute(at, handler);
+  await until("the list to be read", async () => read);
+  return async (look) => {
+    late.letGo();
+    await until("the late list", async () => came);
     // Two frames: drawn, if it were to be.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await look();
+    newer.letGo();
+    // This route is the page's only one.
+    await page.unrouteAll({ behavior: "wait" });
   };
 }
 
@@ -271,16 +283,14 @@ async function main() {
     await owner.page.click("#av-member-promote");
     await member.page.waitForSelector(`#av-ship-${cardId}`, { timeout: 8000 });
     check(true, "promoted: the member's Ship it appears live");
-    await asMember();
-    check((await member.page.locator(`#av-ship-${cardId}`).count()) === 1, "and a list read before it, come after, does not take it away");
+    await asMember(async () => check((await member.page.locator(`#av-ship-${cardId}`).count()) === 1, "and a list read before it, come after, does not take it away"));
     await shoot(member.page, "05-member-promoted-live");
     await owner.page.waitForSelector("#av-member-demote");
     const asOwner = await lateList(member.page, ws.slug, () => deployer("POST", "/approvals", { thread_id: threadId, title: "A third", body: "b", ref: "a-third" }));
     await owner.page.click("#av-member-demote");
     await until("Ship it to go", async () => (await member.page.locator(`#av-ship-${cardId}`).count()) === 0);
     check(true, "demoted: it goes, live");
-    await asOwner();
-    check((await member.page.locator(`#av-ship-${cardId}`).count()) === 0, "nor does a late one bring it back");
+    await asOwner(async () => check((await member.page.locator(`#av-ship-${cardId}`).count()) === 0, "nor does a late one bring it back"));
 
     // ---- The member's own agent: asked, approved, revealed once, used.
     await member.page.goto(`${base}/w/${ws.slug}/settings`);
