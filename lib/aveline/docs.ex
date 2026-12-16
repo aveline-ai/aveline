@@ -18,6 +18,7 @@ defmodule Aveline.Docs do
       POST docs/:slug/restore            a new version with an old one's words
       POST docs/:slug/move               its tag of one scope replaced (people)
       POST docs/:slug/delete, /undelete  a new version, deleted or not
+      POST docs/:slug/pin, /unpin; doc-views/:slug/pin, /unpin  (people) one's own pin
       GET  doc-tags; POST doc-tags; POST doc-tags/:slug; POST doc-tags/:slug/delete
       GET  orientation                   (agents) the orientation
 
@@ -39,7 +40,7 @@ defmodule Aveline.Docs do
   alias Aveline.Agents.Agent
   alias Aveline.Chat.{AgentCommands, Facts, Limiter, People, Scope, Wire}
   alias Aveline.Chat.Store, as: ChatStore
-  alias Aveline.Docs.{Commands, Json, Links, Refusal, Search, Store, Tallies, Version, Views}
+  alias Aveline.Docs.{Commands, Json, Links, Pins, Refusal, Search, Store, Tallies, Version, Views}
   alias Aveline.Docs.Rules, as: Docs
   alias Aveline.Docs.Store.Tags
 
@@ -144,9 +145,57 @@ defmodule Aveline.Docs do
              {"more", nil},
              {"answers", Json.answers(results)},
              {"matched", matched}
-           ] ++ Json.counts(tally)
+           ] ++ pinned_docs(scope, who, list.cursor == nil) ++ Json.counts(tally)
        )}
     end
+  end
+
+  # ---------- One's own pins ----------
+
+  # The docs a person pinned, all of them, with the first page of any list
+  # of theirs: what the page leads with or marks, there as it first paints.
+  # An agent has no pins and hears nothing of them (no clause but these).
+  defp pinned_docs(scope, {:person, user_id, _}, true),
+    do: Json.pins(scope |> Pins.docs(user_id) |> Enum.map(&Json.item/1))
+
+  defp pinned_docs(_scope, {:person, _, _}, false), do: Json.pins(nil)
+  defp pinned_docs(_scope, {:agent, _}, _first?), do: Json.pins(nil)
+
+  defp pinned_views(scope, {:person, user_id, _}), do: Json.pins(Pins.views(scope, user_id))
+  defp pinned_views(_scope, {:agent, _}), do: Json.pins(nil)
+
+  defp pinned?(scope, {:person, user_id, _}, doc), do: [{"pinned", Pins.doc?(scope, user_id, doc.base_id)}]
+  defp pinned?(_scope, {:agent, _}, _doc), do: []
+
+  @doc """
+  `POST docs/:slug/pin` and `/unpin` (`pin?`; people): one's own pin on a
+  doc, idempotent. A deleted doc cannot be pinned. `{kind, slug, pinned,
+  doc}` (`doc`: its row, when pinned), said to the person's own lobby
+  channels alone (`doc_pinned`).
+  """
+  @spec pin_doc_json(Scope.t(), who(), term(), boolean()) :: answer()
+  def pin_doc_json(scope, {:person, user_id, _}, slug, pin?) do
+    with :ok <- acting(user_id),
+         {:ok, doc} <- find(scope, slug, nil),
+         :ok <- if(pin? and doc.deleted, do: {:error, {:conflict, :deleted}}, else: :ok),
+         :ok <- Pins.set_doc(scope, user_id, doc.base_id, pin?) do
+      pressed(scope, user_id, Json.pressed(:doc, doc.slug, pin?, if(pin?, do: doc)))
+    end
+  end
+
+  @doc "`POST doc-views/:slug/pin` and `/unpin` (people): one's own pin on a view, as a doc's (`doc` null)."
+  @spec pin_view_json(Scope.t(), who(), term(), boolean()) :: answer()
+  def pin_view_json(scope, {:person, user_id, _}, slug, pin?) do
+    with :ok <- acting(user_id),
+         {:ok, view} <- find_view(scope, slug),
+         :ok <- Pins.set_view(scope, user_id, view.slug, pin?) do
+      pressed(scope, user_id, Json.pressed(:view, view.slug, pin?, nil))
+    end
+  end
+
+  defp pressed(scope, user_id, fields) do
+    ChatStore.Broadcasts.announce(scope, {:reader, user_id, "doc_pinned", object(fields)})
+    {:ok, ok(fields)}
   end
 
   # A caller's minute of searches (people and both kinds of agent): the
@@ -258,7 +307,7 @@ defmodule Aveline.Docs do
            {"docs", Enum.map(first ++ page, &Json.item/1)},
            {"more", if(more?, do: cursor_of(List.last(page)))},
            {"answers", []}
-         ] ++ Json.counts(tally)
+         ] ++ pinned_docs(scope, who, list.cursor == nil) ++ Json.counts(tally)
      )}
   end
 
@@ -316,7 +365,7 @@ defmodule Aveline.Docs do
                {"docs", page |> Enum.take(Docs.page()) |> Enum.map(&Json.item/1)},
                {"more", if(length(page) > Docs.page(), do: Integer.to_string(offset + Docs.page()))},
                {"view", Json.view(view)}
-             ] ++ counts
+             ] ++ pinned_docs(scope, who, offset == 0 and column == nil) ++ counts
          )}
       end
     end
@@ -440,7 +489,7 @@ defmodule Aveline.Docs do
 
            {total, counts} ->
              [{"views", Enum.map(all, &Json.listed_view(&1, Map.get(counts, &1.slug, 0)))}, {"total", total}]
-         end
+         end ++ pinned_views(scope, who)
      )}
   end
 
@@ -507,9 +556,12 @@ defmodule Aveline.Docs do
   def get_json(scope, who, slug, v, _section) do
     with :ok <- Store.ensure_orientation(scope),
          {:ok, doc} <- find(scope, slug, v) do
-      {:ok, ok(note(who) ++ [{"doc", Json.doc(doc, mentions(scope, who, doc, v) ++ body_links(scope, who, doc))}])}
+      {:ok, ok(note(who) ++ [{"doc", Json.doc(doc, extra(scope, who, doc, v))}])}
     end
   end
+
+  defp extra(scope, who, doc, v),
+    do: mentions(scope, who, doc, v) ++ body_links(scope, who, doc) ++ pinned?(scope, who, doc)
 
   # Where a doc is mentioned, on people's read of its current version
   # (docs/workshop.md, "Docs in the chat"): one indexed read.
@@ -598,7 +650,7 @@ defmodule Aveline.Docs do
        ok(
          note(who) ++
            [
-             {"doc", Json.history_head(current)},
+             {"doc", Json.history_head(current, pinned?(scope, who, current))},
              {"versions", Enum.map(page, &Json.version/1)},
              {"more", if(more?, do: List.last(page).version)}
            ]

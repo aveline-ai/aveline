@@ -11,7 +11,7 @@ defmodule Aveline.SqlLintTest do
 
   @scoped ~w(agents threads messages files reads aside_tags reactions pins presence releases forms grids
              invites membership_events workspace_logos agent_prefs agent_requests agent_events agent_event_reads
-             skills skill_syncs skill_sync_requests grid_reviews grid_review_items)
+             skills skill_syncs skill_sync_requests grid_reviews grid_review_items doc_pins view_pins)
   @names Enum.join(@scoped, "|")
   @names_table ~r/\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:#{@names})\b/i
 

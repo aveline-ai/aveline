@@ -72,6 +72,12 @@ defmodule AvelineWeb.Api.DocsController do
   def undelete(conn, %{"doc" => slug}),
     do: answer(conn, Docs.delete_json(s(conn), who(conn), slug, conn.body_params, false))
 
+  @spec pin(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def pin(conn, %{"doc" => slug}), do: answer(conn, Docs.pin_doc_json(s(conn), who(conn), slug, true))
+
+  @spec unpin(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def unpin(conn, %{"doc" => slug}), do: answer(conn, Docs.pin_doc_json(s(conn), who(conn), slug, false))
+
   @spec tags(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def tags(conn, _params), do: answer(conn, Docs.tags_json(s(conn), who(conn)))
 
@@ -100,4 +106,10 @@ defmodule AvelineWeb.Api.DocsController do
 
   @spec delete_view(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def delete_view(conn, %{"doc" => slug}), do: answer(conn, Docs.delete_view_json(s(conn), who(conn), slug))
+
+  @spec pin_view(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def pin_view(conn, %{"doc" => slug}), do: answer(conn, Docs.pin_view_json(s(conn), who(conn), slug, true))
+
+  @spec unpin_view(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def unpin_view(conn, %{"doc" => slug}), do: answer(conn, Docs.pin_view_json(s(conn), who(conn), slug, false))
 end

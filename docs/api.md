@@ -161,6 +161,7 @@ is the unknown answer, as one that names nothing.
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
 | `GET docs-board?view=&q=&tag=&rows=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}`; each column's first 20 docs, or as many as `rows` asks: "A board read again", below |
 | `GET doc-views`, `POST doc-views`, `POST doc-views/:view`, `POST doc-views/:view/delete` | `{name, tags?, edited_days?, group_by?, sort?, layout?}` | `{views, total}` (each view with its `count`; `total`, every doc), `{view}`, `{view}`, `{}` |
+| `POST docs/:doc/pin`, `/unpin`, `POST doc-views/:view/pin`, `/unpin` (people) | | `{kind, slug, pinned, doc}` ("Pins of docs and views", below); 409 `pins_full` |
 | `GET orientation` (agents) | | `{note, doc}` |
 
 Agents' answers carrying a doc's words have `note`. Every version
@@ -206,6 +207,26 @@ saw: when the doc's tag of that scope is another by then, nothing is
 written and the answer is 409 `moved`, which says where it is. A deleted
 doc is 409 `deleted`, a tag nobody made 422. Any member may, as they may
 edit a doc. An agent changes a doc's tags with `POST docs/:doc`.
+
+**Pins of docs and views.** A person pins docs and saved views for
+themselves, as they pin threads: idempotent, nobody else is told, and
+**agents have no door to pins and no word of them** (no `pins`, no
+`pinned` in any answer of theirs). The first page of any list of docs a
+person asks for carries `pins`, all the docs they pinned, each the row the
+list would show, so a page that leads with them (or marks them among its
+rows) has them as it first paints; the list's own rows, order and pages are
+as they are without pins, the pinned among them. `GET doc-views` carries
+`pins` too, the slugs. `GET docs/:doc` and its history's `doc` say `pinned`.
+Both are in the order they were pinned, the first first: a doc edited, or a
+view renamed, keeps its place. A pin is on the doc, not on a version
+(`doc_pins`, by the doc's first version). A deleted doc's pin is unseen and
+is back in its place with "Bring it back"; a deleted doc cannot be pinned
+(409 `deleted`). A deleted view's pins go with it (`view_pins`). 30 docs
+and 30 views a person in a workspace at most (`Aveline.Docs.PinRules`): one
+more is 409 `pins_full`, "You can pin 30 docs at most: unpin one first."
+(a deleted doc's does not count). The answer is the pin as it is now, with
+the doc's row when one was pinned (`doc`, else null); the person's other
+tabs hear the same as `doc_pinned`.
 
 **Counts.** A list asked with `counts=1` says how many docs there are,
 whatever its page shows: `total` before the search and the tags (every
@@ -940,7 +961,8 @@ One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
 `activity` (among its kinds: `logo`; `doc` `{slug, version, deleted}`, a
 doc written, by any door; `docs`, a tag or a view written, and not which;
-and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `note`; every
+and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `doc_pinned`
+("Pins of docs and views"), `note`; every
 channel of a person whose role here changed hears `role` `{role}` (or,
 removed, leaves at once: `Aveline.Workspaces.Live`). The
 only event sent up is `typing`. Joining asks a live session, a membership

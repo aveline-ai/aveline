@@ -181,6 +181,9 @@ defmodule AvelineWeb.Router do
     post "/docs/:doc/move", DocsController, :move
     post "/docs/:doc/delete", DocsController, :delete
     post "/docs/:doc/undelete", DocsController, :undelete
+    # One's own pins: people's alone (no agent's door has them).
+    post "/docs/:doc/pin", DocsController, :pin
+    post "/docs/:doc/unpin", DocsController, :unpin
     get "/doc-questions", DocsController, :question_search
     get "/doc-links", DocsController, :links
     get "/doc-tags", DocsController, :tags
@@ -192,6 +195,8 @@ defmodule AvelineWeb.Router do
     post "/doc-views", DocsController, :create_view
     post "/doc-views/:doc", DocsController, :update_view
     post "/doc-views/:doc/delete", DocsController, :delete_view
+    post "/doc-views/:doc/pin", DocsController, :pin_view
+    post "/doc-views/:doc/unpin", DocsController, :unpin_view
 
     # Connections (an owner's writes) and saved queries (docs/api.md, "Queries").
     get "/connections", QueriesController, :connections
