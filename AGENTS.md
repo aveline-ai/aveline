@@ -297,7 +297,7 @@ lib/aveline/boot_config.ex       the production settings, parsed and checked (pu
 lib/aveline/chat/                the Chat (lifted from the Workshop): store (every query scoped), people
                                  and agent_doors (the doors), rules, wire, json, text, image (pure),
                                  forms/, grids/ and reviews/ (rules + store; a review of a
-                                 mock grid), bell/rules, news (every workspace's bell count), limiter, upload_slots,
+                                 mock grid), bell/{rules,nudges}, news (every workspace's bell count), limiter, upload_slots,
                                  presence, scope, member
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
@@ -311,7 +311,8 @@ lib/aveline/skills.ex, skills/   a workspace's skills, sent up by its deployer (
                                  rules, frontmatter, refusal, json (pure); store (scoped); entry, command, plan,
                                  skill, listed, sync, request (the facts)
 lib/aveline/releases.ex          the releases' doors; releases/rules.ex (pure)
-lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel)
+lib/aveline_web/chat/            reply, conn; channels/ (user_socket, workspace_channel, me_channel: an
+                                 account's own, where its bells may have changed)
 lib/aveline/settings.ex          the instance's settings, read at the edge
 lib/aveline/files.ex, files/     where file bytes live (FILE_STORE: database or an S3 bucket): keep/load (the
                                  one place the doors go through); rules, sig_v4, s3_request (pure); s3 and

@@ -1,0 +1,212 @@
+defmodule AvelineWeb.Chat.MeChannelTest do
+  @moduledoc """
+  An account's own channel (docs/api.md, "Live"): told where its bell may
+  have changed, for everything the bell counts and in both directions, by
+  name of the workspace and nothing more; nobody else's, none of a
+  workspace the person is not in, none once signed out.
+  """
+  use AvelineWeb.ChatCase, async: false
+
+  import Phoenix.ChannelTest, except: [connect: 2, connect: 3]
+
+  setup do
+    Aveline.Limiter.reset()
+    owner = account("own")
+    member = account("mem")
+    ws = workspace(owner, "live")
+    member!(ws, member, "member")
+    theirs = workspace(account("oth"), "theirs")
+    key = deployer(ws)
+    %{owner: owner, member: member, ws: ws, theirs: theirs, key: key, thread: thread(ws, key)}
+  end
+
+  defp socket_of(user) do
+    token = Aveline.SignIn.Secrets.token()
+    :ok = Aveline.Accounts.Sessions.create(user.id, Aveline.SignIn.Secrets.hash(token), DateTime.utc_now())
+
+    {:ok, socket} =
+      Phoenix.ChannelTest.connect(AvelineWeb.UserSocket, %{}, connect_info: %{session: %{"token" => token}})
+
+    socket
+  end
+
+  # The channel of `user`, told what it heard as soon as it is asked.
+  defp me(user) do
+    {:ok, _, channel} = subscribe_and_join(socket_of(user), "me", %{})
+    Process.unlink(channel.channel_pid)
+    channel
+  end
+
+  # What the channel says for `act`: the slugs named, or none. Its own timer
+  # may come first, so every hint of the act's is taken.
+  defp looks(channel, act) do
+    act.()
+
+    for _ <- 1..2 do
+      send(channel.channel_pid, :gathered)
+      :sys.get_state(channel.channel_pid)
+    end
+
+    said([]) |> Enum.uniq()
+  end
+
+  defp said(slugs) do
+    receive do
+      %Phoenix.Socket.Message{event: "look", payload: payload} ->
+        assert Map.keys(payload) == ["workspaces"]
+        said(slugs ++ payload["workspaces"])
+    after
+      0 -> slugs
+    end
+  end
+
+  test "each thing the bell counts, as it comes and as it goes", ctx do
+    %{ws: ws, owner: owner, member: member, key: key, thread: thread} = ctx
+    channel = me(member)
+    here = [ws.slug]
+
+    assert looks(channel, fn ->
+             agent_post(ws, key, "/messages", %{"thread_id" => thread, "text" => "News"}) |> ok!()
+           end) ==
+             here
+
+    last = (person_get(ws, member, "/threads/#{thread}") |> ok!())["messages"] |> List.last()
+
+    assert looks(channel, fn ->
+             person_post(ws, member, "/threads/#{thread}/read", %{"message_id" => last["id"]}) |> ok!()
+           end) == here
+
+    assert looks(channel, fn ->
+             person_post(ws, owner, "/threads/#{thread}/messages", %{"text" => "@#{member.name} look"}) |> ok!()
+           end) == here
+
+    assert looks(channel, fn -> person_post(ws, member, "/threads/#{thread}/messages", %{"text" => "Done"}) |> ok!() end) ==
+             here
+
+    mine = (person_get(ws, member, "/threads/#{thread}") |> ok!())["messages"] |> List.last()
+
+    assert looks(channel, fn ->
+             person_post(ws, owner, "/messages/#{mine["id"]}/react", %{"reaction" => "up"}) |> ok!()
+           end) ==
+             here
+
+    assert looks(channel, fn -> person_post(ws, owner, "/threads/#{thread}/archive") |> ok!() end) == here
+  end
+
+  test "an owner's: a card, its answer on another device, and agents' entries, read alone too", ctx do
+    %{ws: ws, owner: owner, member: member, key: key, thread: thread} = ctx
+    channel = me(owner)
+    card_id = fn -> card(ws, key, thread, "deploy-1") end
+    here = [ws.slug]
+    assert looks(channel, fn -> send(self(), {:card, card_id.()}) end) == here
+    assert_received {:card, id}
+
+    assert looks(channel, fn -> person_post(ws, owner, "/messages/#{id}/answer", %{"answer" => "approve"}) |> ok!() end) ==
+             here
+
+    assert looks(channel, fn -> person_post(ws, member, "/agents/requests") |> ok!() end) == here
+
+    %{"items" => items} = person_get(ws, owner, "/bell") |> ok!()
+    entry = Enum.find(items, &(&1["kind"] != "workshop"))
+    read = %{"items" => [%{"subject" => entry["subject"], "at_ms" => entry["latest_ms"]}]}
+    assert looks(channel, fn -> person_post(ws, owner, "/bell/read", read) |> ok!() end) == here
+  end
+
+  test "a person removed: the owners' bells are asked (their agent's key went too)", ctx do
+    channel = me(ctx.owner)
+
+    assert looks(channel, fn ->
+             Phoenix.ConnTest.dispatch(signed_in(ctx.member), @endpoint, :post, papi(ctx.ws) <> "/leave", nil) |> ok!()
+           end) == [ctx.ws.slug]
+  end
+
+  test "what no bell of theirs counts says nothing: another's talk, a tag of somebody else, a pin, a rename", ctx do
+    %{ws: ws, owner: owner, member: member, key: key, thread: thread} = ctx
+    third = account("thi")
+    member!(ws, third, "member")
+    channel = me(member)
+
+    assert looks(channel, fn -> person_post(ws, owner, "/threads/#{thread}/messages", %{"text" => "Hi"}) |> ok!() end) ==
+             []
+
+    assert looks(channel, fn ->
+             person_post(ws, owner, "/threads/#{thread}/messages", %{"text" => "@#{third.name} look"}) |> ok!()
+           end) == []
+
+    assert looks(channel, fn -> person_post(ws, member, "/threads/#{thread}/pin") |> ok!() end) == []
+    assert looks(channel, fn -> agent_post(ws, key, "/threads/#{thread}/title", %{"title" => "New"}) |> ok!() end) == []
+  end
+
+  test "nothing of a workspace they are not in, and of one they were removed from nothing more", ctx do
+    channel = me(ctx.member)
+    assert looks(channel, fn -> thread(ctx.theirs, deployer(ctx.theirs)) end) == []
+
+    say = fn -> agent_post(ctx.ws, ctx.key, "/messages", %{"thread_id" => ctx.thread, "text" => "x"}) |> ok!() end
+    assert looks(channel, say) == [ctx.ws.slug]
+
+    # Removed with a line already gathered: it is not said either.
+    assert looks(channel, fn ->
+             say.()
+             unmember!(ctx.ws, ctx.member)
+           end) == []
+
+    assert looks(channel, say) == []
+    assert Process.alive?(channel.channel_pid)
+  end
+
+  test "a workspace joined since is heard from the next minute's check on", ctx do
+    channel = me(ctx.member)
+    member!(ctx.theirs, ctx.member, "member")
+    send(channel.channel_pid, :recheck)
+    assert looks(channel, fn -> thread(ctx.theirs, deployer(ctx.theirs)) end) == [ctx.theirs.slug]
+  end
+
+  test "signed out: no socket, and an open channel ends with its session, saying nothing", ctx do
+    assert Phoenix.ChannelTest.connect(AvelineWeb.UserSocket, %{}, connect_info: %{session: %{}}) == :error
+
+    assert Phoenix.ChannelTest.connect(AvelineWeb.UserSocket, %{}, connect_info: %{session: %{"token" => ctx.key}}) ==
+             :error
+
+    channel = me(ctx.member)
+    ref = Process.monitor(channel.channel_pid)
+    Aveline.Repo.query!("DELETE FROM sessions WHERE user_id = $1::text::uuid", [ctx.member.id])
+    agent_post(ctx.ws, ctx.key, "/messages", %{"thread_id" => ctx.thread, "text" => "x"}) |> ok!()
+    assert_receive {:DOWN, ^ref, :process, _, _}, 2_000
+    refute_received %Phoenix.Socket.Message{event: "look"}
+  end
+
+  test "whose it is is never the page's to say: no topic names an account", ctx do
+    for topic <- [
+          "me:" <> ctx.owner.id,
+          "u:" <> ctx.owner.id,
+          "user_socket:" <> ctx.owner.id,
+          "reader:#{ctx.ws.id}:#{ctx.owner.id}"
+        ] do
+      assert_raise RuntimeError, ~r/no channel found/, fn -> subscribe_and_join(socket_of(ctx.member), topic, %{}) end
+    end
+
+    {:ok, _, channel} =
+      subscribe_and_join(socket_of(ctx.member), "me", %{"user_id" => ctx.owner.id, "workspaces" => [ctx.theirs.slug]})
+
+    assert channel.assigns.reader == ctx.member.id
+    assert Map.keys(channel.assigns.scopes) == [ctx.ws.id]
+  end
+
+  test "a burst of a hundred lines is a hint at once and one after", ctx do
+    channel = me(ctx.member)
+    for n <- 1..100, do: agent_line(ctx.ws, n)
+    assert_push "look", %{"workspaces" => _}, 1_000
+    for n <- 1..100, do: agent_line(ctx.ws, n)
+    send(channel.channel_pid, :gathered)
+    :sys.get_state(channel.channel_pid)
+    assert_received %Phoenix.Socket.Message{event: "look"}
+    send(channel.channel_pid, :gathered)
+    :sys.get_state(channel.channel_pid)
+    refute_received %Phoenix.Socket.Message{event: "look"}
+  end
+
+  defp agent_line(ws, n) do
+    line = %{"thread_id" => 1, "message_id" => n, "kind" => "text", "author_id" => nil, "tagged" => []}
+    Aveline.Chat.Store.Broadcasts.announce(ws.scope, {:lobby, line})
+  end
+end

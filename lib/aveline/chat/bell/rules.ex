@@ -29,6 +29,12 @@ defmodule Aveline.Chat.Bell.Rules do
   @spec news_bucket(Ecto.UUID.t()) :: Aveline.Limiter.Bucket.t()
   def news_bucket(user_id), do: %Aveline.Limiter.Bucket{key: "news:" <> user_id, limit: 20, window_s: 60}
 
+  @doc "Which workspaces an ask names (`?workspace=a,b`): all without one; none that means nothing."
+  @spec named(term()) :: :all | [String.t()]
+  def named(nil), do: :all
+  def named(slugs) when is_binary(slugs), do: String.split(slugs, ",", trim: true)
+  def named(_other), do: []
+
   @doc "The same list, begun `turn` further on, round and round: each turn another goes first."
   @spec take_turns([item], non_neg_integer()) :: [item] when item: term()
   def take_turns([], _turn), do: []

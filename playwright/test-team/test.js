@@ -18,7 +18,9 @@
 // closed switcher's dot (the phone's menu button's too), the row's badge,
 // the number that workspace's bell says, nothing moved by either; switched
 // to, it is gone, and back again it is there until it is read; a person
-// removed from a workspace with another's page open loses both. The top bar is drawn from 1024
+// removed from a workspace with another's page open loses both. A note the
+// owner leaves the member lights the dot on the member's page elsewhere by
+// itself, and read on another page of theirs it goes by itself. The top bar is drawn from 1024
 // (all six sections in its row, room for the longest names); at 1023, 900
 // and 768 it is the phone's slim bar and drawer. Dark (the one scheme). It throws on the first
 // thing that is wrong.
@@ -470,10 +472,10 @@ async function main() {
     // ---- News in another workspace. The owner reads all there is in the
     // first one, opens it with no other to switch to (nothing is asked),
     // then makes a second and is there as three threads come in the first.
-    const bellOf = async (slug) => (await papi(owner, "GET", `/papi/workspaces/${slug}/bell`)).json;
-    const readAll = async (slug) => {
-      const items = (await bellOf(slug)).items.map((i) => ({ subject: i.subject, at_ms: i.latest_ms }));
-      await papi(owner, "POST", `/papi/workspaces/${slug}/bell/read`, { items });
+    const bellOf = async (slug, who = owner) => (await papi(who, "GET", `/papi/workspaces/${slug}/bell`)).json;
+    const readAll = async (slug, who = owner) => {
+      const items = (await bellOf(slug, who)).items.map((i) => ({ subject: i.subject, at_ms: i.latest_ms }));
+      await papi(who, "POST", `/papi/workspaces/${slug}/bell/read`, { items });
     };
     await readAll(ws.slug);
     let asked = 0;
@@ -575,22 +577,29 @@ async function main() {
         Object.defineProperty(document, "visibilityState", { value: h ? "hidden" : "visible", configurable: true });
         document.dispatchEvent(new Event("visibilitychange"));
       }, hidden);
+    const line = timed.waitForEvent("websocket");
     await timed.goto(`${base}/w/${second.slug}`);
     await timed.waitForSelector("#av-inbox");
     await until("the first ask", async () => (await timed.clock.runFor(1000), answers === 1));
     await until("the next", async () => (await timed.clock.runFor(1000), answers === 2));
     await look(true);
-    await timed.clock.runFor(300000);
-    check(asks === 2, "a hidden tab asks nothing in five minutes");
+    await until("what is on its way to land", async () => answers === asks);
+    const sofar = asks;
+    const hint = (await line).waitForEvent("framereceived", (f) => /"me","look"/.test(String(f.payload)));
     await deployer("POST", "/messages", { title: "Later", text: "Something more." });
+    await hint;
+    await timed.clock.runFor(300000);
+    check(asks === sofar, "a hidden tab asks nothing in five minutes, not for news either");
     await look(false);
-    await until("the ask as it is seen again", async () => answers === 3);
+    await until("the ask as it is seen again", async () => answers === sofar + 1);
     await dot(timed, "#workspace-button").waitFor();
-    check(asks === 3, "seen again, it asks once and shows the dot");
+    check(asks === sofar + 1, "seen again, it asks once and shows the dot");
     await readAll(ws.slug);
+    const menuAsks = timed.waitForRequest((r) => isNews(r) && new URL(r.url()).search === "");
     await timed.click("#workspace-button");
+    await menuAsks;
     await dot(timed, "#workspace-button").waitFor({ state: "detached" });
-    check(asks === 4, "and once as the menu opens: read elsewhere, the dot is gone");
+    check(true, "and of them all as the menu opens: read elsewhere, the dot is gone");
     await timed.close();
 
     // Removed from a workspace while a page of another is open: its badge
@@ -601,6 +610,41 @@ async function main() {
     const again = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/invites`, {})).json;
     const accepted = await papi(member, "POST", `/papi/invites/${again.token}/accept`, {});
     check(accepted.status === 200, "the member has a workspace of their own, and is let into the first again");
+
+    // At once: two pages of theirs left alone, one in each workspace. A
+    // note the owner leaves them in the first reaches the page in the second
+    // within seconds, the menu never touched, and goes as it is read on the
+    // other page.
+    await readAll(ws.slug, member);
+    const apart = await member.ctx.newPage();
+    await apart.setViewportSize({ width: 1280, height: 800 });
+    const asksOf = [];
+    apart.on("request", (r) => isNews(r) && asksOf.push(new URL(r.url()).search));
+    const heard = apart.waitForEvent("websocket").then((socket) => socket.waitForEvent("framereceived", (f) => /"me","phx_reply",\{"status":"ok"/.test(String(f.payload))));
+    const firstNews = apart.waitForResponse((r) => isNews(r.request()));
+    await apart.goto(`${base}/w/${own.slug}`);
+    await heard;
+    await firstNews;
+    const quiet = asksOf.length;
+    const reading = await member.ctx.newPage();
+    await reading.goto(`${base}/w/${ws.slug}`);
+    await reading.waitForSelector("#av-inbox");
+    const told = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/threads`, { text: `@${memberName} this is for you` })).json;
+    const since = Date.now();
+    await dot(apart, "#workspace-button").waitFor({ timeout: 6000 });
+    const took = Date.now() - since;
+    check(took < 6000, `news in another workspace lights the dot by itself (${took} ms)`);
+    check(asksOf.slice(quiet).every((q) => q === `?workspace=${ws.slug}`), `only that workspace was asked about (${asksOf.slice(quiet).join(" ")})`);
+    await apart.click("#workspace-button");
+    check((await badge(apart, ws.slug).innerText()) === String((await bellOf(ws.slug, member)).unread), "and the badge is that workspace's bell");
+    await apart.keyboard.press("Escape");
+    await reading.goto(`${base}/w/${ws.slug}/t/${told.thread.id}`);
+    const read = Date.now();
+    await dot(apart, "#workspace-button").waitFor({ state: "detached", timeout: 8000 });
+    check(true, `read on another page, it goes by itself (${Date.now() - read} ms)`);
+    await reading.close();
+    await apart.close();
+
     await deployer("POST", "/messages", { title: "For everybody", text: "One more." });
     await member.page.goto(`${base}/w/${own.slug}`);
     await dot(member.page, "#workspace-button").waitFor();

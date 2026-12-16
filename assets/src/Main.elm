@@ -33,6 +33,7 @@ import Html exposing (Html)
 import Html.Attributes exposing (class, id)
 import Json.Decode as D
 import News exposing (News)
+import News.Live
 import Page.Home as Home
 import Page.Invite as Invite
 import Page.Login as Login
@@ -764,8 +765,8 @@ newsStep event model =
         News.NoEffect ->
             Cmd.none
 
-        News.Ask n ->
-            Workspaces.news model.session (Result.toMaybe >> News.Answered n >> NewsEvent)
+        News.Ask n slugs ->
+            Workspaces.news model.session slugs (Result.toMaybe >> News.Answered n >> NewsEvent)
 
         News.Wait timer ms ->
             Process.sleep (toFloat ms) |> Task.perform (\_ -> NewsEvent (News.Due timer))
@@ -910,6 +911,7 @@ subscriptions model =
         [ shellKeys model
         , Browser.Events.onResize (\w _ -> Resized w)
         , Browser.Events.onVisibilityChange (\v -> NewsEvent (News.Looked (v == Browser.Events.Visible)))
+        , News.Live.nudges (News.Nudged >> NewsEvent)
         , case model.page of
             WorkspacePage current ->
                 Sub.map (chatMsg current.chat) (Chat.subscriptions current.chat)

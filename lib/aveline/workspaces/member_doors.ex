@@ -25,7 +25,7 @@ defmodule Aveline.Workspaces.MemberDoors do
 
   import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
-  alias Aveline.Chat.{Member, Scope}
+  alias Aveline.Chat.{Member, Scope, Store.Broadcasts}
   alias Aveline.SignIn.Secrets
   alias Aveline.Workspaces.{Invite, Live, MemberEvent, MemberRefusal, MemberRules, Members}
 
@@ -177,9 +177,13 @@ defmodule Aveline.Workspaces.MemberDoors do
 
   defp tell(_scope, _target, %{effect: :unchanged}), do: :ok
 
-  defp tell(scope, target, _changed) do
+  defp tell(scope, target, changed) do
     _told = Live.tell_role_changed(scope.workspace_id, target)
-    :ok
+
+    # Gone, their agent's key went with them, which is in the owners' bells.
+    if changed.to == nil,
+      do: Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "agents"}])}),
+      else: :ok
   end
 
   defp member_after(scope, target) do

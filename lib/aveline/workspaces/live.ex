@@ -19,7 +19,7 @@ defmodule Aveline.Workspaces.Live do
   """
   @spec tell_role_changed(Ecto.UUID.t(), Ecto.UUID.t(), atom()) :: boolean()
   def tell_role_changed(workspace_id, user_id, pubsub \\ Aveline.PubSub) do
-    Phoenix.PubSub.broadcast(pubsub, topic(workspace_id, user_id), :aveline_role_changed) == :ok
+    Phoenix.PubSub.broadcast(pubsub, topic(workspace_id, user_id), {:aveline_role_changed, workspace_id}) == :ok
   rescue
     _ -> false
   catch

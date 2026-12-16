@@ -13,6 +13,7 @@ defmodule AvelineWeb.UserSocket do
   alias AvelineWeb.Plugs.Reader
 
   channel "w:*", AvelineWeb.WorkspaceChannel
+  channel "me", AvelineWeb.MeChannel
 
   @impl true
   def connect(_params, socket, connect_info) do
