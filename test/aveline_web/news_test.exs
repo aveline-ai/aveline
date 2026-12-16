@@ -63,6 +63,25 @@ defmodule AvelineWeb.NewsTest do
     end
   end
 
+  test "only the workspaces named, of those the person is in", ctx do
+    only = fn user, query ->
+      signed_in(user)
+      |> Phoenix.ConnTest.dispatch(@endpoint, :get, "/papi/me/news?" <> query, nil)
+      |> ok!()
+      |> Map.fetch!("workspaces")
+      |> Enum.map(& &1["slug"])
+      |> Enum.sort()
+    end
+
+    both = Enum.sort([ctx.loud.slug, ctx.quiet.slug])
+    assert only.(ctx.owner, "workspace=#{ctx.loud.slug}") == [ctx.loud.slug]
+    assert only.(ctx.owner, "workspace=#{ctx.quiet.slug},#{ctx.loud.slug},#{ctx.theirs.slug},nope") == both
+    assert only.(ctx.member, "workspace=#{ctx.theirs.slug}") == []
+    assert only.(ctx.member, "workspace=") == []
+    assert only.(ctx.member, "workspace[]=#{ctx.loud.slug}") == []
+    assert only.(ctx.owner, "") == both
+  end
+
   test "never stored; the slug and the number, and nothing else", ctx do
     conn = ctx.member |> signed_in() |> ask()
     assert get_resp_header(conn, "cache-control") == ["no-store"]

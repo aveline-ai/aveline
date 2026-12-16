@@ -409,7 +409,9 @@ browser home with one line; news in another workspace: the switcher's dot
 and the row's badge (the number that workspace's bell says), nothing moved
 by either, gone once switched to, there again on leaving, and on a clock of
 the smoke's the ask a minute, none while the tab is hidden; a person
-removed from a workspace with another's page open loses its badge. The lane's server runs `SIGNUP=open` (one
+removed from a workspace with another's page open loses its badge; a note
+left for somebody lights the dot on their page elsewhere by itself within
+seconds, and read on another page of theirs it goes by itself. The lane's server runs `SIGNUP=open` (one
 server a lane; a setting per smoke would need a server per smoke), so the
 sign-up proves the flow and the held link, not an invite-only instance
 (the server's tests do). `bin/smokes-for` picks it when

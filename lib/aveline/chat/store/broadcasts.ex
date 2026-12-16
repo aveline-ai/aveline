@@ -54,7 +54,7 @@ defmodule Aveline.Chat.Store.Broadcasts do
     Phoenix.PubSub.broadcast(
       Aveline.PubSub,
       reader_topic(scope, user_id),
-      {:aveline_reader, event, Json.plain(payload)}
+      {:aveline_reader, scope.workspace_id, event, Json.plain(payload)}
     )
 
     :ok

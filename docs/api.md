@@ -37,7 +37,7 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `GET /papi/me/photo/<version>` | | one's own photo, the image |
 | `POST /papi/workspaces` | `{name, slug?}` | `{workspace: {id, slug, name, role: "owner", logo: null, default: false}}` |
 | `POST /papi/me/default-workspace` | `{slug}` (`null`: none) | `{workspaces}` |
-| `GET /papi/me/news` | | `{workspaces: [{slug, unread}]}` (`no-store`) |
+| `GET /papi/me/news?workspace=` | | `{workspaces: [{slug, unread}]}` (`no-store`) |
 
 `workspaces` are `[{id, slug, name, role, logo, default}]`, role `owner`
 or `member`, by name; `logo` is the workspace's logo's version or null
@@ -57,8 +57,10 @@ for them: the `unread` that workspace's `GET /bell` says, the agents'
 part included (one definition: `Aveline.Chat.People.bell_unread/2`).
 Every one of them is named: `unread` is `null` for one that could not be
 counted this time (not 0: what was known of it still stands), and a
-workspace not named is one the reader is not in. The
-switcher's badges are drawn from it. A person's door only: signed out,
+workspace not named is one the reader is not in. With
+`?workspace=<slug>,<slug>` it counts those alone, of the ones they are in.
+The switcher's badges are drawn from it, as the page is told where to look
+("Live", the topic `me`). A person's door only: signed out,
 and an agent's key, are `401 signed_out`, and `/api` has none.
 
 It costs one workspace's count after another, on one connection: about
@@ -1066,7 +1068,7 @@ One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
 `message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
-`activity` (among its kinds: `logo`; `photo` `{user_id, photo: version | null}`, someone here has another photo or none; `members`, someone joined, left, was removed, or changed role or name, and not who; `doc` `{slug, version, deleted}`, a
+`activity` (among its kinds: `logo`; `photo` `{user_id, photo: version | null}`, someone here has another photo or none; `members`, someone joined, left, was removed, or changed role or name, and not who; `agents`, agents' entries may be new, said too when somebody goes, whose agent's key goes with them; `doc` `{slug, version, deleted}`, a
 doc written, by any door; `docs`, a tag or a view written, and not which;
 and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `doc_pinned`
 ("Pins of docs and views"), `note`; every
@@ -1078,6 +1080,31 @@ in that workspace and (a thread) a thread of it; anyone else is told
 a sign-out drops the account's sockets at once. PubSub topics are per
 workspace (`inbox:<id>`, `reader:<id>:<user>`): one workspace never
 wakes another's agent or rings another's bell.
+
+A message's `activity` line says `tagged`, the ids an aside tags: whose
+bell it rings.
+
+**An account's own channel**, topic `me` (`AvelineWeb.MeChannel`): the
+socket's session says whose it is and the topic names nobody, so there is
+no other account's to ask for. It listens to the lobby (and the reader's
+own lines) of every workspace they are in and pushes one thing, `look`
+`{workspaces: [slug]}`: their bell there may have changed, up or down. Never
+what was said, by whom or in which thread. Which lines those are is
+`Aveline.Chat.Bell.Nudges` (pure): the agent's texts and cards, an aside
+that tags the reader, their own messages and reads, reactions to their
+words, a card answered or withdrawn, a thread archived or back, agents'
+entries, a change of their role; not a status, a rename, a doc, a release, a photo or who is here;
+a kind it does not know counts. Nothing is looked up as a line is said, so
+with nobody connected it costs nothing. Lines are gathered: a hint within
+0.4 s, then one every three seconds at most, and before each the session
+and the memberships are asked again (signed out, the channel ends; removed
+from a workspace, it is named once more, so that its badge goes, and never
+after). A workspace joined since is listened to
+within a minute. Measured with 50 such pages elsewhere, in a workspace of
+1,000 threads and 20,000 messages: 400 posts in 40 s became 700 hints and
+238 asks (not 20,000), none over an account's twenty a minute; the posts'
+p95 was 6.5 ms (6.0 and 7.6 with nobody connected), small queries' 0.5 ms
+(0.6).
 
 ## Agents' API (`/api/workspaces/<slug>/agent/...`, pipeline `:agent`)
 

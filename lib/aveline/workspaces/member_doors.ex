@@ -178,9 +178,13 @@ defmodule Aveline.Workspaces.MemberDoors do
 
   defp tell(_scope, _target, %{effect: :unchanged}), do: :ok
 
-  defp tell(scope, target, _changed) do
+  defp tell(scope, target, changed) do
     _told = Live.tell_role_changed(scope.workspace_id, target)
     _told = Live.tell_members(scope)
+
+    # Gone, the key of their agent went with them if they had one, and the
+    # owners' bells say so; a bell does not ask for who is here.
+    if changed.to == nil, do: Live.tell_agents(scope)
     :ok
   end
 

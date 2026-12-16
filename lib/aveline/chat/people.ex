@@ -551,8 +551,8 @@ defmodule Aveline.Chat.People do
   @doc """
   A new message, said on its thread's channel and on every member's lobby
   of this workspace (`{thread_id, title, message_id, at_ms, kind,
-  author_id, preview}`: enough for a list to count it unread and order
-  itself).
+  author_id, tagged, preview}`: enough for a list to count it unread and
+  order itself; `tagged`, the ids an aside tags, for whose bell it rings).
   """
   @spec announce_message(Scope.t(), map(), map(), String.t() | nil) :: :ok
   def announce_message(scope, thread, message, client_ref) do
@@ -574,6 +574,7 @@ defmodule Aveline.Chat.People do
          {"at_ms", message.inserted_ms},
          {"kind", message.kind},
          {"author_id", author_id(message.author)},
+         {"tagged", message |> Map.get(:tags, []) |> Enum.map(& &1.user_id)},
          {"preview", preview}
        ])}
     )
@@ -828,10 +829,8 @@ defmodule Aveline.Chat.People do
       if event, do: Aveline.Agents.Builders.mark(scope, user_id, event)
       Enum.each(threads, fn {id, at_ms} -> Store.Bell.bell_mark(scope, user_id, id, BellRules.clamp_ms(at_ms)) end)
 
-      case threads |> Enum.map(&elem(&1, 0)) |> Enum.uniq() do
-        [] -> :ok
-        ids -> tell_read(scope, user_id, ids)
-      end
+      ids = threads |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+      if event || ids != [], do: tell_read(scope, user_id, ids)
 
       {:ok, ok([{"unread", bell_unread(scope, user_id)}])}
     end

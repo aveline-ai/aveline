@@ -37,11 +37,16 @@ defmodule AvelineWeb.Api.WorkspaceController do
     end
   end
 
-  @doc "What the reader has to read in each of their workspaces: `{workspaces: [{slug, unread}]}`."
+  @doc "What the reader has to read in each of their workspaces: `{workspaces: [{slug, unread}]}` (`?workspace=a,b`: of those)."
   @spec news(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def news(conn, _params) do
+  def news(conn, params) do
     result =
-      with {:ok, counts} <- Aveline.Chat.News.news(conn.assigns.reader, DateTime.utc_now()) do
+      with {:ok, counts} <-
+             Aveline.Chat.News.news(
+               conn.assigns.reader,
+               DateTime.utc_now(),
+               Aveline.Chat.Bell.Rules.named(params["workspace"])
+             ) do
         {:ok, %{workspaces: counts}}
       end
 
