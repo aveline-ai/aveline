@@ -55,6 +55,7 @@ defmodule Aveline.Docs.Refusal do
           | {:invalid, :move, :shape}
           | {:invalid, :cursor, :format}
           | {:invalid, :offset, :format}
+          | {:invalid, :rows, :format}
           | {:invalid, :column, :no_group | {:not_of, String.t()}}
           | {:invalid, :board, :no_group}
           | {:invalid, :section, :format | :no_headings | {:none, [String.t()]}}
@@ -171,6 +172,7 @@ defmodule Aveline.Docs.Refusal do
 
   def render({:invalid, :cursor, :format}), do: invalid("That is not a cursor.")
   def render({:invalid, :offset, :format}), do: invalid("That is not an offset.")
+  def render({:invalid, :rows, :format}), do: invalid("Rows are a column and how many, as in status:todo:70.")
   def render({:invalid, :column, :no_group}), do: invalid("This view groups by nothing: it has no columns.")
   def render({:invalid, :column, {:not_of, scope}}), do: invalid("A column is a tag of #{scope}, or none.")
   def render({:invalid, :board, :no_group}), do: invalid("This view groups by nothing: it has no board.")

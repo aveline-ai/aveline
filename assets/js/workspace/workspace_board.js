@@ -23,6 +23,10 @@
 // card's link if nothing has it (a card moved to another column is another
 // element, so the one that had it is gone), or to the board when the card
 // is not on it.
+//
+// `data-turn`: it changes with each answer of the server's. What that moves
+// glides from where it was, what is new fades in, and the focus stays with
+// its card (one that changed column is another element).
 
 const HOLD_MS = 300;
 const HOLD_PX = 8;
@@ -32,6 +36,7 @@ const GHOST_PX = 340;
 // How near an edge scrolls, and how fast at it (pixels a second).
 const EDGE_PX = 64;
 const EDGE_SPEED = 900;
+const GLIDE_MS = 260;
 
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -59,11 +64,12 @@ export const columnAt = (columns, side, page, x, y, gap = 12) => {
 
 class WorkspaceBoard extends Element_ {
   static get observedAttributes() {
-    return ["data-focus"];
+    return ["data-turn", "data-focus"];
   }
 
-  attributeChangedCallback(_name, before, now) {
+  attributeChangedCallback(name, before, now) {
     if (before === null || before === now) return;
+    if (name === "data-turn") return this.turned();
     const slug = now.slice(now.indexOf(" ") + 1);
     // Once the whole change is drawn.
     queueMicrotask(() => {
@@ -72,6 +78,32 @@ class WorkspaceBoard extends Element_ {
       const link = this.card(slug)?.querySelector("a");
       if (link) link.focus();
       else this.focus({ preventScroll: true });
+    });
+  }
+
+  // Elm sets this element's attributes before it changes what is in it: the
+  // cards are still where they were, and after the change where they go.
+  turned() {
+    const places = () => new Map([...this.querySelectorAll("[data-card]")].map((el) => [el.dataset.card, { el, box: el.getBoundingClientRect() }]));
+    const seen = ({ box }) => box.height > 0 && box.bottom > 0 && box.top < window.innerHeight && box.right > 0 && box.left < window.innerWidth;
+    const before = places();
+    const on = this.contains(document.activeElement) ? document.activeElement.closest("[data-card]") : null;
+    const button = !!on && document.activeElement.matches("button");
+    queueMicrotask(() => {
+      if (!this.isConnected) return;
+      if (on && !on.isConnected && (!document.activeElement || document.activeElement === document.body))
+        (this.card(on.dataset.card)?.querySelector(button ? "button" : "a") || this).focus({ preventScroll: true });
+      if (calm() || this.hand?.ghost) return;
+      for (const [slug, now] of places()) {
+        const was = before.get(slug);
+        if (!seen(now) && !(was && seen(was))) continue;
+        const quick = { duration: GLIDE_MS, easing: "ease-out" };
+        if (!was || was.box.height === 0) now.el.animate([{ opacity: 0 }, { opacity: 1 }], quick);
+        else if (now.box.height > 0) {
+          const [dx, dy] = [was.box.left - now.box.left, was.box.top - now.box.top];
+          if (Math.abs(dx) + Math.abs(dy) > 1) now.el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], quick);
+        }
+      }
     });
   }
 

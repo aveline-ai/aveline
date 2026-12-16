@@ -4,18 +4,22 @@ module Workspace.Views exposing
     , Msg(..)
     , View
     , all
+    , behind
     , boardOf
     , boardView
     , current
     , failed
     , formView
+    , hear
     , init
     , isBoard
     , learn
+    , look
     , moved
     , moving
     , overBoard
     , refresh
+    , rowsOf
     , saveAs
     , settled
     , show
@@ -42,10 +46,12 @@ import Html.Events as E
 import Html.Keyed as Keyed
 import Json.Decode as D
 import Json.Encode as Enc
+import Process
 import Set exposing (Set)
 import Task
 import Workspace.Board as Board exposing (Board, Card, Desk, Rules)
 import Workspace.Config exposing (Config)
+import Workspace.Follow as Follow exposing (Follow)
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Route as Route exposing (DocsAt(..))
@@ -53,7 +59,12 @@ import Workspace.TagFilter as TagFilter exposing (Key(..))
 
 
 type alias Context =
-    { config : Config, now : Int }
+    { config : Config
+    , now : Int
+
+    -- Whether the Docs are what the reader sees.
+    , seen : Bool
+    }
 
 
 type alias View =
@@ -110,6 +121,11 @@ type alias Model =
     -- card whose Move to is open; the card the focus goes with, by a
     -- number each time (`<av-board data-focus>`).
     , desk : Desk
+
+    -- What others wrote since it was asked for; and whether the views are
+    -- to be asked again once nothing is going on at it.
+    , follow : Follow
+    , later : Bool
     , menu : Maybe MoveMenu
     , focus : ( Int, String )
     , open : Set String
@@ -144,8 +160,9 @@ type Msg
     | MoveTo String
     | CloseMove
     | CloseSaid Bool
-    | Moved String (Result Api.Error Card)
+    | Moved String (Result Api.Error ( Card, Int ))
     | BoardAgain String Int (Result Api.Error Board)
+    | Due Int
     | Idle
     | Name String
     | ToggleTag String
@@ -163,7 +180,7 @@ type Msg
 
 init : Context -> ( Model, Cmd Msg )
 init ctx =
-    ( { views = Waiting, total = Nothing, board = Waiting, desk = Board.desk, menu = Nothing, focus = ( 0, "" ), open = Set.empty, paging = Dict.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
+    ( { views = Waiting, total = Nothing, board = Waiting, desk = Board.desk, follow = Follow.start, later = False, menu = Nothing, focus = ( 0, "" ), open = Set.empty, paging = Dict.empty, form = Nothing, kept = [], offered = Nothing, saves = 0 }, refresh ctx )
 
 
 {-| The views and their counts, asked again.
@@ -288,6 +305,26 @@ boardPath ctx slug =
     ctx.config.apiBase ++ "/docs-board?view=" ++ slug
 
 
+{-| As many rows of each column as are here (`Board.asFar`).
+-}
+rowsOf : Model -> String
+rowsOf model =
+    case model.board of
+        Got b ->
+            case Board.asFar b of
+                [] ->
+                    ""
+
+                some ->
+                    "&rows=" ++ (List.map (\( tag, n ) -> String.replace ":" "%3A" tag ++ "%3A" ++ String.fromInt n) some |> String.join ",")
+
+        Waiting ->
+            ""
+
+        Failed _ ->
+            ""
+
+
 uncounted : View -> View
 uncounted v =
     { v | count = Nothing }
@@ -300,6 +337,20 @@ fills one in: the next New view starts blank).
 -}
 show : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
 show ctx at model =
+    let
+        ( shown, cmd ) =
+            showAt ctx at { model | follow = Follow.read model.follow }
+    in
+    if model.follow.other then
+        -- Something was heard with no board to see it: the views may be old.
+        ( shown, Cmd.batch [ cmd, refresh ctx ] )
+
+    else
+        ( shown, cmd )
+
+
+showAt : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
+showAt ctx at model =
     case at of
         DocView slug layout ->
             if isBoard model slug layout then
@@ -330,6 +381,7 @@ leftAlone unseen d =
         | hand = Board.Still
         , landed = Set.empty
         , stale = d.moves /= []
+        , asking = False
         , turn = d.turn + 1
         , said =
             if unseen then
@@ -345,6 +397,76 @@ leftAlone unseen d =
 away : Model -> Model
 away model =
     { model | board = Waiting, desk = leftAlone (model.board == Waiting) model.desk, menu = Nothing }
+
+
+{-| What following goes by at this address. Views that did not come may
+make it a board.
+-}
+sight : Context -> DocsAt -> Model -> Follow.At
+sight ctx at model =
+    let
+        ( board, wanted ) =
+            case at of
+                DocView slug layout ->
+                    ( isBoard model slug layout, failed model /= Nothing )
+
+                _ ->
+                    ( False, False )
+    in
+    { reader = ctx.config.reader.name
+    , seen = ctx.seen && (board || wanted)
+    , asking = model.desk.asking || (board && model.board == Waiting)
+    }
+
+
+{-| Something was written in the workspace: a board up is asked for again,
+soon, and else once there is one.
+-}
+hear : Context -> DocsAt -> Follow.Heard -> Model -> ( Model, Cmd Msg )
+hear ctx at heard model =
+    waits model (Follow.hear (sight ctx at model) heard model.follow)
+
+
+{-| The page is seen again.
+-}
+look : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
+look ctx at model =
+    waits model (Follow.wake (sight ctx at model) model.follow)
+
+
+{-| An ask of the server's failed: it is asked again after a while.
+-}
+retry : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
+retry ctx at model =
+    waits model (Follow.failed (sight ctx at model) model.follow)
+
+
+waits : Model -> ( Follow, Maybe Float ) -> ( Model, Cmd Msg )
+waits model ( follow_, wait ) =
+    ( { model | follow = follow_ }
+    , case wait of
+        Just ms ->
+            Process.sleep ms |> Task.perform (always (Due follow_.turn))
+
+        Nothing ->
+            Cmd.none
+    )
+
+
+{-| Whether the board was asked for again after more than docs changed, so
+the tags are old too.
+-}
+behind : Model -> Model -> Bool
+behind before now =
+    before.follow.other && not now.follow.other
+
+
+{-| Nothing in the hand, no menu open and no move unanswered: what others
+changed may be drawn.
+-}
+free : Model -> Bool
+free model =
+    model.desk.moves == [] && model.desk.hand == Board.Still && model.menu == Nothing
 
 
 {-| Whether a move made here is not answered yet.
@@ -458,14 +580,12 @@ send ctx model =
             Api.post ctx.config
                 (ctx.config.apiBase ++ "/docs/" ++ m.card.slug ++ "/move")
                 (Enc.object [ ( "from", tagOr m.from ), ( "to", tagOr m.to ) ])
-                (D.field "doc" cardDecoder)
+                (D.field "doc" (D.map2 Tuple.pair cardDecoder (D.oneOf [ D.field "version" D.int, D.succeed 0 ])))
                 (Moved m.card.slug)
 
-        idle =
-            d.stale && moves == [] && d.hand == Board.Still && model.menu == Nothing
-
         again =
-            if idle then
+            -- One at a time: what is heard while it is asked is asked after.
+            if d.stale && not d.asking && free model then
                 drawn model |> Maybe.map .slug
 
             else
@@ -481,13 +601,23 @@ send ctx model =
                 _ ->
                     ( [], model.paging )
     in
-    ( { model | desk = { d | moves = moves, stale = d.stale && again == Nothing }, paging = paging }
+    ( { model
+        | desk = { d | moves = moves, stale = d.stale && again == Nothing, asking = d.asking || again /= Nothing }
+        , paging = paging
+        , later = model.later && not (free model)
+      }
     , Cmd.batch
         (List.map post now
             ++ pages
+            ++ (if model.later && free model then
+                    [ refresh ctx ]
+
+                else
+                    []
+               )
             ++ (case again of
                     Just slug ->
-                        [ Api.get ctx.config (boardPath ctx slug) (boardDecoder slug) (BoardAgain slug d.turn) ]
+                        [ Api.get ctx.config (boardPath ctx slug ++ rowsOf model) (boardDecoder slug) (BoardAgain slug d.turn) ]
 
                     Nothing ->
                         []
@@ -593,16 +723,25 @@ formOf view =
 
 
 {-| The views as they are now (`next`). An address that came before them
-is shown now; a view as it was is left alone (its board is up already).
+is shown now; a view as it was is left alone (its board is up already). A
+board up whose view was changed stays, and is asked for again, unless it
+is grouped by another scope now; under the hand, the views it goes by stay
+too, and are asked for again after.
 -}
 arrived : Context -> DocsAt -> Model -> Model -> ( Model, Cmd Msg, Maybe String )
 arrived ctx at next model =
     let
         ( shown, cmd ) =
             case at of
-                DocView slug _ ->
+                DocView slug layout ->
                     if same slug model next then
                         ( next, Cmd.none )
+
+                    else if drawn model /= Nothing && not (free model) then
+                        ( { model | later = True }, Cmd.none )
+
+                    else if drawn model /= Nothing && isBoard next slug layout && (rulesOf model slug).scope == (rulesOf next slug).scope then
+                        next.desk |> (\d -> send ctx { next | desk = { d | stale = True } })
 
                     else
                         show ctx at next
@@ -747,27 +886,26 @@ update ctx at msg model =
             case ( result, model.views ) of
                 ( Err _, Got _ ) ->
                     -- The ones we have stay.
-                    ( model, Cmd.none, Nothing )
+                    retry ctx at model |> still
 
                 ( Err e, _ ) ->
-                    ( { model | views = Failed (Api.errorMessage e) }, Cmd.none, Nothing )
+                    retry ctx at { model | views = Failed (Api.errorMessage e) } |> still
 
                 ( Ok ( views, total ), _ ) ->
                     arrived ctx at { model | views = Got views, total = total } model
 
         GotBoard slug result ->
             if boardAt at == Just slug then
-                send ctx
-                    { model
-                        | board =
-                            case result of
-                                Ok b ->
-                                    Got b
+                let
+                    d =
+                        model.desk |> (\desk -> { desk | asking = False })
+                in
+                case result of
+                    Ok b ->
+                        send ctx { model | board = Got b, desk = d } |> still
 
-                                Err e ->
-                                    Failed (Api.errorMessage e)
-                    }
-                    |> still
+                    Err e ->
+                        retry ctx at { model | board = Failed (Api.errorMessage e), desk = { d | stale = False } } |> still
 
             else
                 -- Another's by now.
@@ -810,7 +948,15 @@ update ctx at msg model =
                                     send ctx { model | paging = Dict.insert tag False model.paging } |> still
 
                                 else
-                                    ( { model | paging = Dict.remove tag model.paging, board = Got (Board.paged tag page b) }, Cmd.none, Nothing )
+                                    -- A board asked for before it has fewer rows.
+                                    ( { model
+                                        | paging = Dict.remove tag model.paging
+                                        , board = Got (Board.paged tag page b)
+                                        , desk = model.desk |> (\d -> { d | turn = d.turn + 1 })
+                                      }
+                                    , Cmd.none
+                                    , Nothing
+                                    )
 
                             Err _ ->
                                 ( { model | paging = Dict.remove tag model.paging }, Cmd.none, Nothing )
@@ -966,7 +1112,7 @@ update ctx at msg model =
 
         Moved slug result ->
             case result of
-                Ok card ->
+                Ok ( card, version ) ->
                     let
                         ( board, d ) =
                             case model.board of
@@ -979,7 +1125,7 @@ update ctx at msg model =
                                 Failed _ ->
                                     Board.confirm (rulesOf model "") card Nothing model.desk
                     in
-                    send ctx { model | desk = d, board = Maybe.map Got board |> Maybe.withDefault model.board } |> still
+                    send ctx { model | desk = d, board = Maybe.map Got board |> Maybe.withDefault model.board, follow = Follow.own slug version model.follow } |> still
 
                 Err e ->
                     let
@@ -991,10 +1137,10 @@ update ctx at msg model =
         BoardAgain slug turn result ->
             let
                 d =
-                    model.desk
+                    model.desk |> (\desk -> { desk | asking = False })
 
                 busy =
-                    d.turn /= turn || d.moves /= [] || d.hand /= Board.Still || model.menu /= Nothing
+                    d.turn /= turn || not (free model)
             in
             case ( model.board, result ) of
                 ( Got old, Ok new ) ->
@@ -1011,13 +1157,50 @@ update ctx at msg model =
                         -- past a card that is gone from the column now.
                         send ctx
                             { model
-                                | board = Got (Board.renewed old new)
-                                , desk = { d | landed = Set.filter (\s -> Board.columnOf s new == Nothing) d.landed, turn = d.turn + 1 }
+                                | board = Got new
+                                , desk = { d | landed = Set.empty, turn = d.turn + 1 }
                             }
                             |> still
 
+                ( Got old, Err _ ) ->
+                    if old.slug /= slug then
+                        ( model, Cmd.none, Nothing )
+
+                    else
+                        -- The board here stays.
+                        retry ctx at { model | desk = { d | stale = False } } |> still
+
                 _ ->
                     ( model, Cmd.none, Nothing )
+
+        Due turn ->
+            let
+                ( follow_, ask, wait ) =
+                    Follow.due (sight ctx at model) turn model.follow
+
+                ( waiting, cmd ) =
+                    waits { model | later = model.later || (ask && model.follow.other) } ( follow_, wait )
+
+                d =
+                    model.desk
+
+                ( next, more ) =
+                    if not ask then
+                        ( waiting, Cmd.none )
+
+                    else
+                        case ( model.board, boardAt at ) of
+                            ( Got _, _ ) ->
+                                send ctx { waiting | desk = { d | stale = True } }
+
+                            ( Failed _, Just slug ) ->
+                                send ctx { waiting | desk = { d | asking = True } }
+                                    |> Tuple.mapSecond (\c -> Cmd.batch [ c, boardOf ctx slug ])
+
+                            _ ->
+                                send ctx waiting
+            in
+            ( next, Cmd.batch [ cmd, more ], Nothing )
 
         Idle ->
             ( model, Cmd.none, Nothing )
@@ -1239,6 +1422,7 @@ boardView ctx model chip wrap =
                         , classList [ ( "is-held", inHand /= Nothing ) ]
                         , id "av-board"
                         , A.tabindex -1
+                        , A.attribute "data-turn" (String.fromInt model.desk.turn)
                         , A.attribute "data-focus" (String.fromInt (Tuple.first model.focus) ++ " " ++ Tuple.second model.focus)
                         , E.on "av-hand" (D.map (Hand >> wrap) (D.field "detail" Board.signDecoder))
                         ]

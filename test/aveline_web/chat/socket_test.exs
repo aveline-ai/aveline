@@ -66,6 +66,24 @@ defmodule AvelineWeb.Chat.SocketTest do
     assert_push "activity", %{"title" => "in A"}
   end
 
+  test "a doc or a tag written in one workspace is said to its own members' pages alone", ctx do
+    {a_socket, _} = socket_of(ctx.a_owner)
+    {:ok, _, _} = subscribe_and_join(a_socket, "w:#{ctx.a.id}:lobby", %{})
+    who = fn user -> {:person, user.id, :owner} end
+    doc = %{"title" => "Note", "body" => "b", "why" => "w"}
+    tag = %{"slug" => "ops", "description" => "Ops"}
+
+    {:ok, _} = Aveline.Docs.create_json(ctx.b.scope, who.(ctx.b_owner), doc)
+    {:ok, _} = Aveline.Docs.create_tag_json(ctx.b.scope, who.(ctx.b_owner), tag)
+    refute_push "activity", _
+
+    {:ok, _} = Aveline.Docs.create_json(ctx.a.scope, who.(ctx.a_owner), doc)
+    assert_push "activity", %{"kind" => "doc", "slug" => "note", "version" => 1}
+    {:ok, _} = Aveline.Docs.create_tag_json(ctx.a.scope, who.(ctx.a_owner), tag)
+    assert_push "activity", %{"kind" => "docs"} = said
+    assert said == %{"kind" => "docs"}
+  end
+
   test "one workspace's messages never wake another's agent", ctx do
     :ok = Store.Broadcasts.subscribe_inbox(ctx.a.scope)
     person_thread(ctx.b, ctx.b_owner, "for B's agent")

@@ -44,7 +44,7 @@ config =
 
 context : Docs.Context
 context =
-    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none }
+    { config = config, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, seen = True }
 
 
 step : Msg -> Docs.Model -> Docs.Model

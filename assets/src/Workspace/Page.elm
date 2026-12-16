@@ -70,6 +70,7 @@ import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
+import Workspace.Follow as Follow
 import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
@@ -254,6 +255,9 @@ type alias Model =
     , now : Int
     , zone : Time.Zone
     , dragging : Bool
+
+    -- Whether the tab shows.
+    , visible : Bool
     , notice : Maybe String
 
     -- Where the bar's camera took its picture ("Page: /games/123456 ·
@@ -420,6 +424,7 @@ docsContext model =
     , now = model.now
     , focus = workspaceFocus
     , guard = workspaceGuard
+    , seen = model.visible && onDocs model
     }
 
 
@@ -568,6 +573,7 @@ initPlain config at =
             , now = 0
             , zone = Time.utc
             , dragging = False
+            , visible = True
             , notice = Nothing
             , context = Nothing
             , people = []
@@ -628,7 +634,8 @@ open at model =
         ( withDocs, docsCmd ) =
             docsFor at opened
     in
-    ( withDocs, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    -- A file dragged over the last one is over no thread now.
+    ( { withDocs | dragging = False }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -906,6 +913,7 @@ type Msg
     | MentionShut
     | Ignore
     | DocsMsg Docs.Msg
+    | Looked Browser.Events.Visibility
     | ChatMsg Q.Msg
     | FormMsg Int Int Form.Msg
     | FormSent Int (Result Api.Error Message)
@@ -2103,6 +2111,9 @@ updatePage msg model =
             in
             ( { model | chat = next }, Cmd.map ChatMsg cmd, NoOut )
 
+        Looked visibility ->
+            looked (visibility == Browser.Events.Visible) model
+
         DocsMsg m ->
             case model.docs of
                 Just d ->
@@ -3068,13 +3079,17 @@ incoming value model =
 
             else if D.decodeValue (D.field "kind" D.string) payload == Ok "doc" then
                 -- A doc saved (docs/workspace.md, "Docs"): the doc open
-                -- says a newer version exists; nothing else moves.
+                -- says a newer version exists, and a board follows.
                 case D.decodeValue (D.map2 (\sl v -> { slug = sl, version = v }) (D.field "slug" D.string) (D.field "version" D.int)) payload of
                     Ok change ->
-                        ( { model | docs = Maybe.map (Docs.docChanged change) model.docs }, Cmd.none, NoOut )
+                        docsHeard (Follow.Doc change.slug change.version) { model | docs = Maybe.map (Docs.docChanged change) model.docs }
 
                     Err _ ->
                         ( model, Cmd.none, NoOut )
+
+            else if D.decodeValue (D.field "kind" D.string) payload == Ok "docs" then
+                -- A tag or a view written: a board goes by them.
+                docsHeard Follow.Other model
 
             else if D.decodeValue (D.field "kind" D.string) payload == Ok "skills" then
                 -- A sync landed, or someone asked for one (docs/api.md,
@@ -3137,6 +3152,15 @@ incoming value model =
         -- read is the unknown answer, the reader is no longer in here.
         Ok ( "left", _ ) ->
             ( { model | leaving = True }, W.fetchThreads model.config Nothing GotListing, NoOut )
+
+        -- The lobby joined, or joined again after a drop (a laptop woken):
+        -- whatever was said meanwhile was said to nobody.
+        Ok ( "lobby", _ ) ->
+            docsHeard Follow.Joined model
+
+        -- As the page begins: a tab may be opened behind another.
+        Ok ( "visible", payload ) ->
+            looked (D.decodeValue D.bool payload /= Ok False) model
 
         Ok ( "joined", _ ) ->
             -- After a drop: anything missed while away. Also on the first
@@ -3460,6 +3484,32 @@ typingWords names =
 
         _ ->
             "Several people are typing"
+
+
+{-| Whether anybody sees the page now.
+-}
+looked : Bool -> Model -> ( Model, Cmd Msg, Out )
+looked visible model =
+    let
+        next =
+            { model | visible = visible }
+    in
+    Maybe.map (Docs.looked (docsContext next)) next.docs |> docsTold next
+
+
+docsHeard : Follow.Heard -> Model -> ( Model, Cmd Msg, Out )
+docsHeard what model =
+    Maybe.map (Docs.heard (docsContext model) what) model.docs |> docsTold model
+
+
+docsTold : Model -> Maybe ( Docs.Model, Cmd Docs.Msg ) -> ( Model, Cmd Msg, Out )
+docsTold model told =
+    case told of
+        Just ( docs, cmd ) ->
+            ( { model | docs = Just docs }, Cmd.map DocsMsg cmd, NoOut )
+
+        Nothing ->
+            ( model, Cmd.none, NoOut )
 
 
 {-| A lobby line about a thread: a status, or a message anywhere.
@@ -3849,6 +3899,7 @@ subscriptions model =
     Sub.batch
         [ workspaceIn Incoming
         , Time.every 30000 Tick
+        , Browser.Events.onVisibilityChange Looked
         , if model.typing /= [] then
             Time.every 1000 TypingTick
 
@@ -3943,11 +3994,15 @@ view model =
         , railLabel = railLabel model
         , rail = railView model
         , contentAttrs =
-            [ classList [ ( "is-dragging", model.dragging ) ]
-            , E.preventDefaultOn "dragover" (withFiles (D.succeed ( DragOver True, True )))
-            , E.on "dragleave" (D.succeed (DragOver False))
-            , E.preventDefaultOn "drop" (withFiles (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder))))
-            ]
+            if takesImages model then
+                [ classList [ ( "is-dragging", model.dragging ) ]
+                , E.preventDefaultOn "dragover" (withFiles (D.succeed ( DragOver True, True )))
+                , E.on "dragleave" (D.succeed (DragOver False))
+                , E.preventDefaultOn "drop" (withFiles (D.map (\fs -> ( dropped fs, True )) (D.at [ "dataTransfer", "files" ] (D.list File.decoder))))
+                ]
+
+            else
+                []
         , content = contentView model
         , over = [ whoView model, viewerView model ]
         }
@@ -4730,6 +4785,15 @@ releasesConfig model =
     , listHref = pathTo model Route.Releases
     , deployerName = model.config.deployerName
     }
+
+
+{-| Whether what is on screen takes an image: a thread, or a new one being
+written, with nothing over it. A file dropped anywhere else does nothing
+(`workspace.js`, "A dropped file").
+-}
+takesImages : Model -> Bool
+takesImages model =
+    not (onReleases model) && (model.selected /= Nothing || model.composing) && not (viewerShown model)
 
 
 {-| Only a drag that carries files: a link, a doc's card or selected words

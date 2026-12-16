@@ -94,6 +94,9 @@ defmodule Aveline.Docs do
 
   defp written(_scope, {:error, reason}, _who), do: {:error, reason}
 
+  # A tag or a view written: the open pages hear that, not which.
+  defp told(scope), do: ChatStore.Broadcasts.announce(scope, {:lobby, %{"kind" => "docs"}})
+
   # ---------- Reads ----------
 
   @doc """
@@ -266,6 +269,10 @@ defmodule Aveline.Docs do
   @board_page 20
   # At most this many tag columns on a board (and then "none").
   @board_columns 50
+  # A column asked for with `rows=` has this many docs at most (its first
+  # page and four more), and the columns that many past their first pages.
+  @board_rows 220
+  @board_more 1000
 
   # `GET docs?view=&column=&offset=&q=&tag=`: the docs a saved view shows,
   # its order, paged by offset; `column` (a tag of its scope, or `none`)
@@ -323,16 +330,19 @@ defmodule Aveline.Docs do
   end
 
   @doc """
-  `GET docs/board?view=&q=&tag=`: a view's board: a column a tag of its
+  `GET docs/board?view=&q=&tag=&rows=`: a view's board: a column a tag of its
   scope (the tags' order) and a trailing `none`, each `{tag, description,
-  color, count, docs, more}` with its first 20 docs; a column pages on
-  its own (`GET docs?view=&column=&offset=`).
+  color, count, docs, more}` with its first 20 docs, or as many as `rows`
+  (`<tag>:<n>`, with commas) asks of it, so an open board is read again as
+  far as it is shown; a column pages on its own (`GET
+  docs?view=&column=&offset=`).
   """
   @spec board_json(Scope.t(), who(), term()) :: answer()
   def board_json(scope, who, params) do
     with {:ok, view} <- find_view(scope, params["view"]),
          {:ok, q} <- Aveline.Docs.SearchRules.query(params["q"]),
          {:ok, tags} <- Commands.tag_filter(params["tag"]),
+         {:ok, rows} <- Commands.board_rows(params["rows"]),
          :ok <- if(view.group_by, do: :ok, else: {:error, {:invalid, :board, :no_group}}),
          :ok <- if(q, do: may_search(who), else: :ok) do
       base = %{
@@ -354,17 +364,19 @@ defmodule Aveline.Docs do
         Enum.map(shown, fn t -> {t.slug, t.description, t.color, {:tag, t.slug}} end) ++
           [{"none", "No #{view.group_by} tag", "grey", {:none, view.group_by}}]
 
+      limits = limits(Enum.map(columns, &elem(&1, 0)), rows)
+
       read =
         searching(q, fn deadline! ->
           counts = Store.view_counts(scope, base, view.group_by)
 
           pages =
-            Enum.map(columns, fn {_, _, _, column} ->
+            Enum.zip_with(columns, limits, fn {_, _, _, column}, limit ->
               deadline!.()
 
               Store.view_list(
                 scope,
-                Map.merge(base, %{column: column, limit: @board_page + 1, offset: 0})
+                Map.merge(base, %{column: column, limit: limit + 1, offset: 0})
               )
             end)
 
@@ -372,22 +384,34 @@ defmodule Aveline.Docs do
         end)
 
       with {:ok, {counts, pages}} <- read do
-        board(who, view, scoped, columns, counts, pages)
+        board(who, view, scoped, columns, counts, Enum.zip(pages, limits))
       end
     end
+  end
+
+  # How many docs each column is read to: what was asked of it, while there
+  # is room past the first pages.
+  defp limits(slugs, rows) do
+    {limits, _room} =
+      Enum.map_reduce(slugs, @board_more, fn slug, room ->
+        more = rows |> Map.get(slug, 0) |> min(@board_rows) |> Kernel.-(@board_page) |> max(0) |> min(room)
+        {@board_page + more, room - more}
+      end)
+
+    limits
   end
 
   defp board(who, view, scoped, columns, counts, pages) do
     json =
       Enum.zip(columns, pages)
-      |> Enum.map(fn {{slug, description, color, _column}, page} ->
+      |> Enum.map(fn {{slug, description, color, _column}, {page, limit}} ->
         object([
           {"tag", slug},
           {"description", description},
           {"color", color},
           {"count", Map.get(counts, slug, 0)},
-          {"docs", page |> Enum.take(@board_page) |> Enum.map(&Json.item/1)},
-          {"more", if(length(page) > @board_page, do: Integer.to_string(@board_page))}
+          {"docs", page |> Enum.take(limit) |> Enum.map(&Json.item/1)},
+          {"more", if(length(page) > limit, do: Integer.to_string(limit))}
         ])
       end)
 
@@ -427,6 +451,7 @@ defmodule Aveline.Docs do
          :ok <- may_tag(who),
          {:ok, f} <- Docs.check_view(body, Tags.tag_slugs(scope)),
          {:ok, v} <- Views.create(scope, f, actor(who)) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"view", Json.view(v)}])}
     end
   end
@@ -440,6 +465,7 @@ defmodule Aveline.Docs do
          known = Tags.tag_slugs(scope) |> MapSet.union(MapSet.new(view.tags)),
          {:ok, f} <- Docs.check_view(body, known, Map.from_struct(view)),
          {:ok, v} <- Views.update(scope, slug, f, actor(who)) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"view", Json.view(v)}])}
     end
   end
@@ -450,6 +476,7 @@ defmodule Aveline.Docs do
     with :ok <- may_tag(who),
          true <- Docs.view_slug?(slug) || {:error, :not_found},
          :ok <- Views.delete(scope, slug) do
+      told(scope)
       {:ok, ok(note(who))}
     end
   end
@@ -757,6 +784,7 @@ defmodule Aveline.Docs do
          :ok <- may_tag(who),
          {:ok, t} <- Commands.parse_new_tag(body),
          {:ok, tag} <- Tags.create_tag(scope, t.slug, t.description, t.color, actor(who), t.position) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"tag", Json.tag(tag)}])}
     end
   end
@@ -774,6 +802,7 @@ defmodule Aveline.Docs do
          %{} = tag <- Tags.tag(scope, slug) || {:error, :not_found},
          {:ok, t} <- Commands.parse_tag_change(body, tag),
          {:ok, tag} <- Tags.update_tag(scope, slug, t.slug, t.description, t.color, t.position, actor(who)) do
+      told(scope)
       {:ok, ok(note(who) ++ [{"tag", Json.tag(tag)}])}
     end
   end
@@ -783,6 +812,7 @@ defmodule Aveline.Docs do
   def delete_tag_json(scope, who, slug) do
     with :ok <- may_tag(who),
          :ok <- Tags.delete_tag(scope, slug) do
+      told(scope)
       {:ok, ok(note(who))}
     end
   end

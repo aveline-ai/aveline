@@ -310,6 +310,57 @@ defmodule AvelineWeb.Workshop.DocsTest do
     }
   end
 
+  test "every write of a doc, a tag or a view is said on the lobby, by anyone; a refusal and a read are not" do
+    owner = account("owner")
+    Phoenix.PubSub.subscribe(Aveline.PubSub, lobby_topic())
+
+    # A tag or a view says that one was written, and nothing of which.
+    other = %{"kind" => "docs"}
+    doc = &%{"kind" => "doc", "slug" => "note", "version" => &1, "deleted" => &2}
+    on = &%{"from" => "stage:" <> &1, "to" => "stage:" <> &2}
+    words = &%{"title" => "Note", "body" => "b", "why" => "w", "base" => &1}
+
+    for {who, path, body, said} <- [
+          {:person, "/doc-tags", %{"slug" => "stage:todo", "description" => "To do"}, other},
+          {:agent, "/doc-tags", %{"slug" => "stage:done", "description" => "Done"}, other},
+          {:person, "/doc-tags/stage:done", %{"description" => "Finished"}, other},
+          {:person, "/doc-views", %{"name" => "Stages", "tags" => [], "group_by" => "stage", "layout" => "board"},
+           other},
+          {:agent, "/doc-views/stages", %{"name" => "The stages"}, other},
+          {:person, "/docs", Map.put(words.(nil), "tags", ["stage:todo"]), doc.(1, false)},
+          {:person, "/docs/note/move", on.("todo", "done"), doc.(2, false)},
+          {:person, "/docs/note/move", on.("done", "todo"), doc.(3, false)},
+          {:agent, "/docs/note", words.(3), doc.(4, false)},
+          {:person, "/docs/note", words.(4), doc.(5, false)},
+          {:person, "/docs/note/delete", %{"why" => "w"}, doc.(6, true)},
+          {:agent, "/docs/note/undelete", %{"why" => "w"}, doc.(7, false)},
+          {:agent, "/docs/note/restore", %{"version" => 1, "why" => "w"}, doc.(8, false)},
+          {:person, "/docs/note/questions", %{"base" => 8, "add" => "How?", "why" => "w"}, doc.(9, false)},
+          {:person, "/doc-tags/stage:done/delete", %{}, other},
+          {:person, "/doc-views/stages/delete", %{}, other}
+        ] do
+      answer =
+        if who == :agent,
+          do: agent_post(path, body),
+          else: person_post(owner, path, body)
+
+      assert answer.status == 200, "#{path}: #{answer.resp_body}"
+      assert_received %Phoenix.Socket.Broadcast{event: "activity", payload: ^said}
+      refute_received %Phoenix.Socket.Broadcast{}
+    end
+
+    for {path, body, status} <- [
+          {"/doc-tags", %{"slug" => "stage:todo", "description" => "Again"}, 409},
+          {"/doc-tags/nothing/delete", %{}, 404},
+          {"/doc-views/nothing/delete", %{}, 404},
+          {"/docs/note/move", on.("gone", "todo"), 409}
+        ],
+        do: assert({path, person_post(owner, path, body).status} == {path, status})
+
+    person_get(owner, "/docs") |> ok!()
+    refute_received %Phoenix.Socket.Broadcast{}
+  end
+
   test "an agent's day of doc versions is capped: 429 docs_budget" do
     Repo.query!(
       "INSERT INTO docs (id, workspace_id, base_id, version, superseded, slug, title, body, why, actor_kind, actor_agent, inserted_at) " <>

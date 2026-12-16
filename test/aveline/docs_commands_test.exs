@@ -141,6 +141,25 @@ defmodule Aveline.DocsCommandsTest do
       assert {:error, {:invalid, :offset, :format}} = Commands.offset("10001")
     end
 
+    test "how far a board's columns are read" do
+      assert {:ok, %{}} == Commands.board_rows(nil)
+      assert {:ok, %{"ticket:todo" => 70, "none" => 40}} == Commands.board_rows("ticket:todo:70,none:40")
+
+      for bad <- [
+            "ticket:todo",
+            "70",
+            "none:0",
+            "none:-1",
+            "none:x",
+            "none:70,",
+            "None:70",
+            "none:99999",
+            "none:7\n",
+            ["none:7"]
+          ],
+          do: assert({bad, Commands.board_rows(bad)} == {bad, {:error, {:invalid, :rows, :format}}})
+    end
+
     test "a list is counted only when it asks" do
       for {params, asks?} <- [
             {%{}, false},

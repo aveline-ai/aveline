@@ -62,6 +62,17 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   const csrf = () => document.querySelector(csrfMeta)?.getAttribute("content") || csrfToken;
   const socketParams = opts.socketParams || (() => ({ _csrf_token: csrf() }));
 
+  // A dropped file: a browser opens it and leaves the page. Where nothing
+  // takes it (only a thread does, and a file field of its own) it is
+  // refused, and the pointer says so.
+  for (const type of ["dragover", "drop"])
+    document.addEventListener(type, (e) => {
+      if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+      if (e.target instanceof Element && e.target.closest("input[type=file]")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    });
+
   // Enter sends on a desktop and is a new line on a touch screen (the
   // button sends there): the composer reads the main pointer from the root.
   const coarse = window.matchMedia ? window.matchMedia("(pointer: coarse)") : null;
@@ -157,7 +168,8 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   };
 
   // The lobby, one join for the page and the bell: the page hears
-  // `activity` and the reader's own `pinned` while it is up, the bell
+  // `activity`, the reader's own `pinned` and every (re)join (`lobby`)
+  // while it is up, the bell
   // `activity`, `read`, `note` and every
   // (re)join while it is drawn.
   let pageUp = false;
@@ -181,7 +193,10 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     const mine = joinOnce(
       `${topic}:lobby`,
       ["activity", "read", "note", "pinned", "role"],
-      () => bellUp && sendBell({ type: "joined", payload: {} }),
+      () => {
+        if (pageUp) send({ type: "lobby", payload: {} });
+        if (bellUp) sendBell({ type: "joined", payload: {} });
+      },
       (message) => {
         if (pageUp && ["activity", "pinned", "role"].includes(message.type)) send(message);
         if (bellUp && message.type !== "role") sendBell(message);
@@ -221,6 +236,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   });
 
   app.ports.workspaceOpen.subscribe(({ topic: next, thread: id }) => {
+    send({ type: "visible", payload: document.visibilityState !== "hidden" });
     if (!topicOk(next) || !ensureSocket()) return;
     pageUp = true;
     switchTo(next);

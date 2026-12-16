@@ -15,8 +15,10 @@ module Workspace.DocsPane exposing
     , detailView
     , docChanged
     , editing
+    , heard
     , init
     , itemDecoder
+    , looked
     , searchPause
     , show
     , unsaved
@@ -62,6 +64,7 @@ import Task
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.DocsMenus as Menus exposing (Menu(..))
+import Workspace.Follow as Follow
 import Workspace.Found as Found
 import Workspace.Http as Api
 import Workspace.Icon as Icon
@@ -86,6 +89,9 @@ type alias Context =
     , now : Int
     , focus : String -> Cmd Msg
     , guard : Bool -> Cmd Msg
+
+    -- Whether the reader sees this pane: the tab shows, and it is open.
+    , seen : Bool
     }
 
 
@@ -225,6 +231,9 @@ type alias Model =
     , filter : List String
     , asked : Int
 
+    -- Written to since it was asked for, with a board up in its place.
+    , old : Bool
+
     -- How many docs there are, as the rows shown were answered; whether a
     -- change to the filter is still being asked (the rows are the last ones).
     , tally : Maybe Tally
@@ -330,6 +339,7 @@ init ctx at =
             , query = ""
             , filter = []
             , asked = 0
+            , old = False
             , tally = Nothing
             , settling = False
             , menu = Closed
@@ -389,7 +399,12 @@ show ctx at model00 =
 
         ( model0, listCmd ) =
             if wanted == model00.viewSlug then
-                ( kept, Cmd.none )
+                if kept.old && not (boardShown { kept | at = at }) then
+                    -- The list comes back from behind a board.
+                    refetch ctx kept
+
+                else
+                    ( kept, Cmd.none )
 
             else
                 refetch ctx
@@ -407,7 +422,18 @@ show ctx at model00 =
         ( done, cmd ) =
             showRoute ctx at model0
     in
-    ( done, Cmd.batch [ cmd, listCmd, Cmd.map ViewsMsg viewCmd ] )
+    ( done
+    , Cmd.batch
+        [ cmd
+        , listCmd
+        , Cmd.map ViewsMsg viewCmd
+        , if V.behind model00.views viewed then
+            fetchTags ctx
+
+          else
+            Cmd.none
+        ]
+    )
 
 
 {-| The list asked again from its top, for what filters it now; an answer
@@ -428,7 +454,7 @@ refetch ctx model =
                     model.list
 
         next =
-            { model | asked = model.asked + 1, loadingMore = False, list = waiting }
+            { model | asked = model.asked + 1, old = False, loadingMore = False, list = waiting }
     in
     ( next, fetchList ctx next False )
 
@@ -447,7 +473,7 @@ railAt model =
 
 vctx : Context -> V.Context
 vctx ctx =
-    { config = ctx.config, now = ctx.now }
+    { config = ctx.config, now = ctx.now, seen = ctx.seen }
 
 
 showRoute : Context -> DocsAt -> Model -> ( Model, Cmd Msg )
@@ -1527,6 +1553,11 @@ update ctx msg model =
             , Cmd.batch
                 [ Cmd.map ViewsMsg cmd
                 , more
+                , if V.behind model.views views then
+                    fetchTags ctx
+
+                  else
+                    Cmd.none
                 , if unsaved model == unsaved done then
                     Cmd.none
 
@@ -1592,6 +1623,25 @@ docChanged change model =
 
         _ ->
             model
+
+
+{-| The lobby said something was written. A board up is asked for again
+(`Workspace.Follow`), and the list behind it once it is back; with none
+up, the views are asked again at the next address. A list in sight stays
+as it is, as its rows would move under a finger.
+-}
+heard : Context -> Follow.Heard -> Model -> ( Model, Cmd Msg )
+heard ctx what model =
+    V.hear (vctx ctx) model.at what model.views
+        |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
+
+
+{-| The page is seen again.
+-}
+looked : Context -> Model -> ( Model, Cmd Msg )
+looked ctx model =
+    V.look (vctx ctx) model.at model.views
+        |> (\( views, cmd ) -> ( { model | views = views }, Cmd.map ViewsMsg cmd ))
 
 
 {-| The tags on are now these: the list asked again, the rows shown

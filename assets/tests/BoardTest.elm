@@ -6,16 +6,17 @@ answered, pages, the board again, and where the menu hangs.
 -}
 
 import Expect
+import Fuzz
 import Json.Decode as D
 import Set
-import Test exposing (Test, describe, test)
+import Test exposing (Test, describe, fuzz, test)
 import Workspace.Board as Board exposing (Board, Card, Desk, Hand(..), Rules, Sign(..))
 
 
 suite : Test
 suite =
     describe "Board"
-        [ tags, landing, placing, hand, signs, unanswered, answers, outside, pages, again, place ]
+        [ tags, landing, placing, hand, signs, unanswered, answers, outside, pages, again, outsideWrites, place ]
 
 
 rules : Rules
@@ -345,28 +346,167 @@ pages =
 
 again : Test
 again =
-    test "the board asked again keeps the pages loaded, less what is elsewhere now, and drops them when they do not add up" <|
+    test "the board is asked again as far as each column is shown: to its page's end when it is here whole" <|
         \_ ->
-            let
-                one count slugs more =
-                    { tag = "ticket:todo", count = count, docs = List.map (\s -> card s []) slugs, more = more }
-
-                both todo =
-                    { board | columns = [ todo, { tag = "ticket:done", count = 1, docs = [ card "y" [] ], more = Nothing } ] }
-            in
             each
-                [ ( one 4 [ "a", "b", "x", "y" ] Nothing, one 3 [ "a", "b" ] (Just "2"), ( [ "a", "b", "x" ], Nothing ) )
-                , ( one 9 [ "a", "b", "x", "z" ] (Just "4"), one 9 [ "n", "a" ] (Just "2"), ( [ "n", "a", "x", "z" ], Just "2" ) )
-                , ( one 4 [ "a", "b", "x", "z" ] Nothing, one 3 [ "a", "b" ] (Just "2"), ( [ "a", "b" ], Just "2" ) )
-                , ( one 2 [ "a", "b" ] Nothing, one 1 [ "b" ] Nothing, ( [ "b" ], Nothing ) )
+                [ ( 0, False, [] )
+                , ( 20, False, [] )
+                , ( 20, True, [] )
+                , ( 21, True, [ ( "t", 21 ) ] )
+                , ( 21, False, [ ( "t", 70 ) ] )
+                , ( 70, True, [ ( "t", 70 ) ] )
+                , ( 70, False, [ ( "t", 70 ) ] )
+                , ( 71, False, [ ( "t", 120 ) ] )
                 ]
-                (\( old, new, after ) ->
-                    Board.renewed (both old) (both new)
-                        |> .columns
-                        |> List.head
-                        |> Maybe.map (\c -> ( List.map .slug c.docs, c.more ))
-                        |> Expect.equal (Just after)
+                (\( n, more, asked ) ->
+                    Board.asFar { board | columns = [ column n (List.range 1 (n + fromBool more) |> List.map String.fromInt) ] }
+                        |> Expect.equal asked
                 )
+
+
+fromBool : Bool -> Int
+fromBool on =
+    if on then
+        1
+
+    else
+        0
+
+
+{-| What the server says of a column, read to `n` docs.
+-}
+column : Int -> List String -> Board.Column
+column n server =
+    { tag = "t"
+    , count = List.length server
+    , docs = List.take n server |> List.map (\slug -> card slug [])
+    , more =
+        if List.length server > n then
+            Just (String.fromInt n)
+
+        else
+            Nothing
+    }
+
+
+{-| What happens to a column: somebody adds a doc, deletes one, or writes
+one so it goes to an end; the reader asks for More; the board is asked
+again.
+-}
+type Outside
+    = Add Int
+    | Gone Int
+    | Jump Int Bool
+    | More
+    | Again
+
+
+outsideWrites : Test
+outsideWrites =
+    fuzz (Fuzz.pair (Fuzz.intRange 0 130) (Fuzz.listOfLengthBetween 1 40 event)) "whatever others wrote, a board asked again is the server's column from its top, none missing, gone or twice, More when there is more" <|
+        \( n, events ) ->
+            let
+                first =
+                    List.range 1 n |> List.map String.fromInt
+            in
+            List.foldl happens { server = first, board = { board | columns = [ column 20 first ] }, made = n, wrong = [] } (events ++ [ Again ])
+                |> .wrong
+                |> Expect.equal []
+
+
+event : Fuzz.Fuzzer Outside
+event =
+    Fuzz.oneOf
+        [ Fuzz.map Add (Fuzz.intRange 0 200)
+        , Fuzz.map Gone (Fuzz.intRange 0 200)
+        , Fuzz.map2 Jump (Fuzz.intRange 0 200) Fuzz.bool
+        , Fuzz.constant More
+        , Fuzz.constant Again
+        ]
+
+
+type alias World =
+    { server : List String, board : Board, made : Int, wrong : List String }
+
+
+happens : Outside -> World -> World
+happens what w =
+    let
+        here =
+            List.concatMap .docs w.board.columns |> List.map .slug
+
+        more =
+            List.any (\c -> c.more /= Nothing) w.board.columns
+
+        at i =
+            modBy (max 1 (List.length w.server)) i
+
+        without i =
+            List.take (at i) w.server ++ List.drop (at i + 1) w.server
+    in
+    case what of
+        Add i ->
+            { w | server = List.take (at i) w.server ++ ("new-" ++ String.fromInt w.made) :: List.drop (at i) w.server, made = w.made + 1 }
+
+        Gone i ->
+            { w | server = without i }
+
+        Jump i top ->
+            let
+                it =
+                    List.drop (at i) w.server |> List.take 1
+            in
+            { w
+                | server =
+                    if top then
+                        it ++ without i
+
+                    else
+                        without i ++ it
+            }
+
+        More ->
+            case w.board.columns of
+                [ c ] ->
+                    if more then
+                        let
+                            from =
+                                Board.pageFrom Board.desk c
+
+                            page =
+                                column (from + 50) w.server
+                        in
+                        { w | board = Board.paged "t" ( List.drop from page.docs, page.more ) w.board }
+
+                    else
+                        w
+
+                _ ->
+                    w
+
+        Again ->
+            let
+                asked =
+                    Board.asFar w.board |> List.head |> Maybe.map Tuple.second |> Maybe.withDefault 20
+
+                next =
+                    { board | columns = [ column asked w.server ] }
+
+                now =
+                    List.concatMap .docs next.columns |> List.map .slug
+
+                kept =
+                    List.length now >= min (List.length here) (List.length w.server)
+            in
+            { w
+                | board = next
+                , wrong =
+                    if now == List.take (List.length now) w.server && kept && (List.map .more next.columns == [ Nothing ]) == (List.length now == List.length w.server) then
+                        w.wrong
+
+                    else
+                        "wrong" :: w.wrong
+            }
 
 
 place : Test
