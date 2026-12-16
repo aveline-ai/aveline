@@ -15,7 +15,7 @@ written as a value. One set: no light half, no `light-dark()`, no
 1. **Primitives**: v1's values by name (`--ink-bg`, `--ink-card`,
    `--paper`, `--paper-secondary`, `--hue-blue`, `--hue-amber`), and the
    few the chat needs that v1 never had (a press, a hint, a strong ink, a
-   green, a soft red for words, the six people's discs). Only the tokens
+   green, a soft red for words, the six people's colours). Only the tokens
    file names them.
 2. **Semantic tokens**: what a value is for (`--surface-page`,
    `--surface-raised`, `--fg`, `--fg-muted`, `--border`, `--focus-ring`,
@@ -42,7 +42,8 @@ written as a value. One set: no light half, no `light-dark()`, no
   one (`light-dark(`, `data-theme`, `data-scheme`, `prefers-color-scheme`);
 - contrast (WCAG 2.2) for the pairs that carry words: body text 7 to 1 on
   its grounds; muted, hint, link, error, success and warning words 4.5;
-  the agent's chip, notices, people's discs 4.5; the primary button's
+  the agent's chip, notices, an initial on each of the six people's colours
+  4.5; the primary button's
   bold white label on v1's blue and the bell's count 3 (v1's choice of
   blue gives 3.7 to 1: large or bold text only);
 - every custom property a part reads is defined by a part;
@@ -61,12 +62,25 @@ and a workspace's frame: its top bar, the phone's slim bar and drawer), `04-sign
 ermwut's), `05-workspace` (a workspace's page and the bell: the
 Workshop's sheet at 0.15.0, renamed `ws-`/`workshop-` -> `av-` by one
 scripted pass, the page's root `.av-chat`), `06-pages` (home, new
-workspace). Class prefixes: `av-` (Aveline's own and the chat's), `fm-`
-(form pieces), `si-`/`un-`/`lg-`/`dlg-` (sign-in, kept from ermwut). A new
+workspace), `07-person` (a person's picture, the agent's mark, the photo
+dialog). Class prefixes: `av-` (Aveline's own and the chat's), `fm-`
+(form pieces), `si-`/`un-`/`lg-`/`dlg-` (sign-in, kept from ermwut), `ph-` (the photo
+dialog). A new
 class is grepped against the others first: the lift renamed the
 skeleton's `av-card`, `av-empty`, `av-badge`, `av-form` and `av-icon-btn`
 (now `av-place`, `av-blank`, `av-role-tag`, `av-new-form`, `av-bar-btn`)
 because the chat's sheet has classes of those names.
+
+## People and agents
+
+A person is a rounded square (`.av-av.is-person`, drawn by `Ui.Person`
+alone): their photo, or their initial, light, on one of six muted
+colours (`--person-0`..`5`) that sit quietly on the dark ground beside
+photos. An agent is a round mark in the agent's amber (`.is-agent`). The
+two shapes are never swapped: the shape says who is a person before any
+word is read. In the chat a person is 24px, beside the name (the owner's
+pick). The radius grows with the size (4 to 20px, 6 at 24, 8 to 40, 14 at
+96); nothing is drawn around it.
 
 ## Overlays
 

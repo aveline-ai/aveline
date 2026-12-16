@@ -22,12 +22,12 @@ import Workspace.Route as Route
 import Workspace.Text as Text exposing (Run(..))
 
 
-people : List W.Named
+people : List W.Someone
 people =
-    [ { id = "sam", name = "Sam" }
-    , { id = "kim", name = "Kim" }
-    , { id = "ann", name = "Ann" }
-    , { id = "annlee", name = "Ann Lee" }
+    [ { id = "sam", name = "Sam", photo = Nothing }
+    , { id = "kim", name = "Kim", photo = Nothing }
+    , { id = "ann", name = "Ann", photo = Nothing }
+    , { id = "annlee", name = "Ann Lee", photo = Nothing }
     ]
 
 
@@ -156,8 +156,8 @@ suite =
                     Expect.all
                         [ \m -> Expect.equal (List.map .name (Page.mentionChoices m)) [ "Ann", "Ann Lee" ]
                         , \m -> Expect.equal (List.map .name (Page.mentionChoices (step (DraftChanged "@") m))) [ "Kim", "Ann", "Ann Lee" ]
-                        , \m -> Expect.equal (step (Mention { id = "annlee", name = "Ann Lee" }) m).draft "look @Ann Lee "
-                        , \m -> Expect.equal (Page.mentionChoices (step (Mention { id = "annlee", name = "Ann Lee" }) m)) []
+                        , \m -> Expect.equal (step (Mention { id = "annlee", name = "Ann Lee", photo = Nothing }) m).draft "look @Ann Lee "
+                        , \m -> Expect.equal (Page.mentionChoices (step (Mention { id = "annlee", name = "Ann Lee", photo = Nothing }) m)) []
                         , \m -> Expect.equal (Page.mentionChoices (step MentionShut m)) []
                         , \m -> Page.view m |> Query.fromHtml |> Query.find [ id "av-mentions" ] |> Query.findAll [ class "av-mention" ] |> Query.count (Expect.equal 2)
                         ]
@@ -175,7 +175,7 @@ suite =
                                 |> Event.simulate (Event.custom "keydown" (E.object [ ( "key", E.string k ) ]))
                     in
                     Expect.all
-                        [ \_ -> key "Enter" |> Event.expect (Mention { id = "ann", name = "Ann" })
+                        [ \_ -> key "Enter" |> Event.expect (Mention { id = "ann", name = "Ann", photo = Nothing })
                         , \_ -> key "ArrowDown" |> Event.expect (MentionMove 1)
                         , \_ -> key "Escape" |> Event.expect MentionShut
                         ]

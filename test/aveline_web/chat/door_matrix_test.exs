@@ -51,6 +51,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"GET", "/logo/:logo", :member, nil},
     {"POST", "/logo", :owner, %{"logo" => :png}},
     {"DELETE", "/logo", :owner, nil},
+    # A person's photo: of someone in this workspace alone.
+    {"GET", "/people/:member/photo/:photo", :member, nil},
     {"GET", "/releases", :member, nil},
     {"GET", "/skills", :member, nil},
     {"GET", "/skills/:skill", :member, nil},
@@ -301,6 +303,13 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
 
     %{"logo" => logo} = person_post(ws, owner, "/logo", %{"logo" => png_upload()}) |> ok!()
 
+    # The member's photo (`:photo` in a path), which is of no workspace.
+    %{"photo" => photo} =
+      signed_in(member)
+      |> Plug.Conn.put_req_header("content-type", "image/jpeg")
+      |> Phoenix.ConnTest.dispatch(@endpoint, :post, "/papi/me/photo", Aveline.Jpegs.photo())
+      |> ok!()
+
     # A skill the deployer synced, named for its workspace (`:skill` in a path).
     skill = "skill-#{name}"
     words = "---\ndescription: #{name}'s xyzzy#{name} skill\n---\nOnly #{name} reads this.\n"
@@ -330,6 +339,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         card: card,
         file: file,
         logo: logo,
+        photo: photo,
         form: form,
         grid: grid,
         doc: doc,
@@ -471,6 +481,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     card: 999_999_999,
     file: 999_999_999,
     logo: 999_999_999,
+    photo: 999_999_999,
     form: 999_999_999,
     grid: 999_999_999,
     doc: "no-such-doc",

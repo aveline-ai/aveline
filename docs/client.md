@@ -19,6 +19,8 @@ read from it at build or run time.
 | `assets/src/Workspace/Actor.elm` | who did it: a person or an agent, said plainly (below) |
 | `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
+| `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial (below) |
+| `assets/src/Photo.elm`, `Photo/Crop.elm`, `assets/js/photo/photo.js`, `picture.js` | the reader's own photo: the dialog (a port module); which square (pure); the browser's half; what a file is by its first bytes (pure) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
 | `assets/src/Workspace/Skills.elm` | Skills: the repository's skills in the rail, Sync, the one picked read as Markdown (below) |
 | `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
@@ -218,6 +220,67 @@ page is loaded again, and leads home, which says they are no longer a
 member). The workspace just left keeps what its own bell said until an ask
 sent after that is answered. Tests: `NewsTest`,
 `ShellTest` ("news in another workspace"), playwright/test-team.
+
+## A person's photo (`Ui.Person`, `Photo`)
+
+**Shown.** Every person is drawn by `Ui.Person.view`, at one of six
+sizes: 18 in the thread list, 20 in the `@` picker, 24 in the chat and
+the bar, 32 in Team's list, 40 in the account menu, 96 on a member's
+page. A rounded square holds their photo, else the first letter of their
+name now on one of six colours, picked by the account's id alone
+(`Person.hue`): the same in every workspace, whoever joins or leaves,
+whatever they are called. An agent keeps its round amber mark, so no
+picture passes for one. The box is hidden from a screen reader: the name
+stands beside it, or names the group.
+
+With a photo the letter lies under the image, unseen, on a plain tile;
+an image that does not load is marked `data-lost` (a capture-phase
+listener in `photo.js`) and the letter on its colour shows; it is asked
+for once more, 3 to 7 seconds on. The box is the same either way, so
+nothing moves. Each photo is an image of its own, keyed by its address,
+as a logo is: an image given another address would show the last person's
+face beside the next one's name until theirs had come.
+
+Whose photo is which comes from the workspace's people (`people`, with
+every list and thread: `Page.photoSrc`): someone no longer among them has
+their initial, on messages they wrote too. Heard live as well: a lobby
+`members` activity reads the list again. It may come before the reader's
+own `left` when it is they who are out, so the unknown answer to that read
+is taken as `left`'s is: home, with the one line.
+
+**Live.** `activity`, `kind: "photo"` changes the person everywhere on
+the page at once. It is a fact like the others (`Since.Photo`): a list or
+a thread read before it was heard, or the answer to a save sent before it,
+does not bring the older photo back. The account button outside the page
+follows the page (`Page.ownPhoto`, `Main.samePhoto`), so it has no order
+of its own to get wrong; on a page of no workspace there is no socket,
+and it is the last answer's.
+
+**Added and changed.** The account menu's "Add a photo" (or "Change
+photo") opens the browser's file chooser at once, with no dialog before
+it; the dialog opens with the file chosen. Any picture can be chosen:
+what cannot be used is refused in the dialog, with its reason and "Choose
+another". In order: over 20 MB; not a PNG, JPEG, WebP or HEIC by its
+first bytes (`picture.js`, whatever its name); over 40 megapixels by its
+header, before anything is decoded; then what the browser cannot open,
+a HEIC in most of them said as that. An `<img>` decodes it, so a phone's
+photo is the right way up, and it is drawn once, on white where it was
+see-through, to a canvas of 2048 on its shorter side at most. The stage,
+the two previews and the file sent all come from that canvas and one
+square (`Photo.Crop`: pure, in the picture's own pixels, never off it,
+from all of its shorter side to a quarter of that).
+
+The square is framed by a mouse or a finger that carries the picture (held
+outside the stage too), two fingers or the wheel that zoom on where they
+are, the slider, and the keys while the stage has the focus, which it is
+given (arrows, a fifth as far with Shift; `+`, `-`). Save draws the square
+at 512 by 512 and sends it as a JPEG, the quality stepped down until it is
+under 200 KB. While it is sent nothing in it moves; one that fails says so
+and keeps the picture, the focus back on Save; closed by then, it still counts when it is done.
+Escape closes the dialog and nothing under it (a phone's drawer stays);
+the focus goes back to the account button.
+
+"Remove photo" asks once, showing what will be there.
 
 ## Every section's frame (`Ui.TwoPane`)
 
@@ -565,7 +628,7 @@ land after the page has heard of something newer. So each read carries a
 number from when it was sent, and each fact has the number it last changed
 at, heard live or done here: the reader's role, a thread's title, status,
 pin, archive, unread count, newest line and agent, a message's card and
-reactions. An answer is taken but for what changed after it was asked; one
+reactions, a person's photo. An answer is taken but for what changed after it was asked; one
 older than an answer already taken is dropped. What was heard of a thread
 the page did not hold yet has nothing to be kept on: that read is sent once
 more. A new live word that changes a row says so with `Page.changed`.
@@ -687,7 +750,8 @@ home). A `409 last_owner` reads "A workspace always has an owner: make
 someone else an owner first." With nobody picked an owner reads the
 history (`GET members/events`: joined, left, removed, promoted, demoted).
 A lobby `members` activity, and the reader's own `role` event, read it
-again.
+again. Each member's photo is the one the page has heard of, newer than
+Team's own list.
 
 ## The image viewer (`Workspace.Viewer`, `<av-zoom>`)
 
@@ -1039,7 +1103,7 @@ Images are fetched by the `url` each message carries.
 
 The socket: `/socket` with `_csrf_token` as its connect param; topics
 `w:<workspace uuid>:lobby` (`activity`, whose `kind` may be `skills`,
-`members`, `agents`, `logo`, `doc`, `docs`, `release`; and the reader's own `read`,
+`members`, `agents`, `logo`, `photo`, `doc`, `docs`, `release`; and the reader's own `read`,
 `note`, `pinned`, `doc_pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
 `card`, `status`, `thread`, `reactions`, `typing`, `doc_event`); the page
 sends `typing` up the thread's channel. `workspace.js` joins only a topic
@@ -1064,9 +1128,11 @@ newer than the read's newest, stays (two reads can answer out of order).
 | `workspaceIn : (Value -> msg) -> Sub msg` | channel events, scroll, paste, viewer, connection, stash | `Workspace.Page` |
 | `workspaceBell : Maybe String -> Cmd msg` | the bell listens to a workspace's lobby (its topic prefix) or stops | `Workspace.Bell` |
 | `workspaceBellIn : (Value -> msg) -> Sub msg` | the lobby's lines for the bell | `Workspace.Bell` |
+| `photoDo : Value -> Cmd msg` | choose a file, cut the square, let the picture go | `Photo` |
+| `photoIn : (Value -> msg) -> Sub msg` | a file chosen, opened, refused, cut | `Photo` |
 | `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 
-`app.js` installs them: `installWorkspace(app, csrf, { Socket })`, with
+`app.js` installs them: `installPhoto(app)`, and `installWorkspace(app, csrf, { Socket })`, with
 Phoenix's `Socket` from the Hex package in `deps/` (esbuild's `nodePaths`).
 ECharts is a dynamic `import()` of `/vendor/echarts.esm.min.js` made only
 when a chart comes on screen: never in the bundle.

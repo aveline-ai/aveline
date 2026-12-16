@@ -1,4 +1,4 @@
-module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame, menuId, view)
+module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame, menuId, reader, view)
 
 {-| The chrome every page sits in. Two frames:
 
@@ -12,7 +12,8 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
     content (`Ui.Topbar`: each its word alone, no count and no version;
     Chat, Releases, Docs, Queries, Team and Skills), and at its right end
     the bell and the account (its menu: Settings, Log out, Log out
-    everywhere). Each section owns everything under the bar. Under 1024px
+    everywhere; over them the reader, and their photo to add, change or
+    remove). Each section owns everything under the bar. Under 1024px
     (a phone, and a narrow window: decision 17) a slim bar (the menu
     button, the workspace's name, the bell) whose menu button opens the
     drawer (`Ui.Drawer`): the switcher, the sections, Settings, the account;
@@ -39,6 +40,7 @@ import Svg.Attributes as SvgAttr
 import Ui.Count as Count
 import Ui.Drawer as Drawer
 import Ui.Logo as Logo
+import Ui.Person as Person
 import Ui.Topbar as Topbar
 import Workspace.Icon as Icon
 import Workspace.Menu as Menu
@@ -102,6 +104,8 @@ type alias Config msg =
     , onLogIn : msg
     , onLogOut : msg
     , onLogOutEverywhere : msg
+    , onPhoto : msg
+    , onPhotoRemove : msg
     }
 
 
@@ -356,6 +360,44 @@ placeRow frame place =
         ]
 
 
+{-| The reader, as `Ui.Person` shows them.
+-}
+reader : Session -> Person.Shown
+reader session =
+    { id = session.me |> Maybe.andThen .id |> Maybe.withDefault ""
+    , name = Session.username session |> Maybe.withDefault ""
+    , src = Session.photoUrl session
+    }
+
+
+{-| The account menu's head: the reader, and their photo to add, change or
+remove.
+-}
+me : Config msg -> List (Html msg)
+me config =
+    let
+        shown =
+            reader config.session
+
+        photo =
+            Icon.icon "photo" Icon.S20
+    in
+    [ Html.div [ id "account-who", class "av-menu-who av-menu-me", attribute "role" "none" ]
+        [ Person.view Person.S40 shown
+        , Html.span [ class "av-menu-grow av-menu-name" ] [ Html.text shown.name ]
+        ]
+    ]
+        ++ (if shown.src == Nothing then
+                [ menuButton { rowId = "account-photo", label = "Add a photo", icon = photo, onPress = config.onPhoto } ]
+
+            else
+                [ menuButton { rowId = "account-photo", label = "Change photo", icon = photo, onPress = config.onPhoto }
+                , menuButton { rowId = "account-photo-remove", label = "Remove photo", icon = Icon.icon "x-mark" Icon.S20, onPress = config.onPhotoRemove }
+                ]
+           )
+        ++ [ Html.div [ class "av-menu-rule", attribute "role" "separator" ] [] ]
+
+
 {-| The account in a workspace: the username (cut short), and on it the
 workspace's Settings, Log out and Log out everywhere.
 -}
@@ -375,25 +417,27 @@ accountButton config frame menuClass =
             , attribute "aria-expanded" (boolWord (config.open == Just Account))
             , onClick (config.onToggle Account)
             ]
-            [ Html.span [ class "av-user-icon" ] [ person ]
+            [ Html.span [ class "av-user-icon" ] [ Person.view Person.S24 (reader config.session) ]
             , Html.span [ id "account-username", class "av-user-name" ] [ Html.text name ]
             ]
         , if config.open == Just Account then
             Html.div [ id (menuId Account), class ("av-menu " ++ menuClass), attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Account" ]
-                [ Html.a
-                    [ href (WRoute.toPath frame.pageBase WRoute.Settings)
-                    , id "account-settings"
-                    , attribute "role" "menuitem"
-                    , class "av-menu-row"
-                    , onClick frame.onSettings
-                    ]
-                    [ Html.span [ class "av-menu-icon" ] [ Icon.icon "cog-6-tooth" Icon.S20 ]
-                    , Html.span [ class "av-menu-grow" ] [ Html.text "Settings" ]
-                    ]
-                , Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
-                , menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
-                , menuButton { rowId = "account-logout-everywhere", label = "Log out everywhere", icon = doorOut, onPress = config.onLogOutEverywhere }
-                ]
+                (me config
+                    ++ [ Html.a
+                            [ href (WRoute.toPath frame.pageBase WRoute.Settings)
+                            , id "account-settings"
+                            , attribute "role" "menuitem"
+                            , class "av-menu-row"
+                            , onClick frame.onSettings
+                            ]
+                            [ Html.span [ class "av-menu-icon" ] [ Icon.icon "cog-6-tooth" Icon.S20 ]
+                            , Html.span [ class "av-menu-grow" ] [ Html.text "Settings" ]
+                            ]
+                       , Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
+                       , menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
+                       , menuButton { rowId = "account-logout-everywhere", label = "Log out everywhere", icon = doorOut, onPress = config.onLogOutEverywhere }
+                       ]
+                )
 
           else
             Html.text ""
@@ -406,7 +450,7 @@ accountSlot config =
         Nothing ->
             Html.div [ class "av-account is-held", attribute "aria-hidden" "true" ] []
 
-        Just me ->
+        Just account ->
             Html.div [ class "av-account" ]
                 [ Html.button
                     [ type_ "button"
@@ -417,18 +461,19 @@ accountSlot config =
                     , attribute "aria-expanded" (boolWord (config.open == Just Account))
                     , onClick (config.onToggle Account)
                     ]
-                    [ person ]
+                    [ if account.signedIn then
+                        Person.view Person.S24 (reader config.session)
+
+                      else
+                        person
+                    ]
                 , if config.open == Just Account then
                     Html.div [ id (menuId Account), class "av-menu av-menu-right", attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Account" ]
-                        (if me.signedIn then
-                            [ Html.div [ id "account-who", class "av-menu-who", attribute "role" "none" ]
-                                [ Html.span [ class "av-menu-icon" ] [ person ]
-                                , Html.span [ id "account-username", class "av-menu-grow av-menu-name" ]
-                                    [ Html.text (Maybe.withDefault "Signed in" me.username) ]
-                                ]
-                            , menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
-                            , menuButton { rowId = "account-logout-everywhere", label = "Log out everywhere", icon = doorOut, onPress = config.onLogOutEverywhere }
-                            ]
+                        (if account.signedIn then
+                            me config
+                                ++ [ menuButton { rowId = "account-logout", label = "Log out", icon = doorOut, onPress = config.onLogOut }
+                                   , menuButton { rowId = "account-logout-everywhere", label = "Log out everywhere", icon = doorOut, onPress = config.onLogOutEverywhere }
+                                   ]
 
                          else
                             [ menuButton { rowId = "account-login", label = "Log in", icon = doorIn, onPress = config.onLogIn } ]

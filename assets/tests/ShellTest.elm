@@ -47,28 +47,28 @@ owner =
 
 {-| The whole frame, as the shell draws it.
 -}
-frame : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
+frame : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
 frame f =
     frameOf owner f
 
 
 {-| The frame of a workspace as given (its logo, whether it is the default).
 -}
-frameOf : Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
+frameOf : Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
 frameOf held f =
     frameAmong [] (always 0) held f
 
 
 {-| The frame of a workspace among others, with what each has to read.
 -}
-frameAmong : List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
+frameAmong : List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
 frameAmong others unread held f =
     let
         place =
             { held | role = f.role }
     in
     Shell.view
-        { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ] }, signup = Session.SignupOpen }
+        { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ], id = Just "u-ann", photo = f.photo }, signup = Session.SignupOpen }
         , frame =
             Shell.InWorkspace
                 { place = place
@@ -95,14 +95,16 @@ frameAmong others unread held f =
         , onLogIn = ()
         , onLogOut = ()
         , onLogOutEverywhere = ()
+        , onPhoto = ()
+        , onPhotoRemove = ()
         }
         [ Html.text "" ]
         |> Query.fromHtml
 
 
-wide : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool }
+wide : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int }
 wide =
-    { width = 1280, role = Session.Owner, at = Route.Inbox, open = Nothing, drawer = False }
+    { width = 1280, role = Session.Owner, at = Route.Inbox, open = Nothing, drawer = False, photo = Nothing }
 
 
 suite : Test
@@ -205,6 +207,11 @@ suite =
                     Expect.all
                         [ \_ -> frame { wide | open = Just Shell.Account } |> Query.find [ id "account-settings" ] |> Query.has [ attribute (Html.Attributes.href "/w/acme/settings") ]
                         , \_ -> frame { wide | open = Just Shell.Account, role = Session.Member } |> Query.has [ id "account-settings", id "account-logout", id "account-logout-everywhere" ]
+                        , \_ -> frame { wide | open = Just Shell.Account } |> Query.find [ id "account-photo" ] |> Query.has [ text "Add a photo" ]
+                        , \_ -> frame { wide | open = Just Shell.Account } |> Query.hasNot [ id "account-photo-remove" ]
+                        , \_ -> frame { wide | open = Just Shell.Account, photo = Just 4 } |> Query.find [ id "account-photo" ] |> Query.has [ text "Change photo" ]
+                        , \_ -> frame { wide | open = Just Shell.Account, photo = Just 4 } |> Query.has [ id "account-photo-remove" ]
+                        , \_ -> frame { wide | photo = Just 4 } |> Query.find [ id "account-button" ] |> Query.has [ attribute (Html.Attributes.src "/papi/me/photo/4") ]
                         ]
                         ()
             , test "wide: no slim bar, no drawer; narrow: the slim bar and no top bar" <|

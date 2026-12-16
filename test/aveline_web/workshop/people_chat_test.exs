@@ -101,7 +101,7 @@ defmodule AvelineWeb.Workshop.PeopleChatTest do
         |> json_response(200)
 
       assert Enum.map(page["messages"], & &1["aside"]) == [false, false, true]
-      assert Enum.any?(page["people"], &(&1 == %{"id" => member.id, "name" => member.name}))
+      assert Enum.any?(page["people"], &(&1 == %{"id" => member.id, "name" => member.name, "photo" => nil}))
 
       assert Enum.map(page["reactions"], & &1["reaction"]) ==
                ~w(up down laugh heart fire eyes skull)

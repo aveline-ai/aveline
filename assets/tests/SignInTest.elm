@@ -21,7 +21,7 @@ import Ui.SignIn as SignIn
 
 signedOut : Signup -> Session.Session
 signedOut signup =
-    { csrf = "c", me = Just { signedIn = False, username = Nothing, workspaces = [] }, signup = signup }
+    { csrf = "c", me = Just { signedIn = False, username = Nothing, workspaces = [], id = Nothing, photo = Nothing }, signup = signup }
 
 
 {-| A sign-in, an address typed and sent, and the start answered (it

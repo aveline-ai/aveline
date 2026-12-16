@@ -9,7 +9,7 @@
 #                              working tree
 #   bin/smokes-for -v [BASE]   the same, each smoke's reason on stderr
 #
-# Six rules, ermwut's four, the chat's and the docs', in this order:
+# Eight rules, ermwut's four and one for each area, in this order:
 #
 #   1. a smoke's own folder changed            -> that smoke
 #   2. a changed Elm line (with three lines of context) carries a string a
@@ -31,6 +31,9 @@
 #   7. members, invites or agents' server, the web edge or the client
 #      changed (lib/aveline/{workspaces,agents,sign_in}, lib/aveline_web/,
 #      assets/)                                -> test-team
+#   8. people's photos or the files' server, the web edge or the client
+#      changed (lib/aveline/{photos,files}, lib/aveline_web/, assets/)
+#                                              -> test-photos
 #
 # Only the smokes in playwright/lanes.txt count: it is the list the gate
 # runs.
@@ -120,6 +123,12 @@ fi
 team='^(lib/aveline/(workspaces|agents|sign_in)(\.ex$|/)|lib/aveline_web/|assets/)'
 if grep -qE "$team" <<<"$changed" && grep -qx test-team <<<"$smokes"; then
   pick test-team "members', invites' or agents' server, the web edge or the client changed ($(grep -E "$team" <<<"$changed" | head -1))"
+fi
+
+# 8. People's photos: their server, the files', the web edge, the client.
+photos='^(lib/aveline/(photos|files)(\.ex$|/)|lib/aveline_web/|assets/)'
+if grep -qE "$photos" <<<"$changed" && grep -qx test-photos <<<"$smokes"; then
+  pick test-photos "people's photos, the files, the web edge or the client changed ($(grep -E "$photos" <<<"$changed" | head -1))"
 fi
 
 # In the order picked, each once.

@@ -11,12 +11,14 @@ module Session exposing
     , isAccount
     , isGuest
     , logoUrl
+    , photoUrl
     , placeDecoder
     , roleLabel
     , userDecoder
     , username
     , withCsrf
     , withLogo
+    , withPhoto
     , withPlaces
     , withRole
     , withUser
@@ -25,7 +27,7 @@ module Session exposing
 
 {-| What the app knows about the browser reading it, from the shell's
 flags: the CSRF token for writes, who is reading (`<meta name="me">`:
-`{signed_in, username, workspaces, signup}`, never the email;
+`{signed_in, id, username, photo, workspaces, signup}`, never the email;
 `AvelineWeb.Who`), and the instance's sign-up mode (`signup`), which a
 signed-out page words itself by (`Ui.SignIn`).
 There is one colour scheme, dark (decision 15): nothing to carry.
@@ -57,12 +59,15 @@ type Signup
     | SignupClosed
 
 
-{-| Who is reading, as the shell and the bar draw it.
+{-| Who is reading, as the shell and the bar draw it. `id` is their account's,
+`photo` their photo's version (read at `photoUrl`; Nothing: their initial).
 -}
 type alias Me =
     { signedIn : Bool
     , username : Maybe String
     , workspaces : List Place
+    , id : Maybe String
+    , photo : Maybe Int
     }
 
 
@@ -88,6 +93,16 @@ logoUrl place =
     Maybe.map (\version -> "/papi/workspaces/" ++ place.slug ++ "/logo/" ++ String.fromInt version) place.logo
 
 
+{-| Where the reader's own photo is read, in a workspace or in none (their own
+door; a new photo has a new address).
+-}
+photoUrl : Session -> Maybe String
+photoUrl session =
+    session.me
+        |> Maybe.andThen .photo
+        |> Maybe.map (\version -> "/papi/me/photo/" ++ String.fromInt version)
+
+
 type Role
     = Owner
     | Member
@@ -100,6 +115,8 @@ type alias User =
     { email : String
     , username : String
     , workspaces : List Place
+    , id : Maybe String
+    , photo : Maybe Int
     }
 
 
@@ -135,18 +152,24 @@ signupDecoder =
 
 meDecoder : Decoder Me
 meDecoder =
-    D.map3 Me
+    D.map5 Me
         (D.field "signed_in" D.bool)
         (D.field "username" (D.nullable D.string))
         (D.oneOf [ D.field "workspaces" (D.list placeDecoder), D.succeed [] ])
+        -- An older server names neither.
+        (D.oneOf [ D.field "id" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
 
 
 userDecoder : Decoder User
 userDecoder =
-    D.map3 User
+    D.map5 User
         (D.field "email" D.string)
         (D.field "username" D.string)
         (D.oneOf [ D.field "workspaces" (D.list placeDecoder), D.succeed [] ])
+        -- An older server names neither.
+        (D.oneOf [ D.field "id" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
 
 
 placeDecoder : Decoder Place
@@ -197,10 +220,10 @@ withUser user session =
             Just
                 (case user of
                     Just account ->
-                        { signedIn = True, username = Just account.username, workspaces = account.workspaces }
+                        { signedIn = True, username = Just account.username, workspaces = account.workspaces, id = account.id, photo = account.photo }
 
                     Nothing ->
-                        { signedIn = False, username = Nothing, workspaces = [] }
+                        { signedIn = False, username = Nothing, workspaces = [], id = Nothing, photo = Nothing }
                 )
     }
 
@@ -269,6 +292,24 @@ withLogo slug logo session =
                                 )
                                 me.workspaces
                     }
+                )
+                session.me
+    }
+
+
+{-| An account's photo is this now (Nothing: none), if it is the reader's.
+-}
+withPhoto : String -> Maybe Int -> Session -> Session
+withPhoto id photo session =
+    { session
+        | me =
+            Maybe.map
+                (\me ->
+                    if me.id == Just id then
+                        { me | photo = photo }
+
+                    else
+                        me
                 )
                 session.me
     }

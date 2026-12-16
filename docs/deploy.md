@@ -216,7 +216,11 @@ object (`files.store`, `files.object_key`; the bytes' sha256 kept in
 the instance's own file route after the same session and workspace
 checks, with the same headers; the bucket is private and no browser is
 ever given its address or a signed URL. Each object's key is
-`w/<workspace id>/<random uuid>`, never a file's name.
+`w/<workspace id>/<random uuid>`, never a file's name; a person's photo
+(`user_photos`, docs/api.md, "A person's photo") is kept the same way,
+under `u/<account id>/<random uuid>`, and everything below (the mover,
+the sweep, the doctor) counts photos with the files, as "people's
+photos".
 
 Writing: the upload's limits and image checks run first; then each image
 is put in the bucket; then the message and its rows are written. A put
@@ -259,7 +263,13 @@ without them.
 it, leaves those images unreadable (500) on the old code: move them back
 first. Deleting: nothing in the app deletes a file or a workspace yet;
 when a workspace is removed by hand, its objects are orphans for
-`sweep_files()`.
+`sweep_files()`, and so is an account's photo when its row is.
+
+**Rolling back past people's photos** loses none: the older code shows
+initials, does not read `user_photos`, and its `sweep_files()` lists only
+`w/`, so it leaves the photos' objects alone. Its `move_files()` does not
+know them either: do not leave the bucket on such a release, or the
+photos in it are not served until the bucket's settings are back.
 
 ## Backups
 

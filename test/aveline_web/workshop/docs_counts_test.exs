@@ -322,6 +322,37 @@ defmodule AvelineWeb.Workshop.DocsCountsTest do
     assert (agent_get("/docs?counts=1&tag=status:open,status:done,decision") |> ok!())["count"] == 48
   end
 
+  # Another's write lands between the board's count and its columns.
+  test "a column sent whole counts what it sends, whatever is written while it is read" do
+    owner = account("owner")
+    seed(owner)
+    person_post(owner, "/doc-views", %{"name" => "Moving", "tags" => ["status:open"], "group_by" => "status"}) |> ok!()
+
+    column = fn rows ->
+      (person_get(owner, "/docs-board?view=moving" <> rows) |> ok!())["columns"]
+      |> Enum.find(&(&1["tag"] == "status:open"))
+    end
+
+    assert %{"count" => 40, "more" => nil, "docs" => [%{"slug" => slug} | _]} = column.("&rows=status:open:70")
+    me = self()
+
+    :telemetry.attach(
+      "write-between",
+      [:aveline, :repo, :query],
+      fn _, _, %{query: sql}, _ ->
+        if self() == me and String.starts_with?(sql, "SELECT coalesce(s.x, 'none')"),
+          do: Repo.query!("UPDATE docs SET deleted_at = now() WHERE slug = $1 AND NOT superseded", [slug])
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("write-between") end)
+    assert %{"count" => 39, "more" => nil, "docs" => docs} = column.("&rows=status:open:70")
+    assert length(docs) == 39 and slug not in Enum.map(docs, & &1["slug"])
+    # One with more to ask for says the count there was.
+    assert %{"count" => 39, "more" => "20"} = column.("")
+  end
+
   # What a tally asks of the database fails here, whatever it is: its
   # savepoint's statement is heard, and the transaction broken behind it.
   test "a tally that fails leaves the docs and the views standing, without counts" do

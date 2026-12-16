@@ -1,7 +1,7 @@
 defmodule Aveline.Files do
   @moduledoc """
   Where a file's bytes are written and read from: the one place the
-  chat's doors go through (docs/deploy.md, "File storage"), handed the
+  chat's and the photos' doors go through (docs/deploy.md, "File storage"), handed the
   instance's setting as data (`Aveline.Settings.files/0`, read by the
   door). `Aveline.Files.Rules` decides; `Aveline.Files.Database` and
   `Aveline.Files.S3` are the two stores.
@@ -39,23 +39,28 @@ defmodule Aveline.Files do
         }
 
   @doc """
-  Put `uploads`' bytes where `setting` says, then run `post` with them
+  Put `uploads`' bytes where `setting` says, as `owner`'s (a workspace,
+  or an account: a person's photo), then run `post` with them
   (each carrying its `object_key` when in the bucket). `post`'s answer,
   or `{:error, :images_unavailable}` when the bucket did not take them.
   """
-  @spec keep(Setting.t(), Scope.t(), [upload()], ([upload()] -> result)) :: result | {:error, :images_unavailable}
+  @spec keep(Setting.t(), Scope.t() | {:account, Ecto.UUID.t()}, [upload()], ([upload()] -> result)) ::
+          result | {:error, :images_unavailable}
         when result: term()
-  def keep(_setting, _scope, [], post), do: post.([])
+  def keep(setting, %Scope{workspace_id: id}, uploads, post), do: keep_as(setting, {:workspace, id}, uploads, post)
+  def keep(setting, {:account, _id} = owner, uploads, post), do: keep_as(setting, owner, uploads, post)
 
-  def keep(setting, scope, uploads, post) do
+  defp keep_as(_setting, _owner, [], post), do: post.([])
+
+  defp keep_as(setting, owner, uploads, post) do
     case Rules.placement(setting) do
       :database -> post.(uploads)
-      {:s3, bucket} -> keep_in_bucket(bucket, scope, uploads, post)
+      {:s3, bucket} -> keep_in_bucket(bucket, owner, uploads, post)
     end
   end
 
-  defp keep_in_bucket(bucket, scope, uploads, post) do
-    case put_all(bucket, scope, uploads, []) do
+  defp keep_in_bucket(bucket, owner, uploads, post) do
+    case put_all(bucket, owner, uploads, []) do
       {:ok, placed} ->
         try do
           case post.(placed) do
@@ -78,14 +83,14 @@ defmodule Aveline.Files do
     end
   end
 
-  defp put_all(_bucket, _scope, [], done), do: {:ok, Enum.reverse(done)}
+  defp put_all(_bucket, _owner, [], done), do: {:ok, Enum.reverse(done)}
 
-  defp put_all(bucket, scope, [upload | rest], done) do
-    {:ok, key} = Rules.object_key(scope.workspace_id, Ecto.UUID.generate())
+  defp put_all(bucket, owner, [upload | rest], done) do
+    {:ok, key} = Rules.object_key(owner, Ecto.UUID.generate())
 
     case S3.put({bucket, key}, upload.bytes) do
       :ok ->
-        put_all(bucket, scope, rest, [Map.put(upload, :object_key, key) | done])
+        put_all(bucket, owner, rest, [Map.put(upload, :object_key, key) | done])
 
       {:error, reason} ->
         Logger.warning("files: a put to the bucket failed (#{inspect(reason)}); the post is refused")
@@ -105,7 +110,7 @@ defmodule Aveline.Files do
   end
 
   @doc """
-  Objects whose rows are gone (a workspace's logo replaced or removed):
+  Objects whose rows are gone (a logo or a photo replaced or removed):
   deleted from the bucket. One that cannot be deleted is an orphan no row
   names: logged, and the sweep's to list.
   """

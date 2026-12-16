@@ -7,6 +7,7 @@
 import { Socket } from "phoenix";
 import { Elm } from "../src/Main.elm";
 import { installWorkspace } from "./workspace/workspace.js";
+import { installPhoto } from "./photo/photo.js";
 import "./tips.js";
 
 const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttribute("content") || null;
@@ -14,8 +15,8 @@ const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttrib
 const app = Elm.Main.init({
   flags: {
     csrf: meta("csrf-token") || "",
-    // Who is reading, as the server saw it ({signed_in, username,
-    // workspaces}; never the email). Null if absent or unreadable.
+    // Who is reading, as the server saw it ({signed_in, id, username,
+    // photo, workspaces}; never the email). Null if absent or unreadable.
     me: (() => {
       try {
         const parsed = JSON.parse(meta("me") || "null");
@@ -44,6 +45,9 @@ const app = Elm.Main.init({
   },
 });
 
+// People's photos (`Ui.Person`) and the reader's own, framed and sent
+// (`Photo`'s ports).
+installPhoto(app);
 
 // A workspace's logo that fails to load (`Ui.Logo`: an <img> naming its
 // fallback) shows Aveline's mark instead, once. Image errors do not
