@@ -145,9 +145,9 @@ defmodule Aveline.Release do
   defp store_word(:database), do: "database"
 
   @doc """
-  The bucket's orphans: objects under `w/` that no row names, over an
-  hour old (left by a delete that failed, or a workspace removed by
-  hand). Listed; deleted with `write: true`.
+  The bucket's orphans: objects under `w/` and `u/` that no row names, over an
+  hour old (left by a delete that failed, or a workspace or an
+  account removed by hand). Listed; deleted with `write: true`.
   """
   @spec sweep_files(keyword()) :: :ok | {:error, atom()}
   def sweep_files(opts \\ []) do

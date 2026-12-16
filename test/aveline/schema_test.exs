@@ -8,7 +8,7 @@ defmodule Aveline.SchemaTest do
   """
   use Aveline.DataCase, async: true
 
-  @global ~w(schema_migrations users login_tokens code_strikes sessions workspaces memberships)
+  @global ~w(schema_migrations users login_tokens code_strikes sessions workspaces memberships user_photos)
 
   defp tables do
     Repo.query!("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename", []).rows

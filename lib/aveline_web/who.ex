@@ -3,33 +3,45 @@ defmodule AvelineWeb.Who do
   Pure: data in, data out. Who is reading, in its two forms, from one
   rule so they cannot drift:
 
-    * `shell/3`, the shell's `<meta name="me">`: signed in, username,
+    * `shell/4`, the shell's `<meta name="me">`: signed in, the account's
+      id, username and photo (its version, or null: never bytes),
       workspaces and the instance's sign-up mode (`signup`: `open`,
       `invite` or `closed`, so a signed-out page words itself for it; the
       same for every reader, and no secret), **never the email**;
-    * `user/2`, the account as its own browser is told it (`/papi/me`, a
+    * `user/3`, the account as its own browser is told it (`/papi/me`, a
       sign-in's answer, a rename's): the same, and its email.
   """
   alias Aveline.Accounts.{Reader, User}
   alias Aveline.SignIn.SignupMode
   alias Aveline.Workspaces.{Place, Rules}
 
-  @spec shell(Reader.t() | nil, [Place.t()], SignupMode.t()) :: map()
-  def shell(nil, _places, signup), do: %{signed_in: false, username: nil, workspaces: [], signup: signup_name(signup)}
+  @spec shell(Reader.t() | nil, [Place.t()], pos_integer() | nil, SignupMode.t()) :: map()
+  def shell(nil, _places, _photo, signup),
+    do: %{signed_in: false, id: nil, username: nil, photo: nil, workspaces: [], signup: signup_name(signup)}
 
-  def shell(%Reader{username: username}, places, signup),
-    do: %{signed_in: true, username: username, workspaces: Enum.map(places, &place/1), signup: signup_name(signup)}
+  def shell(%Reader{user_id: id, username: username}, places, photo, signup),
+    do: %{
+      signed_in: true,
+      id: id,
+      username: username,
+      photo: photo,
+      workspaces: Enum.map(places, &place/1),
+      signup: signup_name(signup)
+    }
 
   defp signup_name(:open), do: "open"
   defp signup_name(:invite), do: "invite"
   defp signup_name(:closed), do: "closed"
 
-  @spec user(Reader.t() | User.t(), [Place.t()]) :: map()
-  def user(%Reader{email: email, username: username}, places), do: account(email, username, places)
-  def user(%User{email: email, username: username}, places), do: account(email, username, places)
+  @spec user(Reader.t() | User.t(), [Place.t()], pos_integer() | nil) :: map()
+  def user(%Reader{user_id: id, email: email, username: username}, places, photo),
+    do: account(id, email, username, places, photo)
 
-  defp account(email, username, places),
-    do: %{email: email, username: username, workspaces: Enum.map(places, &place/1)}
+  def user(%User{id: id, email: email, username: username}, places, photo),
+    do: account(id, email, username, places, photo)
+
+  defp account(id, email, username, places, photo),
+    do: %{id: id, email: email, username: username, photo: photo, workspaces: Enum.map(places, &place/1)}
 
   @doc """
   A workspace as the reader holds it: `logo` is its logo's version (the
