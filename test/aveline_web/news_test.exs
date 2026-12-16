@@ -1,0 +1,118 @@
+defmodule AvelineWeb.NewsTest do
+  @moduledoc """
+  What a person has to read in each of their workspaces (docs/api.md,
+  "News in your workspaces"): `GET /papi/me/news`, the numbers their bells
+  say, for the workspaces they are in now and nobody else's.
+  """
+  use AvelineWeb.ChatCase, async: false
+
+  alias Aveline.Chat.Bell.Rules
+  alias Aveline.Chat.News
+
+  setup do
+    Aveline.Limiter.reset()
+    owner = account("own")
+    member = account("mem")
+    loud = workspace(owner, "loud")
+    quiet = workspace(owner, "quiet")
+    member!(loud, member, "member")
+    theirs = workspace(account("oth"), "theirs")
+    key = deployer(loud)
+    for title <- ~w(One Two Three), do: thread(loud, key, title)
+    thread(theirs, deployer(theirs), "Elsewhere")
+    %{owner: owner, member: member, loud: loud, quiet: quiet, theirs: theirs, key: key}
+  end
+
+  defp ask(conn), do: Phoenix.ConnTest.dispatch(conn, @endpoint, :get, "/papi/me/news", nil)
+  defp news(user), do: (signed_in(user) |> ask() |> ok!())["workspaces"] |> Map.new(&{&1["slug"], &1["unread"]})
+  defp bell(ws, user), do: (person_get(ws, user, "/bell") |> ok!())["unread"]
+
+  test "each workspace's number is its bell's, the agents' part included; each person has their own", ctx do
+    assert news(ctx.owner) == %{ctx.loud.slug => 3, ctx.quiet.slug => 0}
+    assert news(ctx.member) == %{ctx.loud.slug => 3}
+
+    # The member asks for an agent of their own: the owner's bell rings.
+    person_post(ctx.loud, ctx.member, "/agents/requests") |> ok!()
+    assert news(ctx.owner)[ctx.loud.slug] == 4
+    assert news(ctx.owner)[ctx.loud.slug] == bell(ctx.loud, ctx.owner)
+    assert news(ctx.member)[ctx.loud.slug] == bell(ctx.loud, ctx.member)
+
+    # Read by the one, it is still the other's.
+    %{"items" => items} = person_get(ctx.loud, ctx.member, "/bell") |> ok!()
+    read = for i <- items, do: %{"subject" => i["subject"], "at_ms" => i["latest_ms"]}
+    person_post(ctx.loud, ctx.member, "/bell/read", %{"items" => read}) |> ok!()
+    assert news(ctx.member) == %{ctx.loud.slug => 0}
+    assert news(ctx.owner)[ctx.loud.slug] == 4
+  end
+
+  test "a removed member and a deleted workspace: gone from the answer", ctx do
+    unmember!(ctx.loud, ctx.member)
+    assert news(ctx.member) == %{}
+
+    Repo.query!("UPDATE workspaces SET deleted_at = now() WHERE id = $1::text::uuid", [ctx.quiet.id])
+    assert news(ctx.owner) == %{ctx.loud.slug => 3}
+  end
+
+  test "signed out, and an agent's key: log in first; under /api there is no such door", ctx do
+    assert guest() |> ask() |> refused() == {401, "signed_out"}
+    assert ctx.key |> as_agent() |> ask() |> refused() == {401, "signed_out"}
+
+    for path <- ["/api/me/news", api(ctx.loud) <> "/news"] do
+      conn = Phoenix.ConnTest.dispatch(as_agent(ctx.key), @endpoint, :get, path, nil)
+      assert conn.status == 404, path
+    end
+  end
+
+  test "never stored; the slug and the number, and nothing else", ctx do
+    conn = ctx.member |> signed_in() |> ask()
+    assert get_resp_header(conn, "cache-control") == ["no-store"]
+    assert ok!(conn) == %{"ok" => true, "workspaces" => [%{"slug" => ctx.loud.slug, "unread" => 3}]}
+  end
+
+  test "twenty a minute an account", ctx do
+    answers = for _ <- 1..21, do: ctx.member |> signed_in() |> ask()
+    assert answers |> Enum.take(20) |> Enum.all?(&(&1.status == 200))
+    assert answers |> List.last() |> refused() == {429, "rate_limited"}
+    assert (ctx.owner |> signed_in() |> ask()).status == 200
+  end
+
+  test "who is counted first takes turns" do
+    assert for(turn <- 0..3, do: Rules.take_turns(~w(a b c), turn)) == [~w(a b c), ~w(b c a), ~w(c a b), ~w(a b c)]
+    assert Rules.take_turns([], 5) == []
+  end
+
+  describe "gather/3" do
+    test "a workspace that cannot be counted is left out, the others stand", ctx do
+      places = Aveline.Workspaces.places_of(ctx.owner.id)
+
+      count = fn place ->
+        if place.slug == ctx.loud.slug,
+          do: Repo.query!("SELECT 1 / 0", []),
+          else: length(Repo.query!("SELECT 1", []).rows)
+      end
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert News.gather(places, count, fn -> 1_000 end) == [%{slug: ctx.quiet.slug, unread: 1}]
+        end)
+
+      assert log =~ "left out"
+    end
+
+    test "one that runs past its time is stopped and left out", ctx do
+      places = Aveline.Workspaces.places_of(ctx.owner.id)
+      count = fn place -> if place.slug == ctx.loud.slug, do: Repo.query!("SELECT pg_sleep(20)", []), else: 2 end
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert News.gather(places, count, fn -> 40 end) == [%{slug: ctx.quiet.slug, unread: 2}]
+      end)
+    end
+
+    test "no time left: what was counted is the answer, and no more is begun", ctx do
+      places = Aveline.Workspaces.places_of(ctx.owner.id)
+      {:ok, left} = Agent.start_link(fn -> [10, 0] end)
+      time = fn -> Agent.get_and_update(left, fn [now | rest] -> {now, rest} end) end
+      assert [%{unread: 7}] = News.gather(places, fn _ -> 7 end, time)
+    end
+  end
+end

@@ -835,8 +835,13 @@ defmodule Aveline.Chat.People do
     end
   end
 
-  # The bell's count: the threads with news and the unread agent events.
-  defp bell_unread(scope, user_id),
+  @doc """
+  The bell's count for a member here: the threads with news and the unread
+  agent events. The one definition: the bell says it, and the switcher of
+  another workspace (`Aveline.Chat.News`).
+  """
+  @spec bell_unread(Scope.t(), String.t()) :: non_neg_integer()
+  def bell_unread(scope, user_id),
     do: Store.Bell.bell_unread(scope, user_id) + Aveline.Agents.Builders.bell_unread(scope, user_id)
 
   # The reader's own lobby channels (every tab, every machine) hear that

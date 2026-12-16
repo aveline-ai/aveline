@@ -393,7 +393,10 @@ member asks for an agent, the owner approves it in Settings, the member
 reveals the key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor
 leave; at 1024 the row is all six sections, under it (1023, 900, 768) the slim bar and its drawer; a removal sends the member's
-browser home with one line. The lane's server runs `SIGNUP=open` (one
+browser home with one line; news in another workspace: the switcher's dot
+and the row's badge (the number that workspace's bell says), nothing moved
+by either, gone once switched to, there again on leaving, and on a clock of
+the smoke's the ask a minute, none while the tab is hidden. The lane's server runs `SIGNUP=open` (one
 server a lane; a setting per smoke would need a server per smoke), so the
 sign-up proves the flow and the held link, not an invite-only instance
 (the server's tests do). `bin/smokes-for` picks it when

@@ -39,7 +39,7 @@
 .av-ws-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .av-bar-btn {
-  grid-area: 1 / 1; display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
+  position: relative; grid-area: 1 / 1; display: grid; place-items: center; width: 38px; height: 38px; padding: 0;
   border: 0; border-radius: var(--round-pill); background: transparent; color: var(--fg); cursor: pointer;
 }
 .av-bar-btn:hover, .av-bar-btn:focus-visible { background: var(--surface-hover); outline: none; }
@@ -70,7 +70,7 @@
 .av-menu-icon { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; color: var(--fg-muted); }
 .av-menu-grow { flex: 1 1 auto; min-width: 0; }
 .av-menu-name { overflow: hidden; text-overflow: ellipsis; }
-.av-menu-role { flex: none; font-size: var(--fs-sm); color: var(--fg-hint); }
+.av-menu-count { flex: none; display: flex; justify-content: flex-end; min-width: 24px; }
 .av-menu-rule { height: 1px; margin: 6px 4px; background: var(--border); }
 .av-scrim { position: fixed; inset: 0; z-index: calc(var(--z-bar) - 1); }
 
@@ -108,7 +108,7 @@
 .av-topbar { gap: var(--space-2); padding: 0 var(--space-3); }
 .av-switch { position: relative; flex: none; }
 .av-switch-btn, .av-user-btn {
-  display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 38px; padding: 0 8px;
+  position: relative; display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 38px; padding: 0 8px;
   border: 0; border-radius: var(--round-md); background: transparent; color: var(--fg); cursor: pointer; text-align: left;
   font-family: inherit; font-size: var(--fs-body); font-weight: var(--weight-medium);
 }
@@ -179,6 +179,6 @@
 #nav-inbox-count.av-drawer-count:not(:empty) { color: var(--fg-strong); font-weight: var(--weight-semibold); }
 .av-drawer-spacer { flex: 1; min-height: 16px; }
 .av-drawer-foot { flex: none; margin: 8px -8px 0; padding: 8px 8px 0; border-top: 1px solid var(--border); }
-.av-drawer-menu { left: 0; right: auto; top: calc(100% + 4px); min-width: 200px; }
+.av-drawer-menu { left: 0; right: auto; top: calc(100% + 4px); min-width: 200px; max-width: calc(min(280px, 85vw) - 17px); }
 .av-drawer-menu.is-up { top: auto; bottom: calc(100% + 4px); }
 .av-trap { position: absolute; width: 1px; height: 1px; overflow: hidden; }

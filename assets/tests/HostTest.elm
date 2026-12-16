@@ -206,8 +206,8 @@ suite =
                         [ \_ -> D.decodeString Menu.decoder """{"role":"owner","unread":2}""" |> Expect.equal (Ok { role = Menu.Owner, unread = 2 })
                         , \_ -> D.decodeString Menu.decoder """{"role":"member"}""" |> Expect.equal (Ok { role = Menu.Member, unread = 0 })
                         , \_ -> D.decodeString Menu.decoder """{"role":"admin","unread":0}""" |> Result.toMaybe |> Expect.equal Nothing
-                        , \_ -> Menu.dot { role = Menu.Member, unread = 1 } |> Query.fromHtml |> Query.has [ class "av-menu-dot", class "is-on" ]
-                        , \_ -> Menu.dot { role = Menu.Member, unread = 0 } |> Query.fromHtml |> Query.hasNot [ class "is-on" ]
+                        , \_ -> Menu.dot True |> Query.fromHtml |> Query.has [ class "av-menu-dot", class "is-on" ]
+                        , \_ -> Menu.dot False |> Query.fromHtml |> Query.hasNot [ class "is-on" ]
                         ]
                         ()
             ]

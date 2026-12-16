@@ -2,7 +2,7 @@ module Workspace.Menu exposing (Membership, Role(..), decoder, dot, roleFromStri
 
 {-| What the host app's chrome needs to draw the way into the Workspace:
 the reader's role and how many threads have news from the agent they have
-not read (the dot on the menu's Workspace row).
+not read; and the app's dot.
 
 The host reads it from its own "who am I" answer, as the server half
 gives it: `{"role": "owner" | "member", "unread": 3}`, present only for a
@@ -61,14 +61,15 @@ decoder =
         (D.oneOf [ D.field "unread" D.int, D.succeed 0 ])
 
 
-{-| The menu row's dot: always in the row (it keeps its room, so nothing
-moves), lit while the agent has written where the reader has not read.
+{-| The app's dot for "something to read there": always drawn (it keeps its
+room, so nothing moves), lit or not. The switcher's and the phone's menu
+button's (`Ui.Shell`); what it says is in its button's name.
 -}
-dot : Membership -> Html msg
-dot membership =
+dot : Bool -> Html msg
+dot lit =
     Html.span
         [ class "av-menu-dot"
-        , classList [ ( "is-on", membership.unread > 0 ) ]
+        , classList [ ( "is-on", lit ) ]
         , attribute "aria-hidden" "true"
         ]
         []

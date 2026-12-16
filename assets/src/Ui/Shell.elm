@@ -36,10 +36,12 @@ import Html.Events exposing (onClick, onFocus)
 import Session exposing (Place, Session)
 import Svg
 import Svg.Attributes as SvgAttr
+import Ui.Count as Count
 import Ui.Drawer as Drawer
 import Ui.Logo as Logo
 import Ui.Topbar as Topbar
 import Workspace.Icon as Icon
+import Workspace.Menu as Menu
 import Workspace.Route as WRoute
 import Workspace.Sections as Sections exposing (Section)
 
@@ -70,6 +72,11 @@ width, whether the phone's drawer is open.
 type alias WorkspaceFrame msg =
     { place : Place
     , places : List Place
+
+    -- What another workspace has to read, by slug (`News.unread`), and
+    -- whether any has
+    , unread : String -> Int
+    , elsewhere : Bool
     , pageBase : String
     , entries : List Sections.Entry
     , active : Maybe Section
@@ -215,12 +222,12 @@ narrow config frame content =
                 [ type_ "button"
                 , id "nav-open"
                 , class "av-bar-btn"
-                , attribute "aria-label" "Menu"
+                , attribute "aria-label" (elsewhereWords "Menu" frame)
                 , attribute "aria-controls" "drawer"
                 , attribute "aria-expanded" (boolWord frame.drawer)
                 , onClick (frame.onDrawer True)
                 ]
-                [ burger ]
+                [ burger, Menu.dot frame.elsewhere ]
             , Logo.view Logo.Small frame.place
             , Html.span [ class "av-slim-name", id "slim-name" ] [ Html.text frame.place.name ]
             , bellSlot config
@@ -277,16 +284,17 @@ switcher config frame menuClass =
             , class "av-switch-btn"
             , attribute "aria-haspopup" "menu"
             , attribute "aria-expanded" (boolWord (config.open == Just Workspaces))
-            , attribute "aria-label" ("Workspace: " ++ frame.place.name)
+            , attribute "aria-label" (elsewhereWords ("Workspace: " ++ frame.place.name) frame)
             , onClick (config.onToggle Workspaces)
             ]
             [ Logo.view Logo.Small frame.place
             , Html.span [ id "workspace-current", class "av-switch-name" ] [ Html.text frame.place.name ]
             , Html.span [ class "av-switch-chev" ] [ chevron ]
+            , Menu.dot frame.elsewhere
             ]
         , if config.open == Just Workspaces then
             Html.div [ id (menuId Workspaces), class ("av-menu " ++ menuClass), attribute "tabindex" "-1", attribute "role" "menu", attribute "aria-label" "Workspaces" ]
-                (List.map (placeRow frame.place.slug) frame.places
+                (List.map (placeRow frame) frame.places
                     ++ [ Html.div [ class "av-menu-rule", attribute "role" "separator" ] []
                        , Html.a [ href "/new", id "workspace-new", attribute "role" "menuitem", class "av-menu-row" ]
                             [ Html.span [ class "av-menu-icon" ] [ plus ]
@@ -304,14 +312,36 @@ switcher config frame menuClass =
         ]
 
 
-placeRow : String -> Place -> Html msg
-placeRow current place =
+{-| A button that leads to the other workspaces, named with the news there.
+-}
+elsewhereWords : String -> WorkspaceFrame msg -> String
+elsewhereWords name frame =
+    if frame.elsewhere then
+        name ++ ", news in another workspace"
+
+    else
+        name
+
+
+{-| A workspace's row: its tile, its name, and what its own bell says, if
+that is anything; the count's room is kept, so no row moves as it comes.
+-}
+placeRow : WorkspaceFrame msg -> Place -> Html msg
+placeRow frame place =
+    let
+        current =
+            frame.place.slug
+
+        unread =
+            frame.unread place.slug
+    in
     Html.a
         [ href ("/w/" ++ place.slug)
         , attribute "role" "menuitem"
         , class "av-menu-row"
         , classList [ ( "is-current", current == place.slug ) ]
         , attribute "data-slug" place.slug
+        , attribute "aria-label" (Count.words place.name unread)
         ]
         [ Html.span [ class "av-menu-icon" ]
             [ if current == place.slug then
@@ -322,15 +352,7 @@ placeRow current place =
             ]
         , Logo.view Logo.Small place
         , Html.span [ class "av-menu-grow av-menu-name" ] [ Html.text place.name ]
-        , Html.span [ class "av-menu-role" ]
-            [ Html.text
-                (if place.default then
-                    "Default · " ++ Session.roleLabel place.role
-
-                 else
-                    Session.roleLabel place.role
-                )
-            ]
+        , Html.span [ class "av-menu-count" ] [ Count.badge [] unread ]
         ]
 
 

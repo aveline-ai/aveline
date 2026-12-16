@@ -56,6 +56,13 @@ frame f =
 -}
 frameOf : Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
 frameOf held f =
+    frameAmong [] (always 0) held f
+
+
+{-| The frame of a workspace among others, with what each has to read.
+-}
+frameAmong : List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool } -> Query.Single ()
+frameAmong others unread held f =
     let
         place =
             { held | role = f.role }
@@ -65,7 +72,9 @@ frameOf held f =
         , frame =
             Shell.InWorkspace
                 { place = place
-                , places = [ place ]
+                , places = place :: others
+                , unread = unread
+                , elsewhere = List.any (\p -> unread p.slug > 0) others
                 , pageBase = "/w/acme"
                 , entries = Sections.visible Sections.shipped
                 , active = Sections.activeFor f.at
@@ -117,11 +126,64 @@ suite =
                     frameOf { owner | logo = Just 41 } { wide | width = 390 }
                         |> Query.find [ class "av-slim" ]
                         |> Query.has [ attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41") ]
-            , test "the switcher's menu shows each workspace's own, and marks the default" <|
+            , test "the switcher's menu shows each workspace's own; no word of the default or of a role" <|
                 \_ ->
-                    frameOf { owner | logo = Just 41, default = True } { wide | open = Just Shell.Workspaces }
+                    frameAmong [ { owner | slug = "oskol", name = "oskol", role = Session.Member } ] (always 0) { owner | logo = Just 41, default = True } { wide | open = Just Shell.Workspaces }
                         |> Query.find [ id "workspace-menu" ]
-                        |> Query.has [ attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41"), text "Default · Owner" ]
+                        |> Expect.all
+                            ([ Query.has [ attribute (Html.Attributes.src "/papi/workspaces/acme/logo/41") ]
+                             , Query.has [ attribute (Html.Attributes.attribute "aria-label" "Acme") ]
+                             , Query.has [ attribute (Html.Attributes.attribute "aria-label" "oskol") ]
+                             ]
+                                ++ List.map (\word -> Query.hasNot [ text word ]) [ "Default", "Owner", "Member" ]
+                            )
+            ]
+        , describe "news in another workspace" <|
+            let
+                menu f others =
+                    frameAmong (List.map (\( slug, _ ) -> { owner | slug = slug, name = slug }) others)
+                        (\slug -> List.filter (Tuple.first >> (==) slug) others |> List.map Tuple.second |> List.sum)
+                        owner
+                        f
+
+                named what name =
+                    Query.find [ id what ] >> Query.has [ attribute (Html.Attributes.attribute "aria-label" name) ]
+
+                open =
+                    { wide | open = Just Shell.Workspaces }
+
+                row slug =
+                    Query.find [ attribute (Html.Attributes.attribute "data-slug" slug) ]
+            in
+            [ test "a row has the bell's badge, capped as the bell's is, and says the whole number" <|
+                \_ ->
+                    Expect.all
+                        [ row "oskol" >> Query.has [ class "av-count", text "3", attribute (Html.Attributes.attribute "aria-label" "oskol, 3 new") ]
+                        , row "big" >> Query.has [ class "av-count", text "9+", attribute (Html.Attributes.attribute "aria-label" "big, 120 new") ]
+                        , row "none" >> Query.hasNot [ class "av-count" ]
+                        , row "acme" >> Query.hasNot [ class "av-count" ]
+                        ]
+                        (menu open [ ( "oskol", 3 ), ( "big", 120 ), ( "none", 0 ) ])
+            , test "every row keeps the badge's room" <|
+                \_ -> menu open [ ( "oskol", 3 ), ( "none", 0 ) ] |> Query.findAll [ class "av-menu-count" ] |> Query.count (Expect.equal 3)
+            , test "closed, the switcher has the dot and says so; drawn and unlit with none" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> menu wide [ ( "oskol", 3 ) ] |> named "workspace-button" "Workspace: Acme, news in another workspace"
+                        , \_ -> menu wide [ ( "oskol", 3 ) ] |> Query.find [ id "workspace-button" ] |> Query.has [ class "av-menu-dot", class "is-on" ]
+                        , \_ -> menu wide [ ( "oskol", 0 ) ] |> named "workspace-button" "Workspace: Acme"
+                        , \_ -> menu wide [ ( "oskol", 0 ) ] |> Query.find [ class "av-menu-dot" ] |> Query.hasNot [ class "is-on" ]
+                        ]
+                        ()
+            , test "a phone: the dot is on the menu button too, the switcher being in the drawer" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> menu { wide | width = 390 } [ ( "oskol", 3 ) ] |> named "nav-open" "Menu, news in another workspace"
+                        , \_ -> menu { wide | width = 390 } [ ( "oskol", 3 ) ] |> Query.find [ id "nav-open" ] |> Query.has [ class "is-on" ]
+                        , \_ -> menu { wide | width = 390 } [ ( "oskol", 0 ) ] |> named "nav-open" "Menu"
+                        , \_ -> menu { open | width = 390, drawer = True } [ ( "oskol", 3 ) ] |> row "oskol" |> Query.has [ class "av-count", text "3" ]
+                        ]
+                        ()
             ]
         , describe "the top bar"
             [ test "this build: Chat, Releases, Docs, Queries, Team and Skills, side by side, each its own entry" <|

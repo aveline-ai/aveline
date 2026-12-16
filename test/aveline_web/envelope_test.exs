@@ -24,6 +24,7 @@ defmodule AvelineWeb.EnvelopeTest do
     :workspace_cap,
     :workspace_rate,
     :default_rate,
+    :news_rate,
     :csrf,
     :not_found
   ]

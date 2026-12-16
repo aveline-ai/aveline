@@ -25,6 +25,19 @@ defmodule Aveline.Chat.Bell.Rules do
           card: boolean()
         }
 
+  @doc "The bucket of an account's reads of every workspace's count (`Aveline.Chat.News`): twenty a minute."
+  @spec news_bucket(Ecto.UUID.t()) :: Aveline.Limiter.Bucket.t()
+  def news_bucket(user_id), do: %Aveline.Limiter.Bucket{key: "news:" <> user_id, limit: 20, window_s: 60}
+
+  @doc "The same list, begun `turn` further on, round and round: each turn another goes first."
+  @spec take_turns([item], non_neg_integer()) :: [item] when item: term()
+  def take_turns([], _turn), do: []
+
+  def take_turns(items, turn) do
+    {later, first} = Enum.split(items, rem(turn, length(items)))
+    first ++ later
+  end
+
   @doc "The kind the bell files these under."
   @spec kind() :: String.t()
   def kind, do: "workshop"

@@ -797,11 +797,14 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-viewer-preload { display: none; }
 @media (prefers-reduced-motion: reduce) { .av-viewer-spin { animation: none; } }
 
-/* ---- The host menu's Workspace row (Workspace.Menu.dot): the dot keeps
-   its room, lit while the agent has written where the reader has not
-   read ---- */
+/* ---- Something to read elsewhere (Workspace.Menu.dot): the dot keeps its
+   room, lit or not. On the switcher it sits at the tile's corner, on the
+   phone's menu button at the icon's, over them, so nothing moves ---- */
 .av-menu-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--av-unread); visibility: hidden; }
 .av-menu-dot.is-on { visibility: visible; }
+.av-switch-btn .av-menu-dot, .av-bar-btn .av-menu-dot { position: absolute; margin: 0; box-shadow: 0 0 0 2px var(--surface-page-top); pointer-events: none; }
+.av-switch-btn .av-menu-dot { top: 6px; left: 23px; }
+.av-bar-btn .av-menu-dot { top: 8px; right: 7px; }
 
 /* The reader's own images sit to the right. */
 .av-group.is-mine .av-msg:has(> .av-images:only-child) .av-images { justify-content: flex-end; }
@@ -982,11 +985,13 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-bell-btn:hover, .av-bell-btn:focus-visible, .av-bell-btn[aria-expanded="true"] { background: color-mix(in oklab, var(--fg) 7%, transparent); outline: none; }
 .av-bell-btn:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
 .av-bell-btn:active { background: color-mix(in oklab, var(--fg) 12%, transparent); }
-.av-bell-count {
-  position: absolute; top: 5px; left: 24px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
-  border-radius: 8px; background: var(--av-bell-count); color: var(--av-bell-count-fg); box-shadow: 0 0 0 2px var(--av-bell-ground);
+.av-bell-count { position: absolute; top: 5px; left: 24px; box-shadow: 0 0 0 2px var(--av-bell-ground); pointer-events: none; }
+/* How many are unread (Ui.Count): the bell's, and a workspace's row in the
+   switcher. */
+.av-count {
+  flex: none; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+  border-radius: 8px; background: var(--av-bell-count); color: var(--av-bell-count-fg);
   font-family: var(--family-text); font-size: 10px; font-weight: 800; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 .av-bell-scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
 .av-bell-panel {

@@ -14,7 +14,10 @@
 // show it, the member has no control, a stranger's fetch is the unknown
 // answer, Remove brings the mark back. The owner makes the workspace their
 // default on home's list: a fresh load of / opens it, home inside the app
-// still lists, cleared it lists again. The top bar is drawn from 1024
+// still lists, cleared it lists again. News in another workspace: the
+// closed switcher's dot (the phone's menu button's too), the row's badge,
+// the number that workspace's bell says, nothing moved by either; switched
+// to, it is gone, and back again it is there until it is read. The top bar is drawn from 1024
 // (all six sections in its row, room for the longest names); at 1023, 900
 // and 768 it is the phone's slim bar and drawer. Dark (the one scheme). It throws on the first
 // thing that is wrong.
@@ -453,7 +456,7 @@ async function main() {
     check(owner.page.url() === `${base}/w/${ws.slug}`, "a fresh load of / opens the default workspace");
     await owner.page.click("#workspace-button");
     await owner.page.waitForSelector("#workspace-menu");
-    check(/Default/.test(await owner.page.textContent(`#workspace-menu [data-slug="${ws.slug}"]`)), "the switcher's menu marks the default");
+    check((await owner.page.innerText(`#workspace-menu [data-slug="${ws.slug}"]`)).trim() === ws.name, "the switcher's menu says the workspace's name: no default, no role");
     await owner.page.click("#workspace-all");
     await owner.page.waitForSelector("#home-workspaces");
     check(owner.page.url() === `${base}/` && (await owner.page.locator("#home-new").isVisible()), "going home inside the app still shows the list, and New workspace");
@@ -462,6 +465,132 @@ async function main() {
     await owner.page.goto(`${base}/`);
     await owner.page.waitForSelector("#home-workspaces");
     check(owner.page.url() === `${base}/`, "cleared: a fresh load of / is the list again");
+
+    // ---- News in another workspace. The owner reads all there is in the
+    // first one, opens it with no other to switch to (nothing is asked),
+    // then makes a second and is there as three threads come in the first.
+    const bellOf = async (slug) => (await papi(owner, "GET", `/papi/workspaces/${slug}/bell`)).json;
+    const readAll = async (slug) => {
+      const items = (await bellOf(slug)).items.map((i) => ({ subject: i.subject, at_ms: i.latest_ms }));
+      await papi(owner, "POST", `/papi/workspaces/${slug}/bell/read`, { items });
+    };
+    await readAll(ws.slug);
+    let asked = 0;
+    owner.page.on("request", (r) => (asked += new URL(r.url()).pathname === "/papi/me/news" ? 1 : 0));
+    await owner.page.goto(`${base}/w/${ws.slug}`);
+    await owner.page.waitForSelector("#av-inbox");
+    await owner.page.click("#workspace-button");
+    await owner.page.waitForSelector("#workspace-menu");
+    check(asked === 0, "with one workspace nothing is asked of any other");
+    const second = (await papi(owner, "POST", "/papi/workspaces", { name: `Second ${id}`, slug: `second-${id}` })).json.workspace;
+    await papi(owner, "POST", "/papi/workspaces", { name: "The Northern Lighthouse Restoration and Keepers Society", slug: `long-${id}` });
+    const dot = (page, button) => page.locator(`${button} .av-menu-dot.is-on`);
+    const badge = (page, slug) => page.locator(`#workspace-menu [data-slug="${slug}"] .av-count`);
+    const boxes = (page, selector) => page.locator(selector).evaluateAll((all) => JSON.stringify(all.map((e) => e.getBoundingClientRect())));
+
+    // The answer held back: what is drawn before it is what stays.
+    const holdNews = async () => {
+      let letGo;
+      const held = new Promise((done) => (letGo = done));
+      await owner.page.unroute("**/papi/me/news");
+      await owner.page.route("**/papi/me/news", async (route) => {
+        await held;
+        await route.continue();
+      });
+      return letGo;
+    };
+    let letGo = await holdNews();
+    for (const n of [1, 2, 3]) await deployer("POST", "/messages", { title: `News ${n}`, text: "Something to read." });
+    await owner.page.goto(`${base}/w/${second.slug}`);
+    await owner.page.waitForSelector("#av-inbox");
+    check((await owner.page.getAttribute("#workspace-button", "aria-label")) === `Workspace: ${second.name}`, "before the answer the switcher says its workspace");
+    await owner.page.click("#workspace-button");
+    await owner.page.waitForSelector("#workspace-menu");
+    const parts = "#workspace-button, #workspace-button *:not(.av-menu-dot), #workspace-menu, #workspace-menu a, #workspace-menu .av-menu-name";
+    const bare = await boxes(owner.page, parts);
+    check((await badge(owner.page, ws.slug).count()) === 0, "and the open menu's rows stand, without a number");
+    letGo();
+    await badge(owner.page, ws.slug).waitFor();
+    const says = (await bellOf(ws.slug)).unread;
+    check(says === 3 && (await badge(owner.page, ws.slug).innerText()) === String(says), `the row's badge is what that workspace's bell says (${says})`);
+    check((await owner.page.getAttribute(`#workspace-menu [data-slug="${ws.slug}"]`, "aria-label")) === `${ws.name}, 3 new`, "and a screen reader hears it");
+    check((await badge(owner.page, second.slug).count()) === 0, "the workspace on screen has none");
+    check(await dot(owner.page, "#workspace-button").isVisible(), "the switcher has the dot");
+    check((await owner.page.getAttribute("#workspace-button", "aria-label")) === `Workspace: ${second.name}, news in another workspace`, "in words too");
+    check((await boxes(owner.page, parts)) === bare, "and nothing moved as they came");
+    await shoot(owner.page, "14-owner-news-elsewhere");
+
+    // The phone: the menu button's dot, the same badge in the drawer.
+    await owner.page.setViewportSize({ width: 390, height: 844 });
+    await dot(owner.page, "#nav-open").waitFor();
+    await owner.page.keyboard.press("Escape");
+    await owner.page.click("#nav-open");
+    await owner.page.waitForSelector("#drawer");
+    if (!(await owner.page.locator("#workspace-menu").isVisible())) await owner.page.click("#workspace-button");
+    await badge(owner.page, ws.slug).waitFor();
+    check((await badge(owner.page, ws.slug).innerText()) === "3", "a phone: the dot on the menu button, the badge in the drawer");
+    const right = async (selector) => owner.page.locator(selector).evaluate((e) => e.getBoundingClientRect().right);
+    const [count, menu, drawer] = [await right(`#workspace-menu [data-slug="${ws.slug}"] .av-count`), await right("#workspace-menu"), await right("#drawer")];
+    check(count < menu && menu < drawer, `and the menu keeps inside the drawer, a long name cut before its badge (${count} < ${menu} < ${drawer})`);
+    await shoot(owner.page, "15-owner-news-elsewhere-390");
+    await owner.page.keyboard.press("Escape");
+    await owner.page.setViewportSize({ width: 1280, height: 800 });
+    await owner.page.goto(`${base}/w/${second.slug}`);
+    await dot(owner.page, "#workspace-button").waitFor();
+    check(true, "a fresh page has the dot by itself, the menu never opened");
+
+    // Switched: gone; and back, it is there until it is read.
+    await owner.page.click("#workspace-button");
+    await owner.page.click(`#workspace-menu [data-slug="${ws.slug}"]`);
+    await owner.page.waitForURL(new RegExp(`/w/${ws.slug}$`));
+    await dot(owner.page, "#workspace-button").waitFor({ state: "detached" });
+    await owner.page.waitForFunction(() => document.querySelector("#av-bell-count")?.textContent === "3");
+    await owner.page.click("#workspace-button");
+    await owner.page.waitForSelector("#workspace-menu");
+    check((await owner.page.locator("#workspace-menu .av-count").count()) === 0, "switched to, its badge and the dot are gone: its bell says it");
+    letGo = await holdNews();
+    await owner.page.click(`#workspace-menu [data-slug="${second.slug}"]`);
+    await owner.page.waitForURL(new RegExp(`/w/${second.slug}$`));
+    await dot(owner.page, "#workspace-button").waitFor();
+    check(true, "left again, it has what its bell said, before the server is heard");
+    letGo();
+    await readAll(ws.slug);
+    await owner.page.click("#workspace-button");
+    await dot(owner.page, "#workspace-button").waitFor({ state: "detached" });
+    check((await owner.page.locator("#workspace-menu .av-count").count()) === 0, "read elsewhere: the menu opens, and it is gone");
+
+    // By itself, on a clock of the smoke's: once a minute, nothing while
+    // the tab is hidden, at once when it is seen again.
+    const timed = await owner.ctx.newPage();
+    let asks = 0;
+    let answers = 0;
+    const isNews = (r) => new URL(r.url()).pathname === "/papi/me/news";
+    timed.on("request", (r) => (asks += isNews(r) ? 1 : 0));
+    timed.on("response", (r) => (answers += isNews(r) ? 1 : 0));
+    await timed.clock.install();
+    const look = (hidden) =>
+      timed.evaluate((h) => {
+        Object.defineProperty(document, "hidden", { value: h, configurable: true });
+        Object.defineProperty(document, "visibilityState", { value: h ? "hidden" : "visible", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, hidden);
+    await timed.goto(`${base}/w/${second.slug}`);
+    await timed.waitForSelector("#av-inbox");
+    await until("the first ask", async () => (await timed.clock.runFor(1000), answers === 1));
+    await until("the next", async () => (await timed.clock.runFor(1000), answers === 2));
+    await look(true);
+    await timed.clock.runFor(300000);
+    check(asks === 2, "a hidden tab asks nothing in five minutes");
+    await deployer("POST", "/messages", { title: "Later", text: "Something more." });
+    await look(false);
+    await until("the ask as it is seen again", async () => answers === 3);
+    await dot(timed, "#workspace-button").waitFor();
+    check(asks === 3, "seen again, it asks once and shows the dot");
+    await readAll(ws.slug);
+    await timed.click("#workspace-button");
+    await dot(timed, "#workspace-button").waitFor({ state: "detached" });
+    check(asks === 4, "and once as the menu opens: read elsewhere, the dot is gone");
+    await timed.close();
 
     for (const [w, name] of [[owner, "owner"], [member, "member"]]) {
       check(w.errors.length === 0, `no page errors for the ${name} (${w.errors.join("; ")})`);

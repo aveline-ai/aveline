@@ -4,6 +4,7 @@ defmodule AvelineWeb.Api.WorkspaceController do
 
       POST /papi/workspaces          {name, slug?}   make one; you are its owner
       POST /papi/me/default-workspace {slug}         the reader's default workspace (null: none)
+      GET  /papi/me/news                             what each of the reader's workspaces' bells says
 
   `GET /papi/workspaces/<slug>` (the overview, behind the door) is
   `AvelineWeb.Api.ChatController.index/2`.
@@ -34,6 +35,17 @@ defmodule AvelineWeb.Api.WorkspaceController do
       {:error, :not_found} -> AvelineWeb.Unknown.json(conn)
       {:error, reason} -> Doors.send_envelope(conn, {:error, reason})
     end
+  end
+
+  @doc "What the reader has to read in each of their workspaces: `{workspaces: [{slug, unread}]}`."
+  @spec news(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def news(conn, _params) do
+    result =
+      with {:ok, counts} <- Aveline.Chat.News.news(conn.assigns.reader, DateTime.utc_now()) do
+        {:ok, %{workspaces: counts}}
+      end
+
+    conn |> put_resp_header("cache-control", "no-store") |> Doors.send_envelope(result)
   end
 
   @spec unknown(Plug.Conn.t(), map()) :: Plug.Conn.t()
