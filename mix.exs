@@ -20,7 +20,15 @@ defmodule Aveline.MixProject do
           "EEF-CVE-2026-95105",
           # cloak_ecto's PBKDF2 field ignores its iteration count. Aveline
           # declares no PBKDF2 field (Aveline.Encrypted.Binary is AES-GCM).
-          "EEF-CVE-2026-94206"
+          "EEF-CVE-2026-94206",
+          # postgrex spends CPU encoding a Decimal query parameter with a huge
+          # exponent. Aveline passes no Decimal as a parameter (they only come
+          # back from queries, Aveline.Queries.Runner), and decimal 3.x refuses
+          # such exponents when it parses. The fix is in 0.23.1, held back on
+          # purpose: there a hostile database server chooses how long the SCRAM
+          # sign-in computes, on the only dirty scheduler, and people do type in
+          # the servers Queries connects to. Remove this line with that upgrade.
+          "EEF-CVE-2026-139965"
         ]
       ]
     ]
