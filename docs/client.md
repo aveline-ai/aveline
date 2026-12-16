@@ -524,6 +524,18 @@ the page here says "In acorn, a doc was not saved." and why, in the line a
 failed pin is said in; a section with a new write adds it to its `lost`.
 `workspace.js` passes on nothing of a channel that was left.
 
+### A read that was overtaken (`Workspace.Since`)
+
+A list or a thread is answered as it was when the server read it, and can
+land after the page has heard of something newer. So each read carries a
+number from when it was sent, and each fact has the number it last changed
+at, heard live or done here: the reader's role, a thread's title, status,
+pin, archive, unread count, newest line and agent, a message's card and
+reactions. An answer is taken but for what changed after it was asked; one
+older than an answer already taken is dropped. What was heard of a thread
+the page did not hold yet has nothing to be kept on: that read is sent once
+more. A new live word that changes a row says so with `Page.changed`.
+
 ## The config (`Workspace.Config`)
 
 ```elm

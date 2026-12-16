@@ -51,7 +51,7 @@ opened role me t messages =
 
         ( landed, _, _ ) =
             Page.update
-                (GotThread
+                (GotThread 0
                     (Ok
                         { role = role
                         , me = me

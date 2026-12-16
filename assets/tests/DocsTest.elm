@@ -69,7 +69,7 @@ start at =
     Page.init config (Route.Docs at)
         |> Tuple.first
         |> step (Tick (Time.millisToPosix now))
-        |> step (GotListing (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+        |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
 
 
 html : Page.Model -> Query.Single Page.Msg

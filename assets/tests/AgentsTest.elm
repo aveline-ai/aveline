@@ -53,7 +53,7 @@ opened agent messages =
 
         ( landed, _, _ ) =
             Page.update
-                (GotThread
+                (GotThread 0
                     (Ok
                         { role = "owner"
                         , me = "sam"
@@ -167,7 +167,7 @@ suite =
                                     opened agent []
                             in
                             Page.update
-                                (GotThread
+                                (GotThread 0
                                     (Ok
                                         { role = "owner"
                                         , me = "sam"

@@ -177,8 +177,8 @@ suite =
                     case notFound of
                         Err e ->
                             Expect.all
-                                [ \_ -> Page.update (GotListing (Err e)) left |> (\( _, _, out ) -> out) |> Expect.equal Page.Gone
-                                , \_ -> Page.update (GotListing (Err e)) pageOnBo |> (\( _, _, out ) -> out) |> Expect.equal Page.NotFound
+                                [ \_ -> Page.update (GotListing 0 (Err e)) left |> (\( _, _, out ) -> out) |> Expect.equal Page.Gone
+                                , \_ -> Page.update (GotListing 0 (Err e)) pageOnBo |> (\( _, _, out ) -> out) |> Expect.equal Page.NotFound
                                 ]
                                 ()
 

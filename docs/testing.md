@@ -386,7 +386,8 @@ carries `invite` and no `next`; the answer's next is `/invite/continue`,
 no token in the address) and joins; Team's rail
 (role, who invited, "you") and the member's own row (Leave, no owner's
 controls); the owner promotes the member and Ship it appears in the
-member's open thread with no reload, then a demote takes it away; the
+member's open thread with no reload, then a demote takes it away (and a
+list of threads read before either, held back, undoes neither); the
 member asks for an agent, the owner approves it in Settings, the member
 reveals the key once with the CLI's login line and a line written with it
 reads "<them>'s agent", AGENT; the last owner can neither demote nor

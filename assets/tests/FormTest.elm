@@ -147,7 +147,7 @@ suite =
                         Page.init Config.defaults (Route.Thread 7) |> Tuple.first
 
                     ( landed, _, _ ) =
-                        Page.update (Page.GotThread (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [] })) cold
+                        Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [] })) cold
                 in
                 Expect.all
                     [ \_ -> Page.draftKeys cold [ message ] |> Expect.equal []

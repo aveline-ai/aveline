@@ -49,8 +49,8 @@ gone =
 -}
 reads : List ( String, Route, Msg )
 reads =
-    [ ( "Chat: the threads", Route.Inbox, GotListing (Ok { role = "owner", me = "u", shortcuts = [], threads = [], more = Just "1", people = [] }) )
-    , ( "Chat: the threads, failed", Route.Inbox, GotListing gone )
+    [ ( "Chat: the threads", Route.Inbox, GotListing 0 (Ok { role = "owner", me = "u", shortcuts = [], threads = [], more = Just "1", people = [] }) )
+    , ( "Chat: the threads, failed", Route.Inbox, GotListing 0 gone )
     , ( "Chat: the # picker's docs", Route.Inbox, GotRefLinks (Ok [ ( "doc", "a", "A" ) ]) )
     , ( "Releases", Route.Releases, GotReleases (Ok { live = { version = Just "1", sha = Nothing, shippedAt = Nothing, buildSha = Nothing, matches = True, unrecorded = False }, releases = [], more = Nothing }) )
     , ( "Docs: the list", Route.Docs DocList, DocsMsg (Docs.GotList 0 False (Ok { docs = [], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })) )
