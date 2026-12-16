@@ -2206,7 +2206,9 @@ button.av-review-row-go:hover, a.av-review-row-go:hover { background: var(--surf
 .av-member-row .av-role { flex: none; }
 .av-member-fact { margin: 0 0 12px; display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--fg-secondary); }
 .av-member { display: flex; flex-direction: column; gap: 12px; }
-.av-member .av-agent-btn, .av-member .av-link-btn { align-self: flex-start; }
+/* Its own buttons as wide as their words; two in a row keep the row's line. */
+.av-member > .av-agent-btn, .av-member > .av-link-btn { align-self: flex-start; }
+.av-member .av-agent-token-row { align-items: center; }
 .av-member-events { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); color: var(--fg); }
 .av-member-when { color: var(--av-muted); }
 .av-agent-mine { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }

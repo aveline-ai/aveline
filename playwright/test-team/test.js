@@ -264,6 +264,8 @@ async function main() {
     const memberRow = owner.page.locator(".av-member-row", { hasText: memberName });
     await memberRow.click();
     await owner.page.waitForSelector("#av-member-promote");
+    const middles = await owner.page.evaluate(() => ["#av-member-promote", "#av-member-remove"].map((s) => { const b = document.querySelector(s).getBoundingClientRect(); return b.y + b.height / 2; }));
+    check(Math.abs(middles[0] - middles[1]) <= 0.5, "Make an owner and Remove from the workspace stand on one line");
     const asMember = await lateList(member.page, ws.slug, () => deployer("POST", "/approvals", { thread_id: threadId, title: "Another", body: "b", ref: "another" }));
     await owner.page.click("#av-member-promote");
     await member.page.waitForSelector(`#av-ship-${cardId}`, { timeout: 8000 });
