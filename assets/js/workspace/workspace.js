@@ -404,6 +404,15 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         } else if (what === "bottom") {
           now.scrollTop = now.scrollHeight;
           lastAt = true;
+        } else if (what === "return") {
+          // Looked at again: what came meanwhile is under where the pane was
+          // left. All of it on the screen with the last of what was seen:
+          // the bottom. More than that: the pane stays, so the first that
+          // was missed comes next, and the page counts the rest.
+          const came = now.scrollHeight - now.scrollTop - now.clientHeight;
+          lastAt = came < now.clientHeight - 48;
+          if (lastAt) now.scrollTop = now.scrollHeight;
+          send({ type: "scrolled", payload: { at_bottom: lastAt } });
         } else if (what === "smooth") {
           const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
           lastAt = true;

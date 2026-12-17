@@ -224,6 +224,55 @@ async function main() {
     check(back < 2500, `the network back, it calls at once (${back} ms, where the next call was four seconds off or more)`);
     await tab(left, "visible");
 
+    // ---- The same with his socket up: nothing is read by a page nobody sees.
+    const bell = async () => (await (await left.request.get(`${base}/papi/workspaces/${ws.slug}/bell`)).json()).unread;
+    const tell = (text, more) => papi(ann, `/papi/workspaces/${ws.slug}/threads/${thread}/messages`, { text, ...more });
+    const shown = (text) => left.locator("#av-log").getByText(text).waitFor({ state: "attached" });
+    const rung = await bell();
+    await tab(left, "hidden");
+    await tell(`@${bo.user.username} a word for you ${id}`, { aside: true });
+    await tell(`and one more ${id}`);
+    await shown(`and one more ${id}`);
+    // lint-ok: that nothing is marked has no moment of its own.
+    await ann.page.waitForTimeout(3000);
+    check((await unread()) === 2 && (await bell()) === rung + 1, "behind another tab, its thread open at the bottom: a word to him is unread, and rings");
+    await tab(left, "visible");
+    await until("both are read as he looks", async () => (await unread()) === 0 && (await bell()) === rung);
+    await tell(`seen as it comes ${id}`);
+    await shown(`seen as it comes ${id}`);
+    await until("one is read as it comes while he looks", async () => (await unread()) === 0);
+    check(true, "they are read once he looks, and the next as it comes");
+
+    // ---- More than the pane holds: it is where he left it.
+    await tab(left, "hidden");
+    const tall = (n) => `missed ${n} of ${id}\n${Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n")}`;
+    for (let n = 1; n <= 6; n++) await tell(tall(n));
+    await shown(`missed 6 of ${id}`);
+    await tab(left, "visible");
+    const jump = left.locator(".av-jump.is-on");
+    await jump.waitFor();
+    const inPane = (text) =>
+      left.locator("#av-log").evaluate((log, text) => {
+        const all = [...log.querySelectorAll("*")].filter((e) => !e.children.length || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.includes(text)));
+        const el = all.find((e) => e.textContent.includes(text));
+        const [a, b] = [el, log].map((e) => e.getBoundingClientRect());
+        return a.top < b.bottom && a.bottom > b.top;
+      }, text);
+    check((await jump.innerText()).trim() === "6 new messages" && (await inPane(`seen as it comes ${id}`)) && !(await inPane(`missed 6 of ${id}`)), "more than the pane holds: it is where he left it, what he saw last still there, the rest counted under it");
+    check((await unread()) === 6, "and unread");
+    await jump.click();
+    await until("they are read at the bottom", async () => (await unread()) === 0 && (await inPane(`missed 6 of ${id}`)));
+    check(true, "until he goes down to them");
+    // lint-ok: the glide down ends after 720 ms with the pane set on the bottom, which nothing on the page says.
+    await left.waitForTimeout(1000);
+    await tab(left, "hidden");
+    await tell(`short ${id}`);
+    await shown(`short ${id}`);
+    check(!(await inPane(`short ${id}`)) && (await unread()) === 1, "one more behind the tab: under the pane, unread");
+    await tab(left, "visible");
+    await until("it is on the screen and read as he looks", async () => (await unread()) === 0 && (await inPane(`short ${id}`)));
+    check((await jump.count()) === 0, "there is room for it: the pane goes down by itself, and it is read");
+
     // ---- He leaves.
     asked = Date.now();
     await bo.ctx.close();

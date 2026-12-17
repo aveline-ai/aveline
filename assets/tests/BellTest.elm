@@ -5,6 +5,7 @@ entries as they come, NEW and EARLIER, which lobby lines ask the count
 again, the count's words, and the time words.
 -}
 
+import Browser.Events
 import Expect
 import Html.Attributes
 import Json.Decode as D
@@ -50,7 +51,26 @@ subjects =
 suite : Test
 suite =
     describe "Workspace.Bell"
-        [ test "a note someone left the reader is read as one (an older server's entry is not)" <|
+        [ test "an answer that comes with nobody looking marks nothing until somebody does; a panel put away owes nothing" <|
+            \_ ->
+                let
+                    run =
+                        List.foldl (\msg -> Bell.update msg >> Tuple.first) (Bell.init Config.defaults 2 |> Tuple.first)
+
+                    answer =
+                        Bell.GotPage (page [ item "1" True, item "2" False ] |> Result.withDefault { unread = 0, items = [], more = False, unreadable = [] } |> Ok)
+
+                    away =
+                        [ Bell.Toggled, Bell.Shown Browser.Events.Hidden, answer ]
+                in
+                Expect.all
+                    [ \_ -> (run [ Bell.Toggled, answer ]).owed |> Expect.equal []
+                    , \_ -> (run away).owed |> List.map .subject |> Expect.equal [ "1" ]
+                    , \_ -> (run (away ++ [ Bell.Shown Browser.Events.Visible ])).owed |> Expect.equal []
+                    , \_ -> (run (away ++ [ Bell.Closed ])).owed |> Expect.equal []
+                    ]
+                    ()
+        , test "a note someone left the reader is read as one (an older server's entry is not)" <|
             \_ ->
                 let
                     note =

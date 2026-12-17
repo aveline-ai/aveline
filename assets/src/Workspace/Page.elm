@@ -91,6 +91,7 @@ import Workspace.Online as Online exposing (Online)
 import Workspace.PersonCard as PersonCard
 import Workspace.PersonHover as PersonHover
 import Workspace.QueriesPane as Q
+import Workspace.Reading as Reading
 import Workspace.Releases as R
 import Workspace.Review as Review
 import Workspace.Route as Route
@@ -290,8 +291,7 @@ type alias Model =
     -- Whether the tab shows.
     , visible : Bool
 
-    -- The open thread was read again behind another tab: it is marked read
-    -- once somebody sees it.
+    -- Marked read once somebody sees it (`Workspace.Reading`).
     , unseen : Bool
 
     -- Whether the lobby was joined since the page began.
@@ -760,6 +760,7 @@ openPlain at model =
                             Loading
                     , atBottom = True
                     , below = 0
+                    , unseen = False
                     , arrived = Set.empty
                     , renaming = Nothing
                     , viewer = Nothing
@@ -1223,8 +1224,6 @@ updatePage msg model =
                                                 t
                                         )
                                         model.threads
-                                , below = 0
-                                , unseen = not model.visible
                             }
 
                         -- Heard of before there was a thread here to keep
@@ -1244,21 +1243,23 @@ updatePage msg model =
 
                             else
                                 landed
+
+                        -- Not read by anyone yet, the pane stays where it
+                        -- was left, if what it showed is still here.
+                        new =
+                            held |> Maybe.andThen (\o -> newTo model.me o.messages page.messages)
+
+                        ( seen, seeing ) =
+                            reading (Reading.Landed new) next
                     in
-                    ( next
+                    ( seen
                     , Cmd.batch
-                        (workspaceScroll "bottom"
+                        (seeing
                             :: (if overtaken then
                                     refetch next
 
                                 else
                                     Cmd.none
-                               )
-                            :: (if landed.unseen then
-                                    Cmd.none
-
-                                else
-                                    markNewest landed
                                )
                             -- Each open form's draft, if this browser kept one,
                             -- under the account as the page now knows it (on a
@@ -2083,7 +2084,11 @@ updatePage msg model =
             ( model, Cmd.none, NoOut )
 
         Jump ->
-            ( { model | below = 0, atBottom = True }, Cmd.batch [ workspaceScroll "smooth", markNewest model ], NoOut )
+            let
+                ( next, cmd ) =
+                    reading Reading.Jumped model
+            in
+            ( next, cmd, NoOut )
 
         LoadOlder ->
             case model.current of
@@ -2863,6 +2868,52 @@ refused err model =
         ( model, Cmd.none, NoOut )
 
 
+{-| What is read of the open thread now, and where its pane goes
+(`Workspace.Reading` decides).
+-}
+reading : Reading.What -> Model -> ( Model, Cmd Msg )
+reading what model =
+    let
+        { pane, scroll, mark } =
+            Reading.step what model
+    in
+    ( pane
+    , Cmd.batch
+        [ scroll |> Maybe.map workspaceScroll |> Maybe.withDefault Cmd.none
+        , if mark then
+            markNewest pane
+
+          else
+            Cmd.none
+        ]
+    )
+
+
+{-| How many of `now` came after `before`: others' words alone, and no card's
+answer. Nothing where the two have no message in common: so much came that
+what was on the screen is gone from it.
+-}
+newTo : String -> List Message -> List Message -> Maybe Int
+newTo me before now =
+    let
+        last =
+            before |> List.map .id |> List.maximum |> Maybe.withDefault 0
+
+        others m =
+            case m.author of
+                Person p ->
+                    p.id /= me
+
+                Agent _ ->
+                    True
+    in
+    if List.any (\m -> m.id == last) now then
+        Just (now |> List.filter (\m -> m.id > last && m.kind /= "answer" && others m) |> List.length)
+
+    else
+        Nothing
+
+
 {-| Mark the open thread read up to its newest message.
 -}
 markNewest : Model -> Cmd Msg
@@ -3316,7 +3367,7 @@ incoming value model =
 
                     else
                         ( { model | current = Just { o | docEvents = List.filter (\x -> x.id /= e.id) o.docEvents ++ [ e ] } }
-                        , if model.atBottom then
+                        , if Reading.follows model then
                             workspaceScroll "smooth"
 
                           else
@@ -3360,25 +3411,19 @@ incoming value model =
                                             Agent _ ->
                                                 model.typing
                                 }
+
+                        -- Read with the thread before its line came.
+                        here =
+                            model.current |> Maybe.map (.messages >> List.any (\m -> m.id == message.id)) |> Maybe.withDefault False
+
+                        ( next, cmd ) =
+                            if here && not mine then
+                                ( added, Cmd.none )
+
+                            else
+                                reading (Reading.Came { mine = mine, quiet = message.kind == "answer" }) added
                     in
-                    if mine || model.atBottom then
-                        ( { added | below = 0 }
-                        , Cmd.batch
-                            [ workspaceScroll "smooth"
-                            , if mine then
-                                Cmd.none
-
-                              else
-                                W.markRead model.config message.threadId message.id Marked
-                            ]
-                        , NoOut
-                        )
-
-                    else if message.kind == "answer" then
-                        ( added, Cmd.none, NoOut )
-
-                    else
-                        ( { added | below = added.below + 1 }, Cmd.none, NoOut )
+                    ( next, cmd, NoOut )
 
                 Err _ ->
                     ( model, Cmd.none, NoOut )
@@ -3691,22 +3736,11 @@ incoming value model =
         Ok ( "scrolled", payload ) ->
             case D.decodeValue (D.field "at_bottom" D.bool) payload of
                 Ok at ->
-                    ( { model
-                        | atBottom = at
-                        , below =
-                            if at then
-                                0
-
-                            else
-                                model.below
-                      }
-                    , if at && model.below > 0 then
-                        markNewest model
-
-                      else
-                        Cmd.none
-                    , NoOut
-                    )
+                    let
+                        ( next, cmd ) =
+                            reading (Reading.Scrolled at) model
+                    in
+                    ( next, cmd, NoOut )
 
                 Err _ ->
                     ( model, Cmd.none, NoOut )
@@ -3748,19 +3782,22 @@ reactionsLanded r model =
                                         False
                                )
                     )
+
+        ( next, read ) =
+            if mine then
+                reading Reading.Noted model
+
+            else
+                ( model, Cmd.none )
     in
-    ( { model | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) model.current } |> changed [ Since.Words r.messageId ]
+    ( { next | current = Maybe.map (\o -> { o | messages = List.map set o.messages }) next.current } |> changed [ Since.Words r.messageId ]
     , Cmd.batch
-        [ if model.atBottom then
+        [ if Reading.follows model then
             workspaceScroll "bottom"
 
           else
             Cmd.none
-        , if mine then
-            markNewest model
-
-          else
-            Cmd.none
+        , read
         ]
     , NoOut
     )
@@ -3971,20 +4008,13 @@ typingWords names =
 looked : Bool -> Model -> ( Model, Cmd Msg, Out )
 looked visible model =
     let
-        next =
-            { model | visible = visible, unseen = model.unseen && not visible }
+        ( next, read ) =
+            reading (Reading.Looked visible) model
 
         ( told, docs, out ) =
             Maybe.map (Docs.looked (docsContext next)) next.docs |> docsTold next
     in
-    ( told
-    , if model.unseen && visible then
-        Cmd.batch [ docs, markNewest next ]
-
-      else
-        docs
-    , out
-    )
+    ( told, Cmd.batch [ docs, read ], out )
 
 
 docsHeard : Follow.Heard -> Model -> ( Model, Cmd Msg, Out )

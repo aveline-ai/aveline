@@ -461,10 +461,13 @@ a reload, a tab left or one of two closed, home and back, the dot gone half
 a minute after the last page, and a stranger's page told of nobody; a page
 behind another tab whose socket drops is back by itself, its reader online
 all the while, and what it missed unread until it is looked at
-(`assets/js/workspace/reconnect.js` in Node first). It
+(`assets/js/workspace/reconnect.js` in Node first), and at once when the
+network is back; a word to somebody whose thread is open behind another tab
+is unread and rings, is read once they look, and where more came than the
+pane holds it is where they left it. It
 waits out the server's first 75 seconds if run right after it starts.
 `bin/smokes-for` picks it when `lib/aveline/online`, the channels,
-`assets/js/workspace/`, `Workspace.Online`, `Workspace.Page` or
+`assets/js/workspace/`, `Workspace.Online`, `Workspace.Reading`, `Workspace.Page` or
 `Ui.Person` change.
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires

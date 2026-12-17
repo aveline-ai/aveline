@@ -339,6 +339,7 @@ assets/src/Workspace/            a workspace's page, lifted from the Workshop (d
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it),
                                  PersonCard (who someone is, under a mouse or pressed in a thread;
                                  PersonHover: when the mouse opens it, pure), Online (who is, pure),
+                                 Reading (what of the open thread is read, pure),
                                  Skills (the repository's skills, read only), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages,
                                  07-person
