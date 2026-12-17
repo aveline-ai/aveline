@@ -264,8 +264,9 @@ defmodule Aveline.Agents.MyAgentDoors do
 
   @doc """
   The reader's agent events as bell entries (`Aveline.Chat.People.bell_json/3`
-  merges them with the threads'): `subject` is `agent:<event id>`, `path`
-  the workspace's agents panel.
+  merges them with the threads'): `subject` is `agent:<event id>`, `line`
+  what happened, `path` the workspace's agents panel. Every field an entry
+  has is there, as a thread's: a page draws no entry without its words.
   """
   @spec bell_items(Scope.t(), String.t(), non_neg_integer(), pos_integer()) :: [map()]
   def bell_items(%Scope{} = scope, user_id, before_ms, limit) do
@@ -275,10 +276,10 @@ defmodule Aveline.Agents.MyAgentDoors do
       %{
         kind: "agent",
         subject: "agent:" <> Integer.to_string(e.id),
-        note: BuilderRules.event_line(e.kind, e.actor, e.subject),
-        line: nil,
-        excerpt: nil,
-        sub: nil,
+        note: false,
+        line: BuilderRules.event_line(e.kind, e.actor, e.subject),
+        excerpt: "",
+        sub: "Agents",
         path: Scope.page_base(scope) <> "/agent",
         latest_ms: e.latest_ms,
         unread: e.unread,
