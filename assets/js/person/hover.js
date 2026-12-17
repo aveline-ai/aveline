@@ -31,6 +31,8 @@ export const installPersonHover = (say) => {
   const fine = window.matchMedia(FINE);
   let on = null; // the element it last said, the card, or null for nobody
   let anchor = null; // whose card may be open: a scroll that moves them closes it
+  let stood = ""; // where they were as that was said (`data-at` on their card)
+  let host = null; // whose card is up, said by the card: never one only passed over
   let quiet = false;
   let touched = 0;
   let at = { x: NaN, y: NaN };
@@ -57,9 +59,11 @@ export const installPersonHover = (say) => {
     const up = document.querySelector(CARD);
     if (up?.contains(node)) return up;
     const found = personAt(node);
-    if (!up || !anchor?.isConnected) return found;
-    const row = rowOf(anchor);
-    if (found) return rowOf(found) === row && found.dataset.hovers === anchor.dataset.hovers ? anchor : found;
+    if (!up) host = null;
+    else if (anchor && up.dataset.at === stood) host = anchor;
+    if (!host?.isConnected) return found;
+    const row = rowOf(host);
+    if (found) return rowOf(found) === row && found.dataset.hovers === host.dataset.hovers ? host : found;
     return row.contains(node) ? row : null;
   };
 
@@ -86,7 +90,9 @@ export const installPersonHover = (say) => {
     else if (floor() < ROOM) return;
     else {
       anchor = next;
-      say({ on: "person", id: next.dataset.hovers, name: next.dataset.hoversName || "", spot: spotOf(next) });
+      const spot = spotOf(next);
+      stood = `${spot.x},${spot.y}`;
+      say({ on: "person", id: next.dataset.hovers, name: next.dataset.hoversName || "", spot });
     }
     on = next;
   };

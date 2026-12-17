@@ -804,6 +804,18 @@ async function main() {
       await page.waitForSelector(card);
       check(true, "and once the mouse moves, there is");
       await away();
+      // From one row over a face of the next, and at rest on its empty ground:
+      // the card of the first goes, be the one passed another or the same.
+      for (const [what, first1] of [["another", bo], ["the same one", ann]]) {
+        await opens(page.locator(`a[href$="/t/${thread}"] .av-facts-people [data-hovers="${first1.user.id}"]`).first(), first1);
+        const passed = await page.locator(`a[href$="/t/${apartThread}"] .av-facts-people [data-hovers]`).first().boundingBox();
+        await page.mouse.move(passed.x + passed.width / 2, passed.y + passed.height / 2);
+        // lint-ok: a face only passed over, for less than it takes to swap, is what is tried.
+        await page.waitForTimeout(60);
+        await page.mouse.move(passed.x - 60, passed.y + passed.height / 2);
+        await page.waitForSelector(card, { state: "detached", timeout: 3000 }).catch(() => { throw new Error(`FAILED: the card stays, the mouse at rest in the next row, ${what} passed on the way`); });
+      }
+      check(true, "over a face of the next row and at rest beside it: the first card goes");
       const own = page.locator(`.av-tag[data-hovers="${ann.user.id}"]`).first();
       await opens(own, ann);
       check((await page.innerText(clock)).endsWith("local time"), "on an @name in a message, her own: no difference told");

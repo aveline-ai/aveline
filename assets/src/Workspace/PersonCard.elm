@@ -270,7 +270,7 @@ view ctx open =
 
                 -- Outside it: the card has the focus itself as it opens.
                 , trap link
-                , Html.div ([ class "av-person-card", id cardId ] ++ manner)
+                , Html.div ([ class "av-person-card", id cardId, A.attribute "data-at" (String.fromFloat open.spot.x ++ "," ++ String.fromFloat open.spot.y) ] ++ manner)
                     [ Person.still Person.Large { id = open.id, name = name, src = ctx.src, online = False }
                     , Html.div [ class "av-person-words" ] (words ctx open name)
                     ]

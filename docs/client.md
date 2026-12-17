@@ -357,7 +357,8 @@ the name of that time, and shown with today's (`Page.faces`).
 **The mouse** (`Workspace.PersonHover`, pure; `hover.js` says where it is).
 It opens after 400 ms at rest. Left, it waits 300 ms, so the pointer can
 travel into it or back; there it stays. The row its person stands in is the
-way to it, however slow: anywhere in that row counts as on the card. A rest of 150 ms on somebody else
+way to it, however slow: anywhere in that row counts as on the card. It is the row of the one whose
+card is up (`data-at` on the card), never of a face only passed over. A rest of 150 ms on somebody else
 swaps it, so one only passed on the way to it does not. A wheel that moves
 them, a key (but a modifier alone), a press elsewhere and another address
 close it at once, and it does not come back until the mouse itself moves: a
