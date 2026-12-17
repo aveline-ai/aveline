@@ -777,15 +777,33 @@ has scrolled up has it counted under them ("3 new messages") and reads it at
 the bottom. **Nothing is read by a page nobody is looking at.** Behind
 another tab the pane stays where it was left, and what comes live, or is read
 again after a drop, is counted under it; so it is unread, and rings, on every
-page of theirs. Looked at again, the pane goes to the bottom if all that came
+page of theirs. Looked at again, or read again after a drop while it is looked
+at (a phone's page is, before its socket is back), the pane goes to the bottom if all that came
 fits on the screen with the last of what was seen, and it is read. If it does
 not, the pane stays: the first that was missed comes next, the count says how
-many, and they are read at the bottom. (So much missed that the thread's
-newest page has nothing of what was here: the bottom, as a thread opens.) The
-same holds for a thread opened behind another tab, for a reaction to the
+many, and they are read at the bottom. One scrolled up stays too, and the
+older messages on the page with them (else a thread read again is its newest
+page alone). (So much missed that the thread's
+newest page has nothing of what was here: the bottom, as a thread opens. What
+came live between two drops, the first one's read lost, does not count as
+here.) The same holds for a thread opened behind another tab, for a reaction to the
 reader's own words, and for the bell's panel, whose entries are marked once
 somebody sees them. What they write themselves the server reads as it is
 written, and all before it. A release and a doc have no such mark.
+
+The older messages kept are read again after the newest page, a page at a
+time, each put in place as it comes: a card answered meanwhile says so, a
+message that left goes, and what is on the screen does not move
+(`workspaceScroll "keep"`, for browsers that do not see to it themselves).
+Each of these reads, and "Earlier", has its number in the open thread
+(`again`, `older`), and only the answer with that number is taken: not one
+for a thread left, nor for the thread as it was before another drop. An
+answer to a card that the server refuses has the card read from the page it
+ends, however far back, so a button that is out of date goes as it is
+pressed. A quiet doc line is not read again.
+
+The thread's row in the list has the count of the button under the pane: 0
+only once it is read.
 
 ## The config (`Workspace.Config`)
 

@@ -1,4 +1,4 @@
-module Workspace.Reading exposing (Pane, Step, What(..), follows, step)
+module Workspace.Reading exposing (Pane, Step, What(..), again, follows, join, keeps, missed, step)
 
 {-| What of the open thread has been read, and where its pane goes (pure;
 docs/client.md, "What is read"). Nothing is read by a page nobody is looking
@@ -43,6 +43,99 @@ follows pane =
     pane.visible && pane.atBottom && pane.below == 0
 
 
+{-| Whether a thread read again has the pane stay where it is: something came
+under it, or its reader had scrolled up.
+-}
+keeps : Maybe Int -> Pane a -> Bool
+keeps new pane =
+    case new of
+        Just n ->
+            not pane.atBottom || pane.below + n > 0
+
+        Nothing ->
+            False
+
+
+{-| How many of a thread's newest page (`found`) came since and are not held,
+of those `counts` says. Nothing where more came than the page has: between
+what is held and the page there are others. `sure`: the newest held as the
+socket dropped, since what came live after it may have others before it.
+-}
+missed : ({ m | id : Int } -> Bool) -> Maybe Int -> List { m | id : Int } -> List { m | id : Int } -> Maybe Int
+missed counts sure held found =
+    let
+        here =
+            List.map .id held
+
+        joined =
+            case sure of
+                Just id ->
+                    List.filter (\h -> h <= id) here
+
+                Nothing ->
+                    here
+    in
+    case ( List.minimum joined, List.minimum (List.map .id found) ) of
+        ( Just oldest, Just first ) ->
+            if first < oldest || List.member first joined then
+                found
+                    |> List.filter (\m -> m.id > oldest && not (List.member m.id here) && counts m)
+                    |> List.length
+                    |> Just
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| A thread's messages as it was read again (its newest page), with those
+held that are newer: two reads can answer out of order, and one can come live
+while a read is on its way. The older ones held stay too where the pane keeps
+its place (`keeps`): without them everything on the screen would move.
+-}
+join : Bool -> List { m | id : Int } -> List { m | id : Int } -> List { m | id : Int }
+join older held found =
+    let
+        ids =
+            List.map .id found
+
+        ( first, last ) =
+            ( List.minimum ids |> Maybe.withDefault 0, List.maximum ids |> Maybe.withDefault 0 )
+    in
+    (if older then
+        List.filter (\m -> m.id < first) held
+
+     else
+        []
+    )
+        ++ found
+        ++ List.filter (\m -> m.id > last) held
+
+
+{-| What is held with a page of it read again, the one before message
+`before`: as the page has them, one that is no longer in it gone. None older
+than what is held comes with it (the page may start before).
+-}
+again : { before : Int, more : Bool } -> List { m | id : Int } -> List { m | id : Int } -> List { m | id : Int }
+again { before, more } held found =
+    let
+        oldest =
+            List.map .id held |> List.minimum |> Maybe.withDefault before
+
+        first =
+            if more then
+                List.map .id found |> List.minimum |> Maybe.withDefault before
+
+            else
+                oldest
+    in
+    List.filter (\m -> m.id < first) held
+        ++ List.filter (\m -> m.id >= oldest) found
+        ++ List.filter (\m -> m.id >= before) held
+
+
 step : What -> Pane a -> Step a
 step what pane =
     case what of
@@ -61,11 +154,23 @@ step what pane =
                 still { pane | below = pane.below + 1 }
 
         Landed new ->
-            case ( pane.visible, new ) of
-                ( False, Just n ) ->
-                    still { pane | below = pane.below + n, unseen = pane.unseen || pane.atBottom }
+            case new of
+                Just n ->
+                    if not pane.visible then
+                        still { pane | below = pane.below + n, unseen = pane.unseen || pane.atBottom }
 
-                _ ->
+                    else if not (keeps new pane) then
+                        read (Just "bottom") pane
+
+                    else if pane.atBottom then
+                        -- A socket that blinked, or one not back before the
+                        -- page was looked at: as when looked at again.
+                        Step { pane | below = pane.below + n } (Just "return") False
+
+                    else
+                        Step { pane | below = pane.below + n } (Just "keep") False
+
+                Nothing ->
                     read (Just "bottom") { pane | below = 0, atBottom = True }
 
         Noted ->

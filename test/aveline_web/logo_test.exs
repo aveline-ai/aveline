@@ -227,7 +227,7 @@ defmodule AvelineWeb.LogoTest do
     test "the whole round, with who did it and when", ctx do
       assert %{"logo" => nil, "change" => nil} = person_get(ctx.ws, ctx.member, "/logo") |> ok!()
 
-      before = System.system_time(:millisecond)
+      before = System.os_time(:millisecond)
       assert %{"logo" => v1, "change" => change} = set(ctx.ws, ctx.owner) |> ok!()
       assert is_integer(v1)
       assert %{"kind" => "set", "role" => "owner", "by" => %{"name" => name, "id" => id}, "at_ms" => at} = change

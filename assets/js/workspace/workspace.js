@@ -394,6 +394,23 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       held = { height: el.scrollHeight, top: el.scrollTop };
       return;
     }
+    if (what === "keep") {
+      // Messages here are about to be drawn as they are now, above what is on
+      // the screen too: it stays where it is. Browsers do it themselves
+      // (`overflow-anchor`), but not Safari.
+      if (getComputedStyle(el).overflowAnchor === "auto" || Date.now() < gliding) return;
+      const tops = () => new Map([...el.querySelectorAll("[data-msg-id]")].map((m) => [m.dataset.msgId, m.getBoundingClientRect()]));
+      const top = el.getBoundingClientRect().top;
+      const first = [...tops()].find(([, r]) => r.bottom > top);
+      if (first)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const now = tops().get(first[0]);
+            if (now) el.scrollTop += now.top - first[1].top;
+          }),
+        );
+      return;
+    }
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const now = pane();
@@ -405,10 +422,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
           now.scrollTop = now.scrollHeight;
           lastAt = true;
         } else if (what === "return") {
-          // Looked at again: what came meanwhile is under where the pane was
-          // left. All of it on the screen with the last of what was seen:
+          // Looked at again, or read again after a drop: what came meanwhile
+          // is under where the pane was left. All of it on the screen with the last of what was seen:
           // the bottom. More than that: the pane stays, so the first that
           // was missed comes next, and the page counts the rest.
+          clearTimeout(glideEnd);
+          gliding = 0;
           const came = now.scrollHeight - now.scrollTop - now.clientHeight;
           lastAt = came < now.clientHeight - 48;
           if (lastAt) now.scrollTop = now.scrollHeight;
