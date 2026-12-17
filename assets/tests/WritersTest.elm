@@ -58,6 +58,7 @@ suite =
 
                                     else
                                         Nothing
+                                , online = False
                                 }
                             )
                             (writer json)

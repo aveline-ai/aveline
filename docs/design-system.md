@@ -87,6 +87,10 @@ menu's, the photo as wide as it; on a phone a sheet (`--z-sheet`) with the
 photo at 128 beside the words. Under a mouse and pressed it is the same card
 (docs/client.md).
 
+Online is a filled dot in `--success-fg` over a picture's lower right
+corner: 6px on 18, 7 on 20, 8 on 24, 10 on 32 and 34, 11 on 40, 18 on 96,
+ringed by a gap cut out of the picture. Away has no mark.
+
 ## Overlays
 
 Every overlay over the page (a `Ui.Dialog` call, a class that is

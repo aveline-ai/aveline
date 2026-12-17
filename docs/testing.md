@@ -67,6 +67,10 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   outsider, who left, an agent, the HTML, the log); its hour; told once.
   `test/aveline_web/person_component_test.exs` reads the client's source: a
   person is drawn by `Ui.Person` alone.
+- `test/aveline/online_rules_test.exs` (with a clock it is given: looked at,
+  left, idle, two tabs, gone and back, a server just begun),
+  `test/aveline_web/chat/online_test.exs` (through the channels: who hears
+  it and who does not, an agent's doors, the log, no bell).
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's
@@ -450,6 +454,15 @@ open card too; a stranger's unknown answer, and someone who left shown by
 their initial, live, and said on their card, as one who joined is by
 their photo. `bin/smokes-for` picks it when `lib/aveline/{photos,files}`,
 `lib/aveline_web/` or `assets/` change.
+
+`test-online` (the sixth) is who is online, between two people's pages: a
+dot and the word on an open card that come within seconds, nothing said of
+a reload, a tab left or one of two closed, home and back, the dot gone half
+a minute after the last page, and a stranger's page told of nobody. It
+waits out the server's first 75 seconds if run right after it starts.
+`bin/smokes-for` picks it when `lib/aveline/online`, the channels,
+`assets/js/workspace/`, `Workspace.Online`, `Workspace.Page` or
+`Ui.Person` change.
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

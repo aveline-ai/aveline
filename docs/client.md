@@ -21,6 +21,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
 | `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial, and what opens their card (below) |
 | `assets/src/Workspace/PersonCard.elm`, `PersonHover.elm`, `assets/js/person/hover.js`, `local_time.js`, `clock.js` | who someone is, under a mouse or pressed; when the mouse opens it (pure); where the mouse is; what their clock says (pure), and its element (below) |
+| `assets/src/Workspace/Online.elm` | who is online, as the lobby has said it (pure; below) |
 | `assets/src/Zone.elm` | the reader's time zone, said to the server (a port module; below) |
 | `assets/src/Photo.elm`, `Photo/Crop.elm`, `assets/js/photo/photo.js`, `picture.js` | the reader's own photo: the dialog (a port module); which square (pure); the browser's half; what a file is by its first bytes (pure) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
@@ -380,6 +381,20 @@ when it is not what the account has: as it opens, and as its tab is come
 back to. So of two devices in two zones the one last opened or come back to
 wins, and neither writes while it only lies open; one page says it once in
 ten minutes at most. Nothing on the page waits for it, or tells of it.
+
+**Who is online** (`Workspace.Online`, pure; docs/api.md, "Who is online").
+The lobby tells the page, all of it as it joins and each change after;
+nothing is read for it. `Page.faces` says it with the rest of a person, so
+`Ui.Person` draws it everywhere and no place has a dot of its own: a green
+dot over the picture's lower right corner, in its size, and nothing for
+someone away. What rings it is cut out of the picture (a mask on the tile
+and the photo), so the ring is the colour of whatever is behind. The card
+has no dot and says "Online" or "Away" beside the role, and nothing until
+it is known. `Person.spoken` says ", online" to a screen reader after the
+name at the head of messages, in the `@` picker and on Team; the thread
+list, the bell and a doc's history do not repeat it. The reader's own
+picture in the bar and its menu has the dot by the same word of the
+server's. An agent's mark has none: its presence is another thing.
 
 Pinned, the focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
 too) and goes back to the button. Escape or a press beside it closes it;

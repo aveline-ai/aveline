@@ -44,7 +44,7 @@ shown =
     describe "Ui.Person"
         [ test "with no photo: the initial on their colour, nothing to load, passed over by a screen reader" <|
             \_ ->
-                Person.view Person.S24 { id = "u-1", name = "maya", src = Nothing }
+                Person.view Person.S24 { id = "u-1", name = "maya", src = Nothing, online = False }
                     |> Query.fromHtml
                     |> Expect.all
                         [ Query.has [ text "M", class "is-24", attribute (Html.Attributes.attribute "aria-hidden" "true") ]
@@ -55,7 +55,7 @@ shown =
             \_ ->
                 let
                     maya =
-                        { id = "u-1", name = "maya", src = Nothing }
+                        { id = "u-1", name = "maya", src = Nothing, online = False }
 
                     hovers =
                         attribute (Html.Attributes.attribute "data-hovers" "u-1")
@@ -67,7 +67,7 @@ shown =
                     ()
         , test "with a photo: it, at the box's own size, with no words of its own, and the initial still under it" <|
             \_ ->
-                Person.view Person.S96 { id = "u-1", name = "maya", src = Just "/papi/me/photo/7" }
+                Person.view Person.S96 { id = "u-1", name = "maya", src = Just "/papi/me/photo/7", online = False }
                     |> Query.fromHtml
                     |> Expect.all
                         [ Query.has [ text "M", class "has-photo", class "is-96" ]
@@ -280,7 +280,7 @@ run msgs model =
 
 drawn : Photo.Model -> Query.Single Photo.Msg
 drawn model =
-    Html.div [] [ Photo.view { me = { id = "sam", name = "sam", src = Nothing }, role = Just "OWNER" } model ] |> Query.fromHtml
+    Html.div [] [ Photo.view { me = { id = "sam", name = "sam", src = Nothing, online = False }, role = Just "OWNER" } model ] |> Query.fromHtml
 
 
 dialog : Test

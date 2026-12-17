@@ -148,6 +148,23 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // Whose picture or name the mouse is on, for their card.
   installPersonHover((payload) => send({ type: "person", payload }));
 
+  // Whether this page is looked at, or how long ago it last was: what makes
+  // its reader online to the people they share a workspace with
+  // (docs/client.md, "Who is online"). Said up their own channel as that is
+  // joined, or joined again, and as the tab is left or come back to; while
+  // it only lies there nothing is sent.
+  let account = null;
+  const looking = () => document.visibilityState !== "hidden";
+  let lookedAt = looking() ? Date.now() : null;
+  const here = () => {
+    if (account?.state !== "joined") return;
+    account.push("here", looking() ? { looking: true } : { looking: false, ago: lookedAt === null ? null : Math.max(0, Date.now() - lookedAt) });
+  };
+  document.addEventListener("visibilitychange", () => {
+    lookedAt = Date.now();
+    here();
+  });
+
   let warned = false;
   const ensureSocket = () => {
     if (socket) return true;
@@ -163,8 +180,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     const me = socket.channel("me", {});
     me.on("look", ({ workspaces }) => app.ports.workspaceNews?.send(workspaces));
     me.join()
-      .receive("ok", () => app.ports.workspaceNews?.send([]))
+      .receive("ok", () => {
+        app.ports.workspaceNews?.send([]);
+        here();
+      })
       .receive("error", () => me.leave());
+    account = me;
     return true;
   };
 
@@ -185,7 +206,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   };
 
   // The lobby, one join for the page and the bell: the page hears
-  // `activity`, the reader's own `pinned` and `doc_pinned`, and every (re)join (`lobby`)
+  // `activity`, who is `online`, the reader's own `pinned` and `doc_pinned`, and every (re)join (`lobby`)
   // while it is up, the bell
   // `activity`, `read`, `note` and every
   // (re)join while it is drawn.
@@ -209,14 +230,14 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     if (lobby || !topic) return;
     const mine = joinOnce(
       `${topic}:lobby`,
-      ["activity", "read", "note", "pinned", "doc_pinned", "role"],
+      ["activity", "read", "note", "pinned", "doc_pinned", "role", "online"],
       () => {
         if (pageUp) send({ type: "lobby", payload: {} });
         if (bellUp) sendBell({ type: "joined", payload: {} });
       },
       (message) => {
-        if (pageUp && ["activity", "pinned", "doc_pinned", "role"].includes(message.type)) send(message);
-        if (bellUp && message.type !== "role") sendBell(message);
+        if (pageUp && ["activity", "pinned", "doc_pinned", "role", "online"].includes(message.type)) send(message);
+        if (bellUp && !["role", "online"].includes(message.type)) sendBell(message);
       },
     );
     lobby = mine;
@@ -239,6 +260,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     topic = null;
     if (socket) socket.disconnect();
     socket = null;
+    account = null;
   };
 
   app.ports.workspaceBell?.subscribe((on) => {

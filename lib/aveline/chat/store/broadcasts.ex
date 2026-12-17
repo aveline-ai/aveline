@@ -30,7 +30,8 @@ defmodule Aveline.Chat.Store.Broadcasts do
   @doc """
   Say something across the cluster, inside this workspace only:
   `{:thread, id, event, payload}` on a thread's channel, `{:lobby,
-  payload}` on every member's lobby, `:inbox` to wake its agents' waiting
+  payload}` on every member's lobby, `{:online, payload}` there too, who is
+  online, `:inbox` to wake its agents' waiting
   inbox reads, `{:reader, user_id, event, payload}` to one reader's own
   lobby channels. Payloads travel as plain maps.
   """
@@ -42,6 +43,11 @@ defmodule Aveline.Chat.Store.Broadcasts do
 
   def announce(scope, {:lobby, payload}) do
     Phoenix.Channel.Server.broadcast(Aveline.PubSub, lobby_topic(scope), "activity", Json.plain(payload))
+    :ok
+  end
+
+  def announce(scope, {:online, payload}) do
+    Phoenix.Channel.Server.broadcast(Aveline.PubSub, lobby_topic(scope), "online", Json.plain(payload))
     :ok
   end
 

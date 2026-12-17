@@ -1,0 +1,166 @@
+// Who is online against the real server (docs/client.md, "Who is online"):
+// two people in two browsers. One comes on, stays on through a reload and
+// with a tab left or closed, and goes after leaving; what their card says; a stranger's page knows nothing.
+//
+// Needs the dev server on $PORT (PORT=4780 by default, docs/testing.md), and
+// takes the half minute somebody stays on after their last page went.
+//
+//   bin/check --smokes                  # or --browser: the lane, made fresh
+//   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-online/test.js
+const { BASE: base, launch, serverUp } = require("../lib/browser");
+
+function check(ok, what) {
+  if (!ok) throw new Error(`FAILED: ${what}`);
+  console.log(`  ok  ${what}`);
+}
+
+async function until(what, holds, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await holds()) return Date.now();
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`FAILED: waited for ${what}`);
+}
+
+async function someone(browser, name) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark" });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`${base}/dev/login-as/${encodeURIComponent(`${name}@example.com`)}?to=/`);
+  await page.waitForSelector("#home");
+  const me = await (await page.request.get(`${base}/papi/me`)).json();
+  return { ctx, page, errors, csrf: me.csrf, user: me.user };
+}
+
+async function papi(who, pathname, body) {
+  const res = await who.page.request.fetch(`${base}${pathname}`, {
+    method: "POST",
+    headers: { "x-csrf-token": who.csrf, "content-type": "application/json" },
+    data: body,
+  });
+  if (!res.ok()) throw new Error(`FAILED: ${pathname}: ${res.status()} ${await res.text()}`);
+  return res.json();
+}
+
+// What the server said of who is online, on any page of `ctx`.
+function told(page) {
+  const lines = [];
+  page.on("websocket", (ws) =>
+    ws.on("framereceived", ({ payload }) => {
+      const [, , , event, line] = typeof payload === "string" ? JSON.parse(payload) : [];
+      if (event === "online") lines.push(line);
+    })
+  );
+  return lines;
+}
+
+async function main() {
+  await serverUp();
+  const browser = await launch();
+  const id = Date.now().toString(36);
+  try {
+    const ann = await someone(browser, `ann-${id}`);
+    const bo = await someone(browser, `bo-${id}`);
+    const eve = await someone(browser, `eve-${id}`);
+    const ws = (await papi(ann, "/papi/workspaces", { name: "Online", slug: `online-${id}` })).workspace;
+    const invite = await papi(ann, `/papi/workspaces/${ws.slug}/invites`, {});
+    await papi(bo, `/papi/invites/${invite.token}/accept`, {});
+    const eves = (await papi(eve, "/papi/workspaces", { name: "Elsewhere", slug: `elsewhere-${id}` })).workspace;
+    const thread = (await papi(bo, `/papi/workspaces/${ws.slug}/threads`, { text: "Who is about?" })).message.thread_id;
+
+    const dots = (page, who) => page.locator(`[data-person="${who.user.id}"] .av-av-dot`).count();
+    const lines = told(ann.page);
+    const evesLines = told(eve.page);
+    await eve.page.goto(`${base}/w/${eves.slug}`);
+    await ann.page.goto(`${base}/w/${ws.slug}/t/${thread}`);
+    const button = ann.page.locator(`.av-person-btn:has([data-person="${bo.user.id}"])`).first();
+    await button.waitFor();
+    await until("her own dot, in the bar", () => ann.page.locator("#account-button .av-av-dot").count());
+    // A server that has only just begun knows who is away after a minute and more.
+    await until("the whole of it", () => lines.some((l) => l.whole), 90_000);
+    check((await dots(ann.page, bo)) === 0, "bo has no page of the workspace open: no dot of his");
+    await button.click();
+    await ann.page.waitForSelector("#av-person-card");
+    check((await ann.page.innerText(".av-person-state")) === "Away", "and his card says Away");
+
+    // ---- He comes on.
+    let asked = Date.now();
+    await bo.page.goto(`${base}/w/${ws.slug}`);
+    const came = (await until("his dots", () => dots(ann.page, bo))) - asked;
+    await until("his card, open all the while", async () => (await ann.page.innerText(".av-person-state")) === "Online");
+    check(came < 5000, `he opens it: the dot, and Online on the open card, live (${came} ms with his page's loading)`);
+    check((await ann.page.locator("#av-person-card .av-av-dot").count()) === 0, "in words there, and no dot on the large photo");
+    await ann.page.keyboard.press("Escape");
+    const name = await button.evaluate((b) => b.textContent);
+    check(name.endsWith(`${bo.user.username}, online`), "a screen reader hears it once, after his name");
+    check((await dots(ann.page, bo)) >= 2, "on the thread list and at the head of his messages");
+
+    // ---- Where the dot stands: at the corner, its ring no colour of its own.
+    const drawn = await button.locator(".av-av").evaluate((av) => {
+      const [a, d] = [av, av.querySelector(".av-av-dot")].map((e) => e.getBoundingClientRect());
+      return { right: d.right - a.right, bottom: d.bottom - a.bottom, size: d.width, cut: getComputedStyle(av, "::before").maskImage.startsWith("radial-gradient") };
+    });
+    check(drawn.right === 2 && drawn.bottom === 2 && drawn.size === 8 && drawn.cut, "over the lower right corner, cut out of the picture");
+
+    // ---- A reload, a tab left, one of two closed: nobody is told a thing.
+    const before = lines.length;
+    const sent = [];
+    bo.page.on("websocket", (ws) =>
+      ws.on("framesent", ({ payload }) => {
+        const [, , , event, said] = typeof payload === "string" ? JSON.parse(payload) : [];
+        if (event === "here") sent.push(said);
+      })
+    );
+    await bo.page.reload();
+    await bo.page.waitForSelector("#account-button .av-av-dot");
+    await until("his page says it is looked at", () => sent.length === 1 && sent[0].looking === true);
+    // As a browser says it of a tab another is put over, and come back to.
+    const tab = (state) =>
+      bo.page.evaluate((state) => {
+        Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, state);
+    await tab("hidden");
+    await until("that it is left", () => sent.length === 2 && sent[1].looking === false && sent[1].ago < 1000);
+    await tab("visible");
+    await until("that it is come back to", () => sent.length === 3 && sent[2].looking === true);
+    const other = await bo.ctx.newPage();
+    await other.goto(`${base}/w/${ws.slug}`);
+    await other.waitForSelector("#account-button .av-av-dot");
+    await bo.page.close();
+    // lint-ok: nothing is said, for longer than a change is gathered.
+    await ann.page.waitForTimeout(3500);
+    check((await dots(ann.page, bo)) >= 2 && lines.length === before, "a reload, a tab left and come back to, one of two closed: he stays, and not a line was said");
+
+    // ---- Home, where there is no workspace to be told of, and back; then Team.
+    await ann.page.goto(`${base}/`);
+    await ann.page.waitForSelector("#home");
+    check((await ann.page.locator(".av-av-dot").count()) === 0, "at home there is no dot, her own or anyone's");
+    await ann.page.click(`#home a[href$="/w/${ws.slug}"]`);
+    await until("bo's dot in the list", () => dots(ann.page, bo));
+    await ann.page.click(`a[href$="/w/${ws.slug}/team"]`);
+    await ann.page.waitForSelector(`.av-member-row [data-person="${bo.user.id}"] .av-av-dot`);
+    check(true, "back in the workspace they are there as it opens, and on Team");
+
+    // ---- He leaves.
+    asked = Date.now();
+    await bo.ctx.close();
+    const went = (await until("his dot gone", async () => (await dots(ann.page, bo)) === 0, 45_000)) - asked;
+    check(went > 25_000 && went < 40_000, `he closes the last of them: gone after half a minute (${Math.round(went / 1000)} s)`);
+    check((await ann.page.locator(".av-member-row .av-av-dot").count()) === 1, "and ann is left");
+
+    const known = evesLines.flatMap((l) => [...l.on, ...l.off]);
+    check(evesLines.length > 0 && known.every((who) => who === eve.user.id), "a stranger, in a workspace of her own, was told of nobody but herself");
+    check(ann.errors.length + eve.errors.length === 0, "no page errors");
+    console.log("test-online passed");
+  } finally {
+    await browser.close();
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

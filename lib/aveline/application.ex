@@ -22,6 +22,8 @@ defmodule Aveline.Application do
         Aveline.Chat.Limiter,
         Aveline.Chat.UploadSlots,
         Aveline.Chat.Presence,
+        # Which people are online, for the dot on their picture.
+        Aveline.Online,
         # How many docs searches this node runs at once.
         Aveline.Docs.SearchSlots,
         # How many readers' news in every workspace it counts at once.

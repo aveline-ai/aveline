@@ -97,6 +97,9 @@ type alias WorkspaceFrame msg =
 
 type alias Config msg =
     { session : Session
+
+    -- Whether the reader's own picture has the dot
+    , online : Bool
     , frame : Frame msg
     , bell : Bell msg
     , open : Maybe Menu
@@ -354,11 +357,12 @@ placeRow frame place =
 
 {-| The reader, as `Ui.Person` shows them.
 -}
-reader : Session -> Person.Shown
-reader session =
+reader : Bool -> Session -> Person.Shown
+reader online session =
     { id = session.me |> Maybe.andThen .id |> Maybe.withDefault ""
     , name = Session.username session |> Maybe.withDefault ""
     , src = Session.photoUrl session
+    , online = online
     }
 
 
@@ -369,7 +373,7 @@ me : Config msg -> List (Html msg)
 me config =
     let
         shown =
-            reader config.session
+            reader config.online config.session
 
         photo =
             Icon.icon "photo" Icon.S20
@@ -409,7 +413,7 @@ accountButton config frame menuClass =
             , attribute "aria-expanded" (boolWord (config.open == Just Account))
             , onClick (config.onToggle Account)
             ]
-            [ Html.span [ class "av-user-icon" ] [ Person.still Person.S24 (reader config.session) ]
+            [ Html.span [ class "av-user-icon" ] [ Person.still Person.S24 (reader config.online config.session) ]
             , Html.span [ id "account-username", class "av-user-name" ] [ Html.text name ]
             ]
         , if config.open == Just Account then
@@ -454,7 +458,7 @@ accountSlot config =
                     , onClick (config.onToggle Account)
                     ]
                     [ if account.signedIn then
-                        Person.still Person.S24 (reader config.session)
+                        Person.still Person.S24 (reader config.online config.session)
 
                       else
                         person

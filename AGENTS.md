@@ -317,6 +317,7 @@ lib/aveline/settings.ex          the instance's settings, read at the edge
 lib/aveline/files.ex, files/     where file bytes live (FILE_STORE: database or an S3 bucket): keep/load (the
                                  one place the doors go through); rules, sig_v4, s3_request (pure); s3 and
                                  database (the two stores), store (rows), mover (move_files, the sweep)
+lib/aveline/online.ex, online/   who is online (docs/api.md): the process that tells the workspaces; rules (pure), store
 lib/aveline/photos.ex, photos/   a person's photo (docs/api.md): its doors; rules, jpeg (a JPEG rebuilt from its own
                                  parts), refusal (pure); store
 lib/aveline/sweeper.ex           daily: spent sign-ins, old sessions
@@ -337,7 +338,7 @@ assets/src/                      Main, Route, Session, News (the other workspace
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it),
                                  PersonCard (who someone is, under a mouse or pressed in a thread;
-                                 PersonHover: when the mouse opens it, pure),
+                                 PersonHover: when the mouse opens it, pure), Online (who is, pure),
                                  Skills (the repository's skills, read only), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages,
                                  07-person
@@ -348,7 +349,7 @@ priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported onl
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test_support/fake_s3.ex          a fake S3 that checks SigV4 and misbehaves on demand (docs/testing.md, "File storage")
 test/                            aveline/ (pure rules, guards), aveline_web/ (doors through the routes)
-playwright/                      the smokes test-signin, test-chat, test-docs, test-team, test-photos (test-*/test.js, listed in lanes.txt;
+playwright/                      the smokes test-signin, test-chat, test-docs, test-team, test-photos, test-online (test-*/test.js, listed in lanes.txt;
                                  lib/: browser, guard, frame), and workspace/: the workspace page's walk against
                                  its stub (test-only; docs/testing.md)
 bin/                             check, test-lint, check-prod-release, check-hex-advisories, smokes-for,

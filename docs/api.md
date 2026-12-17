@@ -1097,8 +1097,9 @@ doc written, by any door; `docs`, a tag or a view written, and not which;
 and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `doc_pinned`
 ("Pins of docs and views"), `note`; every
 channel of a person whose role here changed hears `role` `{role}` (or,
-removed, leaves at once: `Aveline.Workspaces.Live`). The
-only event sent up is `typing`. Joining asks a live session, a membership
+removed, leaves at once: `Aveline.Workspaces.Live`). A lobby is
+also told who is `online` (below). The
+only events sent up are `typing`, and `here` on `me` (below). Joining asks a live session, a membership
 in that workspace and (a thread) a thread of it; anyone else is told
 `unmatched topic`. The same is asked every minute and before every push;
 a sign-out drops the account's sockets at once. PubSub topics are per
@@ -1107,6 +1108,44 @@ wakes another's agent or rings another's bell.
 
 A message's `activity` line says `tagged`, the ids an aside tags: whose
 bell it rings.
+
+**Who is online** (`Aveline.Online`; its rules, pure, `Aveline.Online.Rules`).
+A person is online with Aveline open and used: while any page of theirs is
+visible, for ten minutes after one still open last was, and for thirty
+seconds after their last page went, so a reload or a dropped socket changes
+nothing. It is the account's and not the workspace's: somebody reading in
+another workspace is online in this one. An open page is one in a
+workspace; home has no socket.
+
+A page says `here` `{looking: true}`, or `{looking: false, ago}` (how many
+milliseconds since it last was; null, never), up its account's own channel
+as that is joined and as its tab is left or come back to. What it says
+never takes back what was known. The channel's end is the page's.
+
+The lobby says `online` `{on: [user id], off: [user id], whole}`: all who
+are, as it is joined (`whole`: anybody else is away), then who came and who
+went, gathered for two seconds. A server that has just begun knows nobody
+yet: for 75 seconds it says who has come and that of nobody else it knows
+(`whole: false`), so a deploy puts nobody's dot out; then the whole.
+
+**Who is told.** The people of the workspaces the person is in as it is
+said, each workspace of its own people alone. Someone removed or who left is
+in none of its lines, and their own lobby has closed. No other door says it:
+not `members`, not `people`; **no agent door has it**, nor the shell's HTML
+or the log. Whether, and never since when: there is no "last seen", no
+history, and nothing of it is in the database; it is in the memory of one
+process and gone with it.
+
+It is an event of its own, not an `activity`: no bell is asked for it.
+Measured with 50 pages of 50 people in one workspace: all coming at once,
+100 pushes (each page's first line and one more; not 2,500); one leaving,
+49; lying open, none; the server restarted under them, 150 in the 90
+seconds after, and no page lost a dot meanwhile.
+
+One machine, as v2 runs. With several, each would know its own pages alone,
+and a person would be online to those on the machine they reached: the
+pages would have to be shared between them (`Phoenix.Tracker` on the PubSub
+there is, which needs the machines clustered), with one of them telling.
 
 **An account's own channel**, topic `me` (`AvelineWeb.MeChannel`): the
 socket's session says whose it is and the topic names nobody, so there is

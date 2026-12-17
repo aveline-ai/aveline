@@ -11,13 +11,17 @@
 }
 /* The agent's: round, so no person is ever taken for one. */
 .av-av.is-agent { background: var(--accent); color: var(--fg-on-accent); }
-.av-av.is-person { position: relative; overflow: hidden; border-radius: 6px; color: var(--fg-on-person); }
-.av-av.is-hue-0 { background: var(--person-0); }
-.av-av.is-hue-1 { background: var(--person-1); }
-.av-av.is-hue-2 { background: var(--person-2); }
-.av-av.is-hue-3 { background: var(--person-3); }
-.av-av.is-hue-4 { background: var(--person-4); }
-.av-av.is-hue-5 { background: var(--person-5); }
+.av-av.is-person { position: relative; border-radius: 6px; color: var(--fg-on-person); }
+/* The tile is a layer of its own, with the photo over it and the letter over
+   both: what stands at the corner is cut out of the two, not of itself. */
+.av-av.is-person { isolation: isolate; }
+.av-av.is-person::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--tile); }
+.av-av.is-hue-0 { --tile: var(--person-0); }
+.av-av.is-hue-1 { --tile: var(--person-1); }
+.av-av.is-hue-2 { --tile: var(--person-2); }
+.av-av.is-hue-3 { --tile: var(--person-3); }
+.av-av.is-hue-4 { --tile: var(--person-4); }
+.av-av.is-hue-5 { --tile: var(--person-5); }
 .av-av.is-18 { width: 18px; height: 18px; font-size: 10px; border-radius: var(--round-sm); }
 .av-av.is-20 { width: 20px; height: 20px; border-radius: var(--round-sm); }
 .av-av.is-24 { font-size: var(--fs-sm); }
@@ -30,9 +34,24 @@
 .av-av.is-agent.is-20 { border-radius: 50%; }
 /* With a photo: a plain tile until it has come, the letter there unseen;
    one that does not load gives way to it (`data-lost`, photo.js). */
-.av-av.has-photo:not([data-lost]) { background: var(--surface-idle); color: transparent; }
-.av-av-photo { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.av-av.has-photo:not([data-lost]) { --tile: var(--surface-idle); color: transparent; }
+.av-av-photo { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .av-av[data-lost] > .av-av-photo { visibility: hidden; }
+
+/* Online (`Ui.Person`): a green dot at the lower right corner, a little over
+   its edge. What rings it is nothing at all, cut from the picture, so the
+   ring is the colour of whatever is behind: a row lit or chosen, the bar. */
+.av-av.is-online { --dot: 8px; --ring: 2px; --over: 2px; }
+.av-av.is-online.is-18 { --dot: 6px; --ring: 1.5px; --over: 1px; }
+.av-av.is-online.is-20 { --dot: 7px; --ring: 1.5px; }
+.av-av.is-online.is-32, .av-av.is-online.is-34 { --dot: 10px; }
+.av-av.is-online.is-40 { --dot: 11px; }
+.av-av.is-online.is-96 { --dot: 18px; --ring: 3px; --over: 3px; }
+.av-av-dot { position: absolute; right: calc(0px - var(--over)); bottom: calc(0px - var(--over)); width: var(--dot); height: var(--dot); border-radius: 50%; background: var(--success-fg); }
+.av-av.is-online::before, .av-av.is-online > .av-av-photo {
+  --at: calc(100% + var(--over) - var(--dot) / 2);
+  mask-image: radial-gradient(circle at var(--at) var(--at), transparent calc(var(--dot) / 2 + var(--ring) - 0.25px), var(--fg) calc(var(--dot) / 2 + var(--ring) + 0.25px));
+}
 
 /* At the head of their messages: the picture and the name, one button, its
    press as tall as a finger wants without taking any room. */
@@ -68,6 +87,9 @@
 .av-person-title .av-role { display: inline-block; white-space: nowrap; vertical-align: 2px; }
 .av-person-fact { margin: 4px 0 0; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.45; color: var(--fg-muted); }
 .av-person-fact + .av-person-fact { margin-top: 0; }
+/* Online or away, in words: the card has no dot on its picture. */
+.av-person-state { margin-left: 8px; font-size: var(--fs-body); font-weight: 400; color: var(--fg-muted); white-space: nowrap; }
+.av-person-state.is-online { color: var(--success-fg); }
 /* The time where they are: nothing at all for a zone this browser does not know. */
 av-local-time { display: block; }
 av-local-time:empty { display: none; }

@@ -52,6 +52,20 @@ defmodule Aveline.Workspaces.Live do
     do: told(fn -> Broadcasts.announce(scope, {:lobby, object([{"thread_id", 0}, {"kind", "members"}])}) end)
 
   @doc """
+  Tell every open page of the workspace which of its people are online now
+  and which no longer (`online` on the lobby; `Aveline.Online`). An event of
+  its own and no `activity`: nothing was said, and no bell asks for it.
+  """
+  @spec tell_online(Ecto.UUID.t(), Aveline.Online.Rules.line()) :: boolean()
+  def tell_online(workspace_id, line),
+    # A topic is named by the id; there is no slug in one.
+    do: told(fn -> Broadcasts.announce(Scope.of(workspace_id, ""), {:online, online_json(line)}) end)
+
+  @doc "That line as a page is given it."
+  @spec online_json(Aveline.Online.Rules.line()) :: Jason.OrderedObject.t()
+  def online_json(line), do: object([{"on", line.on}, {"off", line.off}, {"whole", line.whole}])
+
+  @doc """
   An account has another name: everyone in the workspaces it is in (its
   places) is told as by `tell_members/1`, ten times a minute at most, as
   every open page there reads again. A name past that is seen at the next

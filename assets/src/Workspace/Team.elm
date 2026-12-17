@@ -329,6 +329,7 @@ memberRow ctx model m =
         [ Person.view Person.S32 (shown ctx m)
         , Html.span [ class "av-doc-row-title" ]
             [ Html.span (Person.hovers (shown ctx m)) [ Html.text m.name ]
+            , Person.spoken (shown ctx m)
             , if m.id == ctx.me then
                 Html.span [ class "av-member-you" ] [ Html.text " (you)" ]
 
@@ -368,7 +369,7 @@ contentView ctx model =
             [ Html.header [ class "av-head av-detail-head" ]
                 [ Html.a [ A.href (Route.toPath ctx.pageBase Route.Team), class "av-icon-btn av-back", A.attribute "aria-label" "Team" ] [ Html.span [ class "av-ico av-ico-chevron-left is-20", A.attribute "aria-hidden" "true" ] [] ]
                 , Html.div [ class "av-head-main" ]
-                    [ Html.h2 [ class "av-head-title", id "av-member-name" ] [ Html.text m.name ]
+                    [ Html.h2 [ class "av-head-title", id "av-member-name" ] [ Html.text m.name, Person.spoken (shown ctx m) ]
                     , Html.div [ class "av-head-status" ] [ Html.span [ class "av-head-quiet" ] [ Html.text (roleLabel m.role ++ " · joined " ++ WTime.ago ctx.now m.joinedAt) ] ]
                     ]
                 ]

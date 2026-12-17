@@ -182,7 +182,7 @@ step msg model =
 
 context : Docs.Context
 context =
-    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True, faces = \p -> { id = p.id, name = p.name, src = Nothing } }
+    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True, faces = \p -> { id = p.id, name = p.name, src = Nothing, online = False } }
 
 
 item : String -> Docs.Item

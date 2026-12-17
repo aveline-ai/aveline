@@ -1,7 +1,7 @@
 module Workspace.PersonCard exposing (Msg(..), Open, Place, Side(..), beside, buttonView, cardId, fromId, hovered, place, view)
 
 {-| Who someone is (docs/client.md, "A person's card"): their photo large,
-their name, their role here now, the time where they are, since when they
+their name, their role here now, whether they are online, the time where they are, since when they
 are here and who invited them, and the way to them in Team. Someone no
 longer here: their initial, and that.
 
@@ -139,6 +139,7 @@ buttonView b =
         )
         [ Person.view Person.S24 b.person
         , Html.span [ class "av-name" ] [ Html.text b.person.name ]
+        , Person.spoken b.person
         ]
 
 
@@ -202,7 +203,7 @@ beside spot =
 {-| The card, and, pinned, the layer under it that closes it. The card is the
 same element hovered or pinned, so pinning it redraws nothing.
 -}
-view : { pageBase : String, zone : Time.Zone, src : Maybe String, here : Maybe W.Someone } -> Open -> Html Msg
+view : { pageBase : String, zone : Time.Zone, src : Maybe String, here : Maybe W.Someone, online : Maybe Bool } -> Open -> Html Msg
 view ctx open =
     let
         name =
@@ -270,7 +271,7 @@ view ctx open =
                 -- Outside it: the card has the focus itself as it opens.
                 , trap link
                 , Html.div ([ class "av-person-card", id cardId ] ++ manner)
-                    [ Person.still Person.Large { id = open.id, name = name, src = ctx.src }
+                    [ Person.still Person.Large { id = open.id, name = name, src = ctx.src, online = False }
                     , Html.div [ class "av-person-words" ] (words ctx open name)
                     ]
                 , trap cardId
@@ -283,11 +284,23 @@ view ctx open =
         ]
 
 
-words : { a | pageBase : String, zone : Time.Zone, here : Maybe W.Someone } -> Open -> String -> List (Html Msg)
+words : { a | pageBase : String, zone : Time.Zone, here : Maybe W.Someone, online : Maybe Bool } -> Open -> String -> List (Html Msg)
 words ctx open name =
     let
         title role =
             Html.p [ class "av-person-title" ] (Html.span [ class "av-person-name" ] [ Html.text name ] :: role)
+
+        -- Nothing until it is known.
+        state online =
+            case online of
+                Just True ->
+                    Html.span [ class "av-person-state is-online" ] [ Html.text "Online" ]
+
+                Just False ->
+                    Html.span [ class "av-person-state" ] [ Html.text "Away" ]
+
+                Nothing ->
+                    Html.text ""
 
         fact line =
             Html.p [ class "av-person-fact" ] [ Html.text line ]
@@ -298,7 +311,7 @@ words ctx open name =
 
         Just p ->
             List.concat
-                [ [ title [ Html.span [ class "av-role", classList [ ( "is-owner", p.role == "owner" ) ] ] [ Html.text (String.toUpper p.role) ] ] ]
+                [ [ title [ Html.span [ class "av-role", classList [ ( "is-owner", p.role == "owner" ) ] ] [ Html.text (String.toUpper p.role) ], state ctx.online ] ]
                 , p.zone |> Maybe.map (\zone -> [ Html.node "av-local-time" [ class "av-person-fact", A.attribute "zone" zone ] [] ]) |> Maybe.withDefault []
                 , if p.joinedAt > 0 then
                     [ fact ("Here since " ++ WTime.date ctx.zone p.joinedAt) ]

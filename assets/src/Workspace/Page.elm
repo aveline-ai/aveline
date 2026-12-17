@@ -15,6 +15,7 @@ port module Workspace.Page exposing
     , mentionChoices
     , open
     , outgoing
+    , ownOnline
     , ownPhoto
     , ownZone
     , photoAsk
@@ -86,6 +87,7 @@ import Workspace.Form as Form
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Logo as Logo
+import Workspace.Online as Online exposing (Online)
 import Workspace.PersonCard as PersonCard
 import Workspace.PersonHover as PersonHover
 import Workspace.QueriesPane as Q
@@ -306,6 +308,7 @@ type alias Model =
     -- the message whose reactions are open, and the `@` picker's choice
     -- (and whether Escape put it away until the words change)
     , people : List W.Someone
+    , online : Online
     , reactionKinds : List W.ReactionKind
     , typing : List Typist
     , typedAt : Int
@@ -627,6 +630,7 @@ initPlain config at =
             , notice = Nothing
             , context = Nothing
             , people = []
+            , online = Online.start
             , reactionKinds = []
             , typing = []
             , typedAt = 0
@@ -2432,6 +2436,14 @@ photoIs asked id version model =
         photoNow id version model
 
 
+{-| Whether the reader's own picture has the dot: while this page is one the
+server counts.
+-}
+ownOnline : Model -> Bool
+ownOnline model =
+    Online.is model.me model.online == Just True
+
+
 {-| The reader's own time zone as the account has it, once the people are read.
 -}
 ownZone : Model -> Maybe (Maybe String)
@@ -2441,7 +2453,7 @@ ownZone model =
 
 {-| Someone as they are shown now, wherever that is: by what the page has
 heard of everyone here, else by what the place itself read of them (someone
-no longer here has no photo).
+no longer here has no photo, and is not online).
 -}
 faces : Model -> Person.Faces
 faces model known =
@@ -2456,6 +2468,7 @@ faces model known =
             |> Maybe.map .photo
             |> Maybe.withDefault known.photo
             |> Maybe.map (\version -> model.config.apiBase ++ "/people/" ++ known.id ++ "/photo/" ++ String.fromInt version)
+    , online = here /= Nothing && Online.is known.id model.online == Just True
     }
 
 
@@ -3555,6 +3568,16 @@ incoming value model =
             else
                 activityLine payload model
 
+        -- Who is online: all of them as the lobby is joined, then who came
+        -- and who went.
+        Ok ( "online", payload ) ->
+            case D.decodeValue Online.decoder payload of
+                Ok line ->
+                    ( { model | online = Online.heard line model.online }, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
         -- The reader's role here changed (any of their channels says so):
         -- what an owner alone sees comes or goes now, no reload.
         Ok ( "role", payload ) ->
@@ -4490,6 +4513,7 @@ cardOver model =
                 , zone = model.zone
                 , src = (faces model { id = open_.id, name = open_.name, photo = Nothing }).src
                 , here = List.filter (\p -> p.id == open_.id) model.people |> List.head
+                , online = Online.is open_.id model.online
                 }
                 open_
                 |> Html.map CardMsg
@@ -6772,6 +6796,7 @@ mentionView model =
                                     ChoosePerson p ->
                                         [ personAv Person.S20 model p
                                         , Html.span (class "av-mention-name" :: Person.hovers { id = p.id, name = p.name }) [ Html.text p.name ]
+                                        , Person.spoken (faces model { id = p.id, name = p.name, photo = Nothing })
                                         ]
 
                                     ChooseLink ( kind, key, named ) ->

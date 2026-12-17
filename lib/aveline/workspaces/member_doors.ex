@@ -161,7 +161,11 @@ defmodule Aveline.Workspaces.MemberDoors do
   def accept_json({scope, name, invite}, user_id, now) do
     case Members.join(scope, invite.id, user_id, now) do
       {:ok, joined_or_in} ->
-        if joined_or_in == :join, do: Live.tell_members(scope)
+        if joined_or_in == :join do
+          Live.tell_members(scope)
+          Aveline.Online.joined(scope.workspace_id)
+        end
+
         role = Aveline.Chat.Store.role(scope, user_id)
 
         {:ok,
