@@ -1,4 +1,4 @@
-module Workspace.Reading exposing (Pane, Step, What(..), follows, step)
+module Workspace.Reading exposing (Pane, Step, What(..), follows, join, keeps, missed, step)
 
 {-| What of the open thread has been read, and where its pane goes (pure;
 docs/client.md, "What is read"). Nothing is read by a page nobody is looking
@@ -43,6 +43,68 @@ follows pane =
     pane.visible && pane.atBottom && pane.below == 0
 
 
+{-| Whether a thread read again has the pane stay where it is: something came
+under it, or its reader had scrolled up.
+-}
+keeps : Maybe Int -> Pane a -> Bool
+keeps new pane =
+    case new of
+        Just n ->
+            not pane.atBottom || pane.below + n > 0
+
+        Nothing ->
+            False
+
+
+{-| How many of a thread's newest page (`found`) came since and are not held,
+of those `counts` says. Nothing where more came than the page has: between
+what is held and the page there are others.
+-}
+missed : ({ m | id : Int } -> Bool) -> List { m | id : Int } -> List { m | id : Int } -> Maybe Int
+missed counts held found =
+    let
+        here =
+            List.map .id held
+    in
+    case ( List.minimum here, List.minimum (List.map .id found) ) of
+        ( Just oldest, Just first ) ->
+            if first < oldest || List.member first here then
+                found
+                    |> List.filter (\m -> m.id > oldest && not (List.member m.id here) && counts m)
+                    |> List.length
+                    |> Just
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| A thread's messages as it was read again (its newest page), with those
+held that are newer: two reads can answer out of order, and one can come live
+while a read is on its way. The older ones held stay too where the pane keeps
+its place (`keeps`): without them everything on the screen would move.
+-}
+join : Bool -> List { m | id : Int } -> List { m | id : Int } -> List { m | id : Int }
+join older held found =
+    let
+        ids =
+            List.map .id found
+
+        ( first, last ) =
+            ( List.minimum ids |> Maybe.withDefault 0, List.maximum ids |> Maybe.withDefault 0 )
+    in
+    (if older then
+        List.filter (\m -> m.id < first) held
+
+     else
+        []
+    )
+        ++ found
+        ++ List.filter (\m -> m.id > last) held
+
+
 step : What -> Pane a -> Step a
 step what pane =
     case what of
@@ -61,11 +123,23 @@ step what pane =
                 still { pane | below = pane.below + 1 }
 
         Landed new ->
-            case ( pane.visible, new ) of
-                ( False, Just n ) ->
-                    still { pane | below = pane.below + n, unseen = pane.unseen || pane.atBottom }
+            case new of
+                Just n ->
+                    if not pane.visible then
+                        still { pane | below = pane.below + n, unseen = pane.unseen || pane.atBottom }
 
-                _ ->
+                    else if not (keeps new pane) then
+                        read (Just "bottom") pane
+
+                    else if pane.atBottom then
+                        -- A socket that blinked, or one not back before the
+                        -- page was looked at: as when looked at again.
+                        Step { pane | below = pane.below + n } (Just "return") False
+
+                    else
+                        still { pane | below = pane.below + n }
+
+                Nothing ->
                     read (Just "bottom") { pane | below = 0, atBottom = True }
 
         Noted ->

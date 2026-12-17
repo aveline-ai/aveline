@@ -464,7 +464,8 @@ all the while, and what it missed unread until it is looked at
 (`assets/js/workspace/reconnect.js` in Node first), and at once when the
 network is back; a word to somebody whose thread is open behind another tab
 is unread and rings, is read once they look, and where more came than the
-pane holds it is where they left it. It
+pane holds it is where they left it, also where they look before the socket
+is back; a blink while they read at the bottom changes nothing. It
 waits out the server's first 75 seconds if run right after it starts.
 `bin/smokes-for` picks it when `lib/aveline/online`, the channels,
 `assets/js/workspace/`, `Workspace.Online`, `Workspace.Reading`, `Workspace.Page` or

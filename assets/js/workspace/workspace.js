@@ -405,10 +405,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
           now.scrollTop = now.scrollHeight;
           lastAt = true;
         } else if (what === "return") {
-          // Looked at again: what came meanwhile is under where the pane was
-          // left. All of it on the screen with the last of what was seen:
+          // Looked at again, or read again after a drop: what came meanwhile
+          // is under where the pane was left. All of it on the screen with the last of what was seen:
           // the bottom. More than that: the pane stays, so the first that
           // was missed comes next, and the page counts the rest.
+          clearTimeout(glideEnd);
+          gliding = 0;
           const came = now.scrollHeight - now.scrollTop - now.clientHeight;
           lastAt = came < now.clientHeight - 48;
           if (lastAt) now.scrollTop = now.scrollHeight;

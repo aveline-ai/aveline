@@ -1196,6 +1196,38 @@ updatePage msg model =
                                 Nothing ->
                                     read
 
+                        -- Where something came meanwhile the pane stays, if
+                        -- what it showed is still here.
+                        new =
+                            held |> Maybe.andThen (\o -> Reading.missed (isNews model.me) o.messages page.messages)
+
+                        current =
+                            case held of
+                                Just o ->
+                                    let
+                                        older =
+                                            Reading.keeps new model
+                                    in
+                                    { thread = page.thread
+                                    , messages = Reading.join older o.messages page.messages
+                                    , more =
+                                        if older then
+                                            o.more
+
+                                        else
+                                            page.more
+                                    , loadingOlder = older && o.loadingOlder
+                                    , docEvents =
+                                        if older then
+                                            withOlder page.docEvents o.docEvents
+
+                                        else
+                                            page.docEvents
+                                    }
+
+                                Nothing ->
+                                    { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents }
+
                         landed =
                             { model
                                 | threadLoad = Ready
@@ -1205,7 +1237,7 @@ updatePage msg model =
                                 , shortcuts = page.shortcuts
                                 , people = Since.people at since page.people
                                 , reactionKinds = page.reactionKinds
-                                , current = Just { thread = page.thread, messages = keepNewer model.current page, more = page.more, loadingOlder = False, docEvents = page.docEvents }
+                                , current = Just current
                                 , threads =
                                     List.map
                                         (\t ->
@@ -1243,11 +1275,6 @@ updatePage msg model =
 
                             else
                                 landed
-
-                        -- Not read by anyone yet, the pane stays where it
-                        -- was left, if what it showed is still here.
-                        new =
-                            held |> Maybe.andThen (\o -> newTo model.me o.messages page.messages)
 
                         ( seen, seeing ) =
                             reading (Reading.Landed new) next
@@ -2806,27 +2833,11 @@ listed at listing model =
     }
 
 
-{-| A thread's read, with the messages the page already holds that are
-newer than the read's newest (two reads can answer out of order, and a
-message can come on the channel while a read is on its way): a read never
-takes a message off the page.
+{-| The doc lines of a read, after those held that it does not have.
 -}
-keepNewer : Maybe Open -> W.ThreadPage -> List Message
-keepNewer current page =
-    let
-        newest =
-            page.messages |> List.map .id |> List.maximum |> Maybe.withDefault 0
-    in
-    case current of
-        Just o ->
-            if o.thread.id == page.thread.id then
-                page.messages ++ List.filter (\m -> m.id > newest) o.messages
-
-            else
-                page.messages
-
-        Nothing ->
-            page.messages
+withOlder : List W.DocEvent -> List W.DocEvent -> List W.DocEvent
+withOlder found held =
+    List.filter (\e -> not (List.any (\n -> n.id == e.id) found)) held ++ found
 
 
 refetch : Model -> Cmd Msg
@@ -2889,29 +2900,19 @@ reading what model =
     )
 
 
-{-| How many of `now` came after `before`: others' words alone, and no card's
-answer. Nothing where the two have no message in common: so much came that
-what was on the screen is gone from it.
+{-| What is counted as new to the reader: others' words, and no card's answer.
 -}
-newTo : String -> List Message -> List Message -> Maybe Int
-newTo me before now =
-    let
-        last =
-            before |> List.map .id |> List.maximum |> Maybe.withDefault 0
-
-        others m =
-            case m.author of
+isNews : String -> Message -> Bool
+isNews me message =
+    message.kind
+        /= "answer"
+        && (case message.author of
                 Person p ->
                     p.id /= me
 
                 Agent _ ->
                     True
-    in
-    if List.any (\m -> m.id == last) now then
-        Just (now |> List.filter (\m -> m.id > last && m.kind /= "answer" && others m) |> List.length)
-
-    else
-        Nothing
+           )
 
 
 {-| Mark the open thread read up to its newest message.

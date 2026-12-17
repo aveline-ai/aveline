@@ -72,26 +72,73 @@ run from whats =
 suite : Test
 suite =
     describe "What is read"
-        ([ ( "at the bottom, what comes is read as it comes", bottom, ( [ theirs, answer ], Ended 0 [ "smooth", "smooth" ] [ theirs, answer ] ) )
-         , ( "scrolled up, it is counted, and read at the bottom", up, ( [ theirs, theirs, answer, Scrolled True ], Ended 0 [] [ Scrolled True ] ) )
-         , ( "or by the press that goes there", up, ( [ theirs, Jumped ], Ended 0 [ "smooth" ] [ Jumped ] ) )
-         , ( "behind another tab nothing is read and the pane stays", bottom, ( [ Looked False, theirs, theirs, answer, Noted ], Ended 2 [] [] ) )
-         , ( "looked at again: read if it is all on the screen", bottom, ( [ Looked False, theirs, theirs, Looked True, Scrolled True ], Ended 0 [ "return" ] [ Scrolled True ] ) )
-         , ( "more than that: counted still, until the bottom", bottom, ( [ Looked False, theirs, theirs, Looked True, Scrolled False, theirs ], Ended 3 [ "return" ] [] ) )
-         , ( "one that comes before the pane has said which is counted", bottom, ( [ Looked False, theirs, Looked True, theirs, Scrolled True ], Ended 0 [ "return" ] [ Scrolled True ] ) )
-         , ( "left scrolled up, it is where it was", up, ( [ Looked False, theirs, Landed (Just 2), Looked True ], Ended 3 [] [] ) )
-         , ( "read again after a drop behind another tab: what was missed is counted, and the pane stays", bottom, ( [ Looked False, theirs, Landed (Just 2), Scrolled True, Looked True ], Ended 0 [ "return" ] [ Looked True ] ) )
-         , ( "the same with nothing missed", bottom, ( [ Looked False, Landed (Just 0), Looked True ], Ended 0 [ "return" ] [ Looked True ] ) )
-         , ( "so much was missed that nothing is left of what was seen: the bottom", bottom, ( [ Looked False, Landed Nothing, Looked True ], Ended 0 [ "bottom", "return" ] [ Looked True ] ) )
-         , ( "opened behind another tab: read once looked at", { bottom | visible = False }, ( [ Landed Nothing, Looked True ], Ended 0 [ "bottom", "return" ] [ Looked True ] ) )
-         , ( "read again on the screen: the bottom, as ever", up, ( [ Landed (Just 3), theirs ], Ended 0 [ "bottom", "smooth" ] [ Landed (Just 3), theirs ] ) )
-         , ( "an answer, or a reaction to one's own words, behind another tab: read once looked at", bottom, ( [ Looked False, answer, Looked True, Looked False, Noted, Looked True ], Ended 0 [ "return", "return" ] [ Looked True, Looked True ] ) )
-         , ( "one's own, sent from elsewhere: the server read it, and what is before it", bottom, ( [ Looked False, theirs, own, Looked True ], Ended 0 [ "smooth", "return" ] [] ) )
-         , ( "left and come back to with nothing come", bottom, ( [ Looked False, Looked True, Looked True ], Ended 0 [ "return" ] [] ) )
-         ]
-            |> List.map
-                (\( name, from, ( whats, ended ) ) ->
-                    test name <|
-                        \_ -> run from whats |> Expect.equal ended
-                )
+        ([ joined ]
+            ++ ([ ( "at the bottom, what comes is read as it comes", bottom, ( [ theirs, answer ], Ended 0 [ "smooth", "smooth" ] [ theirs, answer ] ) )
+                , ( "scrolled up, it is counted, and read at the bottom", up, ( [ theirs, theirs, answer, Scrolled True ], Ended 0 [] [ Scrolled True ] ) )
+                , ( "or by the press that goes there", up, ( [ theirs, Jumped ], Ended 0 [ "smooth" ] [ Jumped ] ) )
+                , ( "behind another tab nothing is read and the pane stays", bottom, ( [ Looked False, theirs, theirs, answer, Noted ], Ended 2 [] [] ) )
+                , ( "looked at again: read if it is all on the screen", bottom, ( [ Looked False, theirs, theirs, Looked True, Scrolled True ], Ended 0 [ "return" ] [ Scrolled True ] ) )
+                , ( "more than that: counted still, until the bottom", bottom, ( [ Looked False, theirs, theirs, Looked True, Scrolled False, theirs ], Ended 3 [ "return" ] [] ) )
+                , ( "one that comes before the pane has said which is counted", bottom, ( [ Looked False, theirs, Looked True, theirs, Scrolled True ], Ended 0 [ "return" ] [ Scrolled True ] ) )
+                , ( "left scrolled up, it is where it was", up, ( [ Looked False, theirs, Landed (Just 2), Looked True ], Ended 3 [] [] ) )
+                , ( "read again after a drop behind another tab: what was missed is counted, and the pane stays", bottom, ( [ Looked False, theirs, Landed (Just 2), Scrolled True, Looked True ], Ended 0 [ "return" ] [ Looked True ] ) )
+                , ( "the same with nothing missed", bottom, ( [ Looked False, Landed (Just 0), Looked True ], Ended 0 [ "return" ] [ Looked True ] ) )
+                , ( "so much was missed that nothing is left of what was seen: the bottom", bottom, ( [ Looked False, Landed Nothing, Looked True ], Ended 0 [ "bottom", "return" ] [ Looked True ] ) )
+                , ( "opened behind another tab: read once looked at", { bottom | visible = False }, ( [ Landed Nothing, Looked True ], Ended 0 [ "bottom", "return" ] [ Looked True ] ) )
+                , ( "looked at before its socket is back: what was missed is read if it is all on the screen", bottom, ( [ Looked False, Looked True, Scrolled True, Landed (Just 2), Scrolled True ], Ended 0 [ "return", "return" ] [ Scrolled True ] ) )
+                , ( "more than that: counted, until the bottom", bottom, ( [ Looked False, theirs, Looked True, Landed (Just 2), Scrolled False ], Ended 3 [ "return", "return" ] [] ) )
+                , ( "and counted on where the pane had stayed already", bottom, ( [ Looked False, theirs, Looked True, Scrolled False, Landed (Just 2), Landed (Just 0) ], Ended 3 [ "return" ] [] ) )
+                , ( "a socket that blinks under a reader at the bottom: the same", bottom, ( [ Landed (Just 1), Scrolled True, theirs ], Ended 0 [ "return", "smooth" ] [ Scrolled True, theirs ] ) )
+                , ( "with nothing missed, the bottom", bottom, ( [ Landed (Just 0), theirs ], Ended 0 [ "bottom", "smooth" ] [ Landed (Just 0), theirs ] ) )
+                , ( "under one scrolled up: they stay, and it is counted", up, ( [ theirs, Landed (Just 3) ], Ended 4 [] [] ) )
+                , ( "so much was missed on the screen too: the bottom", up, ( [ Landed Nothing, theirs ], Ended 0 [ "bottom", "smooth" ] [ Landed Nothing, theirs ] ) )
+                , ( "an answer, or a reaction to one's own words, behind another tab: read once looked at", bottom, ( [ Looked False, answer, Looked True, Looked False, Noted, Looked True ], Ended 0 [ "return", "return" ] [ Looked True, Looked True ] ) )
+                , ( "one's own, sent from elsewhere: the server read it, and what is before it", bottom, ( [ Looked False, theirs, own, Looked True ], Ended 0 [ "smooth", "return" ] [] ) )
+                , ( "left and come back to with nothing come", bottom, ( [ Looked False, Looked True, Looked True ], Ended 0 [ "return" ] [] ) )
+                ]
+                    |> List.map
+                        (\( name, from, ( whats, ended ) ) ->
+                            test name <|
+                                \_ -> run from whats |> Expect.equal ended
+                        )
+               )
         )
+
+
+joined : Test
+joined =
+    let
+        ids older held found =
+            Reading.join older (List.map (\id -> { id = id, from = "held" }) held) (List.map (\id -> { id = id, from = "read" }) found)
+                |> List.map (\m -> ( m.id, m.from == "read" ))
+
+        is name older held found expected =
+            test name <| \_ -> ids older held found |> Expect.equal expected
+    in
+    describe "a thread read again, put together with what is held"
+        [ is "one that came live after the read stays" False [ 2, 3, 4 ] [ 2, 3 ] [ ( 2, True ), ( 3, True ), ( 4, False ) ]
+        , is "older ones go at the bottom" False [ 1, 2, 3 ] [ 2, 3 ] [ ( 2, True ), ( 3, True ) ]
+        , is "and stay where the pane keeps its place" True [ 1, 2, 3 ] [ 2, 3, 4 ] [ ( 1, False ), ( 2, True ), ( 3, True ), ( 4, True ) ]
+        , test "what came since, those not held, as they count; nothing to say where others are between" <|
+            \_ ->
+                let
+                    missed held found =
+                        Reading.missed (\m -> m.id /= 7) (List.map (\id -> { id = id }) held) (List.map (\id -> { id = id }) found)
+                in
+                [ missed [ 1, 2, 3 ] [ 2, 3 ]
+                , missed [ 1, 2, 3 ] [ 3, 4, 5 ]
+                , missed [ 2, 3 ] [ 1, 2, 3, 7, 8 ]
+
+                -- One came live as the read was on its way.
+                , missed [ 1, 2, 3, 9 ] [ 2, 3, 4, 5 ]
+                , missed [ 1, 2, 3, 9 ] [ 2, 3, 4, 9 ]
+                , missed [ 1, 2, 3 ] [ 4, 5 ]
+                , missed [ 1, 2, 3, 9 ] [ 5, 6, 9 ]
+                , missed [] [ 1 ]
+                ]
+                    |> Expect.equal [ Just 0, Just 2, Just 1, Just 2, Just 1, Nothing, Nothing, Nothing ]
+        , test "it keeps it for what came, and for one scrolled up" <|
+            \_ ->
+                [ Reading.keeps (Just 0) bottom, Reading.keeps (Just 1) bottom, Reading.keeps (Just 0) up, Reading.keeps (Just 0) { bottom | below = 1 }, Reading.keeps Nothing up ]
+                    |> Expect.equal [ False, True, True, True, False ]
+        ]

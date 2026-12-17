@@ -273,6 +273,38 @@ async function main() {
     await until("it is on the screen and read as he looks", async () => (await unread()) === 0 && (await inPane(`short ${id}`)));
     check((await jump.count()) === 0, "there is room for it: the pane goes down by itself, and it is read");
 
+    // ---- He looks before his socket is back: the thread is read again on a
+    // page that is seen, and what he missed is under where he left it.
+    await tab(left, "hidden");
+    await cut();
+    await tell(`@${bo.user.username} while you were cut off ${id}`, { aside: true });
+    for (let n = 11; n <= 15; n++) await tell(tall(n));
+    await tab(left, "visible");
+    await until("that the page he looks at calls, in vain", async () => (await calls()) >= 2);
+    check((await unread()) === 6 && (await bell()) === rung + 1, "cut off, then looked at: what he missed is unread");
+    await mend();
+    await jump.waitFor();
+    check((await jump.innerText()).trim() === "6 new messages" && (await inPane(`short ${id}`)) && !(await inPane(`missed 15 of ${id}`)), "back, the pane is where he left it, what he missed counted under it");
+    // lint-ok: that nothing is marked has no moment of its own.
+    await ann.page.waitForTimeout(2000);
+    check((await unread()) === 6 && (await bell()) === rung + 1, "and unread, the word to him too");
+    await cut();
+    await tell(`under that ${id}`);
+    await mend();
+    await until("that it is counted too", async () => (await jump.innerText()).trim() === "7 new messages");
+    check((await inPane(`short ${id}`)) && (await unread()) === 7, "a drop while he has not gone down: he stays, one more is counted");
+    await jump.click();
+    await until("they are read at the bottom", async () => (await unread()) === 0 && (await bell()) === rung);
+
+    // ---- A blink while he reads at the bottom.
+    // lint-ok: the glide down ends after 720 ms with the pane set on the bottom, which nothing on the page says.
+    await left.waitForTimeout(1000);
+    await cut();
+    await tell(`a blink ${id}`);
+    await mend();
+    await until("what came in it is on the screen and read", async () => (await unread()) === 0 && (await inPane(`a blink ${id}`)));
+    check((await jump.count()) === 0, "a blink as he reads at the bottom: what came in it is read");
+
     // ---- He leaves.
     asked = Date.now();
     await bo.ctx.close();

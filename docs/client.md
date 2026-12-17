@@ -777,10 +777,13 @@ has scrolled up has it counted under them ("3 new messages") and reads it at
 the bottom. **Nothing is read by a page nobody is looking at.** Behind
 another tab the pane stays where it was left, and what comes live, or is read
 again after a drop, is counted under it; so it is unread, and rings, on every
-page of theirs. Looked at again, the pane goes to the bottom if all that came
+page of theirs. Looked at again, or read again after a drop while it is looked
+at (a phone's page is, before its socket is back), the pane goes to the bottom if all that came
 fits on the screen with the last of what was seen, and it is read. If it does
 not, the pane stays: the first that was missed comes next, the count says how
-many, and they are read at the bottom. (So much missed that the thread's
+many, and they are read at the bottom. One scrolled up stays too, and the
+older messages on the page with them (else a thread read again is its newest
+page alone). (So much missed that the thread's
 newest page has nothing of what was here: the bottom, as a thread opens.) The
 same holds for a thread opened behind another tab, for a reaction to the
 reader's own words, and for the bell's panel, whose entries are marked once
