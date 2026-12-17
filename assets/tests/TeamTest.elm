@@ -26,12 +26,12 @@ import Workspace.Team as Team
 
 ann : Team.Member
 ann =
-    { id = "u-ann", name = "ann", role = "owner", joinedAt = 0, invitedBy = Nothing, photo = Nothing }
+    { id = "u-ann", name = "ann", role = "owner", joinedAt = 0, invitedBy = Nothing, photo = Nothing, zone = Nothing }
 
 
 bo : Team.Member
 bo =
-    { id = "u-bo", name = "bo", role = "member", joinedAt = 0, invitedBy = Just "ann", photo = Nothing }
+    { id = "u-bo", name = "bo", role = "member", joinedAt = 0, invitedBy = Just "ann", photo = Nothing, zone = Nothing }
 
 
 loaded : Maybe String -> Team.Model
@@ -44,7 +44,7 @@ loaded picked =
 
 content : { owner : Bool, me : String } -> Team.Model -> Query.Single Team.Msg
 content who model =
-    Team.contentView { owner = who.owner, me = who.me, now = 0, pageBase = "/w/acme", photo = always Nothing } model |> Html.div [] |> Query.fromHtml
+    Team.contentView { owner = who.owner, me = who.me, now = 0, pageBase = "/w/acme", faces = \p -> { id = p.id, name = p.name, src = Nothing } } model |> Html.div [] |> Query.fromHtml
 
 
 {-| The page at Team with bo picked, its members read, the reader a member.
@@ -75,7 +75,7 @@ suite =
                     ()
         , test "the rail: each member's name, role, who invited them; the reader marked" <|
             \_ ->
-                Team.railView { owner = False, me = "u-bo", now = 0, pageBase = "/w/acme", photo = always Nothing } (loaded Nothing)
+                Team.railView { owner = False, me = "u-bo", now = 0, pageBase = "/w/acme", faces = \p -> { id = p.id, name = p.name, src = Nothing } } (loaded Nothing)
                     |> Html.div []
                     |> Query.fromHtml
                     |> Expect.all
@@ -87,13 +87,13 @@ suite =
             \_ ->
                 Expect.all
                     [ \_ ->
-                        Team.railView { owner = True, me = "u-ann", now = 0, pageBase = "/w/acme", photo = always Nothing } (loaded Nothing)
+                        Team.railView { owner = True, me = "u-ann", now = 0, pageBase = "/w/acme", faces = \p -> { id = p.id, name = p.name, src = Nothing } } (loaded Nothing)
                             |> Html.div []
                             |> Query.fromHtml
                             |> Query.find [ id "av-team-invite" ]
                             |> Query.has [ attribute (Html.Attributes.href "/w/acme/settings"), text "Invite people" ]
                     , \_ ->
-                        Team.railView { owner = False, me = "u-bo", now = 0, pageBase = "/w/acme", photo = always Nothing } (loaded Nothing)
+                        Team.railView { owner = False, me = "u-bo", now = 0, pageBase = "/w/acme", faces = \p -> { id = p.id, name = p.name, src = Nothing } } (loaded Nothing)
                             |> Html.div []
                             |> Query.fromHtml
                             |> Query.findAll [ id "av-team-invite" ]

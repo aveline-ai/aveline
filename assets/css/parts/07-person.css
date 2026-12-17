@@ -48,12 +48,15 @@
 @media (pointer: coarse) { .av-person-btn::after { content: ""; position: absolute; inset: -13px -6px -7px; } }
 
 /* Their card (`Workspace.PersonCard`): beside the picture, pushed there by
-   two rooms that shrink where the screen ends; a layer under it takes a
+   rooms that shrink where the screen ends; pinned, a layer under it takes a
    press anywhere else. */
 .av-person-scrim { position: fixed; inset: 0; z-index: var(--z-sheet); background: transparent; }
 .av-person-spot { position: fixed; inset: 12px; z-index: var(--z-sheet); display: flex; pointer-events: none; }
-.av-person-room { flex: 0 1 auto; min-width: 0; min-height: 0; }
+.av-person-room { flex: 0 10000 auto; min-width: 0; min-height: 0; }
+/* The composer's: kept until the window itself is too low for the card. */
+.av-person-room.is-foot { flex-shrink: 1; }
 .av-person-column { flex: none; display: flex; flex-direction: column; width: 264px; min-height: 0; }
+.av-person-column.is-up { justify-content: flex-end; }
 .av-person-card {
   position: relative; flex: none; box-sizing: border-box; width: 100%; padding: 12px; pointer-events: auto;
   background: var(--surface-float); border: 1px solid var(--border-float); border-radius: var(--round-xl); box-shadow: var(--elev-float); color: var(--fg);
@@ -65,6 +68,9 @@
 .av-person-title .av-role { display: inline-block; white-space: nowrap; vertical-align: 2px; }
 .av-person-fact { margin: 4px 0 0; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.45; color: var(--fg-muted); }
 .av-person-fact + .av-person-fact { margin-top: 0; }
+/* The time where they are: nothing at all for a zone this browser does not know. */
+av-local-time { display: block; }
+av-local-time:empty { display: none; }
 .av-person-link { display: inline-flex; align-items: center; height: 32px; margin-top: 6px; font-size: var(--fs-body); font-weight: 600; color: var(--link); text-decoration: none; }
 .av-person-link:hover { text-decoration: underline; }
 .av-person-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }

@@ -185,6 +185,58 @@ async function headers(page) {
   );
 }
 
+// ---- What a clock on somebody's wall says, in Node: each read by hand.
+async function clocks() {
+  const source = fs.readFileSync(path.join(__dirname, "../../assets/js/person/local_time.js"), "utf8");
+  const { localTime, untilNext } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  const at = (zone, utc, mine = "Europe/Lisbon") => localTime(zone, Date.parse(utc), mine);
+  const says = (cases, what) => {
+    const wrong = cases.filter(([zone, utc, mine, line]) => at(zone, utc, mine) !== line).map(([zone, utc, mine, line]) => `${zone} ${utc}: ${at(zone, utc, mine)}, not ${line}`);
+    if (wrong.length) console.error(wrong.join("\n"));
+    check(wrong.length === 0, what);
+  };
+  says(
+    [
+      ["Europe/Lisbon", "2026-12-16T15:42:59Z", "Europe/Lisbon", "3:42 pm local time"],
+      ["Europe/London", "2026-12-16T15:42:00Z", "Europe/Lisbon", "3:42 pm local time"],
+      ["America/New_York", "2026-12-16T15:42:00Z", "Europe/Lisbon", "10:42 am local time (5 h behind)"],
+      ["Europe/Paris", "2026-12-16T11:05:00Z", "Europe/Lisbon", "12:05 pm local time (1 h ahead)"],
+    ],
+    "the time where they are, and how far off only where the clocks differ"
+  );
+  says(
+    [
+      ["Asia/Kolkata", "2026-12-16T15:42:00Z", "Europe/Lisbon", "9:12 pm local time (5 h 30 min ahead)"],
+      ["Asia/Kathmandu", "2026-12-16T15:42:00Z", "Asia/Kolkata", "9:27 pm local time (15 min ahead)"],
+      ["America/St_Johns", "2026-12-16T15:42:00Z", "America/Halifax", "12:12 pm local time (30 min ahead)"],
+    ],
+    "half hours and quarters"
+  );
+  says(
+    [
+      ["Asia/Tokyo", "2026-12-16T16:10:00Z", "Europe/Lisbon", "Thu 1:10 am local time (9 h ahead)"],
+      ["America/Los_Angeles", "2026-12-16T05:00:00Z", "Europe/Lisbon", "Tue 9:00 pm local time (8 h behind)"],
+      ["Pacific/Kiritimati", "2026-12-31T11:00:00Z", "Pacific/Pago_Pago", "Fri 1:00 am local time (25 h ahead)"],
+      ["Asia/Tokyo", "2026-12-31T15:00:00Z", "UTC", "Fri 12:00 am local time (9 h ahead)"],
+    ],
+    "another day is named, over the date line, a month's end and a year's"
+  );
+  says(
+    [
+      // Spring in New York three weeks before London's; and the hour it skips.
+      ["America/New_York", "2026-03-08T06:59:00Z", "Europe/London", "1:59 am local time (5 h behind)"],
+      ["America/New_York", "2026-03-08T07:00:00Z", "Europe/London", "3:00 am local time (4 h behind)"],
+      ["America/New_York", "2026-03-29T01:00:00Z", "Europe/London", "Sat 9:00 pm local time (5 h behind)"],
+      // Half an hour of it, the other way round the year.
+      ["Australia/Lord_Howe", "2026-07-01T00:00:00Z", "Australia/Sydney", "10:30 am local time (30 min ahead)"],
+      ["Australia/Lord_Howe", "2026-12-16T00:00:00Z", "Australia/Sydney", "11:00 am local time"],
+    ],
+    "daylight saving, theirs and the reader's, on the minute it begins"
+  );
+  check([undefined, null, "", "Mars/Olympus", "no zone"].every((z) => at(z, "2026-12-16T15:42:00Z") === null), "no zone, or one nobody knows: no line");
+  check(untilNext(Date.parse("2026-12-16T15:42:59.900Z")) === 100 && untilNext(Date.parse("2026-12-16T15:42:00Z")) === 60_000, "and it turns with the minute");
+}
+
 // ---- In the page.
 
 const openMenu = async (page) => {
@@ -277,6 +329,7 @@ async function main() {
     await signIn(ann, `ann-${id}`);
     await signIn(bo, `bo-${id}`);
     await headers(ann.page);
+    await clocks();
 
     // ---- Two workspaces both are in, a thread of ann's in the first.
     const made = [];
@@ -542,8 +595,8 @@ async function main() {
     check([bo.user.username, "MEMBER", "Here since", `Invited by ${ann.user.username}`].every((w) => said1.includes(w)), "a press on a name opens their card: who, their role, since when, invited by whom");
     await until("the photo on it", async () => (await photoOf(ann.page, bo.user.id, 240))?.drawn);
     const spot = await around(ann.page);
-    const face = await bosButton.locator(".av-av").boundingBox();
-    check(inside(spot) && Math.abs(spot.left - (face.x + face.width + 8)) < 1, "beside the picture, all of it on the screen");
+    const face = await bosButton.boundingBox();
+    check(inside(spot) && Math.abs(spot.left - (face.x + face.width + 8)) < 1, "beside the picture and the name, all of it on the screen");
     check(same(await places(), laid), "and nothing under it moved");
     await shoot(ann.page, "14-card-desktop");
     await ann.page.keyboard.press("Tab");
@@ -570,6 +623,259 @@ async function main() {
     check(ann.page.url().endsWith(`/team/${bo.user.id}`) && (await ann.page.locator(card).count()) === 0, "See in Team goes there, the card gone");
     await ann.page.goto(`${base}/w/${first.slug}/t/${thread}`);
     await ann.page.waitForSelector(`[data-msg-id='${last}']`);
+
+    {
+      // ---- The same card under a mouse, wherever a person is shown. Whoever
+      // came last to a page of theirs said their zone; bo's is another now.
+      await until("bo's own zone, said by his page", async () => (await papi(bo, "GET", "/papi/me")).json.user.zone === (await bo.page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)));
+      check(true, "a page says its browser's time zone, quietly");
+      check((await papi(bo, "POST", "/papi/me/zone", { zone: "Asia/Kolkata" })).status === 200, "bo is somewhere else");
+      const page = ann.page;
+      const clock = `${card} av-local-time`;
+      // Would it open, or go, it has by now: `Workspace.PersonHover.times`.
+      const rested = () => page.waitForTimeout(700); // lint-ok: that nothing opens can only be seen by waiting longer than it would take
+      const cards = () => page.locator(card).count();
+      const away = async () => { await page.mouse.move(1270, 790); await page.waitForSelector(card, { state: "detached" }); };
+      const onto = async (what) => { const b = await what.boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 }); };
+      const opens = async (what, whose) => { await onto(what); await until("the card under the mouse", async () => (await cards()) === 1 && (await page.locator(card).innerText()).includes(whose.user.username)); };
+      const bos2 = button(ann, bo.user.id).last();
+      await page.mouse.move(1270, 790);
+      await page.click("#av-input");
+      const before = await places();
+      // Every time it comes or goes is counted.
+      await page.evaluate(() => {
+        window.cardTurns = 0;
+        let there = false;
+        new MutationObserver(() => { const now = !!document.querySelector("#av-person-card"); if (now !== there) window.cardTurns += 1; there = now; }).observe(document.body, { childList: true, subtree: true });
+      });
+      await opens(bos2.locator(".av-av"), bo);
+      await until("the time where he is, live", async () => (await page.locator(clock).count()) === 1 && /^((Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?\d{1,2}:\d\d [ap]m local time/.test(await page.innerText(clock)));
+      check(true, "a mouse resting on his picture opens the card, with the time where he is, live");
+      await rested();
+      check((await cards()) === 1 && (await page.evaluate(() => window.cardTurns)) === 1, "resting on, it stays, opened once");
+      await focusIs(page, "av-input");
+      const apart = await page.evaluate((id) => { const [a, b] = [document.querySelector("#av-person-card"), document.getElementById(id)].map((e) => e.getBoundingClientRect()); return a.left >= b.right || a.right <= b.left || a.top >= b.bottom || a.bottom <= b.top; }, await bos2.getAttribute("id"));
+      check(apart && inside(await around(page)), "beside him, never over him, all of it on the screen");
+      check((await page.locator(".av-person-scrim").count()) === 0 && same(await places(), before), "the focus stays in the composer, nothing is dimmed, nothing moved");
+      await until("the photo on it", async () => (await photoOf(page, bo.user.id, 240))?.drawn);
+      await shoot(page, "14-hover");
+
+      await onto(page.locator("#av-person-team"));
+      await rested();
+      check((await cards()) === 1, "the mouse travels into it, and it stays");
+      await page.mouse.move(1270, 790);
+      await page.waitForSelector(card, { state: "detached" });
+      check(true, "leaving it closes it");
+      await onto(bos2.locator(".av-av"));
+      await page.mouse.move(1270, 790, { steps: 2 });
+      await rested();
+      check((await cards()) === 0, "a mouse only passing opens none");
+
+      // ---- Down to the composer: the card is neither on the way nor over it.
+      const footTop = () => page.$eval("#av-foot", (f) => f.getBoundingClientRect().top);
+      await opens(bos2.locator(".av-name"), bo);
+      const lastHead = await bos2.boundingBox();
+      check((await around(page)).bottom <= Math.min(lastHead.y + lastHead.height + 1, await footTop()), "for the last at the thread's foot it goes up from the name: over the composer, and not beside the way to it");
+      const [name, box] = [await bos2.locator(".av-name").boundingBox(), await page.locator("#av-input").boundingBox()];
+      await page.focus("#av-bell");
+      await page.mouse.move(name.x + name.width / 2, box.y + box.height / 2, { steps: 12 });
+      await page.mouse.down();
+      await page.mouse.up();
+      await focusIs(page, "av-input");
+      await page.waitForSelector(card, { state: "detached" });
+      check(page.url().endsWith(`/t/${thread}`), "from a name straight down and a press: the caret is in the composer, and the page the same");
+      for (const height of [600, 700, 900]) {
+        await page.setViewportSize({ width: 1280, height });
+        const seen = button(ann, bo.user.id);
+        for (let i = 0; i < (await seen.count()); i += 1) {
+          await page.mouse.move(1270, height - 5);
+          await page.waitForSelector(card, { state: "detached" });
+          const r = await seen.nth(i).boundingBox();
+          if (r.y < 120 || r.y + r.height > (await footTop())) continue;
+          await opens(seen.nth(i), bo);
+          const at = await around(page);
+          if (!inside(at) || at.bottom > (await footTop())) throw new Error(`FAILED: at ${height} high, the head at ${r.y}: the card ends at ${at.bottom}`);
+        }
+      }
+      check(true, "so for every head on the screen, at 600, 700 and 900 high");
+      await page.setViewportSize({ width: 1280, height: 520 });
+      await page.mouse.move(1270, 515);
+      await onto(bos2);
+      await rested();
+      check((await cards()) === 0, "a window too low for it over the composer: none");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await away();
+
+      // Pressed while it is up: the same element, in its place, at every frame.
+      await opens(bos2.locator(".av-name"), bo);
+      const kept = await page.evaluateHandle(() => {
+        const el = document.querySelector("#av-person-card");
+        const seen = { el, img: el.querySelector("img"), box: JSON.stringify(el.getBoundingClientRect()), gone: 0, frames: 0 };
+        const look = () => { seen.frames += 1; const now = document.querySelector("#av-person-card"); if (now !== el || el.querySelector("img") !== seen.img || JSON.stringify(now.getBoundingClientRect()) !== seen.box) seen.gone += 1; if (!seen.over) requestAnimationFrame(look); };
+        look();
+        return seen;
+      });
+      await bos2.locator(".av-name").click();
+      await focusIs(page, "av-person-card");
+      await page.mouse.move(1270, 790);
+      await rested();
+      const held = await kept.evaluate((seen) => { seen.over = true; return { gone: seen.gone, frames: seen.frames }; });
+      check(held.gone === 0 && held.frames > 5 && (await page.getAttribute(card, "role")) === "dialog", "a press pins it, the same one in the same place, and then it stays without the mouse");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(card, { state: "detached" });
+
+      // A key, a wheel, a press elsewhere.
+      await opens(bos2, bo);
+      await page.keyboard.press("Shift");
+      check((await cards()) === 1, "Shift alone is no typing; a press elsewhere closes it");
+      await page.mouse.click(1270, 400);
+      await page.waitForSelector(card, { state: "detached" });
+      await page.click("#av-input");
+      await away();
+      await opens(bos2, bo);
+      await page.keyboard.type("a");
+      await page.waitForSelector(card, { state: "detached" });
+      await rested();
+      check((await cards()) === 0 && (await page.inputValue("#av-input")).endsWith("a"), "typing closes it, the words go where they went, and it does not come back under a still mouse");
+      // What a browser says by itself: of a page that moved under a mouse at
+      // rest (where the mouse was already), and of a finger and just after.
+      const told = (pointerType, by, after) =>
+        bos2.evaluate((el, [pointerType, by, after]) => {
+          const at = window.mouseAt;
+          if (after) document.dispatchEvent(new PointerEvent("pointerup", { pointerType: after, bubbles: true }));
+          el.dispatchEvent(new PointerEvent("pointerover", { pointerType, bubbles: true, screenX: at.x + by, screenY: at.y }));
+        }, [pointerType, by, after]);
+      await away();
+      await page.evaluate(() => document.addEventListener("pointermove", (e) => (window.mouseAt = { x: e.screenX, y: e.screenY }), true));
+      await page.mouse.move(1260, 780);
+      await until("the mouse there", () => page.evaluate(() => Boolean(window.mouseAt)));
+      await page.keyboard.press("End");
+      await told("mouse", 0);
+      await rested();
+      check((await cards()) === 0, "someone coming under a mouse that did not move opens nothing");
+      await told("touch", 3);
+      await rested();
+      await told("mouse", 6, "touch");
+      await rested();
+      check((await cards()) === 0, "nor does a finger, or the mouse a browser makes of one");
+      await page.waitForTimeout(400); // lint-ok: a second since the finger is the rule itself
+      await told("mouse", 9);
+      await page.waitForSelector(card);
+      await page.keyboard.press("End");
+      await page.waitForSelector(card, { state: "detached" });
+      await page.fill("#av-input", "");
+      await page.setViewportSize({ width: 1280, height: 600 });
+      await page.mouse.move(1270, 590);
+      await opens(bos2, bo);
+      const top = () => page.$eval("#av-log", (l) => l.scrollTop);
+      const from = await top();
+      await page.mouse.wheel(0, -120);
+      await page.waitForSelector(card, { state: "detached" });
+      await rested();
+      check((await top()) < from && (await cards()) === 0, "the wheel scrolls the thread under it, and closes it");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.mouse.move(1270, 790);
+
+      // Everywhere a person is, by the one component; the press is the row's.
+      const bosMessage = button(ann, bo.user.id).last();
+      await bosMessage.scrollIntoViewIfNeeded();
+      const row = page.locator(`.av-facts-people [data-hovers="${bo.user.id}"]`).first();
+      await opens(row, bo);
+      check((await page.evaluate((id) => document.querySelector("#av-person-card").getBoundingClientRect().left >= document.querySelector(`.av-facts-people [data-hovers="${id}"]`).closest("a").getBoundingClientRect().right, bo.user.id)), "on a small face in the thread list, beside the whole row");
+      await away();
+
+      // A thread goes to the top of the list by a new message alone: the face
+      // that so comes under a mouse at rest opens nothing. (The first of the two
+      // in the thread, where a thread of one has none.)
+      const apartThread = (await papi(ann, "POST", `/papi/workspaces/${first.slug}/threads`, { text: "Only ann is in here" })).json.message.thread_id;
+      const faceOf = (t) => page.locator(`a[href$="/t/${t}"] .av-facts-people [data-hovers]`).first();
+      const rowTop = (t) => page.locator(`a[href$="/t/${t}"]`).first().evaluate((a) => a.getBoundingClientRect().top);
+      await until("her new thread at the top", async () => (await page.locator(`a[href$="/t/${apartThread}"]`).count()) > 0 && (await rowTop(apartThread)) < (await rowTop(thread)));
+      const [face2, lift] = [await faceOf(thread).boundingBox(), (await rowTop(thread)) - (await rowTop(apartThread))];
+      const still = { x: face2.x + face2.width / 2, y: face2.y + face2.height / 2 - lift };
+      const onFace = () => page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("[data-hovers]"), still);
+      await page.mouse.move(still.x, still.y, { steps: 3 });
+      check(!(await onFace()), "a mouse at rest on a thread's row, on nobody");
+      await talk(bo, "Up it goes");
+      await until("a face under it", onFace);
+      await rested();
+      check((await cards()) === 0, "the list sorts itself, a face comes under it: no card");
+      await page.mouse.move(still.x + 1, still.y + 1);
+      await page.waitForSelector(card);
+      check(true, "and once the mouse moves, there is");
+      await away();
+      const own = page.locator(`.av-tag[data-hovers="${ann.user.id}"]`).first();
+      await opens(own, ann);
+      check((await page.innerText(clock)).endsWith("local time"), "on an @name in a message, her own: no difference told");
+      await away();
+      await page.fill("#av-input", "");
+      await page.locator("#av-input").pressSequentially("@");
+      await opens(page.locator(`.av-mention .av-av[data-hovers="${bo.user.id}"]`), bo);
+      check((await page.evaluate(() => document.activeElement.id)) === "av-input" && (await page.locator(".av-mention").count()) > 0, "in the @ picker, which stays open with the focus");
+      await away();
+      await opens(page.locator(`.av-mention-name[data-hovers="${bo.user.id}"]`), bo);
+      await page.locator(`.av-mention .av-av[data-hovers="${bo.user.id}"]`).click();
+      await page.waitForSelector(card, { state: "detached" });
+      check((await page.inputValue("#av-input")) === `@${bo.user.username} `, "and a press there picks him, as it did");
+      await page.fill("#av-input", "");
+      await page.click("#av-bell");
+      await opens(page.locator(`.av-bell-item [data-hovers="${bo.user.id}"]`).first(), bo);
+      await away();
+      await opens(page.locator(`.av-bell-line [data-hovers="${bo.user.id}"]`).first(), bo);
+      check((await page.locator("#av-bell-panel").count()) === 1, "in the bell, on his picture and on his name");
+      await page.locator("#av-person-team").click();
+      await page.waitForSelector("#av-member-page");
+      check(page.url().endsWith(`/team/${bo.user.id}`) && (await cards()) === 0, "See in Team is pressed under the mouse too");
+      await opens(page.locator(`.av-member-row .av-av[data-hovers="${bo.user.id}"]`), bo);
+      // Slowly along the row to it, as a hand does; and on its name too.
+      const along = await page.evaluate((id) => { const r = document.querySelector(`.av-member-row [data-hovers="${id}"]`).closest("a").getBoundingClientRect(); return { from: r.left + 60, to: r.right - 4, y: r.bottom - 8 }; }, bo.user.id);
+      for (let i = 0; i <= 10; i += 1) {
+        await page.mouse.move(along.from + ((along.to - along.from) * i) / 10, along.y);
+        // lint-ok: the slowness of the hand is what is tried.
+        await page.waitForTimeout(80);
+        if ((await cards()) !== 1) throw new Error(`FAILED: the card was lost ${i} tenths along the row`);
+      }
+      await onto(page.locator("#av-person-team"));
+      await rested();
+      check((await cards()) === 1, "slowly along their row, the card stays until the mouse is in it");
+      await away();
+      await opens(page.locator(`.av-member-row .av-doc-row-title [data-hovers="${bo.user.id}"]`), bo);
+      const opened = await around(page);
+      await onto(page.locator(`.av-member-row .av-av[data-hovers="${bo.user.id}"]`));
+      await rested();
+      check(same(await around(page), opened), "on his name as on his picture, and from one to the other it stays where it is");
+      await away();
+      await onto(page.locator("#av-member-page .is-96"));
+      await rested();
+      check((await cards()) === 0, "not on the large photo of his own page");
+      await onto(page.locator("#account-button .av-av"));
+      await rested();
+      check((await cards()) === 0 && (await page.locator("#account-button [data-hovers]").count()) === 0, "nor on one's own in the bar");
+      await page.click("#account-button");
+      await page.waitForSelector("#account-menu");
+      await page.keyboard.press("Escape");
+      await page.goto(`${base}/w/${first.slug}/docs/${wrote.json.doc.slug}/history`);
+      const writer = page.locator(`.av-writer[data-hovers="${bo.user.id}"]`).first();
+      await opens(writer.locator(".av-writer-name"), bo);
+      const line = await writer.boundingBox();
+      check((await around(page)).left >= line.x + line.width, "in a doc's history, by his name or his picture, clear of both");
+      await page.goto(`${base}/w/${first.slug}/t/${thread}`);
+      await page.waitForSelector(`[data-msg-id='${last}']`);
+
+      // A finger on the same wide screen: its tap pins at a head, and opens
+      // nothing anywhere else, nor do the mouse events made up after it.
+      const touchCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true, colorScheme: "dark", storageState: await ann.ctx.storageState() });
+      const touch = await touchCtx.newPage();
+      await touch.goto(`${base}/w/${first.slug}/t/${thread}`);
+      await touch.locator(`.av-tag[data-hovers="${ann.user.id}"]`).first().tap();
+      // lint-ok: that nothing opens can only be seen by waiting longer than it would take
+      await touch.waitForTimeout(700);
+      check((await touch.locator(card).count()) === 0, "a finger's tap on an @name opens no card");
+      await touch.locator(`.av-person-btn:has([data-person="${bo.user.id}"])`).last().tap();
+      await touch.waitForSelector(`${card}[role=dialog]`);
+      check(true, "and on a head pins it, as it did");
+      await touchCtx.close();
+    }
 
     // On a phone, a sheet at its foot; on its side too.
     await button(bo, ann.user.id).last().tap();

@@ -30,8 +30,9 @@ token is `403 {"code":"csrf"}`, which the client answers by asking
 | `POST /papi/auth/code` | `{email, code}` | `{next, new, csrf, user}` |
 | `POST /papi/auth/logout` | | `{csrf}` |
 | `POST /papi/auth/logout-everywhere` | | `{csrf}`; every session of the account ends (`401 signed_out` for a stranger) |
-| `GET /papi/me` | | `{csrf, user: null | {email, id, username, photo, workspaces}}` (`no-store`); `id` is the account's, `photo` its photo's version or null |
+| `GET /papi/me` | | `{csrf, user: null | {email, id, username, photo, zone, workspaces}}` (`no-store`); `id` is the account's, `photo` its photo's version or null, `zone` its time zone's name or null |
 | `POST /papi/me/username` | `{username}` | `{user}` |
+| `POST /papi/me/zone` | `{zone}` | `{zone}` ("A person's time zone", below) |
 | `POST /papi/me/photo` | the JPEG itself | `{photo: version}` ("A person's photo", below) |
 | `DELETE /papi/me/photo` | | `{photo: null, removed}` (`removed` false: there was none) |
 | `GET /papi/me/photo/<version>` | | one's own photo, the image |
@@ -128,7 +129,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `GET /releases?before=` | | `{live, releases, more}` |
 | `GET /bell?before=` | | `{unread, items, more}`; an item's `path` is `/w/<slug>/t/<id>`; `by` `{id, name}` is whose note it is (the newest to react), null on the agent's own and for an account that is gone |
 | `POST /bell/read` | `{items: [{subject, at_ms}]}` | `{unread}` |
-| `GET /members` | | `{members: [{id, name, role, joined_at_ms, invited_by: {id, name} \| null}]}` by name |
+| `GET /members` | | `{members: [{id, name, photo, zone, role, joined_at_ms, invited_by: {id, name} \| null}]}` by name |
 | `GET /members/events` | | **owners**: `{events: [{kind: joined\|left\|removed\|promoted\|demoted, user: {id, name}, by: {id, name}, from_role, to_role, at_ms}]}`, newest first, 200 at most |
 | `POST /members/:user_id/role` | `{role: owner\|member}` | **owners**: `{member, changed}`; `409 last_owner` if it would leave no owner |
 | `DELETE /members/:user_id` | | **owners**: `{removed: user_id}`; `409 last_owner` |
@@ -675,6 +676,27 @@ to the open pages of every workspace the person is in, as the lobby's
 `activity` `{kind: "photo", user_id, photo: version | null}`, after it is
 written and in the order the changes were. A browser that has seen a
 photo may keep its copy for as long as it keeps anything.
+
+### A person's time zone
+
+`POST /papi/me/zone` `{zone}` keeps the name of the time zone the caller's
+browser is in (`Europe/Lisbon`, as `Intl` says it) on their account
+(`users.zone`, null until then). The page sends it by itself, when it is
+not what `/papi/me` says (docs/client.md, "A person's card"). The last one
+sent stands. The server asks only for the shape of a name, 64 bytes at most
+(`Aveline.Accounts.ZoneRules`; else `422 validation_failed`): it keeps no
+zones and works out no time, the reading browser does. Ten an hour for an
+account, then `429`.
+
+**Who sees it.** The people of the workspaces the person is in now, in
+`members` and in the chat's `people`, and their own `/papi/me`. It shows
+roughly where in the world somebody is, as a chat's local time does, and
+there is no setting that hides it. Nobody else reads it: not someone
+outside those workspaces, nor those left behind once the person has gone;
+**no agent door reads or names one**, the shell's HTML does not hold it,
+and it is filtered from the log. Only the newest is kept, with no time
+beside it. A change (never the same one again) is told to the open pages of
+the person's workspaces as a `members` activity, without the zone.
 
 ### Skills
 

@@ -84,7 +84,8 @@ pick). The radius grows with the size (4 to 20px, 6 at 24, 8 to 40, 14 at
 
 A person's card (`.av-person-card`, 264px) is a floating surface like a
 menu's, the photo as wide as it; on a phone a sheet (`--z-sheet`) with the
-photo at 128 beside the words.
+photo at 128 beside the words. Under a mouse and pressed it is the same card
+(docs/client.md).
 
 ## Overlays
 

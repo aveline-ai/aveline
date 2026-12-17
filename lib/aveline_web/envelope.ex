@@ -25,6 +25,8 @@ defmodule AvelineWeb.Envelope do
           | :workspace_rate
           | :default_rate
           | :news_rate
+          | :zone_invalid
+          | :zone_rate
           | :csrf
           | :not_found
 
@@ -72,6 +74,8 @@ defmodule AvelineWeb.Envelope do
 
   def explain(:default_rate), do: {429, "rate_limited", "That's a lot at once. Try again in a minute."}
   def explain(:news_rate), do: {429, "rate_limited", "That's a lot at once. Try again in a minute."}
+  def explain(:zone_rate), do: {429, "rate_limited", "That's a lot at once. Try again in a while."}
+  def explain(:zone_invalid), do: invalid("That is not the name of a time zone")
   def explain(:csrf), do: {403, "csrf", "This page was open a while. Try again."}
   def explain(:not_found), do: {404, "not_found", "Nothing is here."}
 

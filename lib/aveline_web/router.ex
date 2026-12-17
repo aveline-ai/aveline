@@ -100,6 +100,8 @@ defmodule AvelineWeb.Router do
 
     get "/me", AuthController, :me
     post "/me/username", AuthController, :rename
+    # The time zone this browser is in, said by the page itself.
+    post "/me/zone", AuthController, :zone
     # "Revoke my agent keys": every builder of the reader's, every workspace
     # (Log out everywhere ends sessions, never agent keys).
     post "/me/agents/revoke", MyAgentController, :revoke_all

@@ -375,7 +375,7 @@ me config =
             Icon.icon "photo" Icon.S20
     in
     [ Html.div [ id "account-who", class "av-menu-who av-menu-me", attribute "role" "none" ]
-        [ Person.view Person.S40 shown
+        [ Person.still Person.S40 shown
         , Html.span [ class "av-menu-grow av-menu-name" ] [ Html.text shown.name ]
         ]
     ]
@@ -409,7 +409,7 @@ accountButton config frame menuClass =
             , attribute "aria-expanded" (boolWord (config.open == Just Account))
             , onClick (config.onToggle Account)
             ]
-            [ Html.span [ class "av-user-icon" ] [ Person.view Person.S24 (reader config.session) ]
+            [ Html.span [ class "av-user-icon" ] [ Person.still Person.S24 (reader config.session) ]
             , Html.span [ id "account-username", class "av-user-name" ] [ Html.text name ]
             ]
         , if config.open == Just Account then
@@ -454,7 +454,7 @@ accountSlot config =
                     , onClick (config.onToggle Account)
                     ]
                     [ if account.signedIn then
-                        Person.view Person.S24 (reader config.session)
+                        Person.still Person.S24 (reader config.session)
 
                       else
                         person

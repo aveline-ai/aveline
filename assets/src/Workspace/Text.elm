@@ -16,6 +16,7 @@ doc, view or saved query reference (`#doc:<slug>`, `#view:<slug>`,
 
 import Html exposing (Html)
 import Html.Attributes exposing (attribute, class, href, rel, target)
+import Ui.Person as Person
 
 
 type Run
@@ -534,7 +535,7 @@ ellipsis, the whole title its tooltip.
 -}
 viewMarked : (Int -> String) -> Marks -> String -> List (Html msg)
 viewMarked path marks text =
-    viewLinked { thread = path, base = "" } marks text
+    viewLinked { thread = path, base = "", who = always Nothing } marks text
 
 
 {-| A doc's, a view's or a saved query's address under the Workspace's
@@ -624,7 +625,7 @@ chip base kind key title =
 linking under `base` (the Workspace's page base): a quiet inline chip,
 the title now, its kind its tooltip.
 -}
-viewLinked : { thread : Int -> String, base : String } -> Marks -> String -> List (Html msg)
+viewLinked : { thread : Int -> String, base : String, who : String -> Maybe String } -> Marks -> String -> List (Html msg)
 viewLinked paths marks text =
     let
         path =
@@ -647,7 +648,17 @@ viewLinked paths marks text =
                         Html.a [ href url, target "_blank", rel "noopener noreferrer", class "av-link" ] (breakable url)
 
                     Tag name ->
-                        Html.span [ class "av-tag", attribute "data-tip" ("Tagged: " ++ name) ] [ Html.text ("@" ++ name) ]
+                        Html.span
+                            (class "av-tag"
+                                :: (case paths.who name of
+                                        Just person ->
+                                            Person.hovers { id = person, name = name }
+
+                                        Nothing ->
+                                            [ attribute "data-tip" ("Tagged: " ++ name) ]
+                                   )
+                            )
+                            [ Html.text ("@" ++ name) ]
 
                     Ref id title ->
                         Html.a [ href (path id), class "av-ref", attribute "data-tip" title, attribute "data-thread" (String.fromInt id) ]

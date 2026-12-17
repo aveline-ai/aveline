@@ -463,12 +463,14 @@ type alias Named =
 
 
 {-| Someone in the workspace now, as `people` and Team's members say them.
-`photo`: their photo's version, if they have one (`Ui.Person`).
+`photo`: their photo's version, if they have one (`Ui.Person`); `zone`: the
+name of their time zone, once a browser of theirs has said it.
 -}
 type alias Someone =
     { id : String
     , name : String
     , photo : Maybe Int
+    , zone : Maybe String
     , role : String
     , joinedAt : Int
     , invitedBy : Maybe String
@@ -715,10 +717,11 @@ peopleDecoder =
 
 someoneDecoder : Decoder Someone
 someoneDecoder =
-    D.map6 Someone
+    D.map7 Someone
         (D.field "id" D.string)
         (D.field "name" D.string)
         (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "zone" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "role" D.string, D.succeed "member" ])
         (D.oneOf [ D.field "joined_at_ms" D.int, D.succeed 0 ])
         (D.oneOf [ D.field "invited_by" (D.nullable (D.field "name" D.string)), D.succeed Nothing ])

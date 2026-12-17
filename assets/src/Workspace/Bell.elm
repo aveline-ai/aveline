@@ -559,11 +559,11 @@ subscriptions model =
 
 
 {-| The bell, in its slot in the host's bar, and while open the panel and a
-layer under it over the page (a tap beside the panel closes it). `photo`:
-where a person's is read (`Workspace.Page.photoSrc`).
+layer under it over the page (a tap beside the panel closes it). `faces`:
+the people, as the page knows them.
 -}
-view : Photo -> Model -> Html Msg
-view photo model =
+view : Person.Faces -> Model -> Html Msg
+view faces model =
     Html.div [ class "av-bell" ]
         [ Html.button
             [ type_ "button"
@@ -591,19 +591,15 @@ view photo model =
           else
             Html.text ""
         , if model.open then
-            panel photo model
+            panel faces model
 
           else
             Html.text ""
         ]
 
 
-type alias Photo =
-    { id : String, photo : Maybe Int } -> Maybe String
-
-
-panel : Photo -> Model -> Html Msg
-panel photo model =
+panel : Person.Faces -> Model -> Html Msg
+panel faces model =
     Html.div [ id "av-bell-panel", class "av-bell-panel", attribute "role" "dialog", attribute "aria-label" "Notifications" ]
         [ case model.entries of
             Loading ->
@@ -617,15 +613,15 @@ panel photo model =
                     Html.p [ class "av-bell-quiet", id "av-bell-empty" ] [ Html.text "No new activity" ]
 
                 else
-                    entriesView photo model.now entries
+                    entriesView faces model.now entries
         ]
 
 
 {-| The entries, unread ones first under NEW, the rest under EARLIER, then
 "Older". With nothing new the list is one run with no eyebrows.
 -}
-entriesView : Photo -> Int -> { items : List Item, first : Int, more : Bool, older : Bool } -> Html Msg
-entriesView photo now entries =
+entriesView : Person.Faces -> Int -> { items : List Item, first : Int, more : Bool, older : Bool } -> Html Msg
+entriesView faces now entries =
     let
         ( fresh, earlier ) =
             groups entries
@@ -636,7 +632,7 @@ entriesView photo now entries =
 
             else
                 Html.div [ class "av-bell-group", id key ]
-                    (Html.p [ class "av-bell-eyebrow" ] [ Html.text words ] :: List.map (itemView photo now) items)
+                    (Html.p [ class "av-bell-eyebrow" ] [ Html.text words ] :: List.map (itemView faces now) items)
 
         older =
             if entries.more then
@@ -647,7 +643,7 @@ entriesView photo now entries =
     in
     Html.div [ class "av-bell-entries", id "av-bell-entries" ]
         (if List.isEmpty fresh then
-            List.map (itemView photo now) earlier ++ [ older ]
+            List.map (itemView faces now) earlier ++ [ older ]
 
          else
             [ group "av-bell-new" "NEW" fresh, group "av-bell-earlier" "EARLIER" earlier, older ]
@@ -682,13 +678,32 @@ avatarIcon item =
         "sparkles"
 
 
+{-| The entry's line, the name it begins with a person's own: it opens their
+card as their picture does.
+-}
+lineView : Item -> List (Html msg)
+lineView item =
+    case item.by of
+        Just p ->
+            if String.startsWith (p.name ++ " ") item.line then
+                [ Html.span (Person.hovers { id = p.id, name = p.name }) [ Html.text p.name ]
+                , Html.text (String.dropLeft (String.length p.name) item.line)
+                ]
+
+            else
+                [ Html.text item.line ]
+
+        Nothing ->
+            [ Html.text item.line ]
+
+
 {-| One entry: whose it is (the person who left the reader a note; the
 agent's disc, a rocket for a card waiting), the line,
 then when and the thread's title; while unread the row is tinted, its line
 bold and a red dot at its end. Every row is one height, read or not.
 -}
-itemView : Photo -> Int -> Item -> Html Msg
-itemView photo now item =
+itemView : Person.Faces -> Int -> Item -> Html Msg
+itemView faces now item =
     Html.a
         [ class "av-bell-item"
         , classList [ ( "is-unread", item.unread ), ( "is-card", item.card ), ( "is-note", item.note ) ]
@@ -698,13 +713,13 @@ itemView photo now item =
         ]
         [ case item.by of
             Just p ->
-                Person.view Person.S34 { id = p.id, name = p.name, src = photo { id = p.id, photo = Nothing } }
+                Person.view Person.S34 (faces { id = p.id, name = p.name, photo = Nothing })
 
             Nothing ->
                 Html.span [ class "av-bell-av", attribute "aria-hidden" "true" ]
                     [ Icon.icon (avatarIcon item) Icon.S16 ]
         , Html.span [ class "av-bell-words" ]
-            [ Html.span [ class "av-bell-line" ] [ Html.text item.line ]
+            [ Html.span [ class "av-bell-line" ] (lineView item)
 
             -- What rang, in its own words: one line, cut by the CSS.
             , Html.span [ class "av-bell-excerpt" ] [ Html.text (Workspace.Text.oneLine item.excerpt) ]

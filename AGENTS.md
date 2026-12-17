@@ -328,6 +328,7 @@ lib/aveline_web/                 envelope, unknown, shell, title, who, small_bod
                                  api/skills, ...)
 assets/src/                      Main, Route, Session, News (the other workspaces' unread, pure), Api, Api/{Auth,Workspaces},
                                  Page/{Home,NewWorkspace,Login,Invite}, Photo (the reader's own photo; Photo/Crop, pure),
+                                 Zone (this browser's time zone, said to the server),
                                  Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
                                  Username,Dialog,Focus,Logo,Person,Pin,Count} (Person: the one way a person is drawn; Shell:
                                  the plain bar or a workspace's frame; Topbar and
@@ -335,12 +336,14 @@ assets/src/                      Main, Route, Session, News (the other workspace
                                  TwoPane: every section's rail and content)
 assets/src/Workspace/            a workspace's page, lifted from the Workshop (docs/client.md): Page, Config,
                                  Sections (the one list of sections), Route, Api, Bell, Actor (who did it),
-                                 PersonCard (who someone is, pressed in a thread),
+                                 PersonCard (who someone is, under a mouse or pressed in a thread;
+                                 PersonHover: when the mouse opens it, pure),
                                  Skills (the repository's skills, read only), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages,
                                  07-person
 assets/js/                       app.js (the Elm boot, the workspace's install), tips.js,
-                                 photo/ (a photo opened and cut), workspace/ (the socket, the viewer, charts, paste)
+                                 photo/ (a photo opened and cut), person/ (the mouse on a person, their
+                                 local time), workspace/ (the socket, the viewer, charts, paste)
 priv/static/vendor/              echarts.esm.min.js and its NOTICE (imported only while a chart is on screen)
 test_support/overlays.ex         the overlay catalogue (every overlay over the page, what opens it)
 test_support/fake_s3.ex          a fake S3 that checks SigV4 and misbehaves on demand (docs/testing.md, "File storage")

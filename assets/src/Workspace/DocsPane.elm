@@ -69,6 +69,7 @@ import Json.Decode as D
 import Json.Encode as Enc
 import Process
 import Task
+import Ui.Person as Person
 import Ui.Pin as Pin
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
@@ -106,8 +107,8 @@ type alias Context =
     -- Whether the reader sees this pane: the tab shows, and it is open.
     , seen : Bool
 
-    -- Where a person's photo is read (`Workspace.Page.photoSrc`)
-    , photo : { id : String, photo : Maybe Int } -> Maybe String
+    -- The people, as the page knows them
+    , faces : Person.Faces
     }
 
 
@@ -3410,7 +3411,7 @@ historyView ctx model slug =
                                 , Html.div [ class "av-doc-ver-main" ]
                                     [ Html.p [ class "av-doc-ver-why" ] [ Html.text v.why ]
                                     , Html.p [ class "av-doc-meta" ]
-                                        ([ Actor.writerSeen ctx.config ctx.photo v.by, Html.text (", " ++ WTime.ago ctx.now v.atMs) ]
+                                        ([ Actor.writerSeen ctx.config ctx.faces v.by, Html.text (", " ++ WTime.ago ctx.now v.atMs) ]
                                             ++ (if v.deleted then
                                                     [ Html.text " · deleted" ]
 

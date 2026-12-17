@@ -29,6 +29,7 @@ import { installWorkspacePaste } from "./workspace_camera.js";
 import { installWorkspaceViewer } from "./workspace_viewer.js";
 import { installWorkspaceCharts } from "./workspace_chart.js";
 import "./workspace_board.js";
+import { installPersonHover } from "../person/hover.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -143,6 +144,9 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   document.addEventListener("contextmenu", (e) => {
     if (chipOf(e)) e.preventDefault();
   }, true);
+
+  // Whose picture or name the mouse is on, for their card.
+  installPersonHover((payload) => send({ type: "person", payload }));
 
   let warned = false;
   const ensureSocket = () => {

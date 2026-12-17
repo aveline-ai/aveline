@@ -65,6 +65,14 @@ defmodule Aveline.Workspaces.Live do
     :ok
   end
 
+  @doc """
+  An account's clock is in another time zone: its workspaces are told, as
+  by `tell_members/1`. How often an account may change it is its door's
+  (`Aveline.SignIn.set_zone/2`).
+  """
+  @spec tell_zone([Place.t()]) :: :ok
+  def tell_zone(places), do: Enum.each(places, &tell_members(Scope.from_place(&1)))
+
   defp told(tell) do
     tell.() == :ok
   rescue

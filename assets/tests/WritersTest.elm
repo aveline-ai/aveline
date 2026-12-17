@@ -50,11 +50,15 @@ suite =
                     seen json =
                         Actor.writerSeen Config.defaults
                             (\p ->
-                                if p.id == "u1" then
-                                    Just "/photo/3"
+                                { id = p.id
+                                , name = p.name
+                                , src =
+                                    if p.id == "u1" then
+                                        Just "/photo/3"
 
-                                else
-                                    Nothing
+                                    else
+                                        Nothing
+                                }
                             )
                             (writer json)
                             |> Query.fromHtml

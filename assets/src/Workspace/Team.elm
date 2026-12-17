@@ -249,21 +249,21 @@ eventWords e =
             e.user ++ " " ++ other
 
 
-{-| What the page knows that Team is drawn with. `photo`: where a member's
-photo is read, by what the page has heard of them, newer than the list here.
+{-| What the page knows that Team is drawn with. `faces`: the
+people as the page has heard of them, newer than the list here.
 -}
 type alias Ctx =
     { owner : Bool
     , me : String
     , now : Int
     , pageBase : String
-    , photo : { id : String, photo : Maybe Int } -> Maybe String
+    , faces : Person.Faces
     }
 
 
 shown : Ctx -> Member -> Person.Shown
 shown ctx m =
-    { id = m.id, name = m.name, src = ctx.photo { id = m.id, photo = m.photo } }
+    ctx.faces { id = m.id, name = m.name, photo = m.photo }
 
 
 {-| The rail: its head (how many members, and for an owner a quiet way to
@@ -328,7 +328,7 @@ memberRow ctx model m =
         ]
         [ Person.view Person.S32 (shown ctx m)
         , Html.span [ class "av-doc-row-title" ]
-            [ Html.text m.name
+            [ Html.span (Person.hovers (shown ctx m)) [ Html.text m.name ]
             , if m.id == ctx.me then
                 Html.span [ class "av-member-you" ] [ Html.text " (you)" ]
 
@@ -396,7 +396,7 @@ contentView ctx model =
 
 memberFacts : Ctx -> Member -> List (Html msg)
 memberFacts ctx m =
-    [ Person.view Person.S96 (shown ctx m)
+    [ Person.still Person.S96 (shown ctx m)
     , Html.p [ class "av-member-fact" ]
         [ Html.span [ class "av-role", classList [ ( "is-owner", m.role == "owner" ) ] ] [ Html.text (String.toUpper m.role) ]
         , Html.text

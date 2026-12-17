@@ -13,7 +13,7 @@ defmodule Aveline.SignIn do
 
   and for an operator, `operator_link/3`: a printed one-time link.
   """
-  alias Aveline.Accounts.{Reader, Sessions, User, UsernameRules, Users}
+  alias Aveline.Accounts.{Reader, Sessions, User, UsernameRules, Users, ZoneRules}
   alias Aveline.{Limiter, Mail}
   alias Aveline.Workspaces.{MemberRules, Members}
   alias Aveline.SignIn.{CodeStrikes, Context, LoginTokens, Pending, Rules, Secrets, SignedIn}
@@ -216,6 +216,32 @@ defmodule Aveline.SignIn do
     with {:ok, name} <- UsernameRules.clean(params["username"]),
          :ok <- Users.claim_username(id, name) do
       {:ok, Users.get(id)}
+    end
+  end
+
+  @zone_changes 10
+  @zone_window_s 3_600
+
+  @doc """
+  The reader's browser says which time zone it is in
+  (`Aveline.Accounts.ZoneRules`): kept on the account, so the last browser
+  to say one wins. Ten an hour at most: past that the one kept stays.
+  """
+  @spec set_zone(Reader.t() | nil, map()) ::
+          {:ok, :changed | :same} | {:error, :signed_out | :zone_rate | ZoneRules.refusal()}
+  def set_zone(nil, _params), do: {:error, :signed_out}
+
+  def set_zone(%Reader{user_id: id}, params) do
+    with {:ok, zone} <- ZoneRules.clean(params["zone"]),
+         :ok <- zone_allowed(id) do
+      {:ok, Users.set_zone(id, zone)}
+    end
+  end
+
+  defp zone_allowed(id) do
+    case Aveline.Chat.Limiter.allow([{"zone:" <> id <> ":hour", @zone_changes, @zone_window_s}]) do
+      :ok -> :ok
+      {:refused, _key, _after_s} -> {:error, :zone_rate}
     end
   end
 

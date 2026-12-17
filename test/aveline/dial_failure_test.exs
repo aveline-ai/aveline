@@ -112,15 +112,19 @@ defmodule Aveline.DialFailureTest do
       url = "postgres://u:<password>@localhost:#{port}/x?sslmode=#{sslmode}"
       target = %{host: "localhost", port: port, database: "x", url: url, password: "p"}
 
-      answer =
-        Task.async(fn ->
-          Process.flag(:trap_exit, true)
-          Dial.open(target, 5_000)
-        end)
-        |> Task.await(15_000)
-
+      answer = open(target)
       FakePg.stop(server)
       answer
+    end
+
+    # In a process of its own that traps exits: a connection that fails may
+    # take the one that asked for it along.
+    defp open(target) do
+      Task.async(fn ->
+        Process.flag(:trap_exit, true)
+        Dial.open(target, 5_000)
+      end)
+      |> Task.await(15_000)
     end
 
     test "the server's refusal at sign-in, by its code" do
@@ -143,7 +147,7 @@ defmodule Aveline.DialFailureTest do
       Application.put_env(:aveline, :query_connection_ports, [port])
       url = "postgres://u:<password>@localhost:#{port}/x?sslmode=disable"
       target = %{host: "localhost", port: port, database: "x", url: url, password: "p"}
-      assert Dial.open(target, 5_000) == {:error, Refusal.dial(:unreachable)}
+      assert open(target) == {:error, Refusal.dial(:unreachable)}
     end
 
     # A host name longer than X.520's 64 characters as a certificate's
