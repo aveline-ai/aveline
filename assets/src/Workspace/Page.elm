@@ -6771,7 +6771,7 @@ mentionView model =
                                 (case c of
                                     ChoosePerson p ->
                                         [ personAv Person.S20 model p
-                                        , Html.span [ class "av-mention-name" ] [ Html.text p.name ]
+                                        , Html.span (class "av-mention-name" :: Person.hovers { id = p.id, name = p.name }) [ Html.text p.name ]
                                         ]
 
                                     ChooseLink ( kind, key, named ) ->

@@ -71,6 +71,13 @@ linkId =
     "av-person-team"
 
 
+{-| What the composer stands in (`Workspace.Page`).
+-}
+footId : String
+footId =
+    "av-foot"
+
+
 {-| The button of the group that begins with this message.
 -}
 fromId : Int -> String
@@ -83,11 +90,13 @@ nothing.
 -}
 place : (Msg -> msg) -> msg -> W.Named -> String -> Cmd msg
 place toMsg nothing person from =
-    Browser.Dom.getElement from
+    Task.map2 Tuple.pair
+        (Browser.Dom.getElement from)
+        (Browser.Dom.getElement footId |> Task.map (\foot -> Just (foot.element.y - foot.viewport.y)) |> Task.onError (\_ -> Task.succeed Nothing))
         |> Task.attempt
             (\found ->
                 case found of
-                    Ok { element, viewport } ->
+                    Ok ( { element, viewport }, foot ) ->
                         let
                             x =
                                 element.x - viewport.x
@@ -97,7 +106,7 @@ place toMsg nothing person from =
                                 { id = person.id
                                 , name = person.name
                                 , from = Just from
-                                , spot = { x = x, y = element.y - viewport.y, w = element.width, h = element.height, left = x, right = x + element.width, vw = viewport.width, vh = viewport.height }
+                                , spot = { x = x, y = element.y - viewport.y, w = element.width, h = element.height, left = x, right = x + element.width, vw = viewport.width, vh = viewport.height, floor = Maybe.withDefault viewport.height foot }
                                 }
                             )
 
@@ -146,9 +155,10 @@ type Side
 
 
 {-| Where the card goes: beside the row they stand in, level with them, at
-its right if there is room and else at its left; else under them, or over
-them in the window's lower half. So the one pointed at stays in sight, and
-under the pointer.
+its right if there is room and else at its left; else under them or over
+them. In the window's lower half it goes up from them: beside them, its foot
+is level with theirs. So the one pointed at stays in sight and under the
+pointer, and the way down from them to the composer is free.
 -}
 beside : Hover.Spot -> Place
 beside spot =
@@ -161,21 +171,31 @@ beside spot =
 
         margin =
             12
+
+        low =
+            spot.y + spot.h / 2 >= spot.vh / 2
+
+        level =
+            if low then
+                Up (spot.vh - spot.y - spot.h)
+
+            else
+                Down spot.y
     in
     if spot.right + gap + width <= spot.vw - margin then
-        { across = spot.right + gap, side = Down spot.y }
+        { across = spot.right + gap, side = level }
 
     else if spot.left - gap - width >= margin then
-        { across = spot.left - gap - width, side = Down spot.y }
+        { across = spot.left - gap - width, side = level }
 
     else
         { across = clamp margin (max margin (spot.vw - margin - width)) spot.x
         , side =
-            if spot.y + spot.h / 2 < spot.vh / 2 then
-                Down (spot.y + spot.h + gap)
+            if low then
+                Up (spot.vh - spot.y + gap)
 
             else
-                Up (spot.vh - spot.y + gap)
+                Down (spot.y + spot.h + gap)
         }
 
 
@@ -194,13 +214,17 @@ view ctx open =
         at =
             beside open.spot
 
+        -- The composer's, and a gap over it; none where there is none.
+        foot =
+            max 0 (open.spot.vh - open.spot.floor - 4)
+
         ( above, below ) =
             case at.side of
                 Down px ->
                     ( px, 0 )
 
                 Up px ->
-                    ( 0, px )
+                    ( 0, px - foot )
 
         -- The spot is 12px in from the window's edges.
         room side px =
@@ -251,6 +275,9 @@ view ctx open =
                     ]
                 , trap cardId
                 , room "height" below
+
+                -- The last to give way.
+                , Html.div [ class "av-person-room is-foot", A.style "height" (String.fromFloat foot ++ "px") ] []
                 ]
             ]
         ]

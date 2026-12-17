@@ -19,8 +19,9 @@ import Json.Decode as D exposing (Decoder)
 
 
 {-| Whom the pointer is on, and where they are on the screen: their picture
-or name (`x`, `y`, `w`, `h`), the row it stands in (`left` to `right`), and
-the window.
+or name (`x`, `y`, `w`, `h`), the row it stands in (`left` to `right`), the
+window, and how far down it the card may reach: where the composer begins,
+else its foot.
 -}
 type alias Target =
     { id : String
@@ -30,7 +31,7 @@ type alias Target =
 
 
 type alias Spot =
-    { x : Float, y : Float, w : Float, h : Float, left : Float, right : Float, vw : Float, vh : Float }
+    { x : Float, y : Float, w : Float, h : Float, left : Float, right : Float, vw : Float, vh : Float, floor : Float }
 
 
 type Said
@@ -197,7 +198,7 @@ decoder =
 
 spotDecoder : Decoder Spot
 spotDecoder =
-    D.map8 Spot
+    D.map8 (\x y w h left right vw vh -> Spot x y w h left right vw vh)
         (D.field "x" D.float)
         (D.field "y" D.float)
         (D.field "w" D.float)
@@ -206,3 +207,4 @@ spotDecoder =
         (D.field "right" D.float)
         (D.field "vw" D.float)
         (D.field "vh" D.float)
+        |> D.andThen (\spot -> D.map spot (D.field "floor" D.float))

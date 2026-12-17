@@ -254,7 +254,8 @@ under a mouse. A place that shows one is given the page's `faces`
 knows them now out) and says who and how large, nothing more:
 `Person.view size (faces known)`. `Person.still` is the same with no card
 under a mouse: the reader's own in the bar, its menu and the photo dialog,
-and the large one on the card. No other file draws a person's `<img>`,
+and the large ones on the card and on a member's page. A name beside a
+picture opens the card by `Person.hovers`. No other file draws a person's `<img>`,
 builds a photo's address or follows the mouse over one
 (`test/aveline_web/person_component_test.exs` reads the source). One of a few
 sizes: 18 in the thread list, 20 in the `@` picker and a doc's history
@@ -324,8 +325,10 @@ since when they are here, who invited them, and "See in Team". Someone no
 longer here: their initial, and "No longer in this workspace". An agent has
 no card. One card, opened two ways:
 
-- **Under a mouse**, resting on a person's picture anywhere, or on their
-  name at the head of their messages or as an `@name` in one.
+- **Under a mouse**, resting on a person's picture or their name: at the
+  head of their messages, as an `@name` in one, in the `@` picker, the bell,
+  Team's list and a doc's history (the thread list has pictures alone). Not
+  on the large photo of their own Team page, which is the same one.
 - **Pinned**, by a press (a finger's, Enter) on their picture and name at
   the head of their messages, which are one button. Everywhere else a press
   is the row's: the thread, the entry, the member, the one picked.
@@ -337,7 +340,11 @@ changed, a role, or that they left. It stands beside them
 at its left where there is no room, and in a narrow window under or over
 them; so it never covers the one pointed at, which would close it, and open
 it again. It is pushed there by empty boxes that shrink, so near the foot
-of the window it is higher up and still whole, with nothing measured.
+of the window it is higher up and still whole, with nothing measured. In
+the window's lower half its foot is level with theirs, so the way down from
+them is free, and it ends over the composer (`Spot.floor`, the top of
+`#av-foot`) wherever they are. Where there is no room for it over that
+(440px) a mouse opens none; a press still does.
 Under 600px wide or 500 high it is a sheet at the
 foot of the screen, over a dimmed page.
 
@@ -348,11 +355,13 @@ the name of that time, and shown with today's (`Page.faces`).
 
 **The mouse** (`Workspace.PersonHover`, pure; `hover.js` says where it is).
 It opens after 400 ms at rest. Left, it waits 300 ms, so the pointer can
-travel into it or back; there it stays. A rest of 150 ms on somebody else
+travel into it or back; there it stays. The row its person stands in is the
+way to it, however slow: anywhere in that row counts as on the card. A rest of 150 ms on somebody else
 swaps it, so one only passed on the way to it does not. A wheel that moves
 them, a key (but a modifier alone), a press elsewhere and another address
 close it at once, and it does not come back until the mouse itself moves: a
-page that scrolls under a pointer at rest opens nothing. It takes no focus,
+page that scrolls under a pointer at rest opens nothing, nor does a thread
+list that sorts itself under one. It takes no focus,
 traps no Tab, dims nothing and is hidden from a screen reader, which has the
 press. A mouse's or a trackpad's only (`(hover: hover) and (pointer: fine)`,
 `pointerType` mouse, not within a second of a finger), and only where the

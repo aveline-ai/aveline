@@ -144,11 +144,21 @@ writerView config w =
 
 
 {-| The same, with who it is in front: a person's picture (`faces`:
-the people as the page knows them), the agent's mark.
+the people as the page knows them), the agent's mark. All of a person's
+line opens their card, which so stands clear of their name.
 -}
 writerSeen : Config -> Person.Faces -> Writer -> Html msg
 writerSeen config faces w =
-    Html.span [ class "av-writer is-seen" ]
+    Html.span
+        (class "av-writer is-seen"
+            :: (case ( w.kind, w.id ) of
+                    ( "user", Just person ) ->
+                        Person.hovers { id = person, name = w.name }
+
+                    _ ->
+                        []
+               )
+        )
         [ case ( w.kind, w.id ) of
             ( "user", Just person ) ->
                 Person.view Person.S20 (faces { id = person, name = w.name, photo = Nothing })

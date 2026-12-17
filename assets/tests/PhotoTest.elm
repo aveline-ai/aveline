@@ -556,7 +556,7 @@ card =
             Page.init Config.defaults (Route.Thread 7) |> Tuple.first |> step (read (kim :: people))
 
         press id_ from =
-            step (CardMsg (PersonCard.Placed { id = id_, name = id_, from = Just from, spot = { x = 100, y = 200, w = 90, h = 24, left = 100, right = 190, vw = 1280, vh = 800 } }))
+            step (CardMsg (PersonCard.Placed { id = id_, name = id_, from = Just from, spot = { x = 100, y = 200, w = 90, h = 24, left = 100, right = 190, vw = 1280, vh = 800, floor = 800 } }))
 
         mouse said_ =
             step (Incoming (E.object [ ( "type", E.string "person" ), ( "payload", said_ ) ]))
@@ -572,7 +572,7 @@ card =
                     [ ( "on", E.string "person" )
                     , ( "id", E.string who )
                     , ( "name", E.string who )
-                    , ( "spot", E.object (List.map (Tuple.mapSecond E.float) [ ( "x", 100 ), ( "y", 200 ), ( "w", 90 ), ( "h", 24 ), ( "left", 100 ), ( "right", 190 ), ( "vw", 1280 ), ( "vh", 800 ) ]) )
+                    , ( "spot", E.object (List.map (Tuple.mapSecond E.float) [ ( "x", 100 ), ( "y", 200 ), ( "w", 90 ), ( "h", 24 ), ( "left", 100 ), ( "right", 190 ), ( "vw", 1280 ), ( "vh", 800 ), ( "floor", 800 ) ]) )
                     ]
                 )
                 >> step (HoverDue 1)

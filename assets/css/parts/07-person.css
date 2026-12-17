@@ -52,7 +52,9 @@
    press anywhere else. */
 .av-person-scrim { position: fixed; inset: 0; z-index: var(--z-sheet); background: transparent; }
 .av-person-spot { position: fixed; inset: 12px; z-index: var(--z-sheet); display: flex; pointer-events: none; }
-.av-person-room { flex: 0 1 auto; min-width: 0; min-height: 0; }
+.av-person-room { flex: 0 10000 auto; min-width: 0; min-height: 0; }
+/* The composer's: kept until the window itself is too low for the card. */
+.av-person-room.is-foot { flex-shrink: 1; }
 .av-person-column { flex: none; display: flex; flex-direction: column; width: 264px; min-height: 0; }
 .av-person-column.is-up { justify-content: flex-end; }
 .av-person-card {

@@ -328,7 +328,7 @@ memberRow ctx model m =
         ]
         [ Person.view Person.S32 (shown ctx m)
         , Html.span [ class "av-doc-row-title" ]
-            [ Html.text m.name
+            [ Html.span (Person.hovers (shown ctx m)) [ Html.text m.name ]
             , if m.id == ctx.me then
                 Html.span [ class "av-member-you" ] [ Html.text " (you)" ]
 
@@ -396,7 +396,7 @@ contentView ctx model =
 
 memberFacts : Ctx -> Member -> List (Html msg)
 memberFacts ctx m =
-    [ Person.view Person.S96 (shown ctx m)
+    [ Person.still Person.S96 (shown ctx m)
     , Html.p [ class "av-member-fact" ]
         [ Html.span [ class "av-role", classList [ ( "is-owner", m.role == "owner" ) ] ] [ Html.text (String.toUpper m.role) ]
         , Html.text

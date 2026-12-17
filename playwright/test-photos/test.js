@@ -671,6 +671,41 @@ async function main() {
       await rested();
       check((await cards()) === 0, "a mouse only passing opens none");
 
+      // ---- Down to the composer: the card is neither on the way nor over it.
+      const footTop = () => page.$eval("#av-foot", (f) => f.getBoundingClientRect().top);
+      await opens(bos2.locator(".av-name"), bo);
+      const lastHead = await bos2.boundingBox();
+      check((await around(page)).bottom <= Math.min(lastHead.y + lastHead.height + 1, await footTop()), "for the last at the thread's foot it goes up from the name: over the composer, and not beside the way to it");
+      const [name, box] = [await bos2.locator(".av-name").boundingBox(), await page.locator("#av-input").boundingBox()];
+      await page.focus("#av-bell");
+      await page.mouse.move(name.x + name.width / 2, box.y + box.height / 2, { steps: 12 });
+      await page.mouse.down();
+      await page.mouse.up();
+      await focusIs(page, "av-input");
+      await page.waitForSelector(card, { state: "detached" });
+      check(page.url().endsWith(`/t/${thread}`), "from a name straight down and a press: the caret is in the composer, and the page the same");
+      for (const height of [600, 700, 900]) {
+        await page.setViewportSize({ width: 1280, height });
+        const seen = button(ann, bo.user.id);
+        for (let i = 0; i < (await seen.count()); i += 1) {
+          await page.mouse.move(1270, height - 5);
+          await page.waitForSelector(card, { state: "detached" });
+          const r = await seen.nth(i).boundingBox();
+          if (r.y < 120 || r.y + r.height > (await footTop())) continue;
+          await opens(seen.nth(i), bo);
+          const at = await around(page);
+          if (!inside(at) || at.bottom > (await footTop())) throw new Error(`FAILED: at ${height} high, the head at ${r.y}: the card ends at ${at.bottom}`);
+        }
+      }
+      check(true, "so for every head on the screen, at 600, 700 and 900 high");
+      await page.setViewportSize({ width: 1280, height: 520 });
+      await page.mouse.move(1270, 515);
+      await onto(bos2);
+      await rested();
+      check((await cards()) === 0, "a window too low for it over the composer: none");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await away();
+
       // Pressed while it is up: the same element, in its place, at every frame.
       await opens(bos2.locator(".av-name"), bo);
       const kept = await page.evaluateHandle(() => {
@@ -729,8 +764,8 @@ async function main() {
       await page.keyboard.press("End");
       await page.waitForSelector(card, { state: "detached" });
       await page.fill("#av-input", "");
-      await page.setViewportSize({ width: 1280, height: 520 });
-      await page.mouse.move(1270, 500);
+      await page.setViewportSize({ width: 1280, height: 600 });
+      await page.mouse.move(1270, 590);
       await opens(bos2, bo);
       const top = () => page.$eval("#av-log", (l) => l.scrollTop);
       const from = await top();
@@ -748,37 +783,82 @@ async function main() {
       await opens(row, bo);
       check((await page.evaluate((id) => document.querySelector("#av-person-card").getBoundingClientRect().left >= document.querySelector(`.av-facts-people [data-hovers="${id}"]`).closest("a").getBoundingClientRect().right, bo.user.id)), "on a small face in the thread list, beside the whole row");
       await away();
+
+      // A thread goes to the top of the list by a new message alone: the face
+      // that so comes under a mouse at rest opens nothing. (The first of the two
+      // in the thread, where a thread of one has none.)
+      const apartThread = (await papi(ann, "POST", `/papi/workspaces/${first.slug}/threads`, { text: "Only ann is in here" })).json.message.thread_id;
+      const faceOf = (t) => page.locator(`a[href$="/t/${t}"] .av-facts-people [data-hovers]`).first();
+      const rowTop = (t) => page.locator(`a[href$="/t/${t}"]`).first().evaluate((a) => a.getBoundingClientRect().top);
+      await until("her new thread at the top", async () => (await page.locator(`a[href$="/t/${apartThread}"]`).count()) > 0 && (await rowTop(apartThread)) < (await rowTop(thread)));
+      const [face2, lift] = [await faceOf(thread).boundingBox(), (await rowTop(thread)) - (await rowTop(apartThread))];
+      const still = { x: face2.x + face2.width / 2, y: face2.y + face2.height / 2 - lift };
+      const onFace = () => page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest("[data-hovers]"), still);
+      await page.mouse.move(still.x, still.y, { steps: 3 });
+      check(!(await onFace()), "a mouse at rest on a thread's row, on nobody");
+      await talk(bo, "Up it goes");
+      await until("a face under it", onFace);
+      await rested();
+      check((await cards()) === 0, "the list sorts itself, a face comes under it: no card");
+      await page.mouse.move(still.x + 1, still.y + 1);
+      await page.waitForSelector(card);
+      check(true, "and once the mouse moves, there is");
+      await away();
       const own = page.locator(`.av-tag[data-hovers="${ann.user.id}"]`).first();
       await opens(own, ann);
       check((await page.innerText(clock)).endsWith("local time"), "on an @name in a message, her own: no difference told");
       await away();
       await page.fill("#av-input", "");
       await page.locator("#av-input").pressSequentially("@");
-      await opens(page.locator(`.av-mention [data-hovers="${bo.user.id}"]`), bo);
+      await opens(page.locator(`.av-mention .av-av[data-hovers="${bo.user.id}"]`), bo);
       check((await page.evaluate(() => document.activeElement.id)) === "av-input" && (await page.locator(".av-mention").count()) > 0, "in the @ picker, which stays open with the focus");
-      await page.locator(`.av-mention [data-hovers="${bo.user.id}"]`).click();
+      await away();
+      await opens(page.locator(`.av-mention-name[data-hovers="${bo.user.id}"]`), bo);
+      await page.locator(`.av-mention .av-av[data-hovers="${bo.user.id}"]`).click();
       await page.waitForSelector(card, { state: "detached" });
       check((await page.inputValue("#av-input")) === `@${bo.user.username} `, "and a press there picks him, as it did");
       await page.fill("#av-input", "");
       await page.click("#av-bell");
       await opens(page.locator(`.av-bell-item [data-hovers="${bo.user.id}"]`).first(), bo);
-      check((await page.locator("#av-bell-panel").count()) === 1, "in the bell");
+      await away();
+      await opens(page.locator(`.av-bell-line [data-hovers="${bo.user.id}"]`).first(), bo);
+      check((await page.locator("#av-bell-panel").count()) === 1, "in the bell, on his picture and on his name");
       await page.locator("#av-person-team").click();
       await page.waitForSelector("#av-member-page");
       check(page.url().endsWith(`/team/${bo.user.id}`) && (await cards()) === 0, "See in Team is pressed under the mouse too");
-      await opens(page.locator(`.av-member-row [data-hovers="${bo.user.id}"]`), bo);
+      await opens(page.locator(`.av-member-row .av-av[data-hovers="${bo.user.id}"]`), bo);
+      // Slowly along the row to it, as a hand does; and on its name too.
+      const along = await page.evaluate((id) => { const r = document.querySelector(`.av-member-row [data-hovers="${id}"]`).closest("a").getBoundingClientRect(); return { from: r.left + 60, to: r.right - 4, y: r.bottom - 8 }; }, bo.user.id);
+      for (let i = 0; i <= 10; i += 1) {
+        await page.mouse.move(along.from + ((along.to - along.from) * i) / 10, along.y);
+        // lint-ok: the slowness of the hand is what is tried.
+        await page.waitForTimeout(80);
+        if ((await cards()) !== 1) throw new Error(`FAILED: the card was lost ${i} tenths along the row`);
+      }
+      await onto(page.locator("#av-person-team"));
+      await rested();
+      check((await cards()) === 1, "slowly along their row, the card stays until the mouse is in it");
       await away();
-      await opens(page.locator("#av-member-page .is-96"), bo);
+      await opens(page.locator(`.av-member-row .av-doc-row-title [data-hovers="${bo.user.id}"]`), bo);
+      const opened = await around(page);
+      await onto(page.locator(`.av-member-row .av-av[data-hovers="${bo.user.id}"]`));
+      await rested();
+      check(same(await around(page), opened), "on his name as on his picture, and from one to the other it stays where it is");
       await away();
+      await onto(page.locator("#av-member-page .is-96"));
+      await rested();
+      check((await cards()) === 0, "not on the large photo of his own page");
       await onto(page.locator("#account-button .av-av"));
       await rested();
-      check((await cards()) === 0 && (await page.locator("#account-button [data-hovers]").count()) === 0, "on Team, in the list and on his page; not on one's own in the bar");
+      check((await cards()) === 0 && (await page.locator("#account-button [data-hovers]").count()) === 0, "nor on one's own in the bar");
       await page.click("#account-button");
       await page.waitForSelector("#account-menu");
       await page.keyboard.press("Escape");
       await page.goto(`${base}/w/${first.slug}/docs/${wrote.json.doc.slug}/history`);
-      await opens(page.locator(`.av-writer [data-hovers="${bo.user.id}"]`).first(), bo);
-      check(true, "in a doc's history");
+      const writer = page.locator(`.av-writer[data-hovers="${bo.user.id}"]`).first();
+      await opens(writer.locator(".av-writer-name"), bo);
+      const line = await writer.boundingBox();
+      check((await around(page)).left >= line.x + line.width, "in a doc's history, by his name or his picture, clear of both");
       await page.goto(`${base}/w/${first.slug}/t/${thread}`);
       await page.waitForSelector(`[data-msg-id='${last}']`);
 

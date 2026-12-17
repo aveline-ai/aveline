@@ -19,7 +19,7 @@ suite =
 
 spot : Float -> Float -> Hover.Spot
 spot x y =
-    { x = x, y = y, w = 90, h = 24, left = x, right = x + 90, vw = 1280, vh = 800 }
+    { x = x, y = y, w = 90, h = 24, left = x, right = x + 90, vw = 1280, vh = 800, floor = 800 }
 
 
 maya : Hover.Target
@@ -152,7 +152,7 @@ words : Test
 words =
     test "what the page says of the mouse is read, and nothing else" <|
         \_ ->
-            [ """{"on":"person","id":"maya","name":"maya","spot":{"x":300,"y":200,"w":90,"h":24,"left":300,"right":390,"vw":1280,"vh":800}}"""
+            [ """{"on":"person","id":"maya","name":"maya","spot":{"x":300,"y":200,"w":90,"h":24,"left":300,"right":390,"vw":1280,"vh":800,"floor":800}}"""
             , """{"on":"card"}"""
             , """{"on":"nobody"}"""
             , """{"on":"gone"}"""
@@ -192,6 +192,10 @@ placed =
             \_ -> Card.beside at |> Expect.equal { across = 398, side = Card.Down 200 }
         , test "beside the whole row of a picture in one, which so stays in sight and in reach" <|
             \_ -> Card.beside { at | left = 16, right = 340 } |> Expect.equal { across = 348, side = Card.Down 200 }
+        , test "in the window's lower half up from them, its foot level with theirs: the way down to the composer is free" <|
+            \_ ->
+                [ Card.beside { at | y = 387 }, Card.beside { at | y = 388 }, Card.beside { at | y = 600, x = 900, left = 880, right = 1260 } ]
+                    |> Expect.equal [ { across = 398, side = Card.Down 387 }, { across = 398, side = Card.Up 388 }, { across = 608, side = Card.Up 176 } ]
         , test "at its left where there is no room at its right" <|
             \_ -> Card.beside { at | x = 900, left = 880, right = 1260 } |> Expect.equal { across = 608, side = Card.Down 200 }
         , test "in a narrow window under them, or over them in its lower half" <|

@@ -5,16 +5,26 @@
 //
 // Says, only as it changes: {on: "person", id, name, spot}, {on: "card"},
 // {on: "nobody"}; and {on: "gone"} for a key, a press or a scroll, after
-// which it is silent until the mouse itself has moved: a page that moves
-// under a resting pointer opens nothing.
+// which it is silent until the mouse itself has moved. So it is whenever
+// something comes under a mouse at rest and no card is up: a page that moves
+// under it (a thread going to the top of its list) opens nothing.
+//
+// The way to the card is its own: while one is up, anywhere in the row its
+// person stands in is said as on the card. Their picture and their name in a
+// row are one, and it stays where it opened.
 //
 // A mouse's or a trackpad's alone: never a finger's, nor the mouse events a
 // browser makes up after one, nor where the card is a sheet at the foot of
-// the screen (the pointer could not travel into it).
+// the screen (the pointer could not travel into it), nor where it would not
+// fit over the composer.
 const HOVERS = "[data-hovers]";
 const CARD = "#av-person-card";
 const ROW = "a, button, [role=option]";
 const FINE = "(hover: hover) and (pointer: fine) and (min-width: 600px) and (min-height: 500.02px)";
+// Where the composer begins: the card ends over it (`PersonCard.place`).
+const FOOT = "#av-foot";
+// The least room over it for a card, the longest name on two lines.
+const ROOM = 440;
 const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock"];
 
 export const installPersonHover = (say) => {
@@ -32,11 +42,25 @@ export const installPersonHover = (say) => {
     return found;
   };
 
+  const rowOf = (el) => el.closest(ROW) || el;
+  const floor = () => document.querySelector(FOOT)?.getBoundingClientRect().top ?? document.documentElement.clientHeight;
   const spotOf = (el) => {
     const r = el.getBoundingClientRect();
-    const row = (el.closest(ROW) || el).getBoundingClientRect();
+    const row = rowOf(el).getBoundingClientRect();
     const { clientWidth: vw, clientHeight: vh } = document.documentElement;
-    return { x: r.left, y: r.top, w: r.width, h: r.height, left: row.left, right: row.right, vw, vh };
+    return { x: r.left, y: r.top, w: r.width, h: r.height, left: row.left, right: row.right, vw, vh, floor: floor() };
+  };
+
+  // What the mouse is on: the card, the way to it, somebody, or null.
+  const under = (node) => {
+    if (!node) return null;
+    const up = document.querySelector(CARD);
+    if (up?.contains(node)) return up;
+    const found = personAt(node);
+    if (!up || !anchor?.isConnected) return found;
+    const row = rowOf(anchor);
+    if (found) return rowOf(found) === row && found.dataset.hovers === anchor.dataset.hovers ? anchor : found;
+    return row.contains(node) ? row : null;
   };
 
   const gone = () => {
@@ -49,18 +73,22 @@ export const installPersonHover = (say) => {
     const moved = e.screenX !== at.x || e.screenY !== at.y;
     at = { x: e.screenX, y: e.screenY };
     if (e.pointerType !== "mouse" || !fine.matches || Date.now() - touched < 1000) return;
-    if (quiet && !moved) return;
+    if (!moved && (quiet || !document.querySelector(CARD))) {
+      if (on) gone();
+      quiet = true;
+      return;
+    }
     quiet = false;
-    const node = e.target instanceof Element ? e.target : null;
-    const next = node && (node.closest(CARD) || personAt(node));
+    const next = under(e.target instanceof Element ? e.target : null);
     if (next === on) return;
-    on = next;
     if (!next) say({ on: "nobody" });
-    else if (next.matches(CARD)) say({ on: "card" });
+    else if (!next.matches(HOVERS)) say({ on: "card" });
+    else if (floor() < ROOM) return;
     else {
       anchor = next;
       say({ on: "person", id: next.dataset.hovers, name: next.dataset.hoversName || "", spot: spotOf(next) });
     }
+    on = next;
   };
 
   document.addEventListener("pointerover", look);

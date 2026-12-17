@@ -678,6 +678,25 @@ avatarIcon item =
         "sparkles"
 
 
+{-| The entry's line, the name it begins with a person's own: it opens their
+card as their picture does.
+-}
+lineView : Item -> List (Html msg)
+lineView item =
+    case item.by of
+        Just p ->
+            if String.startsWith (p.name ++ " ") item.line then
+                [ Html.span (Person.hovers { id = p.id, name = p.name }) [ Html.text p.name ]
+                , Html.text (String.dropLeft (String.length p.name) item.line)
+                ]
+
+            else
+                [ Html.text item.line ]
+
+        Nothing ->
+            [ Html.text item.line ]
+
+
 {-| One entry: whose it is (the person who left the reader a note; the
 agent's disc, a rocket for a card waiting), the line,
 then when and the thread's title; while unread the row is tinted, its line
@@ -700,7 +719,7 @@ itemView faces now item =
                 Html.span [ class "av-bell-av", attribute "aria-hidden" "true" ]
                     [ Icon.icon (avatarIcon item) Icon.S16 ]
         , Html.span [ class "av-bell-words" ]
-            [ Html.span [ class "av-bell-line" ] [ Html.text item.line ]
+            [ Html.span [ class "av-bell-line" ] (lineView item)
 
             -- What rang, in its own words: one line, cut by the CSS.
             , Html.span [ class "av-bell-excerpt" ] [ Html.text (Workspace.Text.oneLine item.excerpt) ]
