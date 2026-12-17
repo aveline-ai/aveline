@@ -403,9 +403,10 @@ A page behind another tab whose socket drops (a deploy) calls the server
 again too, so its reader stays online for what is left of their ten minutes:
 what it says as it is back is when it was left, never that it is looked at.
 It calls less often than one on the screen, at times that differ
-(`assets/js/workspace/reconnect.js`, pure). It reads again what it missed, as
-any page does that comes back; a thread read again so is marked read only
-once somebody sees it (`Page`'s `unseen`).
+(`assets/js/workspace/reconnect.js`, pure), and at once, within a second by
+chance, when the browser says the network is back. It reads again what it
+missed, as any page does that comes back; a thread read again so is marked
+read only once somebody sees it (`Page`'s `unseen`).
 
 Pinned, the focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
 too) and goes back to the button. Escape or a press beside it closes it;

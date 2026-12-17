@@ -61,8 +61,8 @@ async function waits() {
   const at = (hidden, chance, tries) => tries.map((n) => reconnectAfter(n, hidden, chance)).join(" ");
   check(at(false, 0.5, [1, 2, 8, 9, 10, 99]) === "10 50 1000 2000 5000 5000", "looked at, a page calls again as Phoenix has it");
   check(
-    at(true, 0, [1, 2, 3, 5, 6, 25, 26, 999]) === "1000 2000 4000 16000 30000 30000 300000 300000" && at(true, 1, [1, 6, 26]) === "500 15000 150000",
-    "behind another tab ever more seldom, half a minute at most for as long as its reader counts, cut by chance"
+    at(true, 0, [1, 2, 3, 4, 5, 10, 11, 30, 31, 999]) === "1000 2000 4000 8000 10000 10000 30000 30000 300000 300000" && at(true, 1, [1, 10, 11, 31]) === "500 5000 15000 150000",
+    "behind another tab ever more seldom, ten seconds at most for the first minute, half a one while its reader counts, cut by chance"
   );
 }
 
@@ -164,24 +164,31 @@ async function main() {
 
     // ---- His one page left is behind another tab, and its socket drops.
     const left = await bo.ctx.newPage();
-    const calls = [];
     const said = [];
-    let up = true;
-    let drop = null;
-    await left.routeWebSocket(/\/socket\/websocket/, (ws) => {
-      calls.push(Date.now());
-      if (!up) return ws.close();
-      const server = ws.connectToServer();
-      drop = () => {
-        ws.close();
-        server.close();
-      };
-      ws.onMessage((m) => {
-        const [, , , event, what] = typeof m === "string" ? JSON.parse(m) : [];
+    left.on("websocket", (ws) =>
+      ws.on("framesent", ({ payload }) => {
+        const [, , , event, what] = typeof payload === "string" ? JSON.parse(payload) : [];
         if (event === "here") said.push(what);
-        server.send(m);
-      });
+      })
+    );
+    // Its line to the server can be cut: what is open closes, and each call
+    // after is refused, until it is mended.
+    await left.addInitScript(() => {
+      const open = [];
+      const line = { cut: false, calls: 0, drop: () => open.splice(0).forEach((ws) => ws.close()) };
+      const Real = window.WebSocket;
+      window.WebSocket = class extends Real {
+        constructor(url, protocols) {
+          super(line.cut ? String(url).replace("/socket/", "/nowhere/") : url, protocols);
+          line.calls += 1;
+          open.push(this);
+        }
+      };
+      window.line = line;
     });
+    const cut = () => left.evaluate(() => { line.cut = true; line.calls = 0; line.drop(); });
+    const mend = () => left.evaluate(() => { line.cut = false; });
+    const calls = () => left.evaluate(() => line.calls);
     await left.goto(`${base}/w/${ws.slug}/t/${thread}`);
     await until("his page says it is looked at", () => said.length === 1 && said[0].looking === true);
     await other.close();
@@ -189,13 +196,11 @@ async function main() {
     const hid = Date.now();
     await until("that it is left", () => said.length === 2);
     const quiet = lines.length;
-    up = false;
-    calls.length = 0;
-    drop();
+    await cut();
     const words = `Said while he was cut off ${id}`;
     await papi(ann, `/papi/workspaces/${ws.slug}/threads/${thread}/messages`, { text: words });
-    await until("that it calls twice, in vain", () => calls.length >= 2, 15_000);
-    up = true;
+    await until("that it calls twice, in vain", async () => (await calls()) >= 2, 15_000);
+    await mend();
     await until("that it is back, behind its tab still", () => said.length === 3, 40_000);
     check(said[2].looking === false && Math.abs(Date.now() - hid - said[2].ago) < 1500, `its socket dropped, it comes back by itself, and says it was left ${Math.round(said[2].ago / 1000)} s ago, not now`);
     await left.locator("#av-log").getByText(words).waitFor({ state: "attached" });
@@ -206,6 +211,18 @@ async function main() {
     check((await unread()) === 1, "what he missed is on his page, and unread while nobody sees it");
     await tab(left, "visible");
     await until("it is read once he looks", async () => (await unread()) === 0);
+
+    // ---- The browser says the network is back: not the rest of a long wait.
+    await tab(left, "hidden");
+    await until("that it is left again", () => said.length === 5);
+    await cut();
+    await until("that it waits longer", async () => (await calls()) >= 4, 20_000);
+    await mend();
+    asked = Date.now();
+    await left.evaluate(() => window.dispatchEvent(new Event("online")));
+    const back = (await until("that it is back", () => said.length === 6)) - asked;
+    check(back < 2500, `the network back, it calls at once (${back} ms, where the next call was four seconds off or more)`);
+    await tab(left, "visible");
 
     // ---- He leaves.
     asked = Date.now();

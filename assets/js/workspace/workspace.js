@@ -30,7 +30,7 @@ import { installWorkspaceViewer } from "./workspace_viewer.js";
 import { installWorkspaceCharts } from "./workspace_chart.js";
 import "./workspace_board.js";
 import { installPersonHover } from "../person/hover.js";
-import { reconnectAfter } from "./reconnect.js";
+import { backOnline, reconnectAfter } from "./reconnect.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -165,6 +165,15 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     lookedAt = Date.now();
     here();
   });
+
+  // The network is back: not the rest of a wait. Put down first, since
+  // Phoenix calls nobody while it waits to.
+  window.addEventListener("online", () =>
+    setTimeout(() => {
+      const waiting = socket;
+      if (waiting && !waiting.isConnected()) waiting.disconnect(() => waiting === socket && waiting.connect());
+    }, backOnline(Math.random())),
+  );
 
   let warned = false;
   const ensureSocket = () => {
