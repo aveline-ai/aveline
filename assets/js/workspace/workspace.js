@@ -394,6 +394,23 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       held = { height: el.scrollHeight, top: el.scrollTop };
       return;
     }
+    if (what === "keep") {
+      // Messages here are about to be drawn as they are now, above what is on
+      // the screen too: it stays where it is. Browsers do it themselves
+      // (`overflow-anchor`), but not Safari.
+      if (getComputedStyle(el).overflowAnchor === "auto" || Date.now() < gliding) return;
+      const tops = () => new Map([...el.querySelectorAll("[data-msg-id]")].map((m) => [m.dataset.msgId, m.getBoundingClientRect()]));
+      const top = el.getBoundingClientRect().top;
+      const first = [...tops()].find(([, r]) => r.bottom > top);
+      if (first)
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const now = tops().get(first[0]);
+            if (now) el.scrollTop += now.top - first[1].top;
+          }),
+        );
+      return;
+    }
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const now = pane();

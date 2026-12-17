@@ -201,7 +201,18 @@ type alias Open =
     { thread : Thread
     , messages : List Message
     , more : Bool
-    , loadingOlder : Bool
+
+    -- "Earlier" asked for, by the number of the read (`Workspace.Since`): the
+    -- one answer taken.
+    , older : Maybe Int
+
+    -- Older messages that stayed when the thread was read again are read
+    -- again too, a page at a time: the one on its way, the same.
+    , again : Maybe Int
+
+    -- The newest message here as the socket dropped, until the thread is read
+    -- again: after it there may be some nobody here heard.
+    , sure : Maybe Int
 
     -- A doc's changes recorded against the thread: quiet lines in the flow.
     , docEvents : List W.DocEvent
@@ -905,7 +916,9 @@ type
     | GotMoreThreads Int Bool (Result Api.Error W.Listing)
     | MoreThreads
     | GotThread Int (Result Api.Error W.ThreadPage)
-    | GotOlder (Result Api.Error W.ThreadPage)
+    | GotOlder Int (Result Api.Error W.ThreadPage)
+    | GotAgain Int Int (Result Api.Error W.ThreadPage)
+    | GotCard Int Int (Result Api.Error W.ThreadPage)
     | Incoming D.Value
     | Tick Time.Posix
     | GotZone Time.Zone
@@ -1199,7 +1212,7 @@ updatePage msg model =
                         -- Where something came meanwhile the pane stays, if
                         -- what it showed is still here.
                         new =
-                            held |> Maybe.andThen (\o -> Reading.missed (isNews model.me) o.messages page.messages)
+                            held |> Maybe.andThen (\o -> Reading.missed (isNews model.me) o.sure o.messages page.messages)
 
                         current =
                             case held of
@@ -1216,7 +1229,14 @@ updatePage msg model =
 
                                         else
                                             page.more
-                                    , loadingOlder = older && o.loadingOlder
+                                    , older =
+                                        if older then
+                                            o.older
+
+                                        else
+                                            Nothing
+                                    , again = Nothing
+                                    , sure = Nothing
                                     , docEvents =
                                         if older then
                                             withOlder page.docEvents o.docEvents
@@ -1226,12 +1246,12 @@ updatePage msg model =
                                     }
 
                                 Nothing ->
-                                    { thread = page.thread, messages = page.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents }
+                                    { thread = page.thread, messages = page.messages, more = page.more, older = Nothing, again = Nothing, sure = Nothing, docEvents = page.docEvents }
 
                         landed =
                             { model
                                 | threadLoad = Ready
-                                , since = Since.read page.thread.id since
+                                , since = since
                                 , role = roleOf at page.role model
                                 , me = page.me
                                 , shortcuts = page.shortcuts
@@ -1243,8 +1263,7 @@ updatePage msg model =
                                         (\t ->
                                             if t.id == page.thread.id then
                                                 { t
-                                                    | unread = 0
-                                                    , status =
+                                                    | status =
                                                         if Since.newer at (Since.Status t.id) since then
                                                             t.status
 
@@ -1278,10 +1297,14 @@ updatePage msg model =
 
                         ( seen, seeing ) =
                             reading (Reading.Landed new) next
+
+                        ( asked, again ) =
+                            readAgain (List.head page.messages |> Maybe.map .id |> Maybe.withDefault 0) seen
                     in
-                    ( seen
+                    ( asked
                     , Cmd.batch
                         (seeing
+                            :: again
                             :: (if overtaken then
                                     refetch next
 
@@ -1302,19 +1325,101 @@ updatePage msg model =
         GotThread _ (Err err) ->
             refused err { model | threadLoad = Failed }
 
-        GotOlder (Ok page) ->
-            case model.current of
+        GotOlder at (Ok page) ->
+            case model.current |> Maybe.andThen (waitedFor .older at) of
                 Just o ->
-                    ( { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, loadingOlder = False, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents } }
-                    , Cmd.batch (workspaceScroll "release" :: List.map workspaceUnstash (draftKeys model page.messages))
+                    let
+                        next =
+                            { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, older = Nothing, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents } }
+
+                        -- Asked before a drop, or before one of them changed:
+                        -- they were not here to change, so read once more (a
+                        -- reading on its way comes to them by itself).
+                        ( asked, again ) =
+                            if o.again == Nothing && (at < model.since.threads || List.any (\m -> Since.newer at (Since.Words m.id) model.since) page.messages) then
+                                readAgain (List.head o.messages |> Maybe.map .id |> Maybe.withDefault 0) next
+
+                            else
+                                ( next, Cmd.none )
+                    in
+                    ( asked
+                    , Cmd.batch (workspaceScroll "release" :: again :: List.map workspaceUnstash (draftKeys model page.messages))
                     , NoOut
                     )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
-        GotOlder (Err _) ->
-            ( { model | current = Maybe.map (\o -> { o | loadingOlder = False }) model.current }, Cmd.none, NoOut )
+        GotOlder at (Err _) ->
+            case model.current |> Maybe.andThen (waitedFor .older at) of
+                Just o ->
+                    ( { model | current = Just { o | older = Nothing } }, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotAgain at before (Ok page) ->
+            case model.current |> Maybe.andThen (waitedFor .again at) of
+                Just o ->
+                    let
+                        messages =
+                            Reading.again { before = before, more = page.more } o.messages (Since.messages at model.since o.messages page.messages)
+
+                        ( next, cmd ) =
+                            readAgain
+                                (if page.more then
+                                    List.head page.messages |> Maybe.map .id |> Maybe.withDefault 0
+
+                                 else
+                                    0
+                                )
+                                { model | current = Just { o | messages = messages } }
+                    in
+                    ( next
+                    , Cmd.batch
+                        [ if messages == o.messages then
+                            Cmd.none
+
+                          else
+                            workspaceScroll "keep"
+                        , cmd
+                        ]
+                    , NoOut
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotAgain at _ (Err _) ->
+            case model.current |> Maybe.andThen (waitedFor .again at) of
+                Just o ->
+                    ( { model | current = Just { o | again = Nothing } }, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        GotCard at id (Ok page) ->
+            let
+                next =
+                    { model | answering = Nothing, role = roleOf at page.role model }
+
+                here =
+                    Maybe.map (.thread >> .id) model.current == Just page.thread.id
+            in
+            -- Read again whole since, or changed: what is here is newer.
+            if not here || at < model.since.threads || Since.newer at (Since.Words id) model.since then
+                ( next, Cmd.none, NoOut )
+
+            else
+                case List.filter (\m -> m.id == id) page.messages of
+                    card :: _ ->
+                        ( replaceMessage card next, workspaceScroll "keep", NoOut )
+
+                    [] ->
+                        ( { next | current = Maybe.map (\o -> { o | messages = List.filter (\m -> m.id /= id) o.messages }) next.current }, workspaceScroll "keep", NoOut )
+
+        GotCard _ _ (Err err) ->
+            refused err { model | answering = Nothing }
 
         Incoming value ->
             incoming value model
@@ -1662,10 +1767,20 @@ updatePage msg model =
         Answered _ (Ok card) ->
             ( replaceMessage card { model | answering = Nothing }, Cmd.none, NoOut )
 
-        Answered _ (Err _) ->
-            -- Answered already (another tap, another tab): ask the thread
-            -- again so the card shows its stamp.
-            ( { model | answering = Nothing }, refetch model, NoOut )
+        Answered id (Err _) ->
+            -- Answered already (another tap, another tab), or not the
+            -- reader's to answer now: the page the card ends is read, however
+            -- far back it is, so it shows what the server says.
+            case model.current of
+                Just o ->
+                    let
+                        since =
+                            Since.ask model.since
+                    in
+                    ( { model | since = since }, W.fetchThread model.config o.thread.id (Just (id + 1)) (GotCard (Since.now since) id), NoOut )
+
+                Nothing ->
+                    ( { model | answering = Nothing }, Cmd.none, NoOut )
 
         OpenImage imageId ->
             if Viewer.indexOf imageId (shownImages model) == Nothing then
@@ -2120,14 +2235,18 @@ updatePage msg model =
         LoadOlder ->
             case model.current of
                 Just o ->
-                    if o.loadingOlder || not o.more then
+                    if o.older /= Nothing || not o.more then
                         ( model, Cmd.none, NoOut )
 
                     else
-                        ( { model | current = Just { o | loadingOlder = True } }
+                        let
+                            since =
+                                Since.ask model.since
+                        in
+                        ( { model | since = since, current = Just { o | older = Just (Since.now since) } }
                         , Cmd.batch
                             [ workspaceScroll "hold"
-                            , W.fetchThread model.config o.thread.id (List.head o.messages |> Maybe.map .id) GotOlder
+                            , W.fetchThread model.config o.thread.id (List.head o.messages |> Maybe.map .id) (GotOlder (Since.now since))
                             ]
                         , NoOut
                         )
@@ -2790,10 +2909,10 @@ listed at listing model =
         fresh =
             Since.rows { at = at, open = not model.showArchived, whole = listing.more == Nothing } model.since model.threads listing.threads |> List.map seen
 
-        -- The thread on the screen is read, whatever the list knew.
+        -- The thread on the screen: the page knows what of it is read.
         seen t =
             if Just t.id == Maybe.map (.thread >> .id) model.current then
-                { t | unread = 0 }
+                { t | unread = unreadHere model |> Maybe.withDefault t.unread }
 
             else
                 t
@@ -2838,6 +2957,41 @@ listed at listing model =
 withOlder : List W.DocEvent -> List W.DocEvent -> List W.DocEvent
 withOlder found held =
     List.filter (\e -> not (List.any (\n -> n.id == e.id) found)) held ++ found
+
+
+{-| The open thread, if this is the answer it waits for: one asked in another
+thread, or before it was read again, is not.
+-}
+waitedFor : (Open -> Maybe Int) -> Int -> Open -> Maybe Open
+waitedFor asked at o =
+    if asked o == Just at then
+        Just o
+
+    else
+        Nothing
+
+
+{-| The messages here that are older than `before`, read again: a page, and
+from its answer the next (`GotAgain`). The only one under way.
+-}
+readAgain : Int -> Model -> ( Model, Cmd Msg )
+readAgain before model =
+    case model.current of
+        Just o ->
+            if List.any (\m -> m.id < before) o.messages then
+                let
+                    since =
+                        Since.ask model.since
+                in
+                ( { model | since = since, current = Just { o | again = Just (Since.now since) } }
+                , W.fetchThread model.config o.thread.id (Just before) (GotAgain (Since.now since) before)
+                )
+
+            else
+                ( { model | current = Just { o | again = Nothing } }, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
 
 
 refetch : Model -> Cmd Msg
@@ -2888,7 +3042,7 @@ reading what model =
         { pane, scroll, mark } =
             Reading.step what model
     in
-    ( pane
+    ( rowRead (mark || (model.below > 0 && pane.below == 0 && not pane.unseen)) pane
     , Cmd.batch
         [ scroll |> Maybe.map workspaceScroll |> Maybe.withDefault Cmd.none
         , if mark then
@@ -2898,6 +3052,48 @@ reading what model =
             Cmd.none
         ]
     )
+
+
+{-| The open thread's row says what of it is unread. `read`: all of it was
+read just now, also what a list on its way may count.
+-}
+rowRead : Bool -> Model -> Model
+rowRead read model =
+    case model.current of
+        Just o ->
+            { model
+                | since =
+                    if read then
+                        Since.read o.thread.id model.since
+
+                    else
+                        model.since
+                , threads =
+                    List.map
+                        (\t ->
+                            if t.id == o.thread.id then
+                                { t | unread = unreadHere model |> Maybe.withDefault t.unread }
+
+                            else
+                                t
+                        )
+                        model.threads
+            }
+
+        Nothing ->
+            model
+
+
+{-| How many of the open thread are unread: those counted under the pane.
+Nothing where some are that were not counted (`unseen`).
+-}
+unreadHere : Model -> Maybe Int
+unreadHere model =
+    if model.unseen && model.below == 0 then
+        Nothing
+
+    else
+        Just model.below
 
 
 {-| What is counted as new to the reader: others' words, and no card's answer.
@@ -3691,7 +3887,14 @@ incoming value model =
             -- and a message written between the two came on no channel.
             let
                 next =
-                    { model | since = Since.ask model.since }
+                    { model | since = Since.ask model.since, current = Maybe.map cutOff model.current }
+
+                cutOff o =
+                    if o.sure == Nothing then
+                        { o | sure = List.map .id o.messages |> List.maximum }
+
+                    else
+                        o
             in
             ( next
             , Cmd.batch
@@ -4151,12 +4354,16 @@ activity a model =
                 counts =
                     (kind == "text" || kind == "approval") && a.authorId /= Just model.me && not isOpen
 
+                -- In the open thread it is, unless the pane goes along.
+                under =
+                    isOpen && model.current /= Nothing && not (Reading.follows model) && (kind == "text" || kind == "approval") && a.authorId /= Just model.me
+
                 -- Kept, for a list read before it and come after.
                 noted =
                     case a.messageId of
                         Just id ->
                             if kind == "text" || kind == "approval" then
-                                { model | since = Since.line a.threadId { id = id, unread = counts } model.since }
+                                { model | since = Since.line a.threadId { id = id, unread = counts || under } model.since }
 
                             else
                                 model

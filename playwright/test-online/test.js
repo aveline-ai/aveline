@@ -305,6 +305,70 @@ async function main() {
     await until("what came in it is on the screen and read", async () => (await unread()) === 0 && (await inPane(`a blink ${id}`)));
     check((await jump.count()) === 0, "a blink as he reads at the bottom: what came in it is read");
 
+    // ---- A card he scrolled away from, answered by the other owner while he
+    // is cut off: the older messages he kept are read again too.
+    await papi(ann, `/papi/workspaces/${ws.slug}/members/${bo.user.id}/role`, { role: "owner" });
+    const { key } = await papi(ann, `/papi/workspaces/${ws.slug}/agents/deployer`, {});
+    const agent = async (pathname, data) => {
+      const res = await ann.page.request.post(`${base}/api/workspaces/${ws.slug}/agent${pathname}`, { headers: { authorization: `Bearer ${key}` }, data });
+      if (!res.ok()) throw new Error(`FAILED: agent ${pathname}: ${res.status()} ${await res.text()}`);
+      return (await res.json()).message;
+    };
+    const ships = (await papi(ann, `/papi/workspaces/${ws.slug}/threads`, { text: `Two to ship ${id}` })).message.thread_id;
+    await left.goto(`${base}/w/${ws.slug}/t/${ships}`);
+    const line = (n) => left.locator(`#av-log [data-msg-id="${n}"]`);
+    const says = (text) => agent("/messages", { thread_id: ships, text });
+    const cards = [];
+    for (const n of [1, 2]) cards.push((await agent("/approvals", { thread_id: ships, title: `Ship ${n}`, body: "The gate is green.", ref: `deploy-${n}-${id}` })).id);
+    await until("his button on each", async () => (await left.locator(".av-ship").count()) === 2);
+    let [first, middle] = [];
+    for (let n = 1; n <= 55; n++) {
+      const { id: at } = await says(`line ${n}`);
+      if (n === 1) first = at;
+      if (n === 30) middle = at;
+    }
+    await line(middle).waitFor({ state: "attached" });
+    await until("the last of them", async () => (await left.locator("#av-log").textContent()).includes("line 55"));
+    // lint-ok: the glide down ends after 720 ms with the pane set on the bottom, which nothing on the page says.
+    await left.waitForTimeout(1000);
+    await line(middle).evaluate((el) => el.scrollIntoView());
+    await left.locator(".av-jump").waitFor();
+    const top = () => line(middle).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    const stamped = (card) => line(card).locator(".av-stamp").count();
+    const others = async (card, also) => {
+      await cut();
+      await papi(ann, `/papi/workspaces/${ws.slug}/messages/${card}/answer`, { answer: "approve" });
+      await also?.();
+      await says(`after ${card}`);
+      await mend();
+      await left.locator("#av-log").getByText(`after ${card}`).waitFor({ state: "attached" });
+    };
+    // A browser that does not hold the place itself, as Safari does not.
+    await left.locator("#av-log").evaluate((el) => { el.style.overflowAnchor = "none"; });
+    const high = async () => (await line(first).boundingBox()).height;
+    const [stood, was] = [await top(), await high()];
+    await others(cards[0], () => papi(ann, `/papi/workspaces/${ws.slug}/messages/${first}/react`, { reaction: "up" }));
+    await until("the card says it is answered", () => stamped(cards[0]));
+    check((await line(cards[0]).locator(".av-ship").count()) === 0 && (await line(cards[1]).locator(".av-ship").count()) === 1, "a card far back, answered by another owner while he was cut off, says so; the other still waits");
+    check((await high()) > was, "a reaction put on an older message meanwhile is there");
+    await until("what he was reading to stand where it stood", async () => Math.abs((await top()) - stood) <= 1);
+    check(true, "which made it higher, and what he was reading under it has not moved");
+    const badge = left.locator(`.av-item[href$="/t/${ships}"] .av-badge`);
+    await until("his row to say it", async () => (await badge.innerText()) === (await jump.innerText()).trim().split(" ")[0]);
+    check(true, "his own row counts what is under him, as the button does");
+
+    // ---- The reading of the older ones fails: the button is there to press,
+    // and the press itself brings the card up to date.
+    await left.route(/[?&]before=/, (route) => route.abort());
+    const refusedOnce = left.waitForEvent("requestfailed", (r) => r.url().includes("before="));
+    await others(cards[1]);
+    await refusedOnce;
+    await left.unroute(/[?&]before=/);
+    check((await stamped(cards[1])) === 0, "the older ones not read again: the second card is as it was");
+    await line(cards[1]).locator(".av-ship").click();
+    await until("the card says it is answered", () => stamped(cards[1]));
+    check((await left.locator(".av-ship").count()) === 0, "its button, pressed, is refused, and the card becomes what the server says");
+
     // ---- He leaves.
     asked = Date.now();
     await bo.ctx.close();

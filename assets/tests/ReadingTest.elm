@@ -87,10 +87,10 @@ suite =
                 , ( "opened behind another tab: read once looked at", { bottom | visible = False }, ( [ Landed Nothing, Looked True ], Ended 0 [ "bottom", "return" ] [ Looked True ] ) )
                 , ( "looked at before its socket is back: what was missed is read if it is all on the screen", bottom, ( [ Looked False, Looked True, Scrolled True, Landed (Just 2), Scrolled True ], Ended 0 [ "return", "return" ] [ Scrolled True ] ) )
                 , ( "more than that: counted, until the bottom", bottom, ( [ Looked False, theirs, Looked True, Landed (Just 2), Scrolled False ], Ended 3 [ "return", "return" ] [] ) )
-                , ( "and counted on where the pane had stayed already", bottom, ( [ Looked False, theirs, Looked True, Scrolled False, Landed (Just 2), Landed (Just 0) ], Ended 3 [ "return" ] [] ) )
+                , ( "and counted on where the pane had stayed already", bottom, ( [ Looked False, theirs, Looked True, Scrolled False, Landed (Just 2), Landed (Just 0) ], Ended 3 [ "return", "keep", "keep" ] [] ) )
                 , ( "a socket that blinks under a reader at the bottom: the same", bottom, ( [ Landed (Just 1), Scrolled True, theirs ], Ended 0 [ "return", "smooth" ] [ Scrolled True, theirs ] ) )
                 , ( "with nothing missed, the bottom", bottom, ( [ Landed (Just 0), theirs ], Ended 0 [ "bottom", "smooth" ] [ Landed (Just 0), theirs ] ) )
-                , ( "under one scrolled up: they stay, and it is counted", up, ( [ theirs, Landed (Just 3) ], Ended 4 [] [] ) )
+                , ( "under one scrolled up: they stay, and it is counted", up, ( [ theirs, Landed (Just 3) ], Ended 4 [ "keep" ] [] ) )
                 , ( "so much was missed on the screen too: the bottom", up, ( [ Landed Nothing, theirs ], Ended 0 [ "bottom", "smooth" ] [ Landed Nothing, theirs ] ) )
                 , ( "an answer, or a reaction to one's own words, behind another tab: read once looked at", bottom, ( [ Looked False, answer, Looked True, Looked False, Noted, Looked True ], Ended 0 [ "return", "return" ] [ Looked True, Looked True ] ) )
                 , ( "one's own, sent from elsewhere: the server read it, and what is before it", bottom, ( [ Looked False, theirs, own, Looked True ], Ended 0 [ "smooth", "return" ] [] ) )
@@ -122,8 +122,11 @@ joined =
         , test "what came since, those not held, as they count; nothing to say where others are between" <|
             \_ ->
                 let
-                    missed held found =
-                        Reading.missed (\m -> m.id /= 7) (List.map (\id -> { id = id }) held) (List.map (\id -> { id = id }) found)
+                    missed =
+                        missedSure Nothing
+
+                    missedSure sure held found =
+                        Reading.missed (\m -> m.id /= 7) sure (List.map (\id -> { id = id }) held) (List.map (\id -> { id = id }) found)
                 in
                 [ missed [ 1, 2, 3 ] [ 2, 3 ]
                 , missed [ 1, 2, 3 ] [ 3, 4, 5 ]
@@ -135,8 +138,30 @@ joined =
                 , missed [ 1, 2, 3 ] [ 4, 5 ]
                 , missed [ 1, 2, 3, 9 ] [ 5, 6, 9 ]
                 , missed [] [ 1 ]
+
+                -- A drop after 3, its read lost, 9 live, and one more drop.
+                , missedSure (Just 3) [ 1, 2, 3, 9 ] [ 9, 10, 11 ]
+                , missedSure (Just 3) [ 1, 2, 3, 9 ] [ 3, 4, 9, 10 ]
                 ]
-                    |> Expect.equal [ Just 0, Just 2, Just 1, Just 2, Just 1, Nothing, Nothing, Nothing ]
+                    |> Expect.equal [ Just 0, Just 2, Just 1, Just 2, Just 1, Nothing, Nothing, Nothing, Nothing, Just 2 ]
+        , test "a page before 6 read again: as it has them, one that left gone, none older than what is held" <|
+            \_ ->
+                let
+                    again before more held found =
+                        Reading.again { before = before, more = more } (List.map (\id -> { id = id, from = "held" }) held) (List.map (\id -> { id = id, from = "read" }) found)
+                            |> List.map (\m -> ( m.id, m.from == "read" ))
+                in
+                [ again 6 True [ 1, 2, 3, 4, 5, 6, 7 ] [ 3, 5 ]
+                , again 6 True [ 4, 5, 6 ] [ 2, 3, 4, 5 ]
+                , again 6 False [ 1, 2, 5, 6 ] [ 2, 5 ]
+                , again 6 False [ 1, 6 ] []
+                ]
+                    |> Expect.equal
+                        [ [ ( 1, False ), ( 2, False ), ( 3, True ), ( 5, True ), ( 6, False ), ( 7, False ) ]
+                        , [ ( 4, True ), ( 5, True ), ( 6, False ) ]
+                        , [ ( 2, True ), ( 5, True ), ( 6, False ) ]
+                        , [ ( 6, False ) ]
+                        ]
         , test "it keeps it for what came, and for one scrolled up" <|
             \_ ->
                 [ Reading.keeps (Just 0) bottom, Reading.keeps (Just 1) bottom, Reading.keeps (Just 0) up, Reading.keeps (Just 0) { bottom | below = 1 }, Reading.keeps Nothing up ]
