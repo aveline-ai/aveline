@@ -74,6 +74,29 @@ defmodule Aveline.OnlineRulesTest do
     assert state.left == %{}
   end
 
+  test "told to be online, one stays so for half a minute, whatever their pages say" do
+    # A page that says it was left all but ten minutes ago, and goes.
+    blink = fn state, at ->
+      state |> Rules.here({:a, at}, "ann", at - 10 * @minute + 2_500) |> Rules.gone({:a, at}, at + 100)
+    end
+
+    {{["ann"], [], false}, state} = settled() |> blink.(@t) |> told(@t + 2_000)
+    assert Rules.next(state, @t + 2_500) == @t + 32_000
+
+    state =
+      Enum.reduce(1..9, state, fn n, state ->
+        at = @t + n * 3_000
+        assert {nil, state} = state |> blink.(at) |> told(at + 2_000)
+        state
+      end)
+
+    assert {{[], ["ann"], false}, state} = told(state, @t + 32_000)
+    assert state.held == %{} and Rules.next(state, @t + 32_000) == nil
+    # Come for good, the hold ends with nothing said.
+    assert {{["ann"], [], false}, state} = state |> Rules.here(:b, "ann", :looking) |> told(@t + 40_000)
+    assert {nil, _} = told(state, @t + 70_000)
+  end
+
   test "a page's moment is never taken back by what it says" do
     for {before, said, is} <- [
           {nil, :looking, :looking},

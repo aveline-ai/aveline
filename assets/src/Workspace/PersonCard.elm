@@ -139,7 +139,6 @@ buttonView b =
         )
         [ Person.view Person.S24 b.person
         , Html.span [ class "av-name" ] [ Html.text b.person.name ]
-        , Person.spoken b.person
         ]
 
 

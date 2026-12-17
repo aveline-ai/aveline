@@ -11,6 +11,7 @@ import Test.Html.Query as Query
 import Test.Html.Selector exposing (class, text)
 import Ui.Person as Person
 import Workspace.Online as Online exposing (Online)
+import Workspace.PersonCard as PersonCard
 
 
 all : List Online.Line -> Online
@@ -65,6 +66,11 @@ suite =
                 \_ -> Person.still Person.Large (maya Nothing True) |> Query.fromHtml |> Query.hasNot [ class "av-av-dot" ]
             , test "said once beside a name, and only of one who is" <|
                 \_ -> Person.spoken (maya Nothing True) |> Query.fromHtml |> Query.has [ text ", online" ]
+            , test "not at the head of a message: the thread reads out what is added to it" <|
+                \_ ->
+                    PersonCard.buttonView { open = False, from = "av-person-1", person = maya Nothing True }
+                        |> Query.fromHtml
+                        |> Expect.all [ Query.has [ class "av-av-dot" ], Query.hasNot [ text "online" ] ]
             , test "and nothing said of one who is away" <|
                 \_ -> Person.spoken (maya Nothing False) |> Expect.equal (Person.spoken (maya (Just "/p/1") False))
             ]

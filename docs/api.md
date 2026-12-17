@@ -1127,10 +1127,21 @@ are, as it is joined (`whole`: anybody else is away), then who came and who
 went, gathered for two seconds. A server that has just begun knows nobody
 yet: for 75 seconds it says who has come and that of nobody else it knows
 (`whole: false`), so a deploy puts nobody's dot out; then the whole.
+A page behind another tab calls again within half a minute, so it is in the
+whole too.
+
+Who is told to be online stays so for thirty seconds at least, whatever
+their pages say: nobody can make a dot blink for a whole workspace.
+
+Two things that are so and no fault: after signing out the dot stays for
+those thirty seconds, as after any last page; and a page still on a release
+from before this one says no `here`, so its person is away until it is
+loaded again.
 
 **Who is told.** The people of the workspaces the person is in as it is
 said, each workspace of its own people alone. Someone removed or who left is
-in none of its lines, and their own lobby has closed. No other door says it:
+in none of its lines, and their own lobby has closed; one given a role
+(an invite, `Aveline.Release.grant`) is told at once. No other door says it:
 not `members`, not `people`; **no agent door has it**, nor the shell's HTML
 or the log. Whether, and never since when: there is no "last seen", no
 history, and nothing of it is in the database; it is in the memory of one
@@ -1140,7 +1151,11 @@ It is an event of its own, not an `activity`: no bell is asked for it.
 Measured with 50 pages of 50 people in one workspace: all coming at once,
 100 pushes (each page's first line and one more; not 2,500); one leaving,
 49; lying open, none; the server restarted under them, 150 in the 90
-seconds after, and no page lost a dot meanwhile.
+seconds after, and no page lost a dot meanwhile. With half of them behind
+other tabs and the server away for twenty seconds: those called it some four
+times each meanwhile (the others twelve), were back over the 26 seconds
+after, and again no page lost a dot (373 pushes in the 90 seconds, since
+they come in one by one).
 
 One machine, as v2 runs. With several, each would know its own pages alone,
 and a person would be online to those on the machine they reached: the

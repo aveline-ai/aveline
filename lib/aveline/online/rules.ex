@@ -14,13 +14,17 @@ defmodule Aveline.Online.Rules do
   what is so: a page that has just come is given the first, and every line
   after it is a change to that (`tell/2`).
 
+  Whoever is told to be online stays so for `grace_ms/0` at least
+  (`held`), whatever their pages say: nobody can make a dot blink for a
+  whole workspace.
+
   **Settling.** A server that has just begun knows nobody's page yet. For
   `settle_ms/0` it tells who has come and says of nobody that they are away,
   so a deploy turns nobody's dot off and on; then it tells the whole of it.
   """
 
   @enforce_keys [:settled_at]
-  defstruct settled_at: 0, settled?: false, pages: %{}, left: %{}, told: MapSet.new(), asked: MapSet.new()
+  defstruct settled_at: 0, settled?: false, pages: %{}, left: %{}, held: %{}, told: MapSet.new(), asked: MapSet.new()
 
   @typedoc "An account's id, a workspace's, and whatever names one open page (its channel's process)."
   @type account :: String.t()
@@ -35,6 +39,7 @@ defmodule Aveline.Online.Rules do
           settled?: boolean(),
           pages: %{page() => {account(), seen()}},
           left: %{account() => integer()},
+          held: %{account() => integer()},
           told: MapSet.t(account()),
           asked: MapSet.t(workspace())
         }
@@ -90,7 +95,7 @@ defmodule Aveline.Online.Rules do
   @doc """
   A page's moment, from the one before and what it says now. What it says
   never takes back what was known: one that was looked at until now was
-  looked at now. So nobody can come and go faster than a page closes.
+  looked at now.
   """
   @spec heard(seen(), :looking | {:ago, non_neg_integer()} | nil, integer()) :: seen()
   def heard(_before, :looking, _now), do: :looking
@@ -130,7 +135,7 @@ defmodule Aveline.Online.Rules do
   @spec everyone(t(), integer()) :: MapSet.t(account())
   def everyone(state, now) do
     open = for {_page, {account, seen}} <- state.pages, until(seen, now) > now, do: account
-    left = for {account, until} <- state.left, until > now, do: account
+    left = for {account, until} <- Enum.concat(state.left, state.held), until > now, do: account
     MapSet.new(open ++ left)
   end
 
@@ -139,8 +144,8 @@ defmodule Aveline.Online.Rules do
   def tell(state, now) do
     on = everyone(state, now)
     came = MapSet.difference(on, state.told)
-    left = Map.filter(state.left, fn {_account, until} -> until > now end)
-    next = %{state | left: left, asked: MapSet.new()}
+    held = Map.merge(running(state.held, now), Map.new(came, &{&1, now + grace_ms()}))
+    next = %{state | left: running(state.left, now), held: held, asked: MapSet.new()}
 
     cond do
       now < state.settled_at ->
@@ -157,6 +162,8 @@ defmodule Aveline.Online.Rules do
     end
   end
 
+  defp running(untils, now), do: Map.filter(untils, fn {_account, until} -> until > now end)
+
   defp change(came, went, asked, next) do
     about = MapSet.union(came, went)
 
@@ -170,7 +177,11 @@ defmodule Aveline.Online.Rules do
   def next(state, now) do
     ends = for {_page, {_account, at}} <- state.pages, is_integer(at), do: at + idle_ms()
     settles = if state.settled?, do: [], else: [state.settled_at]
-    (ends ++ Map.values(state.left)) |> Enum.filter(&(&1 > now)) |> Enum.concat(settles) |> Enum.min(fn -> nil end)
+
+    (ends ++ Map.values(state.left) ++ Map.values(state.held))
+    |> Enum.filter(&(&1 > now))
+    |> Enum.concat(settles)
+    |> Enum.min(fn -> nil end)
   end
 
   @doc """

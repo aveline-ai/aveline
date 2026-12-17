@@ -10,6 +10,7 @@ defmodule AvelineWeb.Chat.OnlineTest do
   """
   use AvelineWeb.ChatCase, async: false
 
+  import ExUnit.CaptureIO
   import ExUnit.CaptureLog
   import Phoenix.ChannelTest, except: [connect: 2, connect: 3, push: 2, push: 3]
 
@@ -114,11 +115,13 @@ defmodule AvelineWeb.Chat.OnlineTest do
     tell()
     assert heard(bos) == nil
 
-    # Gone: thirty seconds' grace, then told.
+    # Gone: thirty seconds' grace, then told. (And so is the half minute
+    # whoever was told to be there stays.)
     shut(anns)
     tell()
     assert heard(bos) == nil
-    :sys.replace_state(Online, &put_in(&1.rules.left[ctx.ann.id], Online.now() - 1))
+    past = %{ctx.ann.id => Online.now() - 1}
+    :sys.replace_state(Online, &%{&1 | rules: %{&1.rules | left: past, held: past}})
     tell()
     assert heard(bos) == line([], [ctx.ann.id])
   end
@@ -175,6 +178,20 @@ defmodule AvelineWeb.Chat.OnlineTest do
     signed_in(ctx.eve) |> post("/papi/invites/#{token}/accept", %{}) |> ok!()
     tell()
     assert heard(anns) == line([ctx.eve.id], [], true)
+  end
+
+  test "one given a role from the server's shell is shown too; one whose role only changed changes nothing", ctx do
+    page(ctx.eve)
+    tell()
+    {anns, _} = lobby(ctx.ann, ctx.ws)
+    grant = &capture_io(fn -> Aveline.Release.grant(ctx.ws.slug, ctx.eve.name, &1, write: true) end)
+
+    grant.("member")
+    tell()
+    assert heard(anns) == line([ctx.eve.id], [], true)
+    grant.("owner")
+    tell()
+    assert heard(anns) == nil
   end
 
   test "a server that has just begun says of nobody that they are away, then the whole", ctx do

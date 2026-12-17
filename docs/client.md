@@ -392,10 +392,20 @@ someone away. What rings it is cut out of the picture (a mask on the tile
 and the photo), so the ring is the colour of whatever is behind. The card
 has no dot and says "Online" or "Away" beside the role, and nothing until
 it is known. `Person.spoken` says ", online" to a screen reader after the
-name at the head of messages, in the `@` picker and on Team; the thread
-list, the bell and a doc's history do not repeat it. The reader's own
+name in the `@` picker and on Team; the thread list, the bell and a doc's
+history do not repeat it, nor does the head of a message: the thread is read
+out as it changes (`role=log`), and would say it once for each of theirs.
+Their card says it there. The reader's own
 picture in the bar and its menu has the dot by the same word of the
 server's. An agent's mark has none: its presence is another thing.
+
+A page behind another tab whose socket drops (a deploy) calls the server
+again too, so its reader stays online for what is left of their ten minutes:
+what it says as it is back is when it was left, never that it is looked at.
+It calls less often than one on the screen, at times that differ
+(`assets/js/workspace/reconnect.js`, pure). It reads again what it missed, as
+any page does that comes back; a thread read again so is marked read only
+once somebody sees it (`Page`'s `unseen`).
 
 Pinned, the focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
 too) and goes back to the button. Escape or a press beside it closes it;

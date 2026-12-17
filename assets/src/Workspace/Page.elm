@@ -290,6 +290,10 @@ type alias Model =
     -- Whether the tab shows.
     , visible : Bool
 
+    -- The open thread was read again behind another tab: it is marked read
+    -- once somebody sees it.
+    , unseen : Bool
+
     -- Whether the lobby was joined since the page began.
     , joined : Bool
 
@@ -625,6 +629,7 @@ initPlain config at =
             , zone = Time.utc
             , dragging = False
             , visible = True
+            , unseen = False
             , joined = False
             , said = Nothing
             , notice = Nothing
@@ -1219,6 +1224,7 @@ updatePage msg model =
                                         )
                                         model.threads
                                 , below = 0
+                                , unseen = not model.visible
                             }
 
                         -- Heard of before there was a thread here to keep
@@ -1248,7 +1254,12 @@ updatePage msg model =
                                 else
                                     Cmd.none
                                )
-                            :: markNewest landed
+                            :: (if landed.unseen then
+                                    Cmd.none
+
+                                else
+                                    markNewest landed
+                               )
                             -- Each open form's draft, if this browser kept one,
                             -- under the account as the page now knows it (on a
                             -- cold load the people's list may not have answered).
@@ -3961,9 +3972,19 @@ looked : Bool -> Model -> ( Model, Cmd Msg, Out )
 looked visible model =
     let
         next =
-            { model | visible = visible }
+            { model | visible = visible, unseen = model.unseen && not visible }
+
+        ( told, docs, out ) =
+            Maybe.map (Docs.looked (docsContext next)) next.docs |> docsTold next
     in
-    Maybe.map (Docs.looked (docsContext next)) next.docs |> docsTold next
+    ( told
+    , if model.unseen && visible then
+        Cmd.batch [ docs, markNewest next ]
+
+      else
+        docs
+    , out
+    )
 
 
 docsHeard : Follow.Heard -> Model -> ( Model, Cmd Msg, Out )

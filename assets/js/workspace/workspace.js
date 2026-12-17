@@ -30,6 +30,7 @@ import { installWorkspaceViewer } from "./workspace_viewer.js";
 import { installWorkspaceCharts } from "./workspace_chart.js";
 import "./workspace_board.js";
 import { installPersonHover } from "../person/hover.js";
+import { reconnectAfter } from "./reconnect.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -173,7 +174,13 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       warned = true;
       return false;
     }
-    socket = new Socket(socketPath, { params: socketParams });
+    socket = new Socket(socketPath, {
+      params: socketParams,
+      // Behind another tab too: one whose socket drops there is still
+      // online for its ten minutes.
+      reconnectWhenHidden: true,
+      reconnectAfterMs: (tries) => reconnectAfter(tries, !looking(), Math.random()),
+    });
     socket.connect();
     socket.onOpen(() => send({ type: "connection", payload: { up: true } }));
     socket.onClose(() => send({ type: "connection", payload: { up: false } }));

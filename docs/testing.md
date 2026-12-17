@@ -458,7 +458,10 @@ their photo. `bin/smokes-for` picks it when `lib/aveline/{photos,files}`,
 `test-online` (the sixth) is who is online, between two people's pages: a
 dot and the word on an open card that come within seconds, nothing said of
 a reload, a tab left or one of two closed, home and back, the dot gone half
-a minute after the last page, and a stranger's page told of nobody. It
+a minute after the last page, and a stranger's page told of nobody; a page
+behind another tab whose socket drops is back by itself, its reader online
+all the while, and what it missed unread until it is looked at
+(`assets/js/workspace/reconnect.js` in Node first). It
 waits out the server's first 75 seconds if run right after it starts.
 `bin/smokes-for` picks it when `lib/aveline/online`, the channels,
 `assets/js/workspace/`, `Workspace.Online`, `Workspace.Page` or

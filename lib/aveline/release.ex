@@ -268,6 +268,7 @@ defmodule Aveline.Release do
             if effect != :unchanged do
               Aveline.Workspaces.Live.tell_role_changed(scope.workspace_id, user.id)
               Aveline.Workspaces.Live.tell_members(scope)
+              if from == nil, do: Aveline.Online.joined(scope.workspace_id)
               if after_role == nil, do: Aveline.Workspaces.Live.tell_agents(scope)
             end
 

@@ -7,6 +7,8 @@
 //
 //   bin/check --smokes                  # or --browser: the lane, made fresh
 //   PORT=4786 AVELINE_DEV_DATABASE=aveline_<you>_l1 node playwright/test-online/test.js
+const fs = require("fs");
+const path = require("path");
 const { BASE: base, launch, serverUp } = require("../lib/browser");
 
 function check(ok, what) {
@@ -44,6 +46,26 @@ async function papi(who, pathname, body) {
   return res.json();
 }
 
+// As a browser says it of a tab another is put over, and come back to.
+const tab = (page, state) =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+    Object.defineProperty(document, "hidden", { value: state === "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+
+// ---- How long a page waits before it calls again, in Node.
+async function waits() {
+  const source = fs.readFileSync(path.join(__dirname, "../../assets/js/workspace/reconnect.js"), "utf8");
+  const { reconnectAfter } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  const at = (hidden, chance, tries) => tries.map((n) => reconnectAfter(n, hidden, chance)).join(" ");
+  check(at(false, 0.5, [1, 2, 8, 9, 10, 99]) === "10 50 1000 2000 5000 5000", "looked at, a page calls again as Phoenix has it");
+  check(
+    at(true, 0, [1, 2, 3, 5, 6, 25, 26, 999]) === "1000 2000 4000 16000 30000 30000 300000 300000" && at(true, 1, [1, 6, 26]) === "500 15000 150000",
+    "behind another tab ever more seldom, half a minute at most for as long as its reader counts, cut by chance"
+  );
+}
+
 // What the server said of who is online, on any page of `ctx`.
 function told(page) {
   const lines = [];
@@ -57,6 +79,7 @@ function told(page) {
 }
 
 async function main() {
+  await waits();
   await serverUp();
   const browser = await launch();
   const id = Date.now().toString(36);
@@ -93,8 +116,7 @@ async function main() {
     check(came < 5000, `he opens it: the dot, and Online on the open card, live (${came} ms with his page's loading)`);
     check((await ann.page.locator("#av-person-card .av-av-dot").count()) === 0, "in words there, and no dot on the large photo");
     await ann.page.keyboard.press("Escape");
-    const name = await button.evaluate((b) => b.textContent);
-    check(name.endsWith(`${bo.user.username}, online`), "a screen reader hears it once, after his name");
+    check(!(await ann.page.locator("#av-log").textContent()).includes("online"), "the thread, read out as it grows, says nothing of it");
     check((await dots(ann.page, bo)) >= 2, "on the thread list and at the head of his messages");
 
     // ---- Where the dot stands: at the corner, its ring no colour of its own.
@@ -116,15 +138,9 @@ async function main() {
     await bo.page.reload();
     await bo.page.waitForSelector("#account-button .av-av-dot");
     await until("his page says it is looked at", () => sent.length === 1 && sent[0].looking === true);
-    // As a browser says it of a tab another is put over, and come back to.
-    const tab = (state) =>
-      bo.page.evaluate((state) => {
-        Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
-        document.dispatchEvent(new Event("visibilitychange"));
-      }, state);
-    await tab("hidden");
+    await tab(bo.page, "hidden");
     await until("that it is left", () => sent.length === 2 && sent[1].looking === false && sent[1].ago < 1000);
-    await tab("visible");
+    await tab(bo.page, "visible");
     await until("that it is come back to", () => sent.length === 3 && sent[2].looking === true);
     const other = await bo.ctx.newPage();
     await other.goto(`${base}/w/${ws.slug}`);
@@ -143,6 +159,53 @@ async function main() {
     await ann.page.click(`a[href$="/w/${ws.slug}/team"]`);
     await ann.page.waitForSelector(`.av-member-row [data-person="${bo.user.id}"] .av-av-dot`);
     check(true, "back in the workspace they are there as it opens, and on Team");
+    const row = ann.page.locator(`.av-member-row:has([data-person="${bo.user.id}"])`);
+    check((await row.textContent()).includes(`${bo.user.username}, online`), "where a screen reader hears it after his name");
+
+    // ---- His one page left is behind another tab, and its socket drops.
+    const left = await bo.ctx.newPage();
+    const calls = [];
+    const said = [];
+    let up = true;
+    let drop = null;
+    await left.routeWebSocket(/\/socket\/websocket/, (ws) => {
+      calls.push(Date.now());
+      if (!up) return ws.close();
+      const server = ws.connectToServer();
+      drop = () => {
+        ws.close();
+        server.close();
+      };
+      ws.onMessage((m) => {
+        const [, , , event, what] = typeof m === "string" ? JSON.parse(m) : [];
+        if (event === "here") said.push(what);
+        server.send(m);
+      });
+    });
+    await left.goto(`${base}/w/${ws.slug}/t/${thread}`);
+    await until("his page says it is looked at", () => said.length === 1 && said[0].looking === true);
+    await other.close();
+    await tab(left, "hidden");
+    const hid = Date.now();
+    await until("that it is left", () => said.length === 2);
+    const quiet = lines.length;
+    up = false;
+    calls.length = 0;
+    drop();
+    const words = `Said while he was cut off ${id}`;
+    await papi(ann, `/papi/workspaces/${ws.slug}/threads/${thread}/messages`, { text: words });
+    await until("that it calls twice, in vain", () => calls.length >= 2, 15_000);
+    up = true;
+    await until("that it is back, behind its tab still", () => said.length === 3, 40_000);
+    check(said[2].looking === false && Math.abs(Date.now() - hid - said[2].ago) < 1500, `its socket dropped, it comes back by itself, and says it was left ${Math.round(said[2].ago / 1000)} s ago, not now`);
+    await left.locator("#av-log").getByText(words).waitFor({ state: "attached" });
+    const unread = async () => (await (await left.request.get(`${base}/papi/workspaces/${ws.slug}`)).json()).threads.find((t) => t.id === thread).unread;
+    // lint-ok: that nothing is marked, nor a line said, has no moment of its own.
+    await ann.page.waitForTimeout(3500);
+    check((await dots(ann.page, bo)) >= 1 && lines.length === quiet, "he stays online all the while, and not a line was said");
+    check((await unread()) === 1, "what he missed is on his page, and unread while nobody sees it");
+    await tab(left, "visible");
+    await until("it is read once he looks", async () => (await unread()) === 0);
 
     // ---- He leaves.
     asked = Date.now();
