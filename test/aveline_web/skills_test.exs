@@ -110,7 +110,7 @@ defmodule AvelineWeb.SkillsTest do
              }
 
       files = [%{"path" => "scripts/read.py", "size" => 812}, %{"path" => "REFERENCE.md", "size" => 40}]
-      before = System.system_time(:millisecond)
+      before = System.os_time(:millisecond)
 
       assert %{"sync" => sync, "added" => ["pdf", "plain"], "changed" => [], "removed" => []} =
                sync(ctx.ws, ctx.key, [full("plain", @plain), full("pdf", @pdf, files)]) |> ok!()
@@ -776,7 +776,7 @@ defmodule AvelineWeb.SkillsTest do
 
   describe "asking for a sync" do
     test "a member asks: the answer says a request is pending, and the list says who asked, in what role, when", ctx do
-      before = System.system_time(:millisecond)
+      before = System.os_time(:millisecond)
       assert %{"pending" => pending, "asked" => true} = ask(ctx.ws, ctx.member) |> ok!()
 
       assert %{"by" => by, "role" => "member", "at_ms" => at_ms} = pending
