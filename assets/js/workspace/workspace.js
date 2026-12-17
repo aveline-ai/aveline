@@ -30,6 +30,7 @@ import { installWorkspaceViewer } from "./workspace_viewer.js";
 import { installWorkspaceCharts } from "./workspace_chart.js";
 import "./workspace_board.js";
 import { installPersonHover } from "../person/hover.js";
+import { backOnline, reconnectAfter } from "./reconnect.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -148,6 +149,32 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // Whose picture or name the mouse is on, for their card.
   installPersonHover((payload) => send({ type: "person", payload }));
 
+  // Whether this page is looked at, or how long ago it last was: what makes
+  // its reader online to the people they share a workspace with
+  // (docs/client.md, "Who is online"). Said up their own channel as that is
+  // joined, or joined again, and as the tab is left or come back to; while
+  // it only lies there nothing is sent.
+  let account = null;
+  const looking = () => document.visibilityState !== "hidden";
+  let lookedAt = looking() ? Date.now() : null;
+  const here = () => {
+    if (account?.state !== "joined") return;
+    account.push("here", looking() ? { looking: true } : { looking: false, ago: lookedAt === null ? null : Math.max(0, Date.now() - lookedAt) });
+  };
+  document.addEventListener("visibilitychange", () => {
+    lookedAt = Date.now();
+    here();
+  });
+
+  // The network is back: not the rest of a wait. Put down first, since
+  // Phoenix calls nobody while it waits to.
+  window.addEventListener("online", () =>
+    setTimeout(() => {
+      const waiting = socket;
+      if (waiting && !waiting.isConnected()) waiting.disconnect(() => waiting === socket && waiting.connect());
+    }, backOnline(Math.random())),
+  );
+
   let warned = false;
   const ensureSocket = () => {
     if (socket) return true;
@@ -156,15 +183,25 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       warned = true;
       return false;
     }
-    socket = new Socket(socketPath, { params: socketParams });
+    socket = new Socket(socketPath, {
+      params: socketParams,
+      // Behind another tab too: one whose socket drops there is still
+      // online for its ten minutes.
+      reconnectWhenHidden: true,
+      reconnectAfterMs: (tries) => reconnectAfter(tries, !looking(), Math.random()),
+    });
     socket.connect();
     socket.onOpen(() => send({ type: "connection", payload: { up: true } }));
     socket.onClose(() => send({ type: "connection", payload: { up: false } }));
     const me = socket.channel("me", {});
     me.on("look", ({ workspaces }) => app.ports.workspaceNews?.send(workspaces));
     me.join()
-      .receive("ok", () => app.ports.workspaceNews?.send([]))
+      .receive("ok", () => {
+        app.ports.workspaceNews?.send([]);
+        here();
+      })
       .receive("error", () => me.leave());
+    account = me;
     return true;
   };
 
@@ -185,7 +222,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   };
 
   // The lobby, one join for the page and the bell: the page hears
-  // `activity`, the reader's own `pinned` and `doc_pinned`, and every (re)join (`lobby`)
+  // `activity`, who is `online`, the reader's own `pinned` and `doc_pinned`, and every (re)join (`lobby`)
   // while it is up, the bell
   // `activity`, `read`, `note` and every
   // (re)join while it is drawn.
@@ -209,14 +246,14 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     if (lobby || !topic) return;
     const mine = joinOnce(
       `${topic}:lobby`,
-      ["activity", "read", "note", "pinned", "doc_pinned", "role"],
+      ["activity", "read", "note", "pinned", "doc_pinned", "role", "online"],
       () => {
         if (pageUp) send({ type: "lobby", payload: {} });
         if (bellUp) sendBell({ type: "joined", payload: {} });
       },
       (message) => {
-        if (pageUp && ["activity", "pinned", "doc_pinned", "role"].includes(message.type)) send(message);
-        if (bellUp && message.type !== "role") sendBell(message);
+        if (pageUp && ["activity", "pinned", "doc_pinned", "role", "online"].includes(message.type)) send(message);
+        if (bellUp && !["role", "online"].includes(message.type)) sendBell(message);
       },
     );
     lobby = mine;
@@ -239,6 +276,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     topic = null;
     if (socket) socket.disconnect();
     socket = null;
+    account = null;
   };
 
   app.ports.workspaceBell?.subscribe((on) => {
@@ -366,6 +404,15 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         } else if (what === "bottom") {
           now.scrollTop = now.scrollHeight;
           lastAt = true;
+        } else if (what === "return") {
+          // Looked at again: what came meanwhile is under where the pane was
+          // left. All of it on the screen with the last of what was seen:
+          // the bottom. More than that: the pane stays, so the first that
+          // was missed comes next, and the page counts the rest.
+          const came = now.scrollHeight - now.scrollTop - now.clientHeight;
+          lastAt = came < now.clientHeight - 48;
+          if (lastAt) now.scrollTop = now.scrollHeight;
+          send({ type: "scrolled", payload: { at_bottom: lastAt } });
         } else if (what === "smooth") {
           const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
           lastAt = true;

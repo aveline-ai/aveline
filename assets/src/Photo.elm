@@ -429,7 +429,7 @@ sheet ctx model =
                 [ Html.div [ class "ph-then" ]
                     [ Person.still Person.S40 ctx.me
                     , Icon.icon "chevron-right" Icon.S16
-                    , Person.still Person.S40 { id = ctx.me.id, name = ctx.me.name, src = Nothing }
+                    , Person.still Person.S40 { id = ctx.me.id, name = ctx.me.name, src = Nothing, online = False }
                     ]
                 , Html.p [ class "ph-note" ] [ Html.text "Your initial shows instead, in every workspace." ]
                 , line model False

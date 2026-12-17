@@ -146,6 +146,11 @@ type alias Model =
     -- Whether the server has said `unread` yet
     , counted : Bool
     , now : Int
+
+    -- Behind another tab nothing is read: what an answer that came there
+    -- shows is marked once somebody sees it.
+    , hidden : Bool
+    , owed : List Mark
     }
 
 
@@ -170,7 +175,7 @@ init : Config -> Int -> ( Model, Cmd Msg )
 init config count =
     let
         model =
-            { config = config, open = False, unread = count, entries = Loading, asked = 0, counted = False, now = 0 }
+            { config = config, open = False, unread = count, entries = Loading, asked = 0, counted = False, now = 0, hidden = False, owed = [] }
     in
     refresh model
         |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, workspaceBell (Just config.topicPrefix) ])
@@ -196,7 +201,7 @@ was followed, or any other link).
 -}
 close : Model -> Model
 close model =
-    { model | open = False }
+    { model | open = False, owed = [] }
 
 
 isOpen : Model -> Bool
@@ -252,7 +257,7 @@ update msg model =
         -- Open: the entries read afresh each time.
         Toggled ->
             if model.open then
-                ( { model | open = False }, Cmd.none )
+                ( { model | open = False, owed = [] }, Cmd.none )
 
             else
                 ( { model | open = True, entries = Loading }
@@ -260,7 +265,7 @@ update msg model =
                 )
 
         Closed ->
-            ( { model | open = False }, Cmd.none )
+            ( { model | open = False, owed = [] }, Cmd.none )
 
         GotCount n (Ok page) ->
             if n == model.asked then
@@ -276,7 +281,7 @@ update msg model =
         -- as it came (the unread ones under NEW) for as long as it is open.
         GotPage (Ok page) ->
             if model.open then
-                markRead (marks page.items page)
+                seen (marks page.items page)
                     { model
                         | entries = Ready { items = page.items, first = List.length page.items, more = page.more, older = False }
                         , unread = page.unread
@@ -316,7 +321,7 @@ update msg model =
                             fresh =
                                 List.filter (\i -> not (List.member i.subject shown)) page.items
                         in
-                        markRead (marks fresh page) { model | entries = Ready { entries | items = entries.items ++ fresh, more = page.more, older = False } }
+                        seen (marks fresh page) { model | entries = Ready { entries | items = entries.items ++ fresh, more = page.more, older = False } }
 
                     else
                         ( model, Cmd.none )
@@ -350,10 +355,15 @@ update msg model =
 
         Shown visibility ->
             if visibility == Browser.Events.Visible then
-                refresh model
+                -- A mark answers the count too.
+                if model.owed == [] then
+                    refresh { model | hidden = False }
+
+                else
+                    markRead model.owed { model | hidden = False, owed = [] }
 
             else
-                ( model, Cmd.none )
+                ( { model | hidden = True }, Cmd.none )
 
 
 {-| Whether a line from the lobby can change the bell: any message, card,
@@ -419,6 +429,17 @@ it cannot draw (first: only fifty go in one mark).
 marks : List Item -> Page -> List Mark
 marks items page =
     page.unreadable ++ (List.filter .unread items |> List.map (\i -> Mark i.subject i.latestMs))
+
+
+{-| These are shown: read, if anybody is looking.
+-}
+seen : List Mark -> Model -> ( Model, Cmd Msg )
+seen read model =
+    if model.hidden then
+        ( { model | owed = model.owed ++ read }, Cmd.none )
+
+    else
+        markRead read model
 
 
 {-| Mark these read, if any. The count it answers is the reader's now; any

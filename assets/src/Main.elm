@@ -1040,7 +1040,20 @@ faces model =
             Chat.faces current.chat
 
         _ ->
-            \known -> { id = known.id, name = known.name, src = Nothing }
+            \known -> { id = known.id, name = known.name, src = Nothing, online = False }
+
+
+{-| Whether the reader is online to others, as the workspace's page has heard;
+anywhere else nobody is there to be online to.
+-}
+ownOnline : Model -> Bool
+ownOnline model =
+    case model.page of
+        WorkspacePage current ->
+            Chat.ownOnline current.chat
+
+        _ ->
+            False
 
 
 {-| This browser's time zone, sent if `Zone` says it is to be: asked after
@@ -1152,6 +1165,7 @@ view model =
     , body =
         [ Shell.view
             { session = model.session
+            , online = ownOnline model
             , frame = frame model
             , bell =
                 case ( model.bell, model.session.me ) of
@@ -1185,7 +1199,7 @@ view model =
 
             Nothing ->
                 Html.text ""
-        , Html.map PhotoMsg (Photo.view { me = Shell.reader model.session, role = roleHere model } model.photo)
+        , Html.map PhotoMsg (Photo.view { me = Shell.reader False model.session, role = roleHere model } model.photo)
         ]
     }
 

@@ -1,4 +1,4 @@
-module Ui.Person exposing (Faces, Known, Shown, Size(..), hovers, hue, initial, still, view)
+module Ui.Person exposing (Faces, Known, Shown, Size(..), hovers, hue, initial, spoken, still, view)
 
 {-| A person, wherever one is shown (the chat, the thread list, the `@`
 picker, their card, Team, the bell, a doc's history, the bar, the account
@@ -24,17 +24,20 @@ in. No place has a person's `<img>`, hover or card of its own
 -}
 
 import Html exposing (Html)
-import Html.Attributes exposing (alt, attribute, class, height, src, width)
+import Html.Attributes exposing (alt, attribute, class, classList, height, src, width)
 import Html.Keyed as Keyed
 
 
-{-| Who, and where their photo is read (Nothing: they have none, or are no
-longer in the workspace).
+{-| Who, where their photo is read (Nothing: they have none, or are no
+longer in the workspace), and whether they are online: then a green dot
+stands at the picture's lower right corner, cut out of it, so that it reads
+on any photo and whatever is behind. Away, nothing does.
 -}
 type alias Shown =
     { id : String
     , name : String
     , src : Maybe String
+    , online : Bool
     }
 
 
@@ -57,7 +60,8 @@ type alias Faces =
 
 {-| By its side in pixels: 18 in the thread list, 20 in the `@` picker, 24
 in the chat and the bar, 32 in Team's list, 34 in the bell, 40 in the account
-menu, 96 on a member's page. `Large` fills a person's card.
+menu, 96 on a member's page. `Large` fills a person's card,
+which says in words whether they are online.
 -}
 type Size
     = S18
@@ -92,6 +96,17 @@ hovers person =
     [ attribute "data-hovers" person.id, attribute "data-hovers-name" person.name ]
 
 
+{-| What the dot says to who cannot see it: beside someone's name, once.
+-}
+spoken : Shown -> Html msg
+spoken person =
+    if person.online then
+        Html.span [ class "av-sr-only" ] [ Html.text ", online" ]
+
+    else
+        Html.text ""
+
+
 draw : List (Html.Attribute msg) -> Size -> Shown -> Html msg
 draw more size person =
     let
@@ -101,9 +116,20 @@ draw more size person =
         letter =
             ( "letter", Html.text (initial person.name) )
 
+        dotted =
+            person.online && size /= Large
+
+        dot =
+            if dotted then
+                [ ( "dot", Html.span [ class "av-av-dot" ] [] ) ]
+
+            else
+                []
+
         box kind =
             Keyed.node "span"
                 (class ("av-av is-person is-hue-" ++ String.fromInt (hue person.id) ++ " is-" ++ String.fromInt px ++ kind)
+                    :: classList [ ( "is-online", dotted ) ]
                     :: attribute "data-person" person.id
                     :: attribute "aria-hidden" "true"
                     :: more
@@ -112,12 +138,13 @@ draw more size person =
     case person.src of
         Just url ->
             box " has-photo"
-                [ letter
-                , ( url, Html.img [ src url, alt "", width px, height px, class "av-av-photo", attribute "data-photo" "" ] [] )
-                ]
+                (letter
+                    :: ( url, Html.img [ src url, alt "", width px, height px, class "av-av-photo", attribute "data-photo" "" ] [] )
+                    :: dot
+                )
 
         Nothing ->
-            box "" [ letter ]
+            box "" (letter :: dot)
 
 
 side : Size -> Int

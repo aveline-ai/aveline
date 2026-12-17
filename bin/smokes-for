@@ -34,6 +34,10 @@
 #   8. people's photos or the files' server, the web edge or the client
 #      changed (lib/aveline/{photos,files}, lib/aveline_web/, assets/)
 #                                              -> test-photos
+#   9. who is online: its server, the channels, what the client does with it
+#      (lib/aveline/online, lib/aveline_web/channels/, assets/js/workspace/,
+#      Workspace/{Online,Page,Reading}.elm, Ui/Person.elm)
+#                                              -> test-online
 #
 # Only the smokes in playwright/lanes.txt count: it is the list the gate
 # runs.
@@ -129,6 +133,12 @@ fi
 photos='^(lib/aveline/(photos|files)(\.ex$|/)|lib/aveline_web/|assets/)'
 if grep -qE "$photos" <<<"$changed" && grep -qx test-photos <<<"$smokes"; then
   pick test-photos "people's photos, the files, the web edge or the client changed ($(grep -E "$photos" <<<"$changed" | head -1))"
+fi
+
+# 9. Who is online: its server, the channels, the client's part in it.
+online='^(lib/aveline/online(\.ex$|/)|lib/aveline_web/channels/|assets/js/workspace/|assets/src/(Workspace/(Online|Page|Reading)|Ui/Person)\.elm$)'
+if grep -qE "$online" <<<"$changed" && grep -qx test-online <<<"$smokes"; then
+  pick test-online "who is online, the channels or their client changed ($(grep -E "$online" <<<"$changed" | head -1))"
 fi
 
 # In the order picked, each once.

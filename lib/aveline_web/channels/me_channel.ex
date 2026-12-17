@@ -15,6 +15,11 @@ defmodule AvelineWeb.MeChannel do
   and never again. The same each minute, which
   is when a workspace joined since is listened to.
 
+  One thing is sent up it: `here`, that the page is looked at, or when it
+  last was. While the channel lives that page counts for its account being
+  online (`Aveline.Online`); said again each minute, should that process
+  have fallen.
+
   Nothing is ever broadcast on the topic `me` itself: every account's
   channel has it.
   """
@@ -22,6 +27,8 @@ defmodule AvelineWeb.MeChannel do
 
   alias Aveline.Chat.Bell.Nudges
   alias Aveline.Chat.{Scope, Store.Broadcasts}
+  alias Aveline.Online
+  alias Aveline.Online.Rules
   alias Aveline.Workspaces.Live
   alias Phoenix.Socket.Broadcast
 
@@ -35,11 +42,23 @@ defmodule AvelineWeb.MeChannel do
 
       reader ->
         Process.send_after(self(), :recheck, @recheck_ms)
-        {:ok, socket |> assign(reader: reader, gathered: Nudges.start(), scopes: %{}) |> listen()}
+        {:ok, socket |> assign(reader: reader, gathered: Nudges.start(), scopes: %{}, seen: nil) |> listen()}
     end
   end
 
   @impl true
+  def handle_in("here", payload, socket) do
+    case Rules.parse(payload) do
+      {:ok, said} ->
+        socket = assign(socket, :seen, Rules.heard(socket.assigns.seen, said, Online.now()))
+        Online.here(socket.assigns.reader, socket.assigns.seen)
+        {:noreply, socket}
+
+      :error ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_in(_event, _payload, socket), do: {:noreply, socket}
 
   @impl true
@@ -75,6 +94,7 @@ defmodule AvelineWeb.MeChannel do
   def handle_info(:recheck, socket) do
     still(socket, fn socket, dropped ->
       look(socket, dropped)
+      if socket.assigns.seen, do: Online.here(socket.assigns.reader, socket.assigns.seen)
       Process.send_after(self(), :recheck, @recheck_ms)
       socket
     end)

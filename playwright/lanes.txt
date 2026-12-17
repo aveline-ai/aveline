@@ -53,3 +53,7 @@
 # refusals, a photo that does not load; a phone's finger and two, the
 # drawer, 320 and 844x390; removed; a stranger, and someone who left.
 1 test-photos  # 22s (on port 4790, a fresh database, 2026-12-16)
+# Who is online, two people: comes on, stays through a reload and a tab left
+# or closed, goes half a minute after the last page; a stranger hears none;
+# and nothing is read by a page nobody looks at.
+1 test-online  # 48s (on port 4790, a fresh database, 2026-12-16)

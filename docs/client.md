@@ -21,6 +21,8 @@ read from it at build or run time.
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
 | `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial, and what opens their card (below) |
 | `assets/src/Workspace/PersonCard.elm`, `PersonHover.elm`, `assets/js/person/hover.js`, `local_time.js`, `clock.js` | who someone is, under a mouse or pressed; when the mouse opens it (pure); where the mouse is; what their clock says (pure), and its element (below) |
+| `assets/src/Workspace/Reading.elm` | what of the open thread is read, and where its pane goes (pure; "What is read") |
+| `assets/src/Workspace/Online.elm` | who is online, as the lobby has said it (pure; below) |
 | `assets/src/Zone.elm` | the reader's time zone, said to the server (a port module; below) |
 | `assets/src/Photo.elm`, `Photo/Crop.elm`, `assets/js/photo/photo.js`, `picture.js` | the reader's own photo: the dialog (a port module); which square (pure); the browser's half; what a file is by its first bytes (pure) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
@@ -356,7 +358,8 @@ the name of that time, and shown with today's (`Page.faces`).
 **The mouse** (`Workspace.PersonHover`, pure; `hover.js` says where it is).
 It opens after 400 ms at rest. Left, it waits 300 ms, so the pointer can
 travel into it or back; there it stays. The row its person stands in is the
-way to it, however slow: anywhere in that row counts as on the card. A rest of 150 ms on somebody else
+way to it, however slow: anywhere in that row counts as on the card. It is the row of the one whose
+card is up (`data-at` on the card), never of a face only passed over. A rest of 150 ms on somebody else
 swaps it, so one only passed on the way to it does not. A wheel that moves
 them, a key (but a modifier alone), a press elsewhere and another address
 close it at once, and it does not come back until the mouse itself moves: a
@@ -380,6 +383,31 @@ when it is not what the account has: as it opens, and as its tab is come
 back to. So of two devices in two zones the one last opened or come back to
 wins, and neither writes while it only lies open; one page says it once in
 ten minutes at most. Nothing on the page waits for it, or tells of it.
+
+**Who is online** (`Workspace.Online`, pure; docs/api.md, "Who is online").
+The lobby tells the page, all of it as it joins and each change after;
+nothing is read for it. `Page.faces` says it with the rest of a person, so
+`Ui.Person` draws it everywhere and no place has a dot of its own: a green
+dot over the picture's lower right corner, in its size, and nothing for
+someone away. What rings it is cut out of the picture (a mask on the tile
+and the photo), so the ring is the colour of whatever is behind. The card
+has no dot and says "Online" or "Away" beside the role, and nothing until
+it is known. `Person.spoken` says ", online" to a screen reader after the
+name in the `@` picker and on Team; the thread list, the bell and a doc's
+history do not repeat it, nor does the head of a message: the thread is read
+out as it changes (`role=log`), and would say it once for each of theirs.
+Their card says it there. The reader's own
+picture in the bar and its menu has the dot by the same word of the
+server's. An agent's mark has none: its presence is another thing.
+
+A page behind another tab whose socket drops (a deploy) calls the server
+again too, so its reader stays online for what is left of their ten minutes:
+what it says as it is back is when it was left, never that it is looked at.
+It calls less often than one on the screen, at times that differ
+(`assets/js/workspace/reconnect.js`, pure), and at once, within a second by
+chance, when the browser says the network is back. It reads again what it
+missed, as any page does that comes back, and marks none of it ("What is
+read").
 
 Pinned, the focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
 too) and goes back to the button. Escape or a press beside it closes it;
@@ -741,6 +769,23 @@ back, and the lines heard in it. A row's unread count is the read's, and the
 lines heard above its `last_message_id`; a line a list already has is not
 counted again. When the lobby is joined again after a drop, the list is read
 once more: what was said meanwhile was said to nobody.
+
+### What is read (`Workspace.Reading`)
+
+A reader at the bottom of a thread reads what comes, as it comes; one who
+has scrolled up has it counted under them ("3 new messages") and reads it at
+the bottom. **Nothing is read by a page nobody is looking at.** Behind
+another tab the pane stays where it was left, and what comes live, or is read
+again after a drop, is counted under it; so it is unread, and rings, on every
+page of theirs. Looked at again, the pane goes to the bottom if all that came
+fits on the screen with the last of what was seen, and it is read. If it does
+not, the pane stays: the first that was missed comes next, the count says how
+many, and they are read at the bottom. (So much missed that the thread's
+newest page has nothing of what was here: the bottom, as a thread opens.) The
+same holds for a thread opened behind another tab, for a reaction to the
+reader's own words, and for the bell's panel, whose entries are marked once
+somebody sees them. What they write themselves the server reads as it is
+written, and all before it. A release and a doc have no such mark.
 
 ## The config (`Workspace.Config`)
 

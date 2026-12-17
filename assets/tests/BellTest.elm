@@ -5,6 +5,7 @@ entries as they come, NEW and EARLIER, which lobby lines ask the count
 again, the count's words, and the time words.
 -}
 
+import Browser.Events
 import Expect
 import Html.Attributes
 import Json.Decode as D
@@ -50,7 +51,26 @@ subjects =
 suite : Test
 suite =
     describe "Workspace.Bell"
-        [ test "a note someone left the reader is read as one (an older server's entry is not)" <|
+        [ test "an answer that comes with nobody looking marks nothing until somebody does; a panel put away owes nothing" <|
+            \_ ->
+                let
+                    run =
+                        List.foldl (\msg -> Bell.update msg >> Tuple.first) (Bell.init Config.defaults 2 |> Tuple.first)
+
+                    answer =
+                        Bell.GotPage (page [ item "1" True, item "2" False ] |> Result.withDefault { unread = 0, items = [], more = False, unreadable = [] } |> Ok)
+
+                    away =
+                        [ Bell.Toggled, Bell.Shown Browser.Events.Hidden, answer ]
+                in
+                Expect.all
+                    [ \_ -> (run [ Bell.Toggled, answer ]).owed |> Expect.equal []
+                    , \_ -> (run away).owed |> List.map .subject |> Expect.equal [ "1" ]
+                    , \_ -> (run (away ++ [ Bell.Shown Browser.Events.Visible ])).owed |> Expect.equal []
+                    , \_ -> (run (away ++ [ Bell.Closed ])).owed |> Expect.equal []
+                    ]
+                    ()
+        , test "a note someone left the reader is read as one (an older server's entry is not)" <|
             \_ ->
                 let
                     note =
@@ -172,7 +192,7 @@ suite =
             \_ ->
                 let
                     bell n =
-                        Bell.init Config.defaults n |> Tuple.first |> Bell.view (\p -> { id = p.id, name = p.name, src = Nothing }) |> Query.fromHtml
+                        Bell.init Config.defaults n |> Tuple.first |> Bell.view (\p -> { id = p.id, name = p.name, src = Nothing, online = False }) |> Query.fromHtml
                 in
                 Expect.all
                     [ \_ -> bell 12 |> Query.find [ id "av-bell-count" ] |> Query.has [ text "9+" ]
@@ -216,7 +236,7 @@ suite =
                             |> Tuple.first
                             |> Bell.update (Bell.GotPage (page [ note "1" (by "kim" "kim"), note "2" (by "gone" "gone"), note "3" [ ( "by", E.null ) ], item "4" True ] |> Result.withDefault { unread = 0, items = [], more = False, unreadable = [] } |> Ok))
                             |> Tuple.first
-                            |> Bell.view (\p -> { id = p.id, name = p.name, src = photo p })
+                            |> Bell.view (\p -> { id = p.id, name = p.name, src = photo p, online = False })
                             |> Query.fromHtml
                             |> Query.find [ attribute (Html.Attributes.attribute "data-subject" subject) ]
                 in

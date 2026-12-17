@@ -69,6 +69,7 @@ frameAmong others unread held f =
     in
     Shell.view
         { session = { csrf = "", me = Just { signedIn = True, username = Just "ann", workspaces = [ place ], id = Just "u-ann", photo = f.photo }, signup = Session.SignupOpen }
+        , online = False
         , frame =
             Shell.InWorkspace
                 { place = place

@@ -18,6 +18,7 @@ defmodule AvelineWeb.WorkspaceChannel do
   before every push, and the channel leaves when it no longer holds; and at once when the
   reader's role in the workspace changes (`Aveline.Workspaces.Live`): a
   removed member's channels leave, a promoted or demoted one hears `role`.
+  As it comes a lobby is given who is online (`Aveline.Online`), and told as that changes.
   The one thing sent up is `typing` on a thread's topic.
 
   What a topic names and when typing is relayed or pushed are decided by
@@ -26,6 +27,7 @@ defmodule AvelineWeb.WorkspaceChannel do
   use Phoenix.Channel
 
   alias Aveline.Chat.{Limiter, LiveRules, Scope, Store}
+  alias Aveline.Workspaces.Live
 
   @recheck_ms 60_000
 
@@ -33,15 +35,18 @@ defmodule AvelineWeb.WorkspaceChannel do
   @spec typing_per_minute() :: pos_integer()
   def typing_per_minute, do: 40
 
-  intercept ["message", "card", "status", "thread", "activity", "reactions", "typing"]
+  intercept ["message", "card", "status", "thread", "activity", "reactions", "typing", "online"]
 
   @impl true
   def join("w:" <> rest, _params, socket) do
     with {:ok, workspace_id, topic} <- parse_topic(rest),
          reader when is_binary(reader) <- AvelineWeb.UserSocket.reader_now(socket),
          {:ok, scope} <- allowed(workspace_id, reader, topic) do
-      if topic == :lobby,
-        do: Phoenix.PubSub.subscribe(Aveline.PubSub, Store.Broadcasts.reader_topic(scope, reader))
+      if topic == :lobby do
+        Phoenix.PubSub.subscribe(Aveline.PubSub, Store.Broadcasts.reader_topic(scope, reader))
+        # Once it is listening, so no line falls between the two.
+        send(self(), :online)
+      end
 
       # A change of this person's role here reaches every channel of theirs
       # at once (`Aveline.Workspaces.Live.tell_role_changed/3`).
@@ -129,6 +134,13 @@ defmodule AvelineWeb.WorkspaceChannel do
     else
       {:stop, :normal, socket}
     end
+  end
+
+  # Who is online, as the page comes; what changes after is a line of the
+  # lobby's too (`Aveline.Online`). Its join asked who they are this moment.
+  def handle_info(:online, socket) do
+    line = Aveline.Online.line(socket.assigns.chat_scope)
+    pushed(socket, "online", line |> Live.online_json() |> Aveline.Chat.Json.plain())
   end
 
   def handle_info({:aveline_reader, _workspace_id, event, payload}, socket) do
