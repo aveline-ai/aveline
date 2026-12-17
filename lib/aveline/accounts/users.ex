@@ -58,6 +58,21 @@ defmodule Aveline.Accounts.Users do
     :ok
   end
 
+  @doc "The time zone an account's browser last said, or nil."
+  @spec zone(Ecto.UUID.t()) :: String.t() | nil
+  def zone(id), do: Repo.one(from(u in User, where: u.id == ^id, select: u.zone))
+
+  @doc "Keep this account's time zone: whether it was another before."
+  @spec set_zone(Ecto.UUID.t(), String.t()) :: :changed | :same
+  def set_zone(id, zone) do
+    other = from(u in User, where: u.id == ^id and (is_nil(u.zone) or u.zone != ^zone))
+
+    case Repo.update_all(other, set: [zone: zone]) do
+      {0, _} -> :same
+      {_, _} -> :changed
+    end
+  end
+
   @doc "Give this account that username, unless another has it (any case)."
   @spec claim_username(Ecto.UUID.t(), String.t()) :: :ok | {:error, :username_taken}
   def claim_username(id, name) do

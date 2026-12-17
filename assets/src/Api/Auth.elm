@@ -5,6 +5,7 @@ module Api.Auth exposing
     , logout
     , logoutEverywhere
     , rename
+    , sayZone
     , start
     , withCode
     , withLink
@@ -105,6 +106,14 @@ logoutEverywhere session toMsg =
 rename : Session -> String -> (Result Error User -> msg) -> Cmd msg
 rename session name toMsg =
     Api.post session "/papi/me/username" (E.object [ ( "username", E.string name ) ]) (D.field "user" Session.userDecoder) toMsg
+
+
+{-| The time zone this browser is in (`Zone`). Nothing on the page waits for
+it, and nothing is said if it fails.
+-}
+sayZone : Session -> String -> (Result Error () -> msg) -> Cmd msg
+sayZone session zone toMsg =
+    Api.post session "/papi/me/zone" (E.object [ ( "zone", E.string zone ) ]) (D.succeed ()) toMsg
 
 
 signedInDecoder : Decoder SignedIn

@@ -46,6 +46,7 @@ import Task
 import Ui.Chrome as Chrome exposing (Chrome)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
+import Ui.Person as Person
 import Ui.Shell as Shell
 import Ui.SignIn as SignIn
 import Ui.Topbar as Topbar
@@ -56,6 +57,7 @@ import Workspace.Menu
 import Workspace.Page as Chat
 import Workspace.Route as WRoute
 import Workspace.Sections as Sections exposing (Section)
+import Zone
 
 
 type alias Flags =
@@ -64,17 +66,19 @@ type alias Flags =
     , invite : Maybe Invite.Info
     , width : Int
     , hidden : Bool
+    , zone : { zone : String, at : Int }
     }
 
 
 flagsDecoder : D.Decoder Flags
 flagsDecoder =
-    D.map5 Flags
+    D.map6 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "invite" (D.nullable Invite.infoDecoder), D.succeed Nothing ])
         (D.oneOf [ D.field "width" D.int, D.succeed 1280 ])
         (D.oneOf [ D.field "hidden" D.bool, D.succeed False ])
+        (D.oneOf [ D.map2 (\here at -> { zone = here, at = at }) (D.field "zone" D.string) (D.field "at" D.int), D.succeed { zone = "", at = 0 } ])
 
 
 type Page
@@ -128,6 +132,9 @@ type alias Model =
 
     -- What there is to read in the reader's other workspaces
     , news : News
+
+    -- The reader's time zone, said to the server where it differs
+    , zone : Zone.Model
     }
 
 
@@ -160,6 +167,8 @@ type Msg
     | InviteMsg Invite.Msg
     | Focused
     | NewsEvent News.Event
+    | ZoneSeen (Maybe { zone : String, at : Int })
+    | ZoneSaid (Result Api.Error ())
 
 
 main : Program D.Value Model Msg
@@ -179,7 +188,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False }
+                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False, zone = { zone = "", at = 0 } }
 
         ( model, cmd ) =
             go flags.login
@@ -201,6 +210,7 @@ init raw url key =
                 , chrome = Chrome.init
                 , width = flags.width
                 , news = News.start { hidden = flags.hidden }
+                , zone = Zone.start { zone = flags.zone.zone, at = flags.zone.at, hidden = flags.hidden }
                 }
     in
     ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] ) |> andThen syncNews
@@ -310,11 +320,12 @@ bellMsg bell =
     BellMsg (Workspace.Config.from bell.config)
 
 
-{-| Every change, then the news follows where the reader is.
+{-| Every change, then the news follows where the reader is, and this
+browser's time zone is said if it is to be.
 -}
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
-    updateApp msg model |> andThen (leftNews model) |> andThen syncNews
+    updateApp msg model |> andThen (leftNews model) |> andThen syncNews |> andThen syncZone
 
 
 updateApp : Msg -> Model -> ( Model, Cmd Msg )
@@ -369,7 +380,16 @@ updateApp msg model =
             ( { model | width = width }, Cmd.none )
 
         GotMe (Ok me) ->
-            settle { model | session = model.session |> withAccount model me.user |> Session.withCsrf me.csrf }
+            settle { model | session = model.session |> withAccount model me.user |> Session.withCsrf me.csrf, zone = Zone.told (Maybe.map .zone me.user) model.zone }
+
+        ZoneSeen (Just now) ->
+            ( { model | zone = Zone.looked now (ownZone model) model.zone }, Cmd.none )
+
+        ZoneSeen Nothing ->
+            ( model, Cmd.none )
+
+        ZoneSaid _ ->
+            ( model, Cmd.none )
 
         GotMe (Err _) ->
             ( model, Cmd.none )
@@ -407,7 +427,7 @@ updateApp msg model =
             ( { model | menu = Nothing }, Auth.logoutEverywhere model.session GotLogout )
 
         GotLogout (Ok csrf) ->
-            settle { model | photoKnown = False, session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
+            settle { model | photoKnown = False, zone = Zone.told Nothing model.zone, session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
                 |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Nav.pushUrl model.key "/" ])
 
         GotLogout (Err _) ->
@@ -1011,16 +1031,39 @@ samePhoto model =
             model
 
 
-{-| Where a person's photo is read, as the workspace's page has it.
+{-| The people, as the workspace's page knows them.
 -}
-photoIn : Model -> { id : String, photo : Maybe Int } -> Maybe String
-photoIn model =
+faces : Model -> Person.Faces
+faces model =
     case model.page of
         WorkspacePage current ->
-            Chat.photoSrc current.chat
+            Chat.faces current.chat
 
         _ ->
-            always Nothing
+            \known -> { id = known.id, name = known.name, src = Nothing }
+
+
+{-| This browser's time zone, sent if `Zone` says it is to be: asked after
+every message, so however the reader signed in.
+-}
+syncZone : Model -> ( Model, Cmd Msg )
+syncZone model =
+    case Zone.next model.zone of
+        Just ( zone, here ) ->
+            ( { model | zone = zone }, Auth.sayZone model.session here ZoneSaid )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+ownZone : Model -> Maybe (Maybe String)
+ownZone model =
+    case model.page of
+        WorkspacePage current ->
+            Chat.ownZone current.chat
+
+        _ ->
+            Nothing
 
 
 {-| The account a sign-in (or a rename) just named, and the fresh
@@ -1030,7 +1073,7 @@ signedIn : Maybe ( Session.User, Maybe String ) -> Model -> Model
 signedIn account model =
     case account of
         Just ( user, csrf ) ->
-            { model | session = model.session |> withAccount model (Just user) |> Session.withCsrf (Maybe.withDefault "" csrf) }
+            { model | session = model.session |> withAccount model (Just user) |> Session.withCsrf (Maybe.withDefault "" csrf), zone = Zone.told (Just user.zone) model.zone }
 
         Nothing ->
             model
@@ -1057,6 +1100,7 @@ subscriptions model =
         , Browser.Events.onResize (\w _ -> Resized w)
         , Browser.Events.onVisibilityChange (\v -> NewsEvent (News.Looked (v == Browser.Events.Visible)))
         , News.Live.nudges (News.Nudged >> NewsEvent)
+        , Zone.seen ZoneSeen
         , case model.page of
             WorkspacePage current ->
                 Sub.map (chatMsg current.chat) (Chat.subscriptions current.chat)
@@ -1112,7 +1156,7 @@ view model =
             , bell =
                 case ( model.bell, model.session.me ) of
                     ( Just b, _ ) ->
-                        Shell.Bell (Html.map (bellMsg b.bell) (Bell.view (photoIn model) b.bell))
+                        Shell.Bell (Html.map (bellMsg b.bell) (Bell.view (faces model) b.bell))
 
                     ( Nothing, Nothing ) ->
                         Shell.HeldBell

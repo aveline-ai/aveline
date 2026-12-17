@@ -156,7 +156,7 @@ suite =
             \_ ->
                 let
                     bell n =
-                        Bell.init Config.defaults n |> Tuple.first |> Bell.view (always Nothing) |> Query.fromHtml
+                        Bell.init Config.defaults n |> Tuple.first |> Bell.view (\p -> { id = p.id, name = p.name, src = Nothing }) |> Query.fromHtml
                 in
                 Expect.all
                     [ \_ -> bell 12 |> Query.find [ id "av-bell-count" ] |> Query.has [ text "9+" ]
@@ -200,7 +200,7 @@ suite =
                             |> Tuple.first
                             |> Bell.update (Bell.GotPage (page [ note "1" (by "kim" "kim"), note "2" (by "gone" "gone"), note "3" [ ( "by", E.null ) ], item "4" True ] |> Result.withDefault { unread = 0, items = [], more = False } |> Ok))
                             |> Tuple.first
-                            |> Bell.view photo
+                            |> Bell.view (\p -> { id = p.id, name = p.name, src = photo p })
                             |> Query.fromHtml
                             |> Query.find [ attribute (Html.Attributes.attribute "data-subject" subject) ]
                 in

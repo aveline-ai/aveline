@@ -13,6 +13,9 @@ defmodule Aveline.Accounts.User do
     # The workspace `/` opens for this person; it applies only while they
     # hold a role there (`Aveline.Workspaces.Store.places_for/1`).
     field :default_workspace_id, :binary_id
+    # Their time zone's name, as their browser last said it (`ZoneRules`);
+    # nil while none has.
+    field :zone, :string
     timestamps(updated_at: false, type: :utc_datetime_usec)
   end
 

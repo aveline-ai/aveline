@@ -19,8 +19,9 @@ read from it at build or run time.
 | `assets/src/Workspace/Actor.elm` | who did it: a person or an agent, said plainly (below) |
 | `assets/src/Workspace/Settings.elm`, `DeployerKey.elm`, `AgentPanel.elm`, `AgentSetup.elm`, `Invites.elm`, `Connections.elm` | the workspace's settings, a list of panels; the deployer's key and "My agent", each key shown once with the CLI's line; the invite link; the connections (below) |
 | `assets/src/Workspace/Logo.elm`, `assets/src/Ui/Logo.elm` | the settings' Workspace panel (the logo: upload, remove, who and when); a workspace's tile, drawn wherever a workspace is shown (below) |
-| `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial (below) |
-| `assets/src/Workspace/PersonCard.elm` | who someone is, after a press on them in a thread (below) |
+| `assets/src/Ui/Person.elm` | a person, wherever one is shown: their photo, else their initial, and what opens their card (below) |
+| `assets/src/Workspace/PersonCard.elm`, `PersonHover.elm`, `assets/js/person/hover.js`, `local_time.js`, `clock.js` | who someone is, under a mouse or pressed; when the mouse opens it (pure); where the mouse is; what their clock says (pure), and its element (below) |
+| `assets/src/Zone.elm` | the reader's time zone, said to the server (a port module; below) |
 | `assets/src/Photo.elm`, `Photo/Crop.elm`, `assets/js/photo/photo.js`, `picture.js` | the reader's own photo: the dialog (a port module); which square (pure); the browser's half; what a file is by its first bytes (pure) |
 | `assets/src/Workspace/Team.elm` | Team: the members in the rail, the one picked, an owner's controls, Leave, the history (below) |
 | `assets/src/Workspace/Skills.elm` | Skills: the repository's skills in the rail, Sync, the one picked read as Markdown (below) |
@@ -243,7 +244,16 @@ sent after that is answered. Tests: `NewsTest`,
 
 ## A person's photo (`Ui.Person`, `Photo`)
 
-**Shown.** Every person is drawn by `Ui.Person.view`, at one of a few
+**Shown.** Every person is drawn by `Ui.Person`, the one component: the
+picture, the initial, what a photo that fails gives way to, and the card
+under a mouse. A place that shows one is given the page's `faces`
+(`Page.faces`: a name and photo as it read them in, the person as the page
+knows them now out) and says who and how large, nothing more:
+`Person.view size (faces known)`. `Person.still` is the same with no card
+under a mouse: the reader's own in the bar, its menu and the photo dialog,
+and the large one on the card. No other file draws a person's `<img>`,
+builds a photo's address or follows the mouse over one
+(`test/aveline_web/person_component_test.exs` reads the source). One of a few
 sizes: 18 in the thread list, 20 in the `@` picker and a doc's history
 (`Actor.writerSeen`), 24 in the chat and the bar, 32 in Team's list, 34 in
 the bell (whose note it is, the entry's `by`), 40 in the account menu, 96
@@ -263,7 +273,7 @@ as a logo is: an image given another address would show the last person's
 face beside the next one's name until theirs had come.
 
 Whose photo is which comes from the workspace's people (`people`, with
-every list and thread: `Page.photoSrc`): someone no longer among them has
+every list and thread: `Page.faces`): someone no longer among them has
 their initial, on messages they wrote too. Heard live as well: a lobby
 `members` activity reads the list again. It may come before the reader's
 own `left` when it is they who are out, so the unknown answer to that read
@@ -306,27 +316,60 @@ the focus goes back to the account button.
 
 ## A person's card (`Workspace.PersonCard`)
 
-At the head of someone's messages their picture and name are one button.
-A press on it, or Enter, opens their card: the photo large, their name
-and role here now, since when they are here, who invited them, and "See in
-Team". Someone no longer here: their initial, and "No longer in this
-workspace". The reader's own messages have no such head, and an agent has
-no card.
+The photo large, their name and role here now, the time where they are,
+since when they are here, who invited them, and "See in Team". Someone no
+longer here: their initial, and "No longer in this workspace". An agent has
+no card. One card, opened two ways:
+
+- **Under a mouse**, resting on a person's picture anywhere, or on their
+  name at the head of their messages or as an `@name` in one.
+- **Pinned**, by a press (a finger's, Enter) on their picture and name at
+  the head of their messages, which are one button. Everywhere else a press
+  is the row's: the thread, the entry, the member, the one picked.
 
 It is drawn from the page's `people`, so it is whole as it opens, with
 nothing to wait for, and goes on being true while it is open: a photo
-changed, a role, or that they left. It stands beside the picture pressed
-(`Browser.Dom.getElement`, once), pushed there by two empty boxes that
-shrink, so near the foot of the window it is higher up and still whole,
-with nothing measured. Under 600px wide or 500 high it is a sheet at the
+changed, a role, or that they left. It stands beside them
+(`PersonCard.beside`): at the right of the button or the row they are in,
+at its left where there is no room, and in a narrow window under or over
+them; so it never covers the one pointed at, which would close it, and open
+it again. It is pushed there by empty boxes that shrink, so near the foot
+of the window it is higher up and still whole, with nothing measured.
+Under 600px wide or 500 high it is a sheet at the
 foot of the screen, over a dimmed page.
 
 A long name is cut at the head of the messages, so the role and the time
 keep their places, and whole on the card. Someone who takes another name
 has it at both as it happens (`members`, as above): a message is read with
-the name of that time, and shown with today's (`nameNow`).
+the name of that time, and shown with today's (`Page.faces`).
 
-The focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
+**The mouse** (`Workspace.PersonHover`, pure; `hover.js` says where it is).
+It opens after 400 ms at rest. Left, it waits 300 ms, so the pointer can
+travel into it or back; there it stays. A rest of 150 ms on somebody else
+swaps it, so one only passed on the way to it does not. A wheel that moves
+them, a key (but a modifier alone), a press elsewhere and another address
+close it at once, and it does not come back until the mouse itself moves: a
+page that scrolls under a pointer at rest opens nothing. It takes no focus,
+traps no Tab, dims nothing and is hidden from a screen reader, which has the
+press. A mouse's or a trackpad's only (`(hover: hover) and (pointer: fine)`,
+`pointerType` mouse, not within a second of a finger), and only where the
+card is no sheet. A press on the head pins it where it stands: the same
+element, so nothing is drawn again.
+
+**The time** is `<av-local-time zone>`: "3:42 pm local time", the day first
+where it is another than the reader's ("Thu 1:10 am local time (9 h
+ahead)"), how far ahead or behind only where the clocks differ. The
+reader's browser works it out (`local_time.js`, by `Intl`, so daylight
+saving is right) and turns it with the minute. No zone yet, or one the
+browser does not know: no line.
+
+**Whose zone.** A page says its own browser's (`Zone`, `POST /papi/me/zone`)
+when it is not what the account has: as it opens, and as its tab is come
+back to. So of two devices in two zones the one last opened or come back to
+wins, and neither writes while it only lies open; one page says it once in
+ten minutes at most. Nothing on the page waits for it, or tells of it.
+
+Pinned, the focus goes to the card, stays in it (`Ui.Focus.trap`, the drawer's
 too) and goes back to the button. Escape or a press beside it closes it;
 so does any other address. Nothing under it moves.
 
@@ -1173,11 +1216,12 @@ newer than the read's newest, stays (two reads can answer out of order).
 |---|---|---|
 | `workspaceOpen : { topic : String, thread : Int } -> Cmd msg` | join the workspace's lobby and a thread (0: none) | `Workspace.Page` |
 | `workspaceClose`, `workspaceScroll`, `workspaceFocus`, `workspaceTyping`, `workspaceViewer`, `workspaceGuard`, `workspaceStash`, `workspaceUnstash` | as the Workshop's (`workshop*`) | `Workspace.Page` |
-| `workspaceIn : (Value -> msg) -> Sub msg` | channel events, scroll, paste, viewer, connection, stash | `Workspace.Page` |
+| `workspaceIn : (Value -> msg) -> Sub msg` | channel events, whom the mouse is on, scroll, paste, viewer, connection, stash | `Workspace.Page` |
 | `workspaceBell : Maybe String -> Cmd msg` | the bell listens to a workspace's lobby (its topic prefix) or stops | `Workspace.Bell` |
 | `workspaceBellIn : (Value -> msg) -> Sub msg` | the lobby's lines for the bell | `Workspace.Bell` |
 | `photoDo : Value -> Cmd msg` | choose a file, cut the square, let the picture go | `Photo` |
 | `photoIn : (Value -> msg) -> Sub msg` | a file chosen, opened, refused, cut | `Photo` |
+| `zoneSeen : (Value -> msg) -> Sub msg` | the tab is looked at: this browser's time zone, and when | `Zone` |
 | `workspaceNews : (List String -> msg) -> Sub msg` | the workspaces to look again at (none: all; it began to listen) | `News.Live` |
 | `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 

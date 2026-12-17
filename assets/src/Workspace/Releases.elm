@@ -422,7 +422,7 @@ detailView config =
 
                       else
                         Html.text ""
-                    , Html.p [ class "av-rel-body" ] (Text.viewLinked { thread = config.threadHref, base = String.dropRight (String.length "/releases") config.listHref } { tags = [], refs = [], links = r.links } r.body)
+                    , Html.p [ class "av-rel-body" ] (Text.viewLinked { thread = config.threadHref, base = String.dropRight (String.length "/releases") config.listHref, who = always Nothing } { tags = [], refs = [], links = r.links } r.body)
                     , if List.isEmpty r.threads then
                         Html.text ""
 

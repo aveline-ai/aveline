@@ -202,6 +202,7 @@ defmodule Aveline.Workspaces.MemberDoors do
       {"id", m.id},
       {"name", m.name},
       {"photo", m.photo},
+      {"zone", m.zone},
       {"role", Atom.to_string(m.role)},
       {"joined_at_ms", ms(m.joined_at)},
       {"invited_by", m.invited_by && object([{"id", m.invited_by.id}, {"name", m.invited_by.name}])}

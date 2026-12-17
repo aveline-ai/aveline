@@ -117,6 +117,9 @@ type alias User =
     , workspaces : List Place
     , id : Maybe String
     , photo : Maybe Int
+
+    -- their time zone's name, once a browser of theirs has said it (`Zone`)
+    , zone : Maybe String
     }
 
 
@@ -163,13 +166,14 @@ meDecoder =
 
 userDecoder : Decoder User
 userDecoder =
-    D.map5 User
+    D.map6 User
         (D.field "email" D.string)
         (D.field "username" D.string)
         (D.oneOf [ D.field "workspaces" (D.list placeDecoder), D.succeed [] ])
-        -- An older server names neither.
+        -- An older server names none of these.
         (D.oneOf [ D.field "id" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "photo" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "zone" (D.nullable D.string), D.succeed Nothing ])
 
 
 placeDecoder : Decoder Place

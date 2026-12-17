@@ -8,9 +8,12 @@ import { Socket } from "phoenix";
 import { Elm } from "../src/Main.elm";
 import { installWorkspace } from "./workspace/workspace.js";
 import { installPhoto } from "./photo/photo.js";
+import { zoneHere } from "./person/clock.js";
 import "./tips.js";
 
 const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttribute("content") || null;
+
+const zoneNow = () => ({ zone: zoneHere(), at: Date.now() });
 
 const app = Elm.Main.init({
   flags: {
@@ -42,12 +45,20 @@ const app = Elm.Main.init({
     width: window.innerWidth,
     // A tab opened behind another asks for nothing it does not need yet.
     hidden: document.visibilityState === "hidden",
+    // The time zone this browser is in, and when it was asked.
+    ...zoneNow(),
   },
 });
 
 // People's photos (`Ui.Person`) and the reader's own, framed and sent
 // (`Photo`'s ports).
 installPhoto(app);
+
+// Looked at again, perhaps from another time zone, or after another device
+// said its own (`Zone`).
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") app.ports.zoneSeen?.send(zoneNow());
+});
 
 // A workspace's logo that fails to load (`Ui.Logo`: an <img> naming its
 // fallback) shows Aveline's mark instead, once. Image errors do not

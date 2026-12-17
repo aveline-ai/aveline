@@ -249,21 +249,21 @@ eventWords e =
             e.user ++ " " ++ other
 
 
-{-| What the page knows that Team is drawn with. `photo`: where a member's
-photo is read, by what the page has heard of them, newer than the list here.
+{-| What the page knows that Team is drawn with. `faces`: the
+people as the page has heard of them, newer than the list here.
 -}
 type alias Ctx =
     { owner : Bool
     , me : String
     , now : Int
     , pageBase : String
-    , photo : { id : String, photo : Maybe Int } -> Maybe String
+    , faces : Person.Faces
     }
 
 
 shown : Ctx -> Member -> Person.Shown
 shown ctx m =
-    { id = m.id, name = m.name, src = ctx.photo { id = m.id, photo = m.photo } }
+    ctx.faces { id = m.id, name = m.name, photo = m.photo }
 
 
 {-| The rail: its head (how many members, and for an owner a quiet way to

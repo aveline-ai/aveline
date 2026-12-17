@@ -91,6 +91,21 @@ defmodule AvelineWeb.Api.AuthController do
     Doors.send_envelope(conn, result)
   end
 
+  # Where the reader's clock is (docs/api.md, "A person's time zone"): the
+  # people they share a workspace with read it again when it changed.
+  @spec zone(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def zone(conn, params) do
+    result =
+      with {:ok, kept} <- SignIn.set_zone(conn.assigns.reader, params) do
+        if kept == :changed,
+          do: Aveline.Workspaces.Live.tell_zone(Aveline.Workspaces.places(conn.assigns.reader))
+
+        {:ok, %{zone: params["zone"]}}
+      end
+
+    Doors.send_envelope(conn, result)
+  end
+
   # Every start mints a fresh random key into this browser's session; the
   # code redeems only where the row's key hash matches it, so only the
   # newest mail's code works here, and a key that leaked before is worth
@@ -140,8 +155,10 @@ defmodule AvelineWeb.Api.AuthController do
 
   defp signed_in(conn, {:error, reason}), do: Doors.send_envelope(conn, {:error, reason})
 
-  # The account as its own browser is told it, with its photo's version.
-  defp told(account, id, places), do: Who.user(account, places, Aveline.Photos.version(id))
+  # The account as its own browser is told it, with its photo's version
+  # and the time zone it has.
+  defp told(account, id, places),
+    do: Who.user(account, places, Aveline.Photos.version(id), Aveline.Accounts.Users.zone(id))
 
   defp fresh_csrf(conn) do
     Plug.CSRFProtection.delete_csrf_token()

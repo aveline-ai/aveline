@@ -1,4 +1,4 @@
-module Ui.Person exposing (Shown, Size(..), hue, initial, view)
+module Ui.Person exposing (Faces, Known, Shown, Size(..), hovers, hue, initial, still, view)
 
 {-| A person, wherever one is shown (the chat, the thread list, the `@`
 picker, their card, Team, the bell, a doc's history, the bar, the account
@@ -15,6 +15,12 @@ image of its own (keyed by its address): one image given another address
 would go on showing the last person's face until the next had loaded. A screen reader passes over it: the
 name stands beside it, or names the group it is in.
 
+**It behaves the same everywhere, and a place that shows one says only who
+and how large.** With a mouse, resting on it opens their card
+(`Workspace.PersonHover`); a press is the row's or the button's it stands
+in. No place has a person's `<img>`, hover or card of its own
+(`test/aveline_web/person_component_test.exs` holds them to it).
+
 -}
 
 import Html exposing (Html)
@@ -30,6 +36,23 @@ type alias Shown =
     , name : String
     , src : Maybe String
     }
+
+
+{-| Someone as a place has them: their name and photo as it read them, which
+the page may know better by now.
+-}
+type alias Known =
+    { id : String
+    , name : String
+    , photo : Maybe Int
+    }
+
+
+{-| What the page knows of everyone (`Workspace.Page.faces`): the one thing a
+place that shows people is given.
+-}
+type alias Faces =
+    Known -> Shown
 
 
 {-| By its side in pixels: 18 in the thread list, 20 in the `@` picker, 24
@@ -49,6 +72,28 @@ type Size
 
 view : Size -> Shown -> Html msg
 view size person =
+    draw (hovers person) size person
+
+
+{-| The same, that opens no card: the reader's own beside their menu, and the
+large one on the card itself.
+-}
+still : Size -> Shown -> Html msg
+still =
+    draw []
+
+
+{-| What opens someone's card under a mouse: on their picture always, and on
+their name where that stands for them (at the head of their messages, an
+`@name`).
+-}
+hovers : { a | id : String, name : String } -> List (Html.Attribute msg)
+hovers person =
+    [ attribute "data-hovers" person.id, attribute "data-hovers-name" person.name ]
+
+
+draw : List (Html.Attribute msg) -> Size -> Shown -> Html msg
+draw more size person =
     let
         px =
             side size
@@ -58,10 +103,11 @@ view size person =
 
         box kind =
             Keyed.node "span"
-                [ class ("av-av is-person is-hue-" ++ String.fromInt (hue person.id) ++ " is-" ++ String.fromInt px ++ kind)
-                , attribute "data-person" person.id
-                , attribute "aria-hidden" "true"
-                ]
+                (class ("av-av is-person is-hue-" ++ String.fromInt (hue person.id) ++ " is-" ++ String.fromInt px ++ kind)
+                    :: attribute "data-person" person.id
+                    :: attribute "aria-hidden" "true"
+                    :: more
+                )
     in
     case person.src of
         Just url ->

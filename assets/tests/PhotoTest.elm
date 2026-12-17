@@ -51,6 +51,20 @@ shown =
                         , Query.hasNot [ class "has-photo" ]
                         , Query.findAll [ tag "img" ] >> Query.count (Expect.equal 0)
                         ]
+        , test "wherever one is shown it opens their card under a mouse; the reader's own and the card's do not" <|
+            \_ ->
+                let
+                    maya =
+                        { id = "u-1", name = "maya", src = Nothing }
+
+                    hovers =
+                        attribute (Html.Attributes.attribute "data-hovers" "u-1")
+                in
+                Expect.all
+                    [ \_ -> Person.view Person.S18 maya |> Query.fromHtml |> Query.has [ hovers, attribute (Html.Attributes.attribute "data-hovers-name" "maya") ]
+                    , \_ -> Person.still Person.Large maya |> Query.fromHtml |> Query.hasNot [ hovers ]
+                    ]
+                    ()
         , test "with a photo: it, at the box's own size, with no words of its own, and the initial still under it" <|
             \_ ->
                 Person.view Person.S96 { id = "u-1", name = "maya", src = Just "/papi/me/photo/7" }
@@ -375,7 +389,7 @@ dialog =
 
 people : List W.Someone
 people =
-    [ { id = "sam", name = "sam", photo = Just 1, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "kim", name = "kim", photo = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ]
+    [ { id = "sam", name = "sam", photo = Just 1, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "kim", name = "kim", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ]
 
 
 step : Page.Msg -> Page.Model -> Page.Model
@@ -507,7 +521,7 @@ live =
             \_ ->
                 let
                     member =
-                        { id = "kim", name = "kim", role = "member", joinedAt = 0, invitedBy = Nothing, photo = Just 2 }
+                        { id = "kim", name = "kim", role = "member", joinedAt = 0, invitedBy = Nothing, photo = Just 2, zone = Nothing }
                 in
                 Page.init Config.defaults (Route.TeamMember "kim")
                     |> Tuple.first
@@ -530,7 +544,7 @@ card : Test
 card =
     let
         kim =
-            { id = "kim", name = "kim", photo = Just 4, role = "owner", joinedAt = 1794009600000, invitedBy = Just "sam" }
+            { id = "kim", name = "kim", photo = Just 4, zone = Nothing, role = "owner", joinedAt = 1794009600000, invitedBy = Just "sam" }
 
         said id_ who =
             { id = id_, threadId = 7, kind = "text", author = W.Person { id = who, name = who, role = Just "member" }, body = "hello", replies = [], card = Nothing, images = [], at = 1000 * id_, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
@@ -542,7 +556,26 @@ card =
             Page.init Config.defaults (Route.Thread 7) |> Tuple.first |> step (read (kim :: people))
 
         press id_ from =
-            step (CardMsg (PersonCard.Placed { id = id_, name = id_, from = from, x = 100, y = 200 }))
+            step (CardMsg (PersonCard.Placed { id = id_, name = id_, from = Just from, spot = { x = 100, y = 200, w = 90, h = 24, left = 100, right = 190, vw = 1280, vh = 800 } }))
+
+        mouse said_ =
+            step (Incoming (E.object [ ( "type", E.string "person" ), ( "payload", said_ ) ]))
+
+        gone =
+            E.object [ ( "on", E.string "gone" ) ]
+
+        -- The mouse rests on them: the first thing heard, so the wait that
+        -- ends is the first.
+        rest who =
+            mouse
+                (E.object
+                    [ ( "on", E.string "person" )
+                    , ( "id", E.string who )
+                    , ( "name", E.string who )
+                    , ( "spot", E.object (List.map (Tuple.mapSecond E.float) [ ( "x", 100 ), ( "y", 200 ), ( "w", 90 ), ( "h", 24 ), ( "left", 100 ), ( "right", 190 ), ( "vw", 1280 ), ( "vh", 800 ) ]) )
+                    ]
+                )
+                >> step (HoverDue 1)
 
         onPage model =
             Page.view model |> Query.fromHtml
@@ -605,6 +638,51 @@ card =
                         [ onPage >> Query.find [ id "av-person-1" ] >> Query.has [ text "wilhelmina", text "W" ]
                         , theCard >> Query.has [ text "wilhelmina" ]
                         , onPage >> Query.find [ id "av-person-2" ] >> Query.has [ text "gone" ]
+                        ]
+        , test "under a mouse it is the same card, with no focus, no layer over the page and no word to a screen reader" <|
+            \_ ->
+                rest "kim" inThread
+                    |> Expect.all
+                        [ theCard
+                            >> Query.has
+                                [ text "kim"
+                                , text "Here since 7 November 2026"
+                                , attribute (Html.Attributes.src (Config.defaults.apiBase ++ "/people/kim/photo/4"))
+                                , attribute (Html.Attributes.attribute "aria-hidden" "true")
+                                ]
+                        , theCard >> Query.hasNot [ attribute (Html.Attributes.attribute "role" "dialog") ]
+                        , theCard >> Query.find [ id "av-person-team" ] >> Query.has [ attribute (Html.Attributes.tabindex -1) ]
+                        , onPage >> Query.findAll [ class "av-person-scrim" ] >> Query.count (Expect.equal 0)
+                        , onPage >> Query.find [ id "av-person-1" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        ]
+        , test "a press pins the one under the mouse; pinned, the mouse neither swaps nor closes it; closed, nothing comes back" <|
+            \_ ->
+                rest "kim" inThread
+                    |> press "kim" "av-person-1"
+                    |> Expect.all
+                        [ theCard >> Query.has [ attribute (Html.Attributes.attribute "role" "dialog") ]
+                        , mouse gone >> theCard >> Query.has [ text "kim" ]
+                        , rest "sam" >> theCard >> Query.has [ attribute (Html.Attributes.attribute "aria-label" "kim") ]
+                        , rest "sam" >> step (CardMsg PersonCard.Closed) >> none
+                        ]
+        , test "under a mouse, a scroll and another address put it away; nobody is called gone before the people are read" <|
+            \_ ->
+                Expect.all
+                    [ \_ -> rest "kim" inThread |> mouse gone |> none
+                    , \_ -> rest "kim" inThread |> Page.open (Route.TeamMember "kim") |> Tuple.first |> none
+                    , \_ -> Page.init Config.defaults (Route.Thread 7) |> Tuple.first |> rest "kim" |> none
+                    ]
+                    ()
+        , test "the time where they are, once a browser of theirs has said it; no line before" <|
+            \_ ->
+                let
+                    clocks =
+                        theCard >> Query.findAll [ tag "av-local-time" ]
+                in
+                press "kim" "av-person-1" inThread
+                    |> Expect.all
+                        [ clocks >> Query.count (Expect.equal 0)
+                        , step (listed 0 [ { kim | zone = Just "Asia/Kolkata" } ]) >> clocks >> Query.first >> Query.has [ attribute (Html.Attributes.attribute "zone" "Asia/Kolkata") ]
                         ]
         , test "Escape, a press beside it and another address close it" <|
             \_ ->

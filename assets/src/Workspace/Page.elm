@@ -7,6 +7,7 @@ port module Workspace.Page exposing
     , chips
     , compose
     , draftKeys
+    , faces
     , init
     , leave
     , liveVersion
@@ -15,9 +16,9 @@ port module Workspace.Page exposing
     , open
     , outgoing
     , ownPhoto
+    , ownZone
     , photoAsk
     , photoIs
-    , photoSrc
     , receive
     , refChoices
     , rows
@@ -68,6 +69,7 @@ import Html.Events as E
 import Html.Keyed as Keyed
 import Json.Decode as D
 import Json.Encode as Enc
+import Process
 import Set exposing (Set)
 import Task
 import Time
@@ -85,6 +87,7 @@ import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Logo as Logo
 import Workspace.PersonCard as PersonCard
+import Workspace.PersonHover as PersonHover
 import Workspace.QueriesPane as Q
 import Workspace.Releases as R
 import Workspace.Review as Review
@@ -314,8 +317,9 @@ type alias Model =
     -- screen; `workspace.js`): the chip and where it is on screen
     , who : Maybe Who
 
-    -- A person's card, open over the thread
+    -- A person's card, pinned over the thread, and the one under the mouse
     , card : Maybe PersonCard.Open
+    , hover : PersonHover.Model
 
     -- The `#` picker's threads beyond the list's (the open and archived
     -- ones together, asked once, the first time `#` is typed)
@@ -466,7 +470,7 @@ docsContext model =
     , guard = workspaceGuard
     , keep = workspaceKeep ()
     , seen = model.visible && onDocs model
-    , photo = photoSrc model
+    , faces = faces model
     }
 
 
@@ -634,6 +638,7 @@ initPlain config at =
             , refLinks = []
             , who = Nothing
             , card = Nothing
+            , hover = PersonHover.init
             , docs = Nothing
             , chat = Q.init
             , formDrafts = Dict.empty
@@ -684,7 +689,7 @@ open at model =
     in
     -- A file dragged over the last one is over no thread now, and a
     -- person's card is closed.
-    ( { withDocs | dragging = False, said = Nothing, card = Nothing }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    ( { withDocs | dragging = False, said = Nothing, card = Nothing, hover = PersonHover.init }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
 
 
 isReleases : Route.Route -> Bool
@@ -948,6 +953,7 @@ type
     | GotOlderReleases (Result Api.Error R.Page)
     | Escape
     | CardMsg PersonCard.Msg
+    | HoverDue Int
     | Ignored
     | TypedAt Time.Posix
     | TypingSeen W.Typing Time.Posix
@@ -2043,17 +2049,20 @@ updatePage msg model =
             ( model, PersonCard.place CardMsg Ignored person from, NoOut )
 
         CardMsg (PersonCard.Placed card) ->
-            ( { model | card = Just card, reacting = Nothing, who = Nothing }, workspaceFocus PersonCard.cardId, NoOut )
+            ( { model | card = Just card, hover = PersonHover.init, reacting = Nothing, who = Nothing }, workspaceFocus PersonCard.cardId, NoOut )
 
         -- The focus back where it was.
         CardMsg PersonCard.Closed ->
             ( { model | card = Nothing }
-            , model.card |> Maybe.map (.from >> workspaceFocus) |> Maybe.withDefault Cmd.none
+            , model.card |> Maybe.andThen .from |> Maybe.map workspaceFocus |> Maybe.withDefault Cmd.none
             , NoOut
             )
 
         CardMsg (PersonCard.Wrapped to) ->
             ( model, workspaceFocus to, NoOut )
+
+        HoverDue turn ->
+            ( { model | hover = PersonHover.due turn model.hover }, Cmd.none, NoOut )
 
         Ignored ->
             ( model, Cmd.none, NoOut )
@@ -2423,19 +2432,31 @@ photoIs asked id version model =
         photoNow id version model
 
 
-{-| Where a person's photo is read, if they are here now and have one; someone
-no longer here has none. `known`: what a fresher list of them says.
+{-| The reader's own time zone as the account has it, once the people are read.
 -}
-photoSrc : Model -> { a | id : String, photo : Maybe Int } -> Maybe String
-photoSrc model known =
-    (case List.filter (\p -> p.id == known.id) model.people of
-        p :: _ ->
-            p.photo
+ownZone : Model -> Maybe (Maybe String)
+ownZone model =
+    model.people |> List.filter (\p -> p.id == model.me) |> List.head |> Maybe.map .zone
 
-        [] ->
-            known.photo
-    )
-        |> Maybe.map (\version -> model.config.apiBase ++ "/people/" ++ known.id ++ "/photo/" ++ String.fromInt version)
+
+{-| Someone as they are shown now, wherever that is: by what the page has
+heard of everyone here, else by what the place itself read of them (someone
+no longer here has no photo).
+-}
+faces : Model -> Person.Faces
+faces model known =
+    let
+        here =
+            List.filter (\p -> p.id == known.id) model.people |> List.head
+    in
+    { id = known.id
+    , name = here |> Maybe.map .name |> Maybe.withDefault known.name
+    , src =
+        here
+            |> Maybe.map .photo
+            |> Maybe.withDefault known.photo
+            |> Maybe.map (\version -> model.config.apiBase ++ "/people/" ++ known.id ++ "/photo/" ++ String.fromInt version)
+    }
 
 
 {-| The reader's role as a read has it, unless it changed since.
@@ -3336,6 +3357,25 @@ incoming value model =
                         ( { added | below = added.below + 1 }, Cmd.none, NoOut )
 
                 Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- Where the mouse is (`assets/js/person/hover.js`). A pinned card
+        -- is nobody's to swap or close by pointing.
+        Ok ( "person", payload ) ->
+            case ( model.card, D.decodeValue PersonHover.decoder payload ) of
+                ( Nothing, Ok said ) ->
+                    let
+                        ( hover, wait ) =
+                            PersonHover.heard said model.hover
+                    in
+                    ( { model | hover = hover }
+                    , wait
+                        |> Maybe.map (\w -> Process.sleep w.after |> Task.perform (\_ -> HoverDue w.turn))
+                        |> Maybe.withDefault Cmd.none
+                    , NoOut
+                    )
+
+                _ ->
                     ( model, Cmd.none, NoOut )
 
         Ok ( "card", payload ) ->
@@ -4424,16 +4464,31 @@ view model =
         }
 
 
-{-| The card of the person pressed (`Workspace.PersonCard`), as they are now.
+{-| The card of the person pressed, else of the one under the mouse
+(`Workspace.PersonCard`), as they are now.
 -}
 cardOver : Model -> Html Msg
 cardOver model =
-    case model.card of
+    let
+        up =
+            case model.card of
+                Just pinned ->
+                    Just pinned
+
+                -- Until the people are read nobody is known to be gone.
+                Nothing ->
+                    if model.people == [] then
+                        Nothing
+
+                    else
+                        PersonHover.shown model.hover |> Maybe.map PersonCard.hovered
+    in
+    case up of
         Just open_ ->
             PersonCard.view
                 { pageBase = model.config.pageBase
                 , zone = model.zone
-                , src = photoSrc model { id = open_.id, photo = Nothing }
+                , src = (faces model { id = open_.id, name = open_.name, photo = Nothing }).src
                 , here = List.filter (\p -> p.id == open_.id) model.people |> List.head
                 }
                 open_
@@ -4626,7 +4681,7 @@ railView model =
     if onTeam model then
         case model.team of
             Just team ->
-                Team.railView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, photo = photoSrc model } team |> List.map (Html.map TeamMsg)
+                Team.railView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, faces = faces model } team |> List.map (Html.map TeamMsg)
 
             Nothing ->
                 []
@@ -4855,10 +4910,10 @@ facts model thread =
             Html.text ""
 
           else
-            Html.span [ class "av-facts-people", A.attribute "data-tip" names, A.attribute "aria-label" names ]
+            Html.span [ class "av-facts-people", A.attribute "role" "img", A.attribute "aria-label" names ]
                 (List.map (personAv Person.S18 model) shown
                     ++ (if more > 0 then
-                            [ Html.span [ class "av-facts-more" ] [ Html.text ("+" ++ String.fromInt more) ] ]
+                            [ Html.span [ class "av-facts-more", A.attribute "data-tip" names ] [ Html.text ("+" ++ String.fromInt more) ] ]
 
                         else
                             []
@@ -5143,7 +5198,7 @@ contentView model =
                     Settings.view { owner = isOwner model, slug = model.config.slug, username = model.config.reader.name, now = model.now, zone = model.zone } panel |> List.map (Html.map SettingsMsg)
 
                 ( ( Nothing, Just team ), _ ) ->
-                    Team.contentView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, photo = photoSrc model } team |> List.map (Html.map TeamMsg)
+                    Team.contentView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, faces = faces model } team |> List.map (Html.map TeamMsg)
 
                 ( ( Nothing, Nothing ), ( True, Just d ) ) ->
                     Docs.detailView (docsContext model) d |> List.map (Html.map DocsMsg)
@@ -5554,10 +5609,9 @@ personButton model messageId person =
             PersonCard.fromId messageId
     in
     PersonCard.buttonView
-        { open = Maybe.map .from model.card == Just from
+        { open = Maybe.andThen .from model.card == Just from
         , from = from
-        , person = { person | name = nameNow model person }
-        , src = photoSrc model { id = person.id, photo = Nothing }
+        , person = faces model { id = person.id, name = person.name, photo = Nothing }
         }
         |> Html.map CardMsg
 
@@ -5567,7 +5621,7 @@ here by their initial.
 -}
 personAv : Person.Size -> Model -> { a | id : String, name : String } -> Html msg
 personAv size model p =
-    Person.view size { id = p.id, name = nameNow model p, src = photoSrc model { id = p.id, photo = Nothing } }
+    Person.view size (faces model { id = p.id, name = p.name, photo = Nothing })
 
 
 {-| A person's role as they wrote: OWNER or MEMBER (nothing for no role).
@@ -5801,7 +5855,7 @@ bodyView model m =
                 []
 
             else
-                [ Html.p [ class "av-text" ] (Text.viewLinked { thread = \id -> pathTo model (Route.Thread id), base = model.config.pageBase } marks (String.trim text)) ]
+                [ Html.p [ class "av-text" ] (Text.viewLinked { thread = \id -> pathTo model (Route.Thread id), base = model.config.pageBase, who = \name -> List.filter (\t -> t.name == name) m.tags |> List.head |> Maybe.map .id } marks (String.trim text)) ]
 
         chart source =
             let

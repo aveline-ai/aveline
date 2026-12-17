@@ -62,6 +62,11 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   on real connections (unboxed: the sandbox's one transaction never
   waits on a lock), each held in place by a lock the test holds and
   checked in `pg_stat_activity`, its rows removed after.
+- `test/aveline/zone_rules_test.exs`, `test/aveline_web/zone_test.exs`: a
+  person's time zone: its shape; who is told it and who is not (an
+  outsider, who left, an agent, the HTML, the log); its hour; told once.
+  `test/aveline_web/person_component_test.exs` reads the client's source: a
+  person is drawn by `Ui.Person` alone.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's
@@ -434,7 +439,11 @@ nothing sent; on the phone a finger, two, the drawer, 320 and 844x390;
 the `@` picker; a note in the bell and a doc's history with the photo of
 whose they are; a person's card by a press and by Enter, whole on the
 screen from the last message, moving nothing, the focus kept in it and
-given back, on a phone a sheet (390, 320, 844x390); removed, live, on an
+given back, on a phone a sheet (390, 320, 844x390); the same card under a
+mouse, at every place a person is shown: at rest, passing, travelling into
+it, left, typed over, scrolled, pressed (the same element in the same place
+at every frame), never by a finger; the time where they are, in Node
+(`local_time.js`: half hours, the date line, daylight saving) and live; removed, live, on an
 open card too; a stranger's unknown answer, and someone who left shown by
 their initial, live, and said on their card, as one who joined is by
 their photo. `bin/smokes-for` picks it when `lib/aveline/{photos,files}`,

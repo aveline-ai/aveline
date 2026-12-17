@@ -427,9 +427,9 @@ sheet ctx model =
 
             Removing ->
                 [ Html.div [ class "ph-then" ]
-                    [ Person.view Person.S40 ctx.me
+                    [ Person.still Person.S40 ctx.me
                     , Icon.icon "chevron-right" Icon.S16
-                    , Person.view Person.S40 { id = ctx.me.id, name = ctx.me.name, src = Nothing }
+                    , Person.still Person.S40 { id = ctx.me.id, name = ctx.me.name, src = Nothing }
                     ]
                 , Html.p [ class "ph-note" ] [ Html.text "Your initial shows instead, in every workspace." ]
                 , line model False

@@ -29,7 +29,7 @@ defmodule AvelineWeb.Overlays do
       {"assets/src/Workspace/Page.elm:reactPicker", :tapped,
        "the reactions over the composer and the clear layer under them: a tap on a message's react control"},
       {"assets/src/Workspace/PersonCard.elm:view", :tapped,
-       "a person's card and the layer under it: a tap on their picture or their name in a thread"},
+       "a person's card: a tap on their picture or their name in a thread, with the layer under it; a mouse at rest on a person, without it"},
       {"assets/src/Workspace/DocsMenus.elm:scrim", :tapped,
        "the clear layer under the Docs menus: a tap on the rail's title (the views), on Filter (the tags) or on a board card's Move to"}
     ]

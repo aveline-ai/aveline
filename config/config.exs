@@ -4,7 +4,7 @@ import Config
 
 # A token, a code, a password and an invite link (`invite`, and `next`, which
 # may be one) never reach a log line.
-config :phoenix, :filter_parameters, ["password", "token", "code", "secret", "invite", "next"]
+config :phoenix, :filter_parameters, ["password", "token", "code", "secret", "invite", "next", "zone"]
 
 config :aveline,
   env: config_env(),

@@ -8,8 +8,10 @@ defmodule AvelineWeb.Who do
       workspaces and the instance's sign-up mode (`signup`: `open`,
       `invite` or `closed`, so a signed-out page words itself for it; the
       same for every reader, and no secret), **never the email**;
-    * `user/3`, the account as its own browser is told it (`/papi/me`, a
-      sign-in's answer, a rename's): the same, and its email.
+    * `user/4`, the account as its own browser is told it (`/papi/me`, a
+      sign-in's answer, a rename's): the same, its email,
+      and the time zone it has (null: none said yet), so that a browser says
+      its own only where that differs.
   """
   alias Aveline.Accounts.{Reader, User}
   alias Aveline.SignIn.SignupMode
@@ -33,15 +35,15 @@ defmodule AvelineWeb.Who do
   defp signup_name(:invite), do: "invite"
   defp signup_name(:closed), do: "closed"
 
-  @spec user(Reader.t() | User.t(), [Place.t()], pos_integer() | nil) :: map()
-  def user(%Reader{user_id: id, email: email, username: username}, places, photo),
-    do: account(id, email, username, places, photo)
+  @spec user(Reader.t() | User.t(), [Place.t()], pos_integer() | nil, String.t() | nil) :: map()
+  def user(%Reader{user_id: id, email: email, username: username}, places, photo, zone),
+    do: account(id, email, username, places, photo, zone)
 
-  def user(%User{id: id, email: email, username: username}, places, photo),
-    do: account(id, email, username, places, photo)
+  def user(%User{id: id, email: email, username: username}, places, photo, zone),
+    do: account(id, email, username, places, photo, zone)
 
-  defp account(id, email, username, places, photo),
-    do: %{id: id, email: email, username: username, photo: photo, workspaces: Enum.map(places, &place/1)}
+  defp account(id, email, username, places, photo, zone),
+    do: %{id: id, email: email, username: username, photo: photo, zone: zone, workspaces: Enum.map(places, &place/1)}
 
   @doc """
   A workspace as the reader holds it: `logo` is its logo's version (the

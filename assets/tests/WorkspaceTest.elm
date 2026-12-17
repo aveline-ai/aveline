@@ -122,7 +122,7 @@ deployCardIn state liveIn =
 -}
 people : List W.Someone
 people =
-    [ { id = "sam", name = "Sam", photo = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "kim", name = "Kim", photo = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "ann", name = "Ann Lee", photo = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ]
+    [ { id = "sam", name = "Sam", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "kim", name = "Kim", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "ann", name = "Ann Lee", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ]
 
 
 {-| The reactions as the server defines them (a test's copy; the one
