@@ -695,12 +695,39 @@ async function main() {
       check((await cards()) === 1, "Shift alone is no typing; a press elsewhere closes it");
       await page.mouse.click(1270, 400);
       await page.waitForSelector(card, { state: "detached" });
+      await page.click("#av-input");
       await away();
       await opens(bos2, bo);
       await page.keyboard.type("a");
       await page.waitForSelector(card, { state: "detached" });
       await rested();
       check((await cards()) === 0 && (await page.inputValue("#av-input")).endsWith("a"), "typing closes it, the words go where they went, and it does not come back under a still mouse");
+      // What a browser says by itself: of a page that moved under a mouse at
+      // rest (where the mouse was already), and of a finger and just after.
+      const told = (pointerType, by, after) =>
+        bos2.evaluate((el, [pointerType, by, after]) => {
+          const at = window.mouseAt;
+          if (after) document.dispatchEvent(new PointerEvent("pointerup", { pointerType: after, bubbles: true }));
+          el.dispatchEvent(new PointerEvent("pointerover", { pointerType, bubbles: true, screenX: at.x + by, screenY: at.y }));
+        }, [pointerType, by, after]);
+      await away();
+      await page.evaluate(() => document.addEventListener("pointermove", (e) => (window.mouseAt = { x: e.screenX, y: e.screenY }), true));
+      await page.mouse.move(1260, 780);
+      await until("the mouse there", () => page.evaluate(() => Boolean(window.mouseAt)));
+      await page.keyboard.press("End");
+      await told("mouse", 0);
+      await rested();
+      check((await cards()) === 0, "someone coming under a mouse that did not move opens nothing");
+      await told("touch", 3);
+      await rested();
+      await told("mouse", 6, "touch");
+      await rested();
+      check((await cards()) === 0, "nor does a finger, or the mouse a browser makes of one");
+      await page.waitForTimeout(400); // lint-ok: a second since the finger is the rule itself
+      await told("mouse", 9);
+      await page.waitForSelector(card);
+      await page.keyboard.press("End");
+      await page.waitForSelector(card, { state: "detached" });
       await page.fill("#av-input", "");
       await page.setViewportSize({ width: 1280, height: 520 });
       await page.mouse.move(1270, 500);
