@@ -18,6 +18,7 @@ module Workspace.Review exposing
     , enterLeaves
     , goneElsewhere
     , gridPick
+    , idleOn
     , isBlank
     , key
     , line
@@ -898,8 +899,8 @@ dockIds : Cells { g | variant : Int, ask : W.Ask } -> Draft -> List String
 dockIds grid draft =
     case grid.ask of
         W.AsksLook ->
-            -- The note alone, and the tray's button once a note is written.
-            if trayRows grid draft == [] then
+            -- The note alone, and the tray's button once something is written.
+            if idleOn grid draft then
                 [ noteId ]
 
             else
@@ -980,9 +981,9 @@ variant to the next, and it is gone from a grid none of whose variants
 has two pages.
 
 Under a grid that asks only for a look there is the note and nothing to
-pick; the tray's button is there once a note is written (its room kept
-before, so the note's field never changes size), and until then nothing
-asks to be sent.
+pick; the tray's button is there once a note or a comment is written
+(its room kept before, so the note's field never changes size), and
+until then nothing asks to be sent.
 
 -}
 dock : { toMsg : Msg -> msg, openTray : Bool -> msg, trayOpen : Bool } -> Cells { g | variant : Int, page : Int, ask : W.Ask } -> Int -> Draft -> Html msg
@@ -993,7 +994,7 @@ dock cfg grid imageId draft =
 
         -- Nothing written on a look: the button is not there (its room is).
         idle =
-            look && count == 0
+            idleOn grid draft
 
         mark =
             markOf imageId draft
@@ -1124,6 +1125,16 @@ dock cfg grid imageId draft =
             , Html.span [ class "av-review-count", classList [ ( "is-zero", count == 0 ) ], A.attribute "aria-hidden" "true" ] [ Html.text (String.fromInt count) ]
             ]
         ]
+
+
+{-| A grid that asks only for a look, with nothing written on it: no
+note and no comment. Then the tray's button is not offered. A comment
+alone (its notes removed since) keeps the button: the tray is the only
+way back to it.
+-}
+idleOn : Cells { g | ask : W.Ask } -> Draft -> Bool
+idleOn grid draft =
+    grid.ask == W.AsksLook && trayRows grid draft == [] && String.trim draft.comment == ""
 
 
 {-| What the tray is called: "Your review", or "Your notes" of a grid that

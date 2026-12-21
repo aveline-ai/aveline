@@ -290,6 +290,24 @@ suite =
                             , Query.has [ text "Notes", text "1", attribute (Html.Attributes.attribute "aria-label" "Your notes: 1 note") ]
                             , Event.simulate Event.click >> Event.expect (Tray True)
                             ]
+            , test "a comment alone (its note removed since) keeps the way back to it" <|
+                \_ ->
+                    let
+                        left =
+                            apply [ Review.Note 14 "Low", Review.Comment "Good to go", Review.Clear (Review.Page 14) ]
+                    in
+                    Expect.all
+                        [ \_ -> Review.idleOn look left |> Expect.equal False
+                        , \_ -> Review.idleOn look Review.empty |> Expect.equal True
+                        , \_ -> Review.idleOn look (apply [ Review.Comment "   " ]) |> Expect.equal True
+                        , \_ -> Review.idleOn pick Review.empty |> Expect.equal False
+                        , \_ -> viewer look 14 False left |> Query.find [ id "av-viewer-tray" ] |> Query.hasNot [ class "is-idle" ]
+                        , \_ -> viewer look 14 False left |> Query.find [ id "av-viewer-tray" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Your notes: a comment") ]
+                        , \_ -> viewer look 14 False left |> Query.find [ id "av-viewer-tray" ] |> Event.simulate Event.click |> Event.expect (Tray True)
+                        , \_ -> Review.dockIds (at look 1 1) left |> Expect.equal [ Review.noteId, "av-viewer-tray" ]
+                        , \_ -> drawn (page look |> after [ Page.ReviewMsg 40 (Review.Note 14 "Low"), Page.ReviewMsg 40 (Review.Comment "Good to go"), Page.ReviewMsg 40 (Review.Clear (Review.Page 14)) ]) |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "a comment, not sent yet" ]
+                        ]
+                        ()
             , test "Tab walks the note, and the tray's button only once it is there" <|
                 \_ ->
                     Expect.all
@@ -412,6 +430,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> drawn model |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "1 note, not sent yet" ]
+                        , \_ -> model.reviewDrafts |> Dict.get 40 |> Maybe.map (.marks >> Dict.toList) |> Expect.equal (Just [ ( 14, { picked = False, note = "Low" } ) ])
                         , \_ -> drawn model |> Query.findAll [ class "is-picked" ] |> Query.count (Expect.equal 0)
                         , \_ -> drawn (model |> after [ Page.OpenImage 11 ]) |> Query.find [ id "av-viewer-map" ] |> Query.findAll [ class "is-picked" ] |> Query.count (Expect.equal 0)
                         ]
@@ -424,6 +443,8 @@ suite =
                     in
                     Expect.all
                         [ \_ -> drawn model |> Query.find [ id "av-review-line-40" ] |> Query.has [ text "Open one to look closer or leave a note" ]
+                        , \_ -> model.reviewDrafts |> Dict.member 40 |> Expect.equal False
+                        , \_ -> (page pick |> after [ stashed (Review.encodeDraft (apply [ Review.PickAll [ 11, 13 ] ])) ]).reviewDrafts |> Dict.get 40 |> Maybe.map (.marks >> Dict.keys) |> Expect.equal (Just [ 11, 13 ])
                         , \_ -> model |> after [ Page.ReviewMsg 40 Review.Send ] |> .reviewDrafts |> Dict.get 40 |> Maybe.map .sending |> Expect.notEqual (Just True)
                         ]
                         ()
