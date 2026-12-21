@@ -789,7 +789,10 @@ came live between two drops, the first one's read lost, does not count as
 here.) The same holds for a thread opened behind another tab, for a reaction to the
 reader's own words, and for the bell's panel, whose entries are marked once
 somebody sees them. What they write themselves the server reads as it is
-written, and all before it. A release and a doc have no such mark.
+written, and all before it. A release and a doc have no such mark. A page
+left while its pane glides down to a message just read has the glide end at
+once, on that message: its end, later, would have set the pane under what
+came since (`assets/js/workspace/workspace.js`).
 
 The older messages kept are read again after the newest page, a page at a
 time, each put in place as it comes: a card answered meanwhile says so, a

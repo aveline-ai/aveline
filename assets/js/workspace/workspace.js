@@ -352,24 +352,36 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   let gliding = 0;
   let glideEnd = null;
   let glideFrom = 0;
+  const settle = () => {
+    clearTimeout(glideEnd);
+    gliding = 0;
+    const now = pane();
+    if (!now) return;
+    // Above where the glide began, the reader went up meanwhile: leave
+    // them there, and say where they are.
+    if (now.scrollTop + 4 >= glideFrom) now.scrollTop = now.scrollHeight;
+    const at = nearBottom(now);
+    if (at !== lastAt) {
+      lastAt = at;
+      send({ type: "scrolled", payload: { at_bottom: at } });
+    }
+  };
   const glide = (el) => {
     if (!gliding) glideFrom = el.scrollTop;
     gliding = Date.now() + 700;
     clearTimeout(glideEnd);
-    glideEnd = setTimeout(() => {
-      gliding = 0;
-      const now = pane();
-      if (!now) return;
-      // Above where the glide began, the reader went up meanwhile: leave
-      // them there, and say where they are.
-      if (now.scrollTop + 4 >= glideFrom) now.scrollTop = now.scrollHeight;
-      const at = nearBottom(now);
-      if (at !== lastAt) {
-        lastAt = at;
-        send({ type: "scrolled", payload: { at_bottom: at } });
-      }
-    }, 720);
+    glideEnd = setTimeout(settle, 720);
   };
+  // The page is left in the middle of a glide: it ends now, on what was read.
+  // What comes after is under the pane (`Workspace.Reading`), and the glide's
+  // end, later, would have gone down past it. `leaves` counts, for a glide
+  // asked for but not begun.
+  let leaves = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden") return;
+    leaves += 1;
+    if (gliding) settle();
+  });
   document.addEventListener(
     "scroll",
     (event) => {
@@ -411,10 +423,18 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         );
       return;
     }
+    const asked = leaves;
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const now = pane();
         if (!now) return;
+        if (what === "smooth" && asked !== leaves) {
+          // The page was left before this was drawn. Still behind its tab
+          // (a browser that draws there): the bottom as it is now, at once.
+          // Back already: "return" says where the pane goes.
+          if (document.visibilityState === "hidden") now.scrollTop = now.scrollHeight;
+          return;
+        }
         if (what === "release" && held) {
           now.scrollTop = held.top + (now.scrollHeight - held.height);
           held = null;
