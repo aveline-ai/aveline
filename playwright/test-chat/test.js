@@ -394,7 +394,6 @@ async function lookWalk(reader, tag, { gridId, files, pickGridId, owner, agent, 
   check(!(await reader.locator("#av-viewer-tray").isVisible()), "with no note written nothing offers to send");
   const boxes = async () => (await box(reader, "#av-viewer-note")) + " " + (await box(reader, ".av-viewer-frame"));
   const before = await boxes();
-  await reader.locator("#av-viewer").focus().catch(() => 0);
   await reader.keyboard.press("p");
   await reader.keyboard.press("Shift+P");
   await reader.keyboard.press("ArrowDown");
