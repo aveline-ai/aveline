@@ -1908,7 +1908,7 @@ updatePage msg model =
         ViewerKey pressed ->
             case pressed of
                 Review.PickWhole ->
-                    case viewerCell model of
+                    case viewerPick model of
                         Just ( g, _ ) ->
                             update (ReviewMsg g.messageId (Review.pickAll g g.variant)) model
 
@@ -1916,7 +1916,7 @@ updatePage msg model =
                             ( model, Cmd.none, NoOut )
 
                 Review.TogglePick ->
-                    case viewerCell model of
+                    case viewerPick model of
                         Just ( g, imageId ) ->
                             update (ReviewMsg g.messageId (Review.Pick imageId)) model
 
@@ -2032,6 +2032,8 @@ updatePage msg model =
             let
                 next =
                     Review.update rmsg (reviewDraft gridId model)
+                        -- A pick on a grid that asks for none is not kept.
+                        |> Review.unpicked (reviewAsk gridId model)
                         |> (\d ->
                                 if Review.isBlank d then
                                     d
@@ -2174,7 +2176,7 @@ updatePage msg model =
             if refusal.code == "draft_sent" then
                 let
                     kept =
-                        Review.resent (reviewDraft gridId model)
+                        Review.resent (reviewAsk gridId model) (reviewDraft gridId model)
                 in
                 ( { model | reviewDrafts = Dict.insert gridId kept model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
                 , Cmd.batch [ stashReview model.me gridId kept, workspaceUnstash (Review.stashKey model.me gridId) ]
@@ -2708,7 +2710,7 @@ shownImages model =
                                             g.cells
                                                 |> List.filter (\c -> c.imageId == img.id)
                                                 |> List.head
-                                                |> Maybe.map (\c -> { messageId = m.id, variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page })
+                                                |> Maybe.map (\c -> { messageId = m.id, variants = g.variants, pages = g.pages, cells = g.cells, ask = g.ask, variant = c.variant, page = c.page })
                                         )
 
                             -- A grid's images in reading order: page by page, each page's variants.
@@ -2733,7 +2735,15 @@ shownImages model =
 -}
 reviewDraft : Int -> Model -> Review.Draft
 reviewDraft gridId model =
-    Dict.get gridId model.reviewDrafts |> Maybe.withDefault Review.empty
+    Dict.get gridId model.reviewDrafts |> Maybe.withDefault Review.empty |> Review.unpicked (reviewAsk gridId model)
+
+
+{-| What the grid on message `gridId` asks: a pick, unless it is on the
+page and says look.
+-}
+reviewAsk : Int -> Model -> W.Ask
+reviewAsk gridId model =
+    reviewGrid gridId model |> Maybe.map .ask |> Maybe.withDefault W.AsksPick
 
 
 {-| The grid on message `gridId` of the open thread, if it is on the page.
@@ -2774,6 +2784,22 @@ viewerCell model =
 
     else
         Nothing
+
+
+{-| The cell the viewer is on, where the reader may pick it: a grid that
+asks only for a look has none.
+-}
+viewerPick : Model -> Maybe ( Viewer.GridAt, Int )
+viewerPick model =
+    viewerCell model
+        |> Maybe.andThen
+            (\( g, imageId ) ->
+                if g.ask == W.AsksPick then
+                    Just ( g, imageId )
+
+                else
+                    Nothing
+            )
 
 
 {-| A draft kept in this browser as it is now: forgotten once it holds
@@ -3482,7 +3508,7 @@ incoming value model =
                                         else
                                             let
                                                 named =
-                                                    Review.goneElsewhere draft
+                                                    Review.goneElsewhere (reviewAsk gridId model) draft
                                             in
                                             ( { model | reviewDrafts = Dict.insert gridId named model.reviewDrafts, reviewIds = Dict.remove gridId model.reviewIds }
                                             , Cmd.batch [ stashReview model.me gridId named, workspaceUnstash (Review.stashKey model.me gridId) ]
@@ -4657,6 +4683,7 @@ subscriptions model =
                                 Viewer.key
                                     { reviewing = viewerCell model /= Nothing
                                     , tray = model.reviewTray
+                                    , picks = viewerPick model /= Nothing
                                     , grid = viewerOnGrid model
                                     , map = model.viewerMap
                                     , look = viewerLook model
@@ -6415,7 +6442,7 @@ reviewLine model gridId g =
             draft =
                 reviewDraft gridId model
         in
-        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } gridId (Review.tally g draft) ]
+        [ Review.line { open = ReviewOpen gridId False, resume = ReviewOpen gridId True } g.ask gridId (Review.tally g draft) ]
 
     else
         []
@@ -6427,7 +6454,10 @@ and the pages column stay in view as the table scrolls), each cell a
 thumbnail of fixed size (kept before it loads: nothing moves), a missing
 cell drawn empty. A thumbnail opens the viewer on its cell. For who may
 review it, each variant's name has its pick under it (`Review.gridPick`)
-and a picked page says so on its thumbnail.
+and a picked page says so on its thumbnail. A grid that asks only for a
+look (`W.AsksLook`) has no pick anywhere; with one variant its header is
+left out too (a name over a single column says nothing the message and
+the viewer's bar do not).
 -}
 gridView : Model -> Int -> W.Grid -> List Image -> List (Html Msg)
 gridView model gridId g images =
@@ -6438,7 +6468,7 @@ gridView model gridId g images =
         variantHead v name =
             Html.th [ class "av-grid-variant", A.scope "col" ]
                 [ Html.span [ class "av-grid-name" ] [ Html.text name ]
-                , if reviewing model then
+                , if reviewing model && g.ask == W.AsksPick then
                     Review.gridPick (ReviewMsg gridId) gridId g draft v
 
                   else
@@ -6452,13 +6482,17 @@ gridView model gridId g images =
                 |> Maybe.andThen (\c -> List.filter (\i -> i.id == c.imageId) images |> List.head)
     in
     [ Html.div [ class "av-grid-wrap" ]
-        [ Html.table [ class "av-grid" ]
-            [ Html.thead []
-                [ Html.tr []
-                    (Html.th [ class "av-grid-corner", A.scope "col" ] []
-                        :: List.indexedMap variantHead g.variants
-                    )
-                ]
+        [ Html.table [ class "av-grid", classList [ ( "is-look", g.ask == W.AsksLook ) ] ]
+            [ if g.ask == W.AsksLook && List.length g.variants < 2 then
+                Html.text ""
+
+              else
+                Html.thead []
+                    [ Html.tr []
+                        (Html.th [ class "av-grid-corner", A.scope "col" ] []
+                            :: List.indexedMap variantHead g.variants
+                        )
+                    ]
             , Html.tbody []
                 (List.indexedMap
                     (\p page ->

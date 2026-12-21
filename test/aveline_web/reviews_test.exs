@@ -138,7 +138,13 @@ defmodule AvelineWeb.ReviewsTest do
     test "the role recorded is the writer's at that moment: an owner's review says owner", %{a: a} do
       %{"message" => said} = review(a, a.owner, %{"comment" => "Neither yet."}) |> ok!()
       assert said["author"]["role"] == "owner"
-      assert said["review"] == %{"grid_message_id" => a.grid, "comment" => "Neither yet.", "items" => []}
+
+      assert said["review"] == %{
+               "grid_message_id" => a.grid,
+               "comment" => "Neither yet.",
+               "items" => [],
+               "ask" => "pick"
+             }
 
       assert said["body"] ==
                "Review of the mocks in message #{a.grid}\nComment (the reviewer's words, 1 line):\n> Neither yet."
@@ -188,6 +194,73 @@ defmodule AvelineWeb.ReviewsTest do
 
       %{"messages" => lines} = agent_get(a.ws, a.key, "/inbox?after=0") |> ok!()
       assert Enum.any?(lines, &(&1["id"] == said["id"]))
+    end
+  end
+
+  describe "a grid that asks only for a look" do
+    setup %{a: a} do
+      {grid, cell} = grid!(a.ws, a.key, a.thread, Map.put(@grid, "ask", "look"))
+      %{look: %{a | grid: grid, cell: cell}}
+    end
+
+    test "takes notes and a comment: one message whose words say nothing of picking, every item unpicked", %{look: s} do
+      before = counts()
+
+      %{"message" => said} =
+        review(s, s.member, %{
+          "items" => [%{"image_id" => s.cell.({1, 1}), "note" => "The x is hard to hit"}],
+          "comment" => "Good to go."
+        })
+        |> ok!()
+
+      assert counts() == Enum.zip_with(before, [1, 1, 1], &(&1 + &2))
+
+      assert said["body"] ==
+               "Notes on the pictures in message #{s.grid}\n" <>
+                 "1. cell: \"Bold\" / \"Settings\" | note: \"The x is hard to hit\"\n" <>
+                 "Comment (the reviewer's words, 1 line):\n> Good to go."
+
+      refute said["body"] =~ "picked"
+      assert %{"ask" => "look", "items" => [%{"picked" => false, "note" => "The x is hard to hit"}]} = said["review"]
+
+      # The agent's line: the same `review` shape as any, nothing picked.
+      %{"messages" => read} = agent_get(s.ws, s.key, "/threads/#{s.thread}") |> ok!()
+      line = Enum.find(read, &(&1["id"] == said["id"]))
+      assert Map.keys(line["review"]) |> Enum.sort() == ["comment", "grid_message_id", "items"]
+      assert Enum.map(line["review"]["items"], & &1["picked"]) == [false]
+      assert line["text"] == said["body"]
+    end
+
+    test "a pick is refused in words, whoever sends it and however, and nothing is written", %{look: s} do
+      one = s.cell.({0, 0})
+      before = counts()
+
+      rows = [
+        {%{"items" => [%{"image_id" => one, "picked" => true}]}, "Item 1: this grid asks for no pick. Send a note."},
+        {%{"items" => [%{"image_id" => one, "picked" => true, "note" => "And a note"}]},
+         "Item 1: this grid asks for no pick. Send a note."},
+        {%{
+           "items" => [%{"image_id" => one, "note" => "n"}, %{"image_id" => s.cell.({0, 1}), "picked" => true}],
+           "comment" => "c"
+         }, "Item 2: this grid asks for no pick. Send a note."},
+        {%{"items" => [%{"image_id" => one}]}, "Item 1: write a note."},
+        {%{}, "Write a note or a comment first."}
+      ]
+
+      for {body, sentence} <- rows, who <- [s.member, s.owner] do
+        assert review(s, who, body) |> answer() == invalid(sentence), inspect(body)
+      end
+
+      assert counts() == before
+    end
+
+    test "the pick grid beside it in the same thread takes picks as before", %{a: a, look: s} do
+      assert %{"message" => %{"review" => %{"ask" => "pick", "items" => [%{"picked" => true}]}}} =
+               review(a, a.member, %{"items" => [%{"image_id" => a.cell.({0, 0}), "picked" => true}]}) |> ok!()
+
+      # A pick grid's cell is no cell of the look grid, and the other way.
+      assert review(s, s.member, %{"items" => [%{"image_id" => a.cell.({0, 0}), "note" => "n"}]}) |> answer() ==
+               invalid("Item 1: that image is not a cell of this grid.")
     end
   end
 
@@ -638,7 +711,8 @@ defmodule AvelineWeb.ReviewsTest do
         items: [],
         comment: "Once.",
         draft_id: "draft-race-0001",
-        whole: []
+        whole: [],
+        ask: :pick
       }
 
       post = fn body -> fn -> {:ok, Aveline.Chat.Store.Messages.post(a.ws.scope, draft.(body))} end end
@@ -831,8 +905,10 @@ defmodule AvelineWeb.ReviewsTest do
       message = shown(a, said["id"])
       assert message["body"] == said["body"]
 
+      # What the grid asked went with it: a review reads as one of a pick grid.
       assert message["review"] == %{
                "grid_message_id" => nil,
+               "ask" => "pick",
                "comment" => "Calm.",
                "items" => [
                  %{
@@ -893,6 +969,7 @@ defmodule AvelineWeb.ReviewsTest do
         comment: nil,
         draft_id: nil,
         whole: [],
+        ask: :pick,
         items: [
           %Aveline.Chat.Reviews.Review.Item{
             variant: 0,

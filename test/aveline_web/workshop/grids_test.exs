@@ -91,6 +91,54 @@ defmodule AvelineWeb.Workshop.GridsTest do
     assert Repo.query!("SELECT count(*) FROM messages", []).rows == before
   end
 
+  test "a grid says what it asks: pick unless it says look, stored with the layout and read by people" do
+    owner = account("owner")
+    t = thread()
+    two = [%{"variant" => "Calm modern", "page" => "Start", "image" => 0}]
+
+    asks =
+      for {said, read} <- [{:none, "pick"}, {"pick", "pick"}, {"look", "look"}] do
+        grid = if said == :none, do: grid(two), else: Map.put(grid(two), "ask", said)
+        id = (grid_post(t, 1, grid) |> json_response(200))["message"]["id"]
+        [[stored]] = Repo.query!("SELECT ask FROM grids WHERE message_id = $1", [id]).rows
+        assert stored == read, inspect(said)
+        {id, read}
+      end
+
+    # The agent's own answer says a look was taken as one, and only then:
+    # a pick grid's line has no such field, as before.
+    for {said, field} <- [{"look", %{"ask" => "look"}}, {"pick", nil}] do
+      posted = grid_post(t, 1, Map.put(grid(two), "ask", said)) |> json_response(200)
+      assert posted["message"]["grid"] == field, said
+      assert Map.has_key?(posted["message"], "grid") == (said == "look")
+    end
+
+    lines = read(owner, t)["messages"]
+
+    for {id, ask} <- asks do
+      assert Enum.find(lines, &(&1["id"] == id))["grid"]["ask"] == ask
+    end
+
+    # A grid from before the column (and one an older release writes
+    # during a deploy) has none: it asks for a pick, as it always did.
+    {old, _} = hd(asks)
+    Repo.query!("UPDATE grids SET ask = NULL WHERE message_id = $1", [old])
+    assert Enum.find(read(owner, t)["messages"], &(&1["id"] == old))["grid"]["ask"] == "pick"
+
+    # Anything else is refused in words, and nothing is written.
+    before = Repo.query!("SELECT count(*) FROM messages", []).rows
+
+    for bad <- ["choose", "LOOK", "", 1, true, ["look"]] do
+      conn = grid_post(t, 1, Map.put(grid(two), "ask", bad))
+
+      assert json_response(conn, 422)["error"]["message"] ==
+               "A grid's ask is pick (people choose) or look (nothing to choose).",
+             inspect(bad)
+    end
+
+    assert Repo.query!("SELECT count(*) FROM messages", []).rows == before
+  end
+
   test "up to 24 images for a grid, ten without one" do
     t = thread()
 

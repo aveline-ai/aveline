@@ -48,11 +48,19 @@ became "Two ways", which is what it shows; its flags are as they were
 run), and what comes back. Checked against
 this repository (v2 at d6b3698), by reading, not by a run:
 
-- A review's words (`Review of the mocks in message <id>`, then
-  `<n>. picked|not picked | cell: "<variant>" / "<page>" | note:
-  "<note>"` or `no note`, then the comment's lines):
-  `Aveline.Chat.Reviews.Rules.words/1` and `item_line/2`
-  (`lib/aveline/chat/reviews/rules.ex`).
+- A review's words (`Review of the mocks in message <id>`; then, since
+  v23, a line for each variant picked whole, `<n>. picked | variant:
+  "<variant>" | all <k> pages`; then `<n>. picked|not picked | cell:
+  "<variant>" / "<page>" | note: "<note>"` or `no note` for every other
+  item; then the comment's lines): `Aveline.Chat.Reviews.Rules.words/1`,
+  `whole_line/2` and `item_line/2` (`lib/aveline/chat/reviews/rules.ex`).
+- A grid that only shows (`aveline send --look`, `"ask": "look"`; the
+  skill's "Say what the grid asks", added with the feature): the door's
+  check is `Aveline.Chat.Grids.Rules.check/2`, a pick sent for one is
+  refused by `Aveline.Chat.Reviews.Rules.check/3`, and its words
+  (`Notes on the pictures in message <id>`, then `<n>. cell:
+  "<variant>" / "<page>" | note: "<note>"`) are `words/1` and
+  `note_line/2` there.
 - The agent's line: the message's own kind (`text`), with `review:
   {grid_message_id, items: [{variant, page, variant_name, page_name,
   file_id, picked, note}], comment}` on that line only:

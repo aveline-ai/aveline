@@ -216,6 +216,14 @@ defmodule Aveline.ChatRefusalTest do
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Every image stands in one cell of the grid.\"}}"},
     {{:invalid, :grid, :cells_shape}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A grid's cells are a list.\"}}"},
+    {{:invalid, :grid, :ask}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A grid's ask is pick (people choose) or look (nothing to choose).\"}}"},
+    {{:invalid, :review, :nothing_said}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Write a note or a comment first.\"}}"},
+    {{:invalid, :review, {:item, 2, :no_pick}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2: this grid asks for no pick. Send a note.\"}}"},
+    {{:invalid, :review, {:item, 2, :unnoted}}, 422,
+     "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"Item 2: write a note.\"}}"},
     {{:invalid, :review, :shape}, 422,
      "{\"ok\":false,\"error\":{\"code\":\"validation_failed\",\"message\":\"A review is {items: [{image_id, picked?, note?}], comment?}.\"}}"},
     {{:invalid, :review, :empty}, 422,
@@ -364,6 +372,11 @@ defmodule Aveline.ChatRefusalTest do
   defp input_answer({:invalid, :form, _} = r), do: FormRules.check(form_input(r))
   defp input_answer({:invalid, :answers, _} = r), do: FormRules.check_answers(form(), answers_input(r))
   defp input_answer({:invalid, :grid, _} = r), do: grid_answer(r)
+
+  defp input_answer({:invalid, :review, look} = r)
+       when look in [:nothing_said, {:item, 2, :no_pick}, {:item, 2, :unnoted}],
+       do: ReviewRules.check(review_input(r), 40, Map.put(review_grid(), :ask, :look))
+
   defp input_answer({:invalid, :review, _} = r), do: ReviewRules.check(review_input(r), 40, review_grid())
 
   # ---------- Forms ----------
@@ -483,6 +496,7 @@ defmodule Aveline.ChatRefusalTest do
   defp grid_answer({:invalid, :grid, :cell_shape}), do: GridRules.check(grid(%{"cells" => ["x"]}), 1)
   defp grid_answer({:invalid, :grid, :uncovered}), do: GridRules.check(grid(), 2)
   defp grid_answer({:invalid, :grid, :cells_shape}), do: GridRules.check(grid(%{"cells" => "x"}), 1)
+  defp grid_answer({:invalid, :grid, :ask}), do: GridRules.check(grid(%{"ask" => "choose"}), 1)
 
   defp names_key(:variant), do: "variants"
   defp names_key(:page), do: "pages"
@@ -500,9 +514,16 @@ defmodule Aveline.ChatRefusalTest do
 
   defp picks(ids), do: %{"items" => for(id <- ids, do: %{"image_id" => id, "picked" => true})}
   defp second(item), do: %{"items" => [%{"image_id" => 100, "picked" => true}, item]}
+  defp noted(item), do: %{"items" => [%{"image_id" => 100, "note" => "This"}, item]}
 
   defp review_input({:invalid, :review, :shape}), do: "nope"
   defp review_input({:invalid, :review, :empty}), do: %{"items" => []}
+  defp review_input({:invalid, :review, :nothing_said}), do: %{"items" => []}
+
+  defp review_input({:invalid, :review, {:item, 2, :no_pick}}),
+    do: noted(%{"image_id" => 101, "picked" => true, "note" => "And this"})
+
+  defp review_input({:invalid, :review, {:item, 2, :unnoted}}), do: noted(%{"image_id" => 101})
   defp review_input({:invalid, :review, {:count, 24}}), do: picks(Enum.to_list(100..123) ++ [100])
 
   defp review_input({:invalid, :review, :too_long}),
@@ -615,6 +636,10 @@ defmodule Aveline.ChatRefusalTest do
         {:invalid, :grid, :cell_shape},
         {:invalid, :grid, :uncovered},
         {:invalid, :grid, :cells_shape},
+        {:invalid, :grid, :ask},
+        {:invalid, :review, :nothing_said},
+        {:invalid, :review, {:item, 2, :no_pick}},
+        {:invalid, :review, {:item, 2, :unnoted}},
         {:invalid, :review, :shape},
         {:invalid, :review, :empty},
         {:invalid, :review, {:count, 24}},

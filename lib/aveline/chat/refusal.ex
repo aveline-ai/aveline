@@ -52,13 +52,15 @@ defmodule Aveline.Chat.Refusal do
           | :cell_shape
           | :uncovered
           | :cells_shape
+          | :ask
 
   @type review_reason ::
           :shape
           | :empty
           | {:count, pos_integer()}
           | :too_long
-          | {:item, pos_integer(), :shape | :not_a_cell | :twice | :unmarked}
+          | :nothing_said
+          | {:item, pos_integer(), :shape | :not_a_cell | :twice | :unmarked | :no_pick | :unnoted}
           | {:item, pos_integer(), :note, line()}
           | {:comment, :not_words | :nul | :controls | {:too_long, pos_integer()}}
           | :draft_id
@@ -251,6 +253,7 @@ defmodule Aveline.Chat.Refusal do
   defp grid(:cell_shape), do: "A cell is {variant, page, image}."
   defp grid(:uncovered), do: "Every image stands in one cell of the grid."
   defp grid(:cells_shape), do: "A grid's cells are a list."
+  defp grid(:ask), do: "A grid's ask is pick (people choose) or look (nothing to choose)."
 
   # ---------- A grid's reviews ----------
 
@@ -267,6 +270,9 @@ defmodule Aveline.Chat.Refusal do
   defp review({:item, n, :not_a_cell}), do: "Item #{n}: that image is not a cell of this grid."
   defp review({:item, n, :twice}), do: "Item #{n}: that cell is already in the review."
   defp review({:item, n, :unmarked}), do: "Item #{n}: pick it or write a note."
+  defp review(:nothing_said), do: "Write a note or a comment first."
+  defp review({:item, n, :no_pick}), do: "Item #{n}: this grid asks for no pick. Send a note."
+  defp review({:item, n, :unnoted}), do: "Item #{n}: write a note."
   defp review({:item, n, :note, l}), do: line("Item #{n}'s note", l)
   defp review({:comment, :not_words}), do: "A comment is words."
   defp review({:comment, :nul}), do: "Plain text only."
