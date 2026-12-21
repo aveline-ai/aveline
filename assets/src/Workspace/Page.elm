@@ -3564,8 +3564,32 @@ incoming value model =
                                     else
                                         ( withFresh, Cmd.none, NoOut )
 
-                                ( Nothing, Just draft ) ->
-                                    ( { withFresh | reviewDrafts = Dict.insert gridId (Review.withId stashed.fresh draft) model.reviewDrafts }, Cmd.none, NoOut )
+                                ( Nothing, Just kept ) ->
+                                    let
+                                        -- As this grid reads it: one that
+                                        -- asks only for a look keeps no
+                                        -- pick, so a kept copy with picks
+                                        -- is written back without them,
+                                        -- and one of picks alone is
+                                        -- forgotten (`stashReview`).
+                                        draft =
+                                            Review.unpicked (reviewAsk gridId model) kept
+                                    in
+                                    ( { withFresh
+                                        | reviewDrafts =
+                                            if Review.isBlank draft then
+                                                model.reviewDrafts
+
+                                            else
+                                                Dict.insert gridId (Review.withId stashed.fresh draft) model.reviewDrafts
+                                      }
+                                    , if draft == kept then
+                                        Cmd.none
+
+                                      else
+                                        stashReview model.me gridId draft
+                                    , NoOut
+                                    )
 
                                 ( Nothing, Nothing ) ->
                                     ( withFresh, Cmd.none, NoOut )

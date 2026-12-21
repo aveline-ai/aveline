@@ -372,7 +372,7 @@ async function wholeWalk(reader, tag, { gridId, files, owner, agent, where }) {
 // shape with nothing picked and words that say neither picked nor not. A
 // pick sent anyway (another client) is refused, and the pick grid in the
 // same thread is as it was.
-async function lookWalk(reader, tag, { gridId, files, pickGridId, owner, agent, post, where }) {
+async function lookWalk(reader, tag, { gridId, files, pickGridId, owner, agent, post, where, me }) {
   const [, afterDesktop, , afterPhone] = files;
   const line = `#av-review-line-${gridId}`;
   const says = (words) => reader.waitForFunction(([sel, w]) => document.querySelector(sel)?.textContent === w, [line, words], { timeout: 8000 });
@@ -434,6 +434,36 @@ async function lookWalk(reader, tag, { gridId, files, pickGridId, owner, agent, 
       JSON.stringify({ grid_message_id: gridId, items: [{ variant: 1, page: 1, variant_name: "After", page_name: "Phone", file_id: afterPhone, picked: false, note: "The x is hard to hit" }], comment: null }),
     "and the same review shape as any, nothing picked",
   );
+
+  // A comment alone, its note removed since: the tray's button stays, the only way back to it.
+  await reader.click(`#av-thumb-${afterDesktop}`);
+  await reader.waitForSelector("#av-viewer-note");
+  await reader.fill("#av-viewer-note", "Soon gone");
+  await reader.locator("#av-viewer-note").blur();
+  await reader.click("#av-viewer-tray");
+  await reader.waitForSelector("#av-review-tray");
+  await reader.fill("#av-tray-comment", "Good to go.");
+  await reader.click(`#av-tray-clear-${afterDesktop}`);
+  await reader.click("#av-tray-x");
+  await reader.waitForSelector("#av-review-tray", { state: "detached" });
+  check((await reader.locator("#av-viewer-tray").isVisible()) && (await reader.getAttribute("#av-viewer-tray", "aria-label")) === "Your notes: a comment", "a comment left alone keeps the way back to the tray");
+  await reader.click("#av-viewer-tray");
+  await reader.waitForSelector("#av-review-tray");
+  check((await reader.inputValue("#av-tray-comment")) === "Good to go.", "which opens on it");
+  await reader.click("#av-tray-discard");
+  await reader.waitForSelector("#av-review-tray", { state: "detached" });
+  await reader.waitForFunction(() => getComputedStyle(document.querySelector("#av-viewer-tray")).visibility === "hidden");
+  check(true, "discarded, nothing offers to send again");
+  await reader.keyboard.press("Escape");
+  await reader.waitForSelector(".av-viewer", { state: "detached" });
+
+  // A kept draft of picks alone (an older copy, another program's) is forgotten by this browser.
+  const kept = `av-review-${me}-${gridId}`;
+  await reader.evaluate(([k, a]) => localStorage.setItem(k, JSON.stringify({ v: 1, marks: [{ image: a, picked: true, note: "" }], comment: "", id: "" })), [kept, afterDesktop]);
+  await reader.reload();
+  await reader.waitForSelector(line, { timeout: 8000 });
+  await reader.waitForFunction((k) => localStorage.getItem(k) === null, kept, { timeout: 8000 });
+  check((await reader.textContent(line)) === wayIn, "a kept draft of picks alone is forgotten: the key is cleared and the foot is the way in");
 
   // Another client sends a pick all the same.
   for (const [items, what] of [
@@ -1072,6 +1102,7 @@ async function run(browser, ownerWidth, memberWidth) {
     agent,
     post: (body) => papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${lookMessage.id}/review`, body),
     where,
+    me: memberId,
   });
 
   // Unread and the bell: the agent writes in another thread.

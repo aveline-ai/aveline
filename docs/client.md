@@ -1055,7 +1055,10 @@ nothing to choose, so nothing picks and nothing says "pick" or "review":
   (`Review.key`'s `picks`; the page takes no pick by a message either,
   `Review.unpicked`). The dock is one row at every width, so on a phone
   it is 60px, not 110 (`.av-viewer.has-review.is-look`);
-* **until a note is written nothing asks to be sent**: the tray's
+* **until a note or a comment is written nothing asks to be sent**
+  (`Review.idleOn`; a comment is written in the tray, so only after a
+  note, but one left alone by removing its notes keeps the button, the
+  only way back to it): the tray's
   button is not there (its room is kept, so the note's field never
   changes size; it is out of the tab order and of what is read out),
   the foot shows no draft, and nothing is kept in this browser. With a
@@ -1063,8 +1066,9 @@ nothing to choose, so nothing picks and nothing says "pick" or "review":
   notes" with **Send notes**, and the foot reads "1 note, not sent yet";
 * the draft holds notes alone, whatever this browser kept
   (`Review.unpicked`, applied wherever the page reads a draft): a kept
-  copy with picks in it comes back without them, and one of picks alone
-  is no draft. What is sent says `picked: false` on every item;
+  copy with picks in it comes back without them and is written back so,
+  and one of picks alone is no draft: its key is cleared from this
+  browser when the thread loads. What is sent says `picked: false` on every item;
 * sent, it is drawn under "Notes on the pictures" (`review.ask`), its
   rows with no Picked chip.
 
