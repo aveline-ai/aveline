@@ -243,14 +243,15 @@ async function main() {
     await until("one is read as it comes while he looks", async () => (await unread()) === 0);
     check(true, "they are read once he looks, and the next as it comes");
 
-    // ---- More than the pane holds: it is where he left it.
+    // ---- More than the pane holds: it is where he left it. He leaves while
+    // the pane still glides down to the last he saw: the glide ends there, and
+    // not later, under what came since.
+    await tell(`the last he saw ${id}`);
+    await shown(`the last he saw ${id}`);
     await tab(left, "hidden");
     const tall = (n) => `missed ${n} of ${id}\n${Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n")}`;
     for (let n = 1; n <= 6; n++) await tell(tall(n));
     await shown(`missed 6 of ${id}`);
-    await tab(left, "visible");
-    const jump = left.locator(".av-jump.is-on");
-    await jump.waitFor();
     const inPane = (text) =>
       left.locator("#av-log").evaluate((log, text) => {
         const all = [...log.querySelectorAll("*")].filter((e) => !e.children.length || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.includes(text)));
@@ -258,13 +259,17 @@ async function main() {
         const [a, b] = [el, log].map((e) => e.getBoundingClientRect());
         return a.top < b.bottom && a.bottom > b.top;
       }, text);
-    check((await jump.innerText()).trim() === "6 new messages" && (await inPane(`seen as it comes ${id}`)) && !(await inPane(`missed 6 of ${id}`)), "more than the pane holds: it is where he left it, what he saw last still there, the rest counted under it");
-    check((await unread()) === 6, "and unread");
+    // lint-ok: that the glide's end, 720 ms after it began, moves nothing has no moment of its own.
+    await left.waitForTimeout(1000);
+    check((await inPane(`the last he saw ${id}`)) && !(await inPane(`missed 6 of ${id}`)), "left as the pane glided down to the last he saw: it is there, and stays while more comes");
+    await tab(left, "visible");
+    const jump = left.locator(".av-jump.is-on");
+    await jump.waitFor();
+    check((await jump.innerText()).trim() === "6 new messages" && (await inPane(`the last he saw ${id}`)) && !(await inPane(`missed 6 of ${id}`)), "more than the pane holds: it is where he left it, what he saw last still there, the rest counted under it");
+    check((await unread()) === 6, "and unread, the one he saw as he left read");
     await jump.click();
     await until("they are read at the bottom", async () => (await unread()) === 0 && (await inPane(`missed 6 of ${id}`)));
     check(true, "until he goes down to them");
-    // lint-ok: the glide down ends after 720 ms with the pane set on the bottom, which nothing on the page says.
-    await left.waitForTimeout(1000);
     await tab(left, "hidden");
     await tell(`short ${id}`);
     await shown(`short ${id}`);

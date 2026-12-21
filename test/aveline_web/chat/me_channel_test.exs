@@ -38,7 +38,9 @@ defmodule AvelineWeb.Chat.MeChannelTest do
   end
 
   # What the channel says for `act`: the slugs named, or none. Its own timer
-  # may come first, so every hint of the act's is taken.
+  # may come first, so every hint of the act's is taken. Only its own: every
+  # channel of a test pushes to the test, and another's timer (400 ms at
+  # most after it heard) would else be taken for this one's.
   defp looks(channel, act) do
     act.()
 
@@ -47,14 +49,14 @@ defmodule AvelineWeb.Chat.MeChannelTest do
       :sys.get_state(channel.channel_pid)
     end
 
-    said([]) |> Enum.uniq()
+    said(channel.join_ref, []) |> Enum.uniq()
   end
 
-  defp said(slugs) do
+  defp said(ref, slugs) do
     receive do
-      %Phoenix.Socket.Message{event: "look", payload: payload} ->
+      %Phoenix.Socket.Message{event: "look", join_ref: ^ref, payload: payload} ->
         assert Map.keys(payload) == ["workspaces"]
-        said(slugs ++ payload["workspaces"])
+        said(ref, slugs ++ payload["workspaces"])
     after
       0 -> slugs
     end
