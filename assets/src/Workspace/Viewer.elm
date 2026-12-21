@@ -63,7 +63,7 @@ import Html.Events as E
 import Html.Keyed as Keyed
 import Json.Decode as D
 import Set exposing (Set)
-import Workspace.Api exposing (Image)
+import Workspace.Api as W exposing (Image)
 import Workspace.Icon as Icon
 import Workspace.Review as Review
 
@@ -88,6 +88,7 @@ type alias GridAt =
     , variants : List String
     , pages : List String
     , cells : List { variant : Int, page : Int, imageId : Int }
+    , ask : W.Ask
     , variant : Int
     , page : Int
     }
@@ -315,7 +316,7 @@ and never taken with Ctrl, Alt or the command key held:
     (it scrolls what has the focus), and are not taken twice.
 
 -}
-key : { reviewing : Bool, tray : Bool, grid : Bool, map : Bool, look : Maybe Look } -> Review.Pressed -> Key
+key : { reviewing : Bool, tray : Bool, picks : Bool, grid : Bool, map : Bool, look : Maybe Look } -> Review.Pressed -> Key
 key state pressed =
     let
         free =
@@ -341,7 +342,7 @@ key state pressed =
             else
                 NoKey
     in
-    case Review.key { reviewing = state.reviewing, tray = state.tray } pressed of
+    case Review.key { reviewing = state.reviewing, tray = state.tray, picks = state.picks } pressed of
         Review.Move 0 dy ->
             if state.grid then
                 Shared (Review.Move 0 dy)
@@ -628,7 +629,7 @@ view config =
                 ids =
                     tabIds
                         { own = current.grid |> Maybe.map gridControlIds |> Maybe.withDefault (controls config.at count)
-                        , dock = reviewing |> Maybe.map (.grid >> Review.dockIds) |> Maybe.withDefault []
+                        , dock = reviewing |> Maybe.map (\r -> Review.dockIds r.grid r.draft) |> Maybe.withDefault []
                         , toggles = differ
                         , scrolls = scrolls
                         , tray =
@@ -692,6 +693,7 @@ view config =
                 [ class "av-viewer"
                 , classList
                     (( "has-review", reviewing /= Nothing )
+                        :: ( "is-look", (reviewing |> Maybe.map (\r -> r.grid.ask)) == Just W.AsksLook )
                         :: ( "is-tray", trayOpen )
                         :: (current.grid |> Maybe.map nameRoom |> Maybe.withDefault [])
                     )

@@ -100,9 +100,9 @@ defmodule Aveline.Chat.Reviews.Store do
 
   @doc """
   The reviews these messages carry: `%{message_id => %{grid_message_id,
-  comment, items: [%{variant, page, variant_name, page_name, file_id,
+  comment, ask, items: [%{variant, page, variant_name, page_name, file_id,
   picked, note, image}]}}`. `grid_message_id` and an item's `file_id` are
-  nil once what they named is gone; `image` is the file's facts (`%{id,
+  nil once what they named is gone (`ask`, the grid's, is then `:pick`); `image` is the file's facts (`%{id,
   content_type, size, width, height, url}`, no bytes), nil with it.
   """
   @spec of_messages(Scope.t(), [integer()]) :: %{integer() => map()}
@@ -114,9 +114,10 @@ defmodule Aveline.Chat.Reviews.Store do
     rows =
       Store.run!(
         scope,
-        "SELECT r.message_id, r.grid_message_id, r.comment, i.variant, i.page, i.variant_name, i.page_name, " <>
+        "SELECT r.message_id, r.grid_message_id, r.comment, g.ask, i.variant, i.page, i.variant_name, i.page_name, " <>
           "i.file_id, i.picked, i.note, f.content_type, f.size, f.width, f.height " <>
           "FROM grid_reviews r " <>
+          "LEFT JOIN grids g ON g.workspace_id = r.workspace_id AND g.message_id = r.grid_message_id " <>
           "LEFT JOIN grid_review_items i ON i.workspace_id = r.workspace_id AND i.review_id = r.id " <>
           "LEFT JOIN files f ON f.workspace_id = i.workspace_id AND f.id = i.file_id " <>
           "WHERE r.workspace_id = $W AND r.message_id = ANY($1) ORDER BY r.message_id, i.position",
@@ -125,15 +126,24 @@ defmodule Aveline.Chat.Reviews.Store do
 
     rows
     |> Enum.group_by(&hd/1)
-    |> Map.new(fn {message_id, [[_, grid_message_id, comment | _] | _] = group} ->
-      {message_id, %{grid_message_id: grid_message_id, comment: comment, items: Enum.flat_map(group, &item(&1, base))}}
+    |> Map.new(fn {message_id, [[_, grid_message_id, comment, ask | _] | _] = group} ->
+      {message_id,
+       %{
+         grid_message_id: grid_message_id,
+         comment: comment,
+         ask: Aveline.Chat.Grids.Rules.ask(ask),
+         items: Enum.flat_map(group, &item(&1, base))
+       }}
     end)
   end
 
   # A review with no item joins to one row of nulls.
-  defp item([_, _, _, nil | _], _base), do: []
+  defp item([_, _, _, _, nil | _], _base), do: []
 
-  defp item([_, _, _, variant, page, variant_name, page_name, file_id, picked, note, type, size, width, height], base) do
+  defp item(
+         [_, _, _, _, variant, page, variant_name, page_name, file_id, picked, note, type, size, width, height],
+         base
+       ) do
     image =
       file_id &&
         %{id: file_id, content_type: type, size: size, width: width, height: height, url: base <> to_string(file_id)}

@@ -999,7 +999,7 @@ unchanged):
 | PageUp, Shift+Space | A screen up |
 | Home, End | Its top, its foot |
 | F | Fit or Full width, where the modes differ |
-| P | On a grid under review: picks the whole variant, or clears its picks (below, "Keys") |
+| P | On a grid under review that asks for a pick: picks the whole variant, or clears its picks (below, "Keys"); on one that asks only for a look, nothing |
 | Shift+P | There: picks just this page, or clears its pick |
 | Escape, Enter, Tab | Below, "Keys" |
 
@@ -1038,6 +1038,38 @@ draws it at a finger's size over the mock (`Page`'s `viewerMap`), and a
 tap on a cell (which goes there), one beside it, or Escape puts it back.
 The browser's Back closes the viewer, as it does with the tray open. On
 its side the small map stands left of the right arrow's column.
+
+**A grid that only shows** (`grid.ask`, `W.AsksLook`; docs/api.md, "Mock
+grids"): a before and an after, the pages of something built. There is
+nothing to choose, so nothing picks and nothing says "pick" or "review":
+
+* in the thread no pick stands under a variant's name
+  (`Page.gridView`), no thumbnail is ringed, and the foot's line is
+  "Open one to look closer or leave a note" (`Review.line`); with **one
+  variant** the header row is left out too: a name over a single column
+  says nothing the message and the viewer's bar do not, and the pages
+  name the rows. A pick grid of one variant keeps its header (its pick
+  is there);
+* in the viewer the dock is the note alone (`Review.dock`): no whole
+  variant, no "Just this page", and **P and Shift+P are no keys**
+  (`Review.key`'s `picks`; the page takes no pick by a message either,
+  `Review.unpicked`). The dock is one row at every width, so on a phone
+  it is 60px, not 110 (`.av-viewer.has-review.is-look`);
+* **until a note is written nothing asks to be sent**: the tray's
+  button is not there (its room is kept, so the note's field never
+  changes size; it is out of the tab order and of what is read out),
+  the foot shows no draft, and nothing is kept in this browser. With a
+  note the button reads "Notes" and their count, the tray is "Your
+  notes" with **Send notes**, and the foot reads "1 note, not sent yet";
+* the draft holds notes alone, whatever this browser kept
+  (`Review.unpicked`, applied wherever the page reads a draft): a kept
+  copy with picks in it comes back without them, and one of picks alone
+  is no draft. What is sent says `picked: false` on every item;
+* sent, it is drawn under "Notes on the pictures" (`review.ask`), its
+  rows with no Picked chip.
+
+Everything else (the note's field, the tray's comment, the kept draft
+and its id, the keys that are not P) is the review's, below.
 
 **A review of a grid.** A signed-in member picks whole variants, or
 single pages, and may note any page. **A variant picked whole is not

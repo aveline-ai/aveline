@@ -41,6 +41,7 @@ grid =
         , { variant = 0, page = 1, imageId = 13 }
         , { variant = 1, page = 1, imageId = 14 }
         ]
+    , ask = W.AsksPick
     }
 
 
@@ -52,6 +53,7 @@ holed =
     { variants = [ "Wide", "Once", "Gap", "Never" ]
     , pages = [ "One", "Two", "Three" ]
     , cells = List.map (\( v, p ) -> { variant = v, page = p, imageId = 100 + v * 10 + p }) [ ( 2, 2 ), ( 0, 2 ), ( 0, 0 ), ( 1, 1 ), ( 0, 1 ), ( 2, 0 ) ]
+    , ask = W.AsksPick
     }
 
 
@@ -92,7 +94,7 @@ shown =
 shownOf : W.Grid -> List Viewer.Shown
 shownOf g =
     List.map
-        (\c -> { image = image c.imageId, who = "Agent", words = "Mocks", grid = Just { messageId = 40, variants = g.variants, pages = g.pages, cells = g.cells, variant = c.variant, page = c.page } })
+        (\c -> { image = image c.imageId, who = "Agent", words = "Mocks", grid = Just { messageId = 40, variants = g.variants, pages = g.pages, cells = g.cells, ask = g.ask, variant = c.variant, page = c.page } })
         g.cells
 
 
@@ -142,6 +144,7 @@ review =
         , { variant = 1, page = 0, variantName = "Bold", pageName = "Home", image = Just (image 99), picked = False, note = Just "Too loud" }
         , { variant = 1, page = 1, variantName = "Bold", pageName = "Settings", image = Nothing, picked = True, note = Nothing }
         ]
+    , ask = W.AsksPick
     }
 
 
@@ -169,7 +172,7 @@ sentOn on said =
 
 key : Bool -> Bool -> String -> String -> Review.Key
 key reviewing tray pressed onTag =
-    Review.key { reviewing = reviewing, tray = tray } { key = pressed, tag = onTag, id = "", held = False, shift = False, composing = False, repeat = False }
+    Review.key { reviewing = reviewing, tray = tray, picks = True } { key = pressed, tag = onTag, id = "", held = False, shift = False, composing = False, repeat = False }
 
 
 message : Int -> W.Message
@@ -206,7 +209,7 @@ stashed gridId value =
 
 cell : W.Grid -> Int -> Int -> Viewer.GridAt
 cell g v p =
-    { messageId = 40, variants = g.variants, pages = g.pages, cells = g.cells, variant = v, page = p }
+    { messageId = 40, variants = g.variants, pages = g.pages, cells = g.cells, ask = g.ask, variant = v, page = p }
 
 
 {-| This browser's answer about a grid's kept draft: the draft and an id
@@ -560,7 +563,7 @@ suite =
                 \_ ->
                     let
                         held reviewing pressed =
-                            Review.key { reviewing = reviewing, tray = False } { key = pressed, tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False }
+                            Review.key { reviewing = reviewing, tray = False, picks = True } { key = pressed, tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False }
                     in
                     Expect.all
                         [ \_ -> held False "ArrowLeft" |> Expect.equal (Review.Move -1 0)
@@ -580,7 +583,7 @@ suite =
 
                         read fields =
                             D.decodeValue Review.pressedDecoder (event fields)
-                                |> Result.map (Review.key { reviewing = True, tray = False })
+                                |> Result.map (Review.key { reviewing = True, tray = False, picks = True })
 
                         leaves fields =
                             D.decodeValue Review.enterLeaves (event fields) |> Result.toMaybe
@@ -608,7 +611,7 @@ suite =
                         -- What the decoder reads: the tag, the id, the keys held, a held key's repeat.
                         , \_ ->
                             D.decodeValue Review.pressedDecoder (E.object [ ( "key", E.string "p" ), ( "repeat", E.bool True ) ])
-                                |> Result.map (\p -> ( p, Review.key { reviewing = True, tray = False } p ))
+                                |> Result.map (\p -> ( p, Review.key { reviewing = True, tray = False, picks = True } p ))
                                 |> Expect.equal (Ok ( { key = "p", tag = "", id = "", held = False, shift = False, composing = False, repeat = True }, Review.NoKey ))
                         , \_ ->
                             D.decodeValue Review.pressedDecoder (event [ ( "key", E.string "p" ), ( "metaKey", E.bool True ), ( "shiftKey", E.bool True ) ])
@@ -622,7 +625,7 @@ suite =
                 \_ ->
                     let
                         pressed shift letter tag tray =
-                            Review.key { reviewing = True, tray = tray } { key = letter, tag = tag, id = "", held = False, shift = shift, composing = False, repeat = False }
+                            Review.key { reviewing = True, tray = tray, picks = True } { key = letter, tag = tag, id = "", held = False, shift = shift, composing = False, repeat = False }
                     in
                     Expect.all
                         [ \_ -> pressed False "p" "DIV" False |> Expect.equal Review.PickWhole
@@ -633,16 +636,16 @@ suite =
                         -- Held down, it is one press; the arrows still repeat.
                         , \_ ->
                             [ ( False, "p" ), ( True, "P" ) ]
-                                |> List.map (\( shift, letter ) -> Review.key { reviewing = True, tray = False } { key = letter, tag = "DIV", id = "", held = False, shift = shift, composing = False, repeat = True })
+                                |> List.map (\( shift, letter ) -> Review.key { reviewing = True, tray = False, picks = True } { key = letter, tag = "DIV", id = "", held = False, shift = shift, composing = False, repeat = True })
                                 |> Expect.equal [ Review.NoKey, Review.NoKey ]
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "ArrowDown", tag = "DIV", id = "", held = False, shift = False, composing = False, repeat = True } |> Expect.equal (Review.Move 0 1)
+                        , \_ -> Review.key { reviewing = True, tray = False, picks = True } { key = "ArrowDown", tag = "DIV", id = "", held = False, shift = False, composing = False, repeat = True } |> Expect.equal (Review.Move 0 1)
 
                         -- Never while typing, nor under the tray.
                         , \_ -> pressed True "P" "TEXTAREA" False |> Expect.equal Review.NoKey
                         , \_ -> pressed True "P" "INPUT" False |> Expect.equal Review.NoKey
                         , \_ -> pressed False "p" "TEXTAREA" False |> Expect.equal Review.NoKey
                         , \_ -> pressed True "P" "DIV" True |> Expect.equal Review.NoKey
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "p", tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False, picks = True } { key = "p", tag = "DIV", id = "", held = True, shift = False, composing = False, repeat = False } |> Expect.equal Review.NoKey
                         ]
                         ()
             , test "a text field keeps its keys: P is a letter, the arrows move the caret; Escape (and Enter in the note) leaves the field, the words kept" <|
@@ -656,8 +659,8 @@ suite =
                         , \_ -> key True False "Enter" "INPUT" |> Expect.equal Review.LeaveField
 
                         -- The note field is one line though it is drawn as a text area; the comment's Enter is a line break.
-                        , \_ -> Review.key { reviewing = True, tray = False } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, shift = False, composing = False, repeat = False } |> Expect.equal Review.LeaveField
-                        , \_ -> Review.key { reviewing = True, tray = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, shift = False, composing = False, repeat = False } |> Expect.equal Review.NoKey
+                        , \_ -> Review.key { reviewing = True, tray = False, picks = True } { key = "Enter", tag = "TEXTAREA", id = Review.noteId, held = False, shift = False, composing = False, repeat = False } |> Expect.equal Review.LeaveField
+                        , \_ -> Review.key { reviewing = True, tray = True, picks = True } { key = "Enter", tag = "TEXTAREA", id = "av-tray-comment", held = False, shift = False, composing = False, repeat = False } |> Expect.equal Review.NoKey
                         , \_ -> key True True "Enter" "TEXTAREA" |> Expect.equal Review.NoKey
                         ]
                         ()
@@ -674,13 +677,13 @@ suite =
                 \_ ->
                     Expect.all
                         [ \_ ->
-                            Viewer.tabIds { own = Viewer.gridControlIds (cell holed 0 1), dock = Review.dockIds (cell holed 0 1), toggles = False, scrolls = False, tray = Nothing }
+                            Viewer.tabIds { own = Viewer.gridControlIds (cell holed 0 1), dock = Review.dockIds (cell holed 0 1) Review.empty, toggles = False, scrolls = False, tray = Nothing }
                                 |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-next", "av-viewer-up", "av-viewer-down", "av-viewer-whole", "av-viewer-pick", "av-viewer-note", "av-viewer-tray" ]
 
                         -- The one page of its variant: one pick, and nowhere up or down.
                         , \_ ->
                             Viewer.gridControlIds (cell holed 1 1)
-                                ++ Review.dockIds (cell holed 1 1)
+                                ++ Review.dockIds (cell holed 1 1) Review.empty
                                 |> Expect.equal [ "av-viewer-orig", "av-viewer-x", "av-viewer-prev", "av-viewer-next", "av-viewer-whole", "av-viewer-note", "av-viewer-tray" ]
                         , \_ -> Review.trayIds [] Review.empty |> Expect.equal [ "av-tray-x", "av-tray-comment" ]
                         , \_ ->
@@ -820,10 +823,10 @@ suite =
             [ test "under a grid, one line whose room is always kept: the way in, or the draft so far" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Query.has [ id "av-review-line-40", text "Pick one here, or open a mock to leave a note" ]
-                        , \_ -> Review.line { open = Tray False, resume = Tray True } 40 Nothing |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray False)
-                        , \_ -> Review.line { open = Tray False, resume = Tray True } 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Query.has [ id "av-review-line-40", class "is-draft", text "Review in progress: 2 picked, 1 note" ]
-                        , \_ -> Review.line { open = Tray False, resume = Tray True } 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray True)
+                        [ \_ -> Review.line { open = Tray False, resume = Tray True } W.AsksPick 40 Nothing |> Query.fromHtml |> Query.has [ id "av-review-line-40", text "Pick one here, or open a mock to leave a note" ]
+                        , \_ -> Review.line { open = Tray False, resume = Tray True } W.AsksPick 40 Nothing |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray False)
+                        , \_ -> Review.line { open = Tray False, resume = Tray True } W.AsksPick 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Query.has [ id "av-review-line-40", class "is-draft", text "Review in progress: 2 picked, 1 note" ]
+                        , \_ -> Review.line { open = Tray False, resume = Tray True } W.AsksPick 40 (Just "2 picked, 1 note") |> Query.fromHtml |> Event.simulate Event.click |> Event.expect (Tray True)
                         ]
                         ()
             , test "a sent review: the comment, then each item as a row with its names, the Picked chip and its note" <|
@@ -851,7 +854,7 @@ suite =
                             { variant = v, page = p, variantName = "V" ++ String.fromInt v, pageName = "P" ++ String.fromInt p, image = Just (image (10 * v + p)), picked = picked, note = note }
 
                         said =
-                            { gridMessageId = Just 40, comment = Nothing, items = [ of_ 1 1 True Nothing, of_ 0 0 True Nothing, of_ 0 1 True (Just "Nice"), of_ 0 2 True Nothing ] }
+                            { gridMessageId = Just 40, comment = Nothing, items = [ of_ 1 1 True Nothing, of_ 0 0 True Nothing, of_ 0 1 True (Just "Nice"), of_ 0 2 True Nothing ], ask = W.AsksPick }
 
                         rowsOf on =
                             sentOn on said |> Query.findAll [ class "av-review-row" ]
@@ -890,7 +893,7 @@ suite =
                         sent
             , test "a review with a comment alone draws no list; one whose grid is gone still draws" <|
                 \_ ->
-                    Review.message { open = \_ _ -> Nothing, itemId = identity } (Just grid) { gridMessageId = Nothing, comment = Just "Neither.", items = [] }
+                    Review.message { open = \_ _ -> Nothing, itemId = identity } (Just grid) { gridMessageId = Nothing, comment = Just "Neither.", items = [], ask = W.AsksPick }
                         |> Query.fromHtml
                         |> Expect.all
                             [ Query.has [ text "Neither." ]
@@ -911,6 +914,7 @@ suite =
                                         [ { variant = 0, page = 1, variantName = "Calm", pageName = "Settings", image = Just { id = 13, url = "/i/13", width = 4, height = 8 }, picked = True, note = Nothing }
                                         , { variant = 1, page = 0, variantName = "Bold", pageName = "Home", image = Nothing, picked = False, note = Just "Too loud" }
                                         ]
+                                    , ask = W.AsksPick
                                     }
                                 )
                             )
@@ -1183,7 +1187,7 @@ suite =
                                 m =
                                     message 50
                             in
-                            { m | author = W.Person { id = "u-ann", name = "Ann", role = Just "member" }, images = [], grid = Nothing, review = Just { gridMessageId = Just 40, comment = Nothing, items = [] } }
+                            { m | author = W.Person { id = "u-ann", name = "Ann", role = Just "member" }, images = [], grid = Nothing, review = Just { gridMessageId = Just 40, comment = Nothing, items = [], ask = W.AsksPick } }
                     in
                     Expect.all
                         [ \_ -> drafted |> after [ Page.ReviewMsg 40 Review.Discard ] |> (\m -> ( Dict.member 40 m.reviewDrafts, m.reviewTray, m.viewer )) |> Expect.equal ( False, False, Just 11 )

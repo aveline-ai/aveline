@@ -37,6 +37,7 @@ module Workspace.Review exposing
     , trayId
     , trayIds
     , trayRows
+    , unpicked
     , update
     , validId
     , wholeOf
@@ -60,6 +61,11 @@ pure: the draft and its changes, what is sent, the keys, and the views
 (the viewer's dock and tray, the grid's line in the thread, and a sent
 review as everyone reads it). A note and a comment are plain text,
 drawn as text: never Markdown, never HTML.
+
+A grid that asks only for a look (`W.AsksLook`: a before and an after,
+the pages of something built) has nothing to pick: its draft holds notes
+alone (`unpicked`), no control or key picks, nothing is asked for until
+a note is written, and its words say "notes", never "review" or "pick".
 
 -}
 
@@ -278,18 +284,60 @@ dropped: the draft stays exactly as the person has it, without the
 spent id (the page gives it a fresh one), and the tray's line says what
 happened. Send review is still there, and sends this one.
 -}
-resent : Draft -> Draft
-resent draft =
-    { draft | id = "", sending = False, error = Just "An earlier version of this review was already sent. Send review sends this one as a new review." }
+resent : W.Ask -> Draft -> Draft
+resent ask draft =
+    { draft
+        | id = ""
+        , sending = False
+        , error =
+            Just
+                (case ask of
+                    W.AsksPick ->
+                        "An earlier version of this review was already sent. Send review sends this one as a new review."
+
+                    W.AsksLook ->
+                        "An earlier version of these notes was already sent. Send notes sends these as new notes."
+                )
+    }
 
 
 {-| This draft's kept copy went from the browser while it is open here:
 another tab sent or discarded it. As `resent`: kept as it is, a fresh
 id, and a line that says so.
 -}
-goneElsewhere : Draft -> Draft
-goneElsewhere draft =
-    { draft | id = "", error = Just "This review was sent or discarded in another tab. Send review sends what is here as a new review." }
+goneElsewhere : W.Ask -> Draft -> Draft
+goneElsewhere ask draft =
+    { draft
+        | id = ""
+        , error =
+            Just
+                (case ask of
+                    W.AsksPick ->
+                        "This review was sent or discarded in another tab. Send review sends what is here as a new review."
+
+                    W.AsksLook ->
+                        "These notes were sent or discarded in another tab. Send notes sends what is here as new notes."
+                )
+    }
+
+
+{-| The draft as a grid that asks only for a look reads it: no cell is
+picked, whatever this browser kept or a key or a message said, and a cell
+left with no note is forgotten. A pick grid's draft is as it is.
+-}
+unpicked : W.Ask -> Draft -> Draft
+unpicked ask draft =
+    case ask of
+        W.AsksPick ->
+            draft
+
+        W.AsksLook ->
+            { draft
+                | marks =
+                    draft.marks
+                        |> Dict.map (\_ mark -> { mark | picked = False })
+                        |> Dict.filter (\_ mark -> mark.note /= "")
+            }
 
 
 oneLine : Char -> Char
@@ -708,14 +756,15 @@ down.
     (`pickAll`); Shift and P, just the open page. On a grid a person may
     review, under the same condition (in a field it is a letter). Shift
     is the key held, not the letter's case: Caps Lock changes nothing.
-    P held down is one press: its repeats do nothing.
+    P held down is one press: its repeats do nothing. On a grid that
+    asks only for a look (`picks` False) P is no key at all.
 
 Without a review (an image that is no grid's cell, or a reader who may
 not review) this is the viewer as it always was: Escape closes, the
 arrows move, with or without Ctrl, Alt or the command key held.
 
 -}
-key : { reviewing : Bool, tray : Bool } -> Pressed -> Key
+key : { reviewing : Bool, tray : Bool, picks : Bool } -> Pressed -> Key
 key state event =
     let
         inField =
@@ -774,7 +823,7 @@ key state event =
             move 0 1
 
         _ ->
-            if (pressed.key == "p" || pressed.key == "P") && state.reviewing && free && not pressed.repeat then
+            if (pressed.key == "p" || pressed.key == "P") && state.reviewing && state.picks && free && not pressed.repeat then
                 if pressed.shift then
                     TogglePick
 
@@ -845,15 +894,25 @@ enterLeaves =
 viewer's own. The one that picks just this page is there only where it
 does something else than the variant's (`aloneIn`).
 -}
-dockIds : Cells { g | variant : Int } -> List String
-dockIds grid =
-    wholeId
-        :: (if aloneIn grid then
-                [ noteId, "av-viewer-tray" ]
+dockIds : Cells { g | variant : Int, ask : W.Ask } -> Draft -> List String
+dockIds grid draft =
+    case grid.ask of
+        W.AsksLook ->
+            -- The note alone, and the tray's button once a note is written.
+            if trayRows grid draft == [] then
+                [ noteId ]
 
             else
-                [ pageId, noteId, "av-viewer-tray" ]
-           )
+                [ noteId, "av-viewer-tray" ]
+
+        W.AsksPick ->
+            wholeId
+                :: (if aloneIn grid then
+                        [ noteId, "av-viewer-tray" ]
+
+                    else
+                        [ pageId, noteId, "av-viewer-tray" ]
+                   )
 
 
 wholeId : String
@@ -919,10 +978,23 @@ room kept at zero). Where the variant has this page alone the second
 would do what the first does: its room is kept, so nothing moves from one
 variant to the next, and it is gone from a grid none of whose variants
 has two pages.
+
+Under a grid that asks only for a look there is the note and nothing to
+pick; the tray's button is there once a note is written (its room kept
+before, so the note's field never changes size), and until then nothing
+asks to be sent.
+
 -}
-dock : { toMsg : Msg -> msg, openTray : Bool -> msg, trayOpen : Bool } -> Cells { g | variant : Int, page : Int } -> Int -> Draft -> Html msg
+dock : { toMsg : Msg -> msg, openTray : Bool -> msg, trayOpen : Bool } -> Cells { g | variant : Int, page : Int, ask : W.Ask } -> Int -> Draft -> Html msg
 dock cfg grid imageId draft =
     let
+        look =
+            grid.ask == W.AsksLook
+
+        -- Nothing written on a look: the button is not there (its room is).
+        idle =
+            look && count == 0
+
         mark =
             markOf imageId draft
 
@@ -933,7 +1005,14 @@ dock cfg grid imageId draft =
             List.length (trayRows grid draft)
 
         said =
-            tally grid draft |> Maybe.withDefault "nothing marked yet"
+            tally grid draft
+                |> Maybe.withDefault
+                    (if look then
+                        "nothing written yet"
+
+                     else
+                        "nothing marked yet"
+                    )
 
         alone =
             aloneIn grid
@@ -941,9 +1020,13 @@ dock cfg grid imageId draft =
         onePagers =
             List.range 0 (List.length grid.variants - 1) |> List.all (\v -> List.length (variantCells grid v) < 2)
     in
-    Html.div [ class "av-viewer-dock" ]
-        [ wholeButton cfg.toMsg grid draft
-        , if onePagers then
+    Html.div [ class "av-viewer-dock", classList [ ( "is-look", look ) ] ]
+        [ if look then
+            Html.text ""
+
+          else
+            wholeButton cfg.toMsg grid draft
+        , if onePagers || look then
             Html.text ""
 
           else
@@ -1011,19 +1094,49 @@ dock cfg grid imageId draft =
                 []
             ]
         , Html.button
-            [ A.type_ "button"
-            , class "av-review-open"
-            , id "av-viewer-tray"
-            , A.attribute "aria-label" ("Your review: " ++ said)
-            , A.attribute "aria-expanded" (bool cfg.trayOpen)
-            , A.attribute "aria-controls" trayId
-            , A.attribute "data-tip" "Your review"
-            , E.onClick (cfg.openTray (not cfg.trayOpen))
-            ]
-            [ Html.span [ class "av-review-open-word" ] [ Html.text "Review" ]
+            ([ A.type_ "button"
+             , class "av-review-open"
+             , classList [ ( "is-idle", idle ) ]
+             , id "av-viewer-tray"
+             , A.attribute "aria-label" (yours grid.ask ++ ": " ++ said)
+             , A.attribute "aria-expanded" (bool cfg.trayOpen)
+             , A.attribute "aria-controls" trayId
+             ]
+                ++ (if idle then
+                        -- Never `disabled` (it would drop a focus it holds
+                        -- as the last note is cleared): out of the tab
+                        -- order and of what is read out.
+                        [ A.tabindex -1, A.attribute "aria-hidden" "true" ]
+
+                    else
+                        [ A.attribute "data-tip" (yours grid.ask), E.onClick (cfg.openTray (not cfg.trayOpen)) ]
+                   )
+            )
+            [ Html.span [ class "av-review-open-word" ]
+                [ Html.text
+                    (if look then
+                        "Notes"
+
+                     else
+                        "Review"
+                    )
+                ]
             , Html.span [ class "av-review-count", classList [ ( "is-zero", count == 0 ) ], A.attribute "aria-hidden" "true" ] [ Html.text (String.fromInt count) ]
             ]
         ]
+
+
+{-| What the tray is called: "Your review", or "Your notes" of a grid that
+asks only for a look.
+-}
+yours : W.Ask -> String
+yours ask =
+    case ask of
+        W.AsksPick ->
+            "Your review"
+
+        W.AsksLook ->
+            "Your notes"
 
 
 {-| The dock's large button: the variant's name in its words and under them
@@ -1130,15 +1243,22 @@ thing marked (`trayRows`: its thumbnail, "Variant, all 5 pages" or
 "Variant · Page", picked or not, the note; a tap goes to that cell, the
 cross clears it), one comment on the
 whole, and Discard and Send review. Its height is its own, whatever it
-lists, so its buttons never move.
+lists, so its buttons never move. Of a grid that asks only for a look it
+is "Your notes", lists the notes, and sends with Send notes.
 -}
 tray :
     { toMsg : Msg -> msg, openTray : Bool -> msg, go : Int -> msg, thumb : Int -> Maybe String }
-    -> Cells g
+    -> Cells { g | ask : W.Ask }
     -> Draft
     -> Html msg
 tray cfg grid draft =
     let
+        look =
+            grid.ask == W.AsksLook
+
+        title =
+            yours grid.ask
+
         listed =
             trayRows grid draft
 
@@ -1157,7 +1277,7 @@ tray cfg grid draft =
                     [ A.type_ "button"
                     , class "av-review-row-clear"
                     , id ("av-tray-clear-" ++ r.key)
-                    , A.attribute "aria-label" ("Remove " ++ r.name ++ " from your review")
+                    , A.attribute "aria-label" ("Remove " ++ r.name ++ " from " ++ String.toLower title)
                     , A.attribute "data-tip" "Remove"
                     , E.onClick (cfg.toMsg (Clear r.clears))
                     ]
@@ -1168,26 +1288,44 @@ tray cfg grid draft =
     Html.section
         [ class "av-review-tray"
         , id trayId
-        , A.attribute "aria-label" "Your review"
+        , A.attribute "aria-label" title
         , A.tabindex -1
         ]
         [ Html.div [ class "av-review-tray-head" ]
-            [ Html.h2 [ class "av-review-tray-title" ] [ Html.text "Your review" ]
+            [ Html.h2 [ class "av-review-tray-title" ] [ Html.text title ]
             , Html.p [ class "av-review-tray-tally", A.attribute "aria-live" "polite" ]
                 -- Not the comment: its field is in view here.
-                [ Html.text (tally grid { draft | comment = "" } |> Maybe.withDefault "Nothing marked yet") ]
+                [ Html.text
+                    (tally grid { draft | comment = "" }
+                        |> Maybe.withDefault
+                            (if look then
+                                "Nothing written yet"
+
+                             else
+                                "Nothing marked yet"
+                            )
+                    )
+                ]
             , Html.button
                 [ A.type_ "button"
                 , class "av-viewer-btn"
                 , id "av-tray-x"
-                , A.attribute "aria-label" "Close your review"
+                , A.attribute "aria-label" ("Close " ++ String.toLower title)
                 , A.attribute "data-tip" "Close"
                 , E.onClick (cfg.openTray False)
                 ]
                 [ Icon.icon "chevron-down" Icon.S24 ]
             ]
         , if listed == [] then
-            Html.p [ class "av-review-rows is-empty" ] [ Html.text "Pick a variant or a page, or write a note on one, and it is listed here." ]
+            Html.p [ class "av-review-rows is-empty" ]
+                [ Html.text
+                    (if look then
+                        "Write a note on a picture and it is listed here."
+
+                     else
+                        "Pick a variant or a page, or write a note on one, and it is listed here."
+                    )
+                ]
 
           else
             Keyed.ul [ class "av-review-rows" ] (List.map row listed)
@@ -1222,6 +1360,9 @@ tray cfg grid draft =
                 [ Html.text
                     (if draft.sending then
                         "Sending"
+
+                     else if look then
+                        "Send notes"
 
                      else
                         "Send review"
@@ -1325,10 +1466,12 @@ gridPick toMsg gridMessageId grid draft variant =
 
 {-| Under a grid in the thread, one quiet line whose room is always
 kept: "Review in progress: 1 variant picked, 1 note" while this browser holds a
-draft (it opens the viewer's tray), else the way in.
+draft (it opens the viewer's tray), else the way in. Under a grid that
+asks only for a look it says only what is true there: the way in names no
+pick, and notes written and not sent read "1 note, not sent yet".
 -}
-line : { open : msg, resume : msg } -> Int -> Maybe String -> Html msg
-line cfg gridMessageId said =
+line : { open : msg, resume : msg } -> W.Ask -> Int -> Maybe String -> Html msg
+line cfg ask gridMessageId said =
     case said of
         Just words ->
             Html.button
@@ -1337,7 +1480,18 @@ line cfg gridMessageId said =
                 , id ("av-review-line-" ++ String.fromInt gridMessageId)
                 , E.onClick cfg.resume
                 ]
-                [ Icon.icon "pencil" Icon.S12, Html.span [ class "av-review-line-words" ] [ Html.text ("Review in progress: " ++ words) ] ]
+                [ Icon.icon "pencil" Icon.S12
+                , Html.span [ class "av-review-line-words" ]
+                    [ Html.text
+                        (case ask of
+                            W.AsksPick ->
+                                "Review in progress: " ++ words
+
+                            W.AsksLook ->
+                                words ++ ", not sent yet"
+                        )
+                    ]
+                ]
 
         Nothing ->
             Html.button
@@ -1346,7 +1500,17 @@ line cfg gridMessageId said =
                 , id ("av-review-line-" ++ String.fromInt gridMessageId)
                 , E.onClick cfg.open
                 ]
-                [ Html.span [ class "av-review-line-words" ] [ Html.text "Pick one here, or open a mock to leave a note" ] ]
+                [ Html.span [ class "av-review-line-words" ]
+                    [ Html.text
+                        (case ask of
+                            W.AsksPick ->
+                                "Pick one here, or open a mock to leave a note"
+
+                            W.AsksLook ->
+                                "Open one to look closer or leave a note"
+                        )
+                    ]
+                ]
 
 
 {-| What a sent review shows, a row each: as the tray's (`trayRows`), a
@@ -1412,7 +1576,8 @@ sentRows grid review =
 
 {-| A sent review as everyone reads it: the comment if there is one,
 then its rows (`sentRows`: a thumbnail, the name, the Picked chip, the
-note). A row opens the viewer on its cell of the grid (`open`, given the
+note; "Notes on the pictures" over those of a grid that asked only for
+a look). A row opens the viewer on its cell of the grid (`open`, given the
 row's id for the focus to come back to; Nothing when the cell is not on
 the page: then the row is a link to the image); once the image is gone
 the row says so and is no control. The words are text, whatever they
@@ -1460,7 +1625,17 @@ message cfg grid review =
                 ]
     in
     Html.div [ class "av-review-msg" ]
-        ([ Html.p [ class "av-review-msg-head" ] [ Html.text "Review of the mocks" ] ]
+        ([ Html.p [ class "av-review-msg-head" ]
+            [ Html.text
+                (case review.ask of
+                    W.AsksPick ->
+                        "Review of the mocks"
+
+                    W.AsksLook ->
+                        "Notes on the pictures"
+                )
+            ]
+         ]
             ++ (case review.comment of
                     Just words ->
                         [ Html.p [ class "av-review-msg-comment" ] [ Html.text words ] ]

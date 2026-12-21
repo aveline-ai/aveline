@@ -8,6 +8,10 @@ defmodule Aveline.Chat.Reviews.Rules do
   A review rides on a person's text message (its words a plain copy,
   `words/1`, so an agent that knows nothing of reviews can act on it, and
   the bell, unread counts and the list treat it as the message it is).
+  A grid that asks only for a look (`ask: :look`) takes notes and a
+  comment and no pick: an item sent picked is refused, never dropped in
+  silence, and its words say nothing of picking (`words/1`).
+
   It has the authority of a message from that person and no more: it is
   never an approval, whatever was picked (only a card is). In its words
   the variant and page names are the grid author's, not the reviewer's:
@@ -18,6 +22,7 @@ defmodule Aveline.Chat.Reviews.Rules do
   that is not a review; more items than a grid has images; then each
   item in the order sent (its shape, an image that is no cell of this
   grid, a cell named twice, its note, an item neither picked nor noted);
+  of a grid that asks only for a look, the first item picked;
   the comment; the draft's id; a review that marks nothing and says
   nothing; words longer than a message may be (`Rules.max_text/0`
   characters, `Rules.max_text_bytes/0` bytes: the bound that also holds
@@ -67,8 +72,11 @@ defmodule Aveline.Chat.Reviews.Rules do
   """
   @spec check(term(), pos_integer(), Target.grid()) :: {:ok, Review.t()} | {:error, refusal()}
   def check(%{} = body, grid_message_id, grid) do
+    ask = Map.get(grid, :ask, :pick)
+
     with {:ok, raw} <- list(Map.get(body, "items")),
          {:ok, items} <- items(raw, grid),
+         :ok <- asked(ask, items),
          {:ok, comment} <- comment(Map.get(body, "comment")),
          {:ok, draft_id} <- draft_id(Map.get(body, "draft_id")),
          review = %Review{
@@ -76,7 +84,8 @@ defmodule Aveline.Chat.Reviews.Rules do
            items: items,
            comment: comment,
            draft_id: draft_id,
-           whole: whole(grid, items)
+           whole: whole(grid, items),
+           ask: ask
          },
          :ok <- said(review),
          :ok <- fits(review) do
@@ -102,6 +111,18 @@ defmodule Aveline.Chat.Reviews.Rules do
   end
 
   defp review(reason), do: {:error, {:invalid, :review, reason}}
+
+  # A grid that asks only for a look: no item is picked.
+  defp asked(:look, items) do
+    items
+    |> Enum.with_index(1)
+    |> Enum.find_value(:ok, fn
+      {%Item{picked: true}, n} -> review({:item, n, :no_pick})
+      _ -> nil
+    end)
+  end
+
+  defp asked(_pick, _items), do: :ok
 
   defp list(nil), do: {:ok, []}
 
@@ -131,7 +152,7 @@ defmodule Aveline.Chat.Reviews.Rules do
          {:ok, {variant, page, variant_name, page_name}} <- cell(grid, id, n),
          :ok <- once(earlier, id, n),
          {:ok, note} <- note(Map.get(raw, "note"), n),
-         :ok <- marked(picked, note, n) do
+         :ok <- marked(picked, note, n, Map.get(grid, :ask, :pick)) do
       {:ok,
        %Item{
          variant: variant,
@@ -183,8 +204,11 @@ defmodule Aveline.Chat.Reviews.Rules do
 
   defp note(_, n), do: review({:item, n, :note, :not_words})
 
-  defp marked(false, nil, n), do: review({:item, n, :unmarked})
-  defp marked(_picked, _note, _n), do: :ok
+  # An item says something: a pick or a note; of a grid that asks only
+  # for a look, a note (told as such: nothing there is to be picked).
+  defp marked(false, nil, n, :look), do: review({:item, n, :unnoted})
+  defp marked(false, nil, n, _pick), do: review({:item, n, :unmarked})
+  defp marked(_picked, _note, _n, _ask), do: :ok
 
   # What a comment may not hold: what `Aveline.Line` refuses in a name or
   # a note (the controls, a tab among them, the line and paragraph
@@ -221,6 +245,7 @@ defmodule Aveline.Chat.Reviews.Rules do
 
   defp draft_id(_), do: review(:draft_id)
 
+  defp said(%Review{items: [], comment: nil, ask: :look}), do: review(:nothing_said)
   defp said(%Review{items: [], comment: nil}), do: review(:empty)
   defp said(%Review{}), do: :ok
 
@@ -299,8 +324,22 @@ defmodule Aveline.Chat.Reviews.Rules do
   Read by that grammar beside the grid, the words give back exactly the
   picks, the notes and the comment. Alone they do not name the pages of
   a variant picked whole: the `review` field lists every cell.
+
+  Of a grid that asked only for a look (`ask: :look`) nothing was picked
+  or left unpicked, so the words say neither: another first line, and
+  each numbered line a `cell:` with its note and no mark. The comment is
+  as above.
+
+      Notes on the pictures in message 41
+      1. cell: "After" / "Phone" | note: "The x is hard to hit"
   """
   @spec words(Review.t()) :: String.t()
+  def words(%Review{grid_message_id: id, items: items, comment: comment, ask: :look}) do
+    head = "Notes on the pictures in message #{id}"
+    lines = items |> Enum.with_index(1) |> Enum.map(fn {item, n} -> note_line(n, item) end)
+    Enum.join([head | lines] ++ comment_lines(comment), "\n")
+  end
+
   def words(%Review{grid_message_id: id, items: items, comment: comment, whole: whole}) do
     head = "Review of the mocks in message #{id}"
     said = Enum.reject(items, &(&1.variant in whole and &1.note == nil))
@@ -328,6 +367,11 @@ defmodule Aveline.Chat.Reviews.Rules do
     said = if note, do: "note: " <> quoted(note), else: "no note"
     "#{n}. #{mark} | cell: #{quoted(v)} / #{quoted(p)} | #{said}"
   end
+
+  @doc "Item `n` of a grid that asked for a look: its number, the cell's names quoted, the note quoted."
+  @spec note_line(pos_integer(), Item.t()) :: String.t()
+  def note_line(n, %Item{variant_name: v, page_name: p, note: note}),
+    do: "#{n}. cell: #{quoted(v)} / #{quoted(p)} | note: #{quoted(note)}"
 
   @doc """
   Words between double quotes: a backslash doubled, a double quote after

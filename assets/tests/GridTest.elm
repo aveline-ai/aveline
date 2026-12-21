@@ -51,7 +51,7 @@ cells =
 
 at : Int -> Int -> Viewer.GridAt
 at v p =
-    { messageId = 40, variants = variants, pages = pages, cells = cells, variant = v, page = p }
+    { messageId = 40, variants = variants, pages = pages, cells = cells, ask = W.AsksPick, variant = v, page = p }
 
 
 image : Int -> W.Image
@@ -117,6 +117,7 @@ suite =
                         , variants = List.map (\_ -> "V") columns
                         , pages = List.map String.fromInt (List.range 0 11)
                         , cells = columns |> List.indexedMap (\i has -> List.map (\n -> { variant = i, page = n, imageId = 100 * i + n }) has) |> List.concat
+                        , ask = W.AsksPick
                         , variant = v
                         , page = p
                         }

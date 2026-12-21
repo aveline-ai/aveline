@@ -37,7 +37,12 @@ defmodule Aveline.ReviewsRulesTest do
   # The review `Rules.check/3` gives of @grid for these items: Calm is
   # whole once both its pages are picked; Bold has one page only.
   defp reviewed(items, comment, whole \\ []),
-    do: %Review{grid_message_id: 40, items: items, comment: comment, draft_id: nil, whole: whole}
+    do: %Review{grid_message_id: 40, items: items, comment: comment, draft_id: nil, whole: whole, ask: :pick}
+
+  # @grid as one that asks only for a look, and the review the rules give of it.
+  @look Map.put(@grid, :ask, :look)
+  defp looked(items, comment),
+    do: %Review{grid_message_id: 40, items: items, comment: comment, draft_id: nil, whole: [], ask: :look}
 
   defp refused(reason), do: {:error, {:invalid, :review, reason}}
 
@@ -238,6 +243,69 @@ defmodule Aveline.ReviewsRulesTest do
       for {body, reason} <- rows do
         assert Rules.check(body, 40, @grid) == refused(reason), inspect(body)
       end
+    end
+  end
+
+  describe "a grid that asks only for a look" do
+    test "takes notes and a comment, and nothing is whole whatever is sent" do
+      rows = [
+        {%{"items" => [%{"image_id" => 11, "note" => "Tall"}]}, looked([item(0, 0, 11, false, "Tall")], nil)},
+        # `picked: false` said aloud is the same as not said.
+        {%{"items" => [%{"image_id" => 13, "picked" => false, "note" => "x"}, %{"image_id" => 11, "note" => "y"}]},
+         looked([item(0, 1, 13, false, "x"), item(0, 0, 11, false, "y")], nil)},
+        {%{"comment" => "Looks right"}, looked([], "Looks right")},
+        {%{"items" => [%{"image_id" => 12, "note" => "n"}], "comment" => "c"},
+         looked([item(1, 0, 12, false, "n")], "c")}
+      ]
+
+      for {body, review} <- rows do
+        assert Rules.check(body, 40, @look) == {:ok, review}, inspect(body)
+      end
+    end
+
+    test "a pick is refused, never dropped: with a note or without, first or after another item" do
+      rows = [
+        {%{"items" => [%{"image_id" => 11, "picked" => true}]}, {:item, 1, :no_pick}},
+        {%{"items" => [%{"image_id" => 11, "picked" => true, "note" => "And a note"}]}, {:item, 1, :no_pick}},
+        {%{"items" => [%{"image_id" => 11, "note" => "n"}, %{"image_id" => 13, "picked" => true, "note" => "m"}]},
+         {:item, 2, :no_pick}},
+        # Every page of a variant picked: still a pick, and no variant is whole.
+        {%{"items" => [%{"image_id" => 11, "picked" => true}, %{"image_id" => 13, "picked" => true}]},
+         {:item, 1, :no_pick}},
+        # An item with neither is told to write a note, not to pick.
+        {%{"items" => [%{"image_id" => 11}]}, {:item, 1, :unnoted}},
+        {%{"items" => [%{"image_id" => 11, "note" => "n"}, %{"image_id" => 12, "note" => "  "}]}, {:item, 2, :unnoted}},
+        {%{}, :nothing_said},
+        {%{"items" => [], "comment" => " "}, :nothing_said},
+        # What any review is refused for comes first, as it does for a pick.
+        {%{"items" => [%{"image_id" => 99, "picked" => true}]}, {:item, 1, :not_a_cell}}
+      ]
+
+      for {body, reason} <- rows do
+        assert Rules.check(body, 40, @look) == refused(reason), inspect(body)
+      end
+    end
+
+    test "a grid that says nothing, or says pick, takes picks as it always did" do
+      body = %{"items" => [%{"image_id" => 11, "picked" => true}]}
+      assert {:ok, %Review{ask: :pick}} = Rules.check(body, 40, @grid)
+      assert {:ok, %Review{ask: :pick}} = Rules.check(body, 40, Map.put(@grid, :ask, :pick))
+    end
+
+    test "its words say neither picked nor not picked: the cell, the note, the comment" do
+      review = looked([item(0, 1, 13, false, "The x is \"small\""), item(1, 0, 12, false, "Good")], "Ship it.\nThanks")
+
+      assert Rules.words(review) ==
+               "Notes on the pictures in message 40\n" <>
+                 ~S(1. cell: "Calm" / "Settings" | note: "The x is \"small\"") <>
+                 "\n" <>
+                 ~S(2. cell: "Bold" / "Home" | note: "Good") <>
+                 "\nComment (the reviewer's words, 2 lines):\n> Ship it.\n> Thanks"
+
+      refute Rules.words(review) =~ "picked"
+
+      assert Rules.words(looked([], "Fine")) ==
+               "Notes on the pictures in message 40\nComment (the reviewer's words, 1 line):\n> Fine"
     end
   end
 
@@ -446,7 +514,7 @@ defmodule Aveline.ReviewsRulesTest do
 
   describe "the words an agent reads" do
     defp review_of(items, comment, whole \\ []),
-      do: %Review{grid_message_id: 41, items: items, comment: comment, draft_id: nil, whole: whole}
+      do: %Review{grid_message_id: 41, items: items, comment: comment, draft_id: nil, whole: whole, ask: :pick}
 
     defp named(variant, page, picked, note),
       do: %Item{variant: 0, page: 0, variant_name: variant, page_name: page, file_id: 11, picked: picked, note: note}

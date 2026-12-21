@@ -296,7 +296,10 @@ defmodule Aveline.Chat.Wire do
   def link_json(%{kind: kind, key: key, title: title}),
     do: object([{"kind", kind}, {"key", key}, {"title", title}])
 
-  @doc "`{variants, pages, cells: [{variant, page, image_id}]}`, or null."
+  @doc """
+  `{variants, pages, cells: [{variant, page, image_id}], ask}`, or null.
+  `ask` is `pick` or `look` (what the grid asks of who sees it).
+  """
   @spec grid_json(map() | nil) :: Jason.OrderedObject.t() | nil
   def grid_json(nil), do: nil
 
@@ -308,14 +311,15 @@ defmodule Aveline.Chat.Wire do
        Enum.map(
          g.cells,
          &object([{"variant", &1.variant}, {"page", &1.page}, {"image_id", &1.file_id}])
-       )}
+       )},
+      {"ask", Aveline.Chat.Grids.Rules.ask_word(Map.get(g, :ask, :pick))}
     ])
   end
 
   @doc """
   A person's review of a mock grid as people's client draws it
   (docs/api.md, "A review of a grid"): `{grid_message_id, comment, items:
-  [{variant, page, variant_name, page_name, image, picked, note}]}`; null
+  [{variant, page, variant_name, page_name, image, picked, note}], ask}`; null
   for a message that carries none. `grid_message_id` is null once the
   grid's message is gone, and an item's `image` (`{id, url, type, size,
   width, height}`) once its file is: the names and the note stay.
@@ -338,13 +342,16 @@ defmodule Aveline.Chat.Wire do
            {"picked", item.picked},
            {"note", item.note}
          ])
-       end)}
+       end)},
+      {"ask", Aveline.Chat.Grids.Rules.ask_word(Map.get(review, :ask, :pick))}
     ])
   end
 
   # A review for the agent: the structure beside the line's plain `text`
   # (docs/api.md, "A review of a grid"): each item's cell by index and by
   # name, its file's id (null once the file is gone), picked, the note.
+  # The same shape whatever the grid asked: of one that asked only for a
+  # look every item is `picked: false`, and the text's first line says so.
   defp agent_review_json(review) do
     object([
       {"grid_message_id", review.grid_message_id},
@@ -609,9 +616,18 @@ defmodule Aveline.Chat.Wire do
         {"at_ms", message.inserted_ms},
         {"ref", Map.get(message, :handover_ref)},
         {"agent", writer_json(message)}
-      ] ++ if(form, do: [{"form", form}], else: []) ++ review_field(Map.get(message, :review))
+      ] ++
+        if(form, do: [{"form", form}], else: []) ++
+        review_field(Map.get(message, :review)) ++ look_field(Map.get(message, :grid))
     )
   end
+
+  # Only a grid that asks for a look says so on its line (`grid: {ask:
+  # "look"}`): the agent that sent `ask` reads there that the server took
+  # it (one from before the field posts the grid as a pick and says
+  # nothing). A pick grid's line, as every other, is the bytes it was.
+  defp look_field(%{ask: :look}), do: [{"grid", object([{"ask", "look"}])}]
+  defp look_field(_), do: []
 
   # Only a review's line carries `review` (as only a form's carries
   # `form`): every other line is as it was, byte for byte.

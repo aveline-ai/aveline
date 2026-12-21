@@ -1,6 +1,7 @@
 module Workspace.Api exposing
     ( Activity
     , AgentRef
+    , Ask(..)
     , Author(..)
     , Card
     , DocEvent
@@ -222,12 +223,14 @@ type alias Message =
 
 
 {-| A person's review of a mock grid: the grid's message (Nothing once it
-is gone), the comment on the whole, and each cell marked.
+is gone), the comment on the whole, each cell marked, and what the grid
+asked (a pick once the grid is gone).
 -}
 type alias Review =
     { gridMessageId : Maybe Int
     , comment : Maybe String
     , items : List ReviewItem
+    , ask : Ask
     }
 
 
@@ -248,7 +251,7 @@ type alias ReviewItem =
 
 reviewDecoder : Decoder Review
 reviewDecoder =
-    D.map3 Review
+    D.map4 Review
         (D.oneOf [ D.field "grid_message_id" (D.nullable D.int), D.succeed Nothing ])
         (D.oneOf [ D.field "comment" (D.nullable D.string), D.succeed Nothing ])
         (D.field "items"
@@ -264,22 +267,53 @@ reviewDecoder =
                 )
             )
         )
+        askDecoder
+
+
+{-| What a grid asks of who sees it (docs/api.md, "Mock grids"): a pick
+among its variants, or only a look (a before and an after, the pages of
+something built: nothing to choose, notes welcome).
+-}
+type Ask
+    = AsksPick
+    | AsksLook
+
+
+{-| `ask` beside a grid's layout or a review: a look only where it says
+so. Left out (an older server) or anything else is a pick, as every grid
+was.
+-}
+askDecoder : Decoder Ask
+askDecoder =
+    D.oneOf
+        [ D.field "ask" D.string
+            |> D.map
+                (\word ->
+                    if word == "look" then
+                        AsksLook
+
+                    else
+                        AsksPick
+                )
+        , D.succeed AsksPick
+        ]
 
 
 {-| A message's images as a grid: the variants (columns), the pages
-(rows) and the image in each cell (by index into the two; a cell may be
-missing).
+(rows), the image in each cell (by index into the two; a cell may be
+missing), and what it asks.
 -}
 type alias Grid =
     { variants : List String
     , pages : List String
     , cells : List { variant : Int, page : Int, imageId : Int }
+    , ask : Ask
     }
 
 
 gridDecoder : Decoder Grid
 gridDecoder =
-    D.map3 Grid
+    D.map4 Grid
         (D.field "variants" (D.list D.string))
         (D.field "pages" (D.list D.string))
         (D.field "cells"
@@ -291,6 +325,7 @@ gridDecoder =
                 )
             )
         )
+        askDecoder
 
 
 {-| An agent's questions: each a short header, the question, 2 to 4

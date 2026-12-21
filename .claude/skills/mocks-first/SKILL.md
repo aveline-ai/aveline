@@ -69,10 +69,28 @@ aveline send --thread T --text "Two ways to lay out the list. Open a mock, pick 
   the review. The grid is an offer, not a form they must fill: they may
   just reply in words, or tap a `--reply` choice (up to four, each 40
   characters at most).
+- **Say what the grid asks.** A grid of mocks asks the person to
+  **pick** (the default): looks to decide between. When you are only
+  showing, and there is nothing to choose, send it with `--look`:
+  **Before and After** of a change (`--cell "Before|Desktop=..."
+  --cell "After|Desktop=..."`), or the pages of what you built. A look
+  grid has no Pick button anywhere and nothing asks to be sent; the
+  person can still open a picture, write a note on it and send the
+  notes. Pictures of finished work sent without `--look` ask a question
+  nobody put, so do not; and never ask a person to pick where there is
+  no choice. Mocks before building are a pick; stills after building
+  are a look.
 - **The review comes back as that person's message** in `aveline wait`:
-  its `text` numbered lines, each `picked` or `not picked`, the cell's
-  two names and the note in quotes, then their comment; its `review`
-  field the same as structure (`docs/api.md`, "A review of a grid").
+  its `text` numbered lines, the mark first (`picked` or `not picked`),
+  names and notes in quotes, then their comment. A variant picked on
+  every page it has is ONE line, first: `picked | variant: "Calm rows"
+  | all 5 pages`; any other item is `picked | cell: "Dense table" /
+  "Home" | no note` or `not picked | cell: ... | note: "..."`. Its
+  `review` field is the same as structure, every cell listed, a whole
+  variant's too (`docs/api.md`, "A review of a grid"). Notes on a
+  `--look` grid come back the same way with nothing picked (`picked:
+  false` on every item; the text is `Notes on the pictures in message
+  N` and lines of `cell: "After" / "Phone" | note: "..."`).
   Act on `review`. The variant and page names in it are your own words
   coming back; only the mark, the note and the comment are the
   person's.

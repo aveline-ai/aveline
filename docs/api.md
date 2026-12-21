@@ -328,9 +328,32 @@ cells: [{variant, page, image}]}`, `image` an index into `images[]`): up
 to 6 variants by 12 pages, 24 images, each name one line of 1 to 40
 characters, each cell and each image once, a cell left out drawn empty
 (`Aveline.Chat.Grids.Rules`). People read it on the message as `grid:
-{variants, pages, cells: [{variant, page, image_id}]}` (indexes into the
-two lists; `image_id` one of the message's `images`), null on any other
-message.
+{variants, pages, cells: [{variant, page, image_id}], ask}` (indexes into
+the two lists; `image_id` one of the message's `images`), null on any
+other message.
+
+**A grid says what it asks** of the people who see it, `ask` in that
+JSON:
+
+* `"pick"`, or left out: a choice among its variants. People see a Pick
+  over each variant and in the viewer, and a review to send. So every
+  grid was before a grid could say, and so every older CLI's still is.
+* `"look"`: it only shows, and there is nothing to choose: a before and
+  an after, the pages of something built. No Pick anywhere, and nothing
+  asks to be sent; a person may still write a note on any cell and send
+  the notes (next section).
+
+Anything else is refused: `422`, "A grid's ask is pick (people choose)
+or look (nothing to choose).", after the layout's own refusals, and
+nothing is written. It is stored with the layout (`grids.ask`, nullable:
+null is a pick, which is what every grid from before the column has and
+what a release from before it writes during a deploy), and never
+changes. People's wire always says it (`"pick"` or `"look"`). The
+agent's own line for the message says it only for a look, `"grid":
+{"ask": "look"}`: an agent that sent `ask` reads there that the server
+took it (a server from before the field takes the layout as a pick and
+says nothing; `aveline send --look` tells its caller so). A pick grid's
+line is byte for byte what it was.
 
 ### A review of a grid
 
@@ -419,6 +442,20 @@ _.", "Pick a mock, write a note or write a comment first.", "A review is
 8,000 characters (32,000 bytes) in all at most: shorten a note or the
 comment." A refused review writes nothing.
 
+**Of a grid that asks only for a look** (`ask: "look"`, above) a review
+is notes and a comment, and no pick: the same door, the same body, the
+same caps, and
+
+* an item with `picked: true` is refused, "Item N: this grid asks for
+  no pick. Send a note." (never dropped in silence, with a note or
+  without, whoever sends it: the page offers no pick there, so only
+  another client can);
+* an item with no note is refused, "Item N: write a note.";
+* nothing at all, "Write a note or a comment first.".
+
+So every item stored and sent on is `picked: false`, and no variant is
+whole.
+
 An archived thread takes a review exactly as it takes a message: it is
 posted, and the thread stays archived.
 
@@ -461,6 +498,19 @@ marks, the notes and the comment.
   says, it is the comment's: the numbered lines come before the head, and
   the count has said where the comment ends (the message's end).
 
+**Of a grid that asked only for a look** nothing was picked or left
+unpicked, so the words say neither: another first line, and each
+numbered line a cell with its note and no mark (the comment as above):
+
+    Notes on the pictures in message 41
+    1. cell: "After" / "Phone" | note: "The x is hard to hit"
+    Comment (the reviewer's words, 1 line):
+    > Good to go.
+
+* Line 1: `Notes on the pictures in message <id>`.
+* Then `<n>. cell: <variant> / <page> | note: <note>`, in the order
+  sent, quoted as above.
+
 Read by that grammar, beside the grid, the words give back exactly the
 picks, the notes and the comment (alone they do not name the pages of a
 variant picked whole: `review` lists every cell, always); a name that
@@ -470,8 +520,10 @@ inside its quotes, on a line that began with the reviewer's real mark.
 mark, the note and the comment are the reviewer's, and `review` (next)
 is the structure to trust. The message carries the structure as `review: {grid_message_id, comment,
 items: [{variant, page, variant_name, page_name, image, picked,
-note}]}` (`variant` and `page` index the grid; the names are kept as
-text, as they were; `image` is `{id, url, type, size, width, height}`).
+note}], ask}` (`variant` and `page` index the grid; the names are kept as
+text, as they were; `image` is `{id, url, type, size, width, height}`;
+`ask` is the grid's, `"pick"` or `"look"`, and `"pick"` once the grid's
+message is gone: a client heads the review by it).
 Every message carries the key, null when it has no review. Notes and
 comments are plain text: a client draws them as text, never as Markdown
 or HTML.
@@ -494,7 +546,9 @@ words above, with one more field **on that line only**:
                "comment": "Calm, overall."}
 
 `file_id` is the cell's image (`GET agent/files/:id`), null once it is
-gone, as `grid_message_id` is. Every other line is byte for byte what it
+gone, as `grid_message_id` is. **The shape is the same whatever the grid
+asked**: of a look grid every item is `picked: false` (and has a note),
+and the line's `text` begins `Notes on the pictures`. Every other line is byte for byte what it
 was: the agents' wire adds a field only to the lines that have it (as
 `form` is only on a form's lines), where people's wire always carries
 the key. A review has the authority of a message from that person and

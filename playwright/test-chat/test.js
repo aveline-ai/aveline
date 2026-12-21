@@ -365,6 +365,90 @@ async function wholeWalk(reader, tag, { gridId, files, owner, agent, where }) {
   check(true, "which opens on its first page, and takes the focus back");
 }
 
+// A grid that asks only for a look (docs/client.md, "A grid that only
+// shows"): a before and an after. Nothing picks: no control in the thread
+// or the viewer, no key. Until a note is written nothing asks to be sent;
+// a note written is sent as notes, and the agent reads the same `review`
+// shape with nothing picked and words that say neither picked nor not. A
+// pick sent anyway (another client) is refused, and the pick grid in the
+// same thread is as it was.
+async function lookWalk(reader, tag, { gridId, files, pickGridId, owner, agent, post, where }) {
+  const [, afterDesktop, , afterPhone] = files;
+  const line = `#av-review-line-${gridId}`;
+  const says = (words) => reader.waitForFunction(([sel, w]) => document.querySelector(sel)?.textContent === w, [line, words], { timeout: 8000 });
+  const table = `.av-grid:has(#av-thumb-${afterDesktop})`;
+  const wayIn = "Open one to look closer or leave a note";
+
+  await reader.waitForSelector(line, { timeout: 8000 });
+  check((await reader.textContent(line)) === wayIn, "a look grid's foot says only what is true of it");
+  check((await reader.locator(`${table} .av-grid-pick`).count()) === 0 && (await reader.locator(`${table} .av-grid-name`).count()) === 2, "no pick stands over its variants' names");
+  check((await reader.locator(`#av-grid-pick-${pickGridId}-0`).count()) === 1, "the pick grid above it keeps its picks");
+  check(!/pick/i.test(await reader.locator(`[data-msg-id="${gridId}"]`).innerText()), "and its card says nothing of picking");
+  await reader.locator(line).scrollIntoViewIfNeeded();
+  await shoot(reader, `${tag}-09h-look-card`);
+
+  await reader.click(`#av-thumb-${afterDesktop}`);
+  await reader.waitForSelector("#av-viewer-note");
+  await where(reader, "After \u00b7 Desktop");
+  check((await reader.locator("#av-viewer-whole, #av-viewer-pick, .av-viewer-dock .av-pick-circle").count()) === 0, "in the viewer there is the note and no pick");
+  check(!(await reader.locator("#av-viewer-tray").isVisible()), "with no note written nothing offers to send");
+  const boxes = async () => (await box(reader, "#av-viewer-note")) + " " + (await box(reader, ".av-viewer-frame"));
+  const before = await boxes();
+  await reader.locator("#av-viewer").focus().catch(() => 0);
+  await reader.keyboard.press("p");
+  await reader.keyboard.press("Shift+P");
+  await reader.keyboard.press("ArrowDown");
+  await where(reader, "After \u00b7 Phone");
+  check((await reader.locator(".av-viewer-map-cell.is-picked, .av-viewer-map-cell.is-whole").count()) === 0, "P and Shift+P pick nothing there (the arrows still move)");
+  check((await reader.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-review-")).length)) === 0, "and leave no draft");
+  await reader.fill("#av-viewer-note", "The x is hard to hit");
+  await reader.locator("#av-viewer-note").blur();
+  await reader.waitForFunction(() => getComputedStyle(document.querySelector("#av-viewer-tray")).visibility === "visible");
+  check((await boxes()) === before, "a note written brings the tray's button, and nothing moves");
+  check((await reader.locator(".av-viewer-map-cell.has-note").count()) === 1, "the mini-map marks the note");
+  await shoot(reader, `${tag}-09i-look-note`);
+  await reader.keyboard.press("Escape");
+  await reader.waitForSelector(".av-viewer", { state: "detached" });
+  await says("1 note, not sent yet");
+  check(true, "with the viewer closed the foot says a note is not sent yet");
+  await reader.click(line);
+  await reader.waitForSelector("#av-review-tray");
+  check((await reader.textContent(".av-review-tray-title")) === "Your notes" && (await reader.textContent("#av-tray-send")) === "Send notes", "the tray is Your notes, and sends with Send notes");
+  check(!/pick|review/i.test(await reader.locator("#av-review-tray").innerText()), "with no word of a pick or a review");
+  await shoot(reader, `${tag}-09j-look-tray`);
+  await reader.click("#av-tray-send");
+  const sent = `.av-review-msg:has-text("Notes on the pictures")`;
+  for (const [p, name] of [[reader, "member"], [owner, "owner"]]) {
+    await p.waitForSelector(sent, { timeout: 8000 });
+    const words = await p.locator(sent).innerText();
+    check(/After \u00b7 Phone/.test(words) && /The x is hard to hit/.test(words) && !/Picked/.test(words), `the notes land on the ${name}'s page, with no Picked mark`);
+  }
+  await reader.waitForSelector(".av-viewer", { state: "detached" });
+  await says(wayIn);
+  check(true, "sent, the foot is the way in again");
+  await shoot(reader, `${tag}-09k-look-sent`);
+
+  const heard = (await agent("GET", "/inbox?after=0")).messages.filter((m) => m.review && m.review.grid_message_id === gridId);
+  check(heard.length === 1 && heard[0].text === `Notes on the pictures in message ${gridId}\n1. cell: "After" / "Phone" | note: "The x is hard to hit"`, "the agent reads the notes in words that say neither picked nor not picked");
+  check(
+    JSON.stringify(heard[0].review) ===
+      JSON.stringify({ grid_message_id: gridId, items: [{ variant: 1, page: 1, variant_name: "After", page_name: "Phone", file_id: afterPhone, picked: false, note: "The x is hard to hit" }], comment: null }),
+    "and the same review shape as any, nothing picked",
+  );
+
+  // Another client sends a pick all the same.
+  for (const [items, what] of [
+    [[{ image_id: afterDesktop, picked: true }], "a pick"],
+    [[{ image_id: afterDesktop, picked: true, note: "And a note" }], "a pick with a note"],
+    [[{ image_id: afterDesktop, note: "Fine" }, { image_id: afterPhone, picked: true }], "a pick after a note"],
+  ]) {
+    const res = await post({ items });
+    check(res.status === 422 && /this grid asks for no pick/.test(res.body), `${what} sent for a look grid is refused in words`);
+  }
+  const still = (await agent("GET", "/inbox?after=0")).messages.filter((m) => m.review && m.review.grid_message_id === gridId);
+  check(still.length === 1 && (await owner.locator(sent).count()) === 1, "and nothing of it is written or shown");
+}
+
 // A long cell of a grid under review: it scrolls over the dock, which
 // stays put; its ends stand clear of the grid's arrows and map; Up and
 // Down are still the grid's. `ids`: the long cell, and a longish one (780
@@ -957,6 +1041,39 @@ async function run(browser, ownerWidth, memberWidth) {
     [await pageShot(browser, ...long), await pageShot(browser, 780, 2200)],
   );
   await longCellWalk(reviewer, tag, cellIds);
+
+  // A grid that asks only for a look: a before and an after.
+  const lookRes = await fetch(`${base}/api/workspaces/${wa.slug}/agent/messages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}` },
+    body: (() => {
+      const form = new FormData();
+      form.set("thread_id", String(threadId));
+      form.set("text", "Built, not shipped: before and after.");
+      const cells = [["Before", "Desktop"], ["After", "Desktop"], ["Before", "Phone"], ["After", "Phone"]].map(([variant, page], image) => ({ variant, page, image }));
+      form.set("grid", JSON.stringify({ variants: ["Before", "After"], pages: ["Desktop", "Phone"], cells, ask: "look" }));
+      for (let i = 0; i < 4; i++) form.append("images[]", new Blob([fs.readFileSync(png)], { type: "image/png" }), `shot-${i}.png`);
+      return form;
+    })(),
+  });
+  check(lookRes.status === 200, "the agent posts a grid that asks only for a look");
+  const lookMessage = (await lookRes.json()).message;
+  const badAsk = new FormData();
+  badAsk.set("thread_id", String(threadId));
+  badAsk.set("text", "x");
+  badAsk.set("grid", JSON.stringify({ variants: ["A"], pages: ["P"], cells: [{ variant: "A", page: "P", image: 0 }], ask: "choose" }));
+  badAsk.append("images[]", new Blob([fs.readFileSync(png)], { type: "image/png" }), "a.png");
+  const badAskRes = await fetch(`${base}/api/workspaces/${wa.slug}/agent/messages`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: badAsk });
+  check(badAskRes.status === 422 && /ask is pick \(people choose\) or look/.test(await badAskRes.text()), "an ask that is neither pick nor look is refused in words");
+  await lookWalk(reviewer, tag, {
+    gridId: lookMessage.id,
+    files: lookMessage.file_ids,
+    pickGridId: gridId,
+    owner: owner.page,
+    agent,
+    post: (body) => papiPost(member, `/papi/workspaces/${wa.slug}/threads/${threadId}/grids/${lookMessage.id}/review`, body),
+    where,
+  });
 
   // Unread and the bell: the agent writes in another thread.
   const other = await agent("POST", "/messages", { title: "Release notes", text: "Shall I write the notes?" });

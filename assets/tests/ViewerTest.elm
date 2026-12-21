@@ -204,17 +204,17 @@ plain =
 
 
 type alias On =
-    { reviewing : Bool, tray : Bool, grid : Bool, map : Bool, look : Maybe Viewer.Look }
+    { reviewing : Bool, tray : Bool, picks : Bool, grid : Bool, map : Bool, look : Maybe Viewer.Look }
 
 
 image : On
 image =
-    { reviewing = False, tray = False, grid = False, map = False, look = scrolling }
+    { reviewing = False, tray = False, picks = False, grid = False, map = False, look = scrolling }
 
 
 cell : On
 cell =
-    { reviewing = True, tray = False, grid = True, map = False, look = scrolling }
+    { reviewing = True, tray = False, picks = True, grid = True, map = False, look = scrolling }
 
 
 press : On -> String -> Key

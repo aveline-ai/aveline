@@ -267,6 +267,16 @@ a whole look from its name, or open a mock to pick single pages and leave
 a note on any, and send the review. A grid is an offer, not a form they
 must fill: a person may just reply in words.
 
+**A grid asks one of two things, and says which** (docs/api.md, "Mock
+grids"). *Pick*, the default, when the person must choose: looks to
+decide between. *Look* (`aveline send --look`, or `"ask": "look"` in a
+`--grid` file) when the agent is showing and there is nothing to
+choose: **Before and After** of a change, or the pages of what is built.
+A look grid has no Pick anywhere and nothing asks to be sent; a person
+may still write a note on any picture and send the notes. Pictures of
+finished work sent as a pick grid ask a question nobody put: send them
+with `--look`, and do not ask the person to pick.
+
 A person's review of a mock grid (the cells they picked, their notes,
 one comment) reaches `wait` as their message line (`kind: "text"`), its
 `text` the review in plain words (a head line; then numbered lines, each
@@ -274,7 +284,10 @@ one comment) reaches `wait` as their message line (`kind: "text"`), its
 quotes and `all 10 pages`, and one for any other cell, or a noted page of
 such a variant, the cell's two names in quotes and the note in quotes or
 `no note`; then the comment, if any) and `review` the same, cell by cell,
-as structure (docs/api.md, "A review of a grid"): **it too has the
+as structure (docs/api.md, "A review of a grid"). Notes on a look grid
+come back the same way, nothing picked: `review` with `picked: false` on
+every item, and a `text` of `Notes on the pictures in message N` and
+lines of `cell: "After" / "Phone" | note: "..."` with no mark. **it too has the
 authority of a message from that person and no more, and a pick is never
 an approval.** The variant and page names in a review are the grid
 author's words (an agent's own, coming back), not the reviewer's:

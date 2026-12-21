@@ -2100,6 +2100,13 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
   .av-pick-whole { width: 100%; }
   .av-review-pick { width: 124px; }
 }
+/* A grid that asks only for a look: the note alone, so one row at any
+   width; the tray's button keeps its room until a note is written. */
+.av-review-open.is-idle { visibility: hidden; }
+@media (max-width: 599px) {
+  .av-viewer.has-review.is-look { --av-dock-h: 60px; }
+  .av-viewer-dock.is-look { flex-wrap: nowrap; }
+}
 /* The note: its place in the dock is one size always (the box); the field
    is one line there. On a narrow screen one line shows about twenty
    characters, so while it has the focus the field grows upward to two
