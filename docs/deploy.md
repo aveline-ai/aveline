@@ -320,18 +320,10 @@ outside the workspace can). Remove the logos first if that matters.
 
 ## Uploads on their way
 
-An uploaded image is a file in the machine's temporary directory
-(`PLUG_TMPDIR`, else `TMPDIR`, `TMP`, `TEMP`, else `/tmp`) while its
-request is read: in a directory `plug-<eight characters>` made at each
-start, which only the server's user can open, and gone when the request
-ends. A server killed outright leaves its directory. The next start
-removes the directories earlier starts left there (`upload directories of
-N earlier boot(s) removed` in the log), and only those: each running
-server keeps a mark in its own (`aveline-node`, touched every minute), and
-a directory goes when it is the server's user's, has the mark, and the
-mark is over fifteen minutes old. A directory without the mark (another
-program's, or one from before this was added) is never touched: remove
-those by hand once, with no server running, if the disk matters.
+An uploaded image is a file in the machine's temporary directory while
+its request is read, in a directory only the server's user can open, and
+is removed when the request ends. A server killed outright (`kill -9`)
+can leave such files there until the machine or container is replaced.
 
 ## Logs
 
