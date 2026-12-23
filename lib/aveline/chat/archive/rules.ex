@@ -48,6 +48,8 @@ defmodule Aveline.Chat.Archive.Rules do
   @typedoc "A body refused, as data (`Aveline.Chat.Refusal` says it)."
   @type reason ::
           :shape
+          | :both
+          | :edit_shape
           | {:summary, Line.reason() | :not_words}
           | :questions
           | {:question, pos_integer(), Line.reason() | :not_words | :twice}
@@ -137,12 +139,14 @@ defmodule Aveline.Chat.Archive.Rules do
   """
   @spec parse_fill(term()) :: {:ok, Fill.t()} | {:error, {:invalid, :archive, reason()}}
   def parse_fill(%{"not_ready" => true} = body) do
-    with {:ok, open} <- lines(body["open"], 1, max_open(), max_open_item(), :open),
+    with :ok <- only(body, ["summary", "questions"]),
+         {:ok, open} <- lines(body["open"], 1, max_open(), max_open_item(), :open),
          do: {:ok, %Fill{state: :not_ready, summary: nil, questions: [], open: open}}
   end
 
   def parse_fill(%{"summary" => summary} = body) do
     with :ok <- ready_flag(Map.get(body, "not_ready")),
+         :ok <- only(body, ["open"]),
          {:ok, summary} <- summary(summary),
          {:ok, questions} <- questions(Map.get(body, "questions", [])),
          do: {:ok, %Fill{state: :ready, summary: summary, questions: questions, open: []}}
@@ -161,7 +165,7 @@ defmodule Aveline.Chat.Archive.Rules do
          do: {:ok, %Edit{summary: summary, questions: questions}}
   end
 
-  def parse_edit(_body), do: refuse(:shape)
+  def parse_edit(_body), do: refuse(:edit_shape)
 
   @doc "A person's tap: `%{\"answer\" => \"archive\" | \"keep\"}`."
   @spec parse_answer(term()) :: {:ok, :archive | :keep} | {:error, {:invalid, :archive, :answer} | :not_a_request}
@@ -175,6 +179,13 @@ defmodule Aveline.Chat.Archive.Rules do
   # A ready answer says nothing of `not_ready`, or says false.
   defp ready_flag(flag) when flag in [nil, false], do: :ok
   defp ready_flag(_flag), do: refuse(:shape)
+
+  # A card says one thing: ready (a summary, questions) or not ready
+  # (what is open). The other's fields with it would be dropped unsaid,
+  # so they are refused; nothing and an empty list are no field.
+  defp only(body, others) do
+    if Enum.all?(others, &(Map.get(body, &1) in [nil, []])), do: :ok, else: refuse(:both)
+  end
 
   defp blank?(text), do: String.trim(text) == ""
 

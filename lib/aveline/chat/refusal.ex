@@ -279,6 +279,13 @@ defmodule Aveline.Chat.Refusal do
   defp archive(:shape),
     do: "An archive card is {summary, questions?} when the thread is ready, or {not_ready: true, open} when it is not."
 
+  defp archive(:both),
+    do:
+      "An archive card says ready or not ready, never both: summary and questions without not_ready, or not_ready with open alone."
+
+  defp archive(:edit_shape),
+    do: "A thread's record is {summary, questions}: the summary words (empty for none), the questions a list."
+
   defp archive({:summary, l}), do: line("The summary", l)
   defp archive(:questions), do: "Questions are a list of at most #{ArchiveRules.max_questions()}."
   defp archive({:question, n, :twice}), do: "Each question once: question #{n} is there twice."

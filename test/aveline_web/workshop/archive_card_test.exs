@@ -449,11 +449,17 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
           %{"summary" => "ok", "questions" => [String.duplicate("q", 161)]},
           %{"not_ready" => true},
           %{"not_ready" => true, "open" => []},
-          %{"not_ready" => true, "open" => for(n <- 1..6, do: "Open #{n}")}
+          %{"not_ready" => true, "open" => for(n <- 1..6, do: "Open #{n}")},
+          # Ready and not ready at once: refused whole, never half kept.
+          %{"not_ready" => true, "open" => ["A card."], "summary" => "Did it."},
+          %{"summary" => "Did it.", "open" => ["A card."]}
         ] do
       assert refused(agent_post("/archive-cards", Map.put(bad, "thread_id", t))) == {422, "validation_failed"},
              inspect(bad)
     end
+
+    both = agent_post("/archive-cards", %{"thread_id" => t, "not_ready" => true, "open" => ["A."], "summary" => "s"})
+    assert json_response(both, 422)["error"]["message"] =~ "ready or not ready, never both"
 
     assert agent_post("/archive-cards", %{"thread_id" => 999_999_999, "summary" => "s"}).status == 404
     assert shown(owner, t) == nil
@@ -538,6 +544,13 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
           %{"summary" => "s", "questions" => ["Q?", "q?"]}
         ] do
       assert refused(person_post(owner, "/threads/#{t}/record", bad)) == {422, "validation_failed"}
+    end
+
+    # A body that is no edit is told what an edit is, not what an agent's card is.
+    for bad <- [%{"summary" => nil, "questions" => []}, %{"summary" => "s"}, %{}] do
+      said = json_response(person_post(owner, "/threads/#{t}/record", bad), 422)["error"]["message"]
+      assert said =~ "A thread's record is {summary, questions}"
+      refute said =~ "archive card"
     end
 
     Phoenix.PubSub.subscribe(Aveline.PubSub, thread_topic(t))

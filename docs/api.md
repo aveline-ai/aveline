@@ -588,7 +588,7 @@ answer rewrites that one.
 | who | may |
 |---|---|
 | any member | ask ("Archive?", `POST /threads/:id/archive-card`): their message, those words, with the card on it, `checking`. Counts as a post of theirs (the minute, the hour, the day's budget). Not on an archived thread (`409 archived`) |
-| an agent that may write in the thread (the deployer anywhere, a builder in a thread it owns) | answer a live card, or post one unasked: `POST agent/archive-cards {thread_id, summary, questions?}` (ready) or `{thread_id, not_ready: true, open: [1 to 5 lines of 160]}`; `POST agent/archive-cards/withdraw {thread_id}`. Thirty an hour an agent (`429 archive_limited`). **Never archive**: no agent door does |
+| an agent that may write in the thread (the deployer anywhere, a builder in a thread it owns) | answer a live card, or post one unasked: `POST agent/archive-cards {thread_id, summary, questions?}` (ready) or `{thread_id, not_ready: true, open: [1 to 5 lines of 160]}`; `POST agent/archive-cards/withdraw {thread_id}`. A body that says both (a summary or questions with `not_ready`, `open` without it) is refused whole, `422`, never half kept. Thirty an hour an agent (`429 archive_limited`). **Never archive**: no agent door does |
 | the thread's maker, every owner (`Aveline.Chat.Rules.may_manage?/3`, whoever may archive with the bar's button) | tap `archive`: Archive (ready), Archive anyway (not ready), Archive without a summary (checking for ten minutes with no answer; before that `409 checking`) |
 | they, and whoever asked | tap `keep`: Not yet, Keep open, Cancel |
 | anyone else | reads the card without those buttons; their tap is the unknown answer |

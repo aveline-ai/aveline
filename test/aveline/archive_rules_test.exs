@@ -134,10 +134,30 @@ defmodule Aveline.ArchiveRulesTest do
       assert {:ok, %Fill{}} = Rules.parse_fill(%{"summary" => String.duplicate("é", 600)})
     end
 
-    test "not ready: one to five open things, and no summary kept" do
-      assert Rules.parse_fill(%{"not_ready" => true, "open" => ["A card is pending."], "summary" => "x"}) ==
+    test "not ready: one to five open things" do
+      assert Rules.parse_fill(%{"not_ready" => true, "open" => ["A card is pending."]}) ==
                {:ok, %Fill{state: :not_ready, summary: nil, questions: [], open: ["A card is pending."]}}
 
+      # As the CLI sends it: the other side's fields empty are no fields.
+      assert {:ok, %Fill{state: :not_ready}} =
+               Rules.parse_fill(%{"not_ready" => true, "open" => ["A."], "summary" => nil, "questions" => []})
+
+      assert {:ok, %Fill{state: :ready}} = Rules.parse_fill(%{"summary" => "Did it.", "questions" => [], "open" => []})
+    end
+
+    test "ready and not ready at once is refused, not half kept" do
+      for body <- [
+            %{"not_ready" => true, "open" => ["A card is pending."], "summary" => "Did it."},
+            %{"not_ready" => true, "open" => ["A card is pending."], "summary" => ""},
+            %{"not_ready" => true, "open" => ["A card is pending."], "questions" => ["How?"]},
+            %{"summary" => "Did it.", "open" => ["A card is pending."]},
+            %{"summary" => "Did it.", "not_ready" => false, "open" => ["A card is pending."]}
+          ] do
+        assert Rules.parse_fill(body) == {:error, {:invalid, :archive, :both}}, inspect(body)
+      end
+    end
+
+    test "not ready, refused" do
       for {open, reason} <- [
             {[], :open},
             {nil, :open},
@@ -158,8 +178,10 @@ defmodule Aveline.ArchiveRulesTest do
       assert Rules.parse_edit(%{"summary" => "What it did.", "questions" => ["How?"]}) ==
                {:ok, %Edit{summary: "What it did.", questions: ["How?"]}}
 
-      assert Rules.parse_edit(%{"summary" => "s"}) == {:error, {:invalid, :archive, :shape}}
-      assert Rules.parse_edit(%{"summary" => nil, "questions" => []}) == {:error, {:invalid, :archive, :shape}}
+      # Its own refusal, not the agent's card's.
+      for body <- [%{"summary" => "s"}, %{"summary" => nil, "questions" => []}, %{"questions" => []}, %{}, nil, "s"] do
+        assert Rules.parse_edit(body) == {:error, {:invalid, :archive, :edit_shape}}, inspect(body)
+      end
 
       assert Rules.parse_edit(%{"summary" => "s", "questions" => ["a", "A"]}) ==
                {:error, {:invalid, :archive, {:question, 1, :twice}}}
