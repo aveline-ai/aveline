@@ -98,7 +98,13 @@ defmodule Aveline.Chat.Refusal do
   answered yet, the thread is archived already, or is not.
   """
   @type archive_reason ::
-          {:live, pos_integer(), pos_integer()} | :closed | :changed | :checking | :thread_archived | :not_archived
+          {:live, pos_integer(), pos_integer()}
+          | :closed
+          | :changed
+          | :checking
+          | :thread_archived
+          | :not_archived
+          | :record_changed
 
   @type t ::
           Refusal.common()
@@ -125,6 +131,10 @@ defmodule Aveline.Chat.Refusal do
           | {:invalid, :archive, Aveline.Chat.Archive.Rules.reason()}
           | {:archive, archive_reason()}
           | {:archive_limited, pos_integer()}
+          | {:search, :empty | :too_long | :not_text | :nul}
+          | {:search_limited, pos_integer()}
+          | :search_slow
+          | :search_busy
           | :upload_busy
           | :images_unavailable
           | {:agent_limited, pos_integer(), pos_integer()}
@@ -228,8 +238,20 @@ defmodule Aveline.Chat.Refusal do
   def render({:archive, :not_archived}),
     do: {:conflict, "not_archived", "Only an archived thread's summary and questions are edited."}
 
+  def render({:archive, :record_changed}),
+    do:
+      {:conflict, "record_changed",
+       "Someone else saved this summary while you were editing. Theirs is shown: save again to replace it with yours."}
+
   def render({:archive_limited, n}),
     do: {:limited, "archive_limited", "#{n} archive cards an hour at most.", 3600}
+
+  # The threads' search refuses as the docs' does, in the docs' words.
+  def render({:search, :empty}), do: invalid("Say what to search for: q.")
+  def render({:search, why}), do: Aveline.Docs.Refusal.render({:invalid, :search, why})
+  def render({:search_limited, _} = r), do: Aveline.Docs.Refusal.render(r)
+  def render(:search_slow), do: Aveline.Docs.Refusal.render(:search_slow)
+  def render(:search_busy), do: Aveline.Docs.Refusal.render(:search_busy)
 
   def render(:upload_busy), do: {:limited, "upload_busy", "One upload at a time. Try again in a moment.", 2}
 
@@ -278,6 +300,14 @@ defmodule Aveline.Chat.Refusal do
 
   defp archive(:shape),
     do: "An archive card is {summary, questions?} when the thread is ready, or {not_ready: true, open} when it is not."
+
+  defp archive(:both),
+    do:
+      "An archive card says ready or not ready, never both: summary and questions without not_ready, or not_ready with open alone."
+
+  defp archive(:edit_shape),
+    do:
+      "A thread's record is {summary, questions, at}: the summary words (empty for none), the questions a list, at the written.at_ms you read (or null)."
 
   defp archive({:summary, l}), do: line("The summary", l)
   defp archive(:questions), do: "Questions are a list of at most #{ArchiveRules.max_questions()}."

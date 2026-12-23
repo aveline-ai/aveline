@@ -598,7 +598,14 @@
 .av-arch-edit:hover { text-decoration: underline; }
 .av-arch-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
 .av-arch-form { margin-top: 4px; }
+/* 16px, as the composer's field: an iPhone zooms the page when a field
+   with smaller text takes the focus. */
+.av-arch-form .av-input { font-size: 16px; }
 .av-arch-save { display: flex; gap: 8px; margin-top: 10px; }
+/* Someone else saved while this was being edited: theirs, under the fields. */
+.av-arch-theirs { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--av-line); border-radius: var(--round-lg); background: var(--surface-sunken); }
+.av-arch-theirs-say { margin: 0; font-size: var(--fs-sm); font-weight: 700; color: var(--warning-fg); }
+.av-arch-theirs .av-arch-summary { margin-top: 6px; }
 @media (max-width: 600px) { .av-arch-head .av-arch-title { font-size: var(--fs-2xl); } }
 
 /* ---- The jump pill ---- */
@@ -872,10 +879,8 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
   color: var(--av-muted); background: var(--av-field); border: 1px solid var(--av-line);
 }
 
-/* The Inbox: its one switch, quiet, at the top right of the list on the
-   list's own background (no band, no rule: the tabs' line is the head's
-   only one), then the list. The button is the 44px target; the label and
-   the switch are small and muted, and only the knob moves. */
+/* The Inbox: its head (the view shown, which opens the views' menu, and
+   New thread), the search under the head's line, then the list. */
 .av-inbox { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .av-list-bar { padding: 0 12px 0 8px; }
 .av-list-bar + .av-inbox .av-list-body { padding-top: 6px; }
@@ -886,23 +891,27 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 }
 .av-switch:hover { color: var(--fg); }
 .av-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -4px; border-radius: var(--round-md); }
-.av-switch-track {
-  flex: none; position: relative; width: 28px; height: 16px; box-sizing: border-box; border-radius: var(--round-pill, 999px);
-  background: var(--surface-idle); border: 1px solid var(--border);
-  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
-}
-.av-switch-knob {
-  position: absolute; top: 1px; left: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-muted);
-  transition: transform var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
-}
-.av-switch.is-on .av-switch-track { background: var(--surface-primary); border-color: var(--surface-primary); }
-.av-switch.is-on .av-switch-knob { transform: translateX(12px); background: var(--fg-on-primary); }
+/* An archived thread's row and a search's (docs/client.md, "The threads'
+   views and search"): a doc's row inside the list's link. The title, then
+   the summary (two lines at most), the first question it answers as a
+   chip and how many more, then its releases and its day; a search's
+   matched question first, the words marked. Every line keeps its height
+   whatever it holds, and the row grows downward only. */
+.av-trow { gap: 5px; min-height: 0; }
+.av-trow .av-item-top { align-items: flex-start; }
+.av-trow-title { flex: 1; min-width: 0; }
+.av-trow.is-unread .av-trow-title { font-weight: 800; }
+.av-trow-chips { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 1px 0; }
+.av-trow-q { flex: 0 1 auto; min-width: 0; display: block; padding-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-trow-n { flex: none; }
+.av-trow .av-doc-row-meta { gap: 8px; min-height: 20px; }
+.av-archived-tag.is-open { color: var(--success-fg); border-color: color-mix(in oklab, var(--success-fg) 45%, transparent); }
+.av-list-bar > .av-named { margin-left: 8px; }
+.av-threads-top { padding-bottom: 4px; }
+.av-found.is-settling { opacity: 0.6; }
+.av-found-more { padding: 10px 16px 14px 19px; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-found-hint { font-size: var(--fs-sm); color: var(--av-hint); }
 
-/* An archived thread among the open ones (Show archived): quieter ink,
-   still readable (--fg-muted on the raised surface, 5.9 and 6.2 to 1),
-   and a word that says so. */
-.av-item.is-archived .av-item-title { color: var(--fg-muted); }
-.av-item.is-archived:not(.is-unread) .av-item-title { font-weight: 500; }
 .av-archived-tag {
   flex: none; font-size: var(--fs-xs); font-weight: 600; line-height: 18px; padding: 0 6px; border-radius: var(--round-sm, 4px);
   color: var(--fg-muted); border: 1px solid var(--av-line);
@@ -1588,7 +1597,6 @@ ol.av-md-list { list-style: decimal outside; }
 .av-btn-secondary { background: transparent; color: var(--fg); border: 1px solid var(--border-strong); }
 .av-btn-secondary:hover { background: var(--av-active); }
 .av-btn-primary:focus-visible, .av-btn-secondary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.av-list-bar .av-archived-wrap { display: flex; align-items: center; min-width: 0; }
 
 /* The empty side: what to do, where to look. */
 .av-empty-words { max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 10px; }

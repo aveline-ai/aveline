@@ -57,6 +57,7 @@ defmodule Aveline.Chat.AgentDoors do
   alias Aveline.Chat.Forms.Store, as: Forms
   alias Aveline.Chat.Grids.Rules, as: GridRules
   alias Aveline.Chat.Grids.Store, as: Grids
+  alias Aveline.Chat.ThreadSearch.Rules, as: SearchRules
 
   alias Aveline.Chat.{
     AgentCommands,
@@ -539,22 +540,51 @@ defmodule Aveline.Chat.AgentDoors do
   defp agent_rename(:gone), do: {:error, :not_found}
 
   @doc """
-  `GET threads?before=`: `{threads, more}`, a page of the list: first
-  every thread with a card still waiting for an owner, then the threads
-  not archived, newest activity first. Each says its `record` (null: it
-  has none).
+  `GET threads?before=&archived=`: `{threads, more}`, a page of the list:
+  first every thread with a card still waiting for an owner, then the
+  threads not archived, newest activity first. `archived=1`: the
+  archived ones alone; `archived=all`: both together. Each says its
+  `record` (null: it has none).
+
+  `GET threads?q=&archived=`: the threads a search finds among those
+  (none said: the open ones), best first, twenty at most, in one page:
+  `{threads, more: null, matched, count, in}`, each with what matched
+  (`Wire.found_json/2`). Over titles, summaries and questions, never a
+  message's words; only threads the agent may read. Bounded as the docs
+  search is (429 `search_limited`, `search_slow`, `search_busy`).
   """
-  @spec threads_json(Scope.t(), Agent.t(), String.t() | nil, integer()) :: answer()
-  def threads_json(scope, agent, before, now_ms) do
+  @spec threads_json(Scope.t(), Agent.t(), map(), integer()) :: answer()
+  def threads_json(scope, agent, params, now_ms) do
+    with {:ok, asked} <- SearchRules.parse(params) do
+      if asked.q,
+        do: search_json(scope, agent, asked, now_ms),
+        else: list_json(scope, agent, asked.which, opt_cursor(params["before"]), now_ms)
+    end
+  end
+
+  defp opt_cursor(before) when is_binary(before), do: before
+  defp opt_cursor(_), do: nil
+
+  # What a builder's rows leave out: a card's state and an owner's answer.
+  defp row_opts(true), do: []
+  defp row_opts(false), do: [no_cards: true]
+
+  defp which_opts(:open), do: []
+  defp which_opts(:archived), do: [archived: true]
+  defp which_opts(:all), do: [archived: :all]
+
+  defp list_json(scope, agent, which, before, now_ms) do
     deployer? = actor(agent).kind == :deployer
 
+    # The waiting cards lead the open list and the list of all; the
+    # archived alone has only the archived.
     {shown, next} =
       People.list_page(
         scope,
         nil,
-        deployer?,
+        deployer? and which != :archived,
         Commands.parse_cursor(before),
-        if(deployer?, do: [], else: [no_cards: true])
+        row_opts(deployer?) ++ which_opts(which)
       )
 
     records = Archive.records(scope, Enum.map(shown, & &1.thread.id))
@@ -568,6 +598,32 @@ defmodule Aveline.Chat.AgentDoors do
         )},
        {"more", next && Commands.cursor_to_string(next)}
      ])}
+  end
+
+  defp search_json(scope, agent, asked, now_ms) do
+    deployer? = actor(agent).kind == :deployer
+
+    with :ok <- People.may_search("agent:#{agent.id}"),
+         {:ok, {result, rows, records}} <-
+           People.searched(
+             Aveline.Docs.Search.bounded(fn ->
+               result = Store.ThreadSearch.run(scope, :agent, asked.q, asked.which, prefix: asked.prefix)
+               ids = Enum.map(result.found, & &1.thread_id)
+               {result, Store.Threads.listed(scope, nil, ids, row_opts(deployer?)), Archive.records(scope, ids)}
+             end)
+           ) do
+      {:ok,
+       ok([
+         {"threads",
+          People.found_rows(result.found, rows, fn row ->
+            Wire.listed_json(row, now_ms, false, card_facts: deployer?, record: {Map.get(records, row.thread.id)})
+          end)},
+         {"more", nil},
+         {"matched", result.matched},
+         {"count", result.count},
+         {"in", Atom.to_string(asked.which)}
+       ])}
+    end
   end
 
   @doc "`GET threads/:id?before=`: `{thread, messages, more, record}`, in the inbox's shape, oldest first, fifty a page."

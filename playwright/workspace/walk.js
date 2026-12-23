@@ -235,7 +235,8 @@ async function walk(browser, { width, height, scheme }) {
   await page.waitForTimeout(250);
   await page.goto(`${base}/w/acme`);
   await page.waitForSelector("#av-inbox .av-item");
-  await page.locator("#av-archived").click();
+  await page.locator("#av-threads-view").click();
+  await page.locator("#av-threads-view-all").click();
   await page.waitForTimeout(250);
   await shoot(page, tag, "15-show-archived");
 

@@ -134,10 +134,30 @@ defmodule Aveline.ArchiveRulesTest do
       assert {:ok, %Fill{}} = Rules.parse_fill(%{"summary" => String.duplicate("é", 600)})
     end
 
-    test "not ready: one to five open things, and no summary kept" do
-      assert Rules.parse_fill(%{"not_ready" => true, "open" => ["A card is pending."], "summary" => "x"}) ==
+    test "not ready: one to five open things" do
+      assert Rules.parse_fill(%{"not_ready" => true, "open" => ["A card is pending."]}) ==
                {:ok, %Fill{state: :not_ready, summary: nil, questions: [], open: ["A card is pending."]}}
 
+      # As the CLI sends it: the other side's fields empty are no fields.
+      assert {:ok, %Fill{state: :not_ready}} =
+               Rules.parse_fill(%{"not_ready" => true, "open" => ["A."], "summary" => nil, "questions" => []})
+
+      assert {:ok, %Fill{state: :ready}} = Rules.parse_fill(%{"summary" => "Did it.", "questions" => [], "open" => []})
+    end
+
+    test "ready and not ready at once is refused, not half kept" do
+      for body <- [
+            %{"not_ready" => true, "open" => ["A card is pending."], "summary" => "Did it."},
+            %{"not_ready" => true, "open" => ["A card is pending."], "summary" => ""},
+            %{"not_ready" => true, "open" => ["A card is pending."], "questions" => ["How?"]},
+            %{"summary" => "Did it.", "open" => ["A card is pending."]},
+            %{"summary" => "Did it.", "not_ready" => false, "open" => ["A card is pending."]}
+          ] do
+        assert Rules.parse_fill(body) == {:error, {:invalid, :archive, :both}}, inspect(body)
+      end
+    end
+
+    test "not ready, refused" do
       for {open, reason} <- [
             {[], :open},
             {nil, :open},
@@ -153,17 +173,41 @@ defmodule Aveline.ArchiveRulesTest do
 
   describe "parse_edit" do
     test "a summary may be emptied; the questions are checked as an agent's" do
-      assert Rules.parse_edit(%{"summary" => " ", "questions" => []}) == {:ok, %Edit{summary: nil, questions: []}}
+      assert Rules.parse_edit(%{"summary" => " ", "questions" => [], "at" => nil}) ==
+               {:ok, %Edit{summary: nil, questions: [], at: nil}}
 
-      assert Rules.parse_edit(%{"summary" => "What it did.", "questions" => ["How?"]}) ==
-               {:ok, %Edit{summary: "What it did.", questions: ["How?"]}}
+      assert Rules.parse_edit(%{"summary" => "What it did.", "questions" => ["How?"], "at" => 1_700_000_000_000}) ==
+               {:ok, %Edit{summary: "What it did.", questions: ["How?"], at: 1_700_000_000_000}}
 
-      assert Rules.parse_edit(%{"summary" => "s"}) == {:error, {:invalid, :archive, :shape}}
-      assert Rules.parse_edit(%{"summary" => nil, "questions" => []}) == {:error, {:invalid, :archive, :shape}}
+      # Its own refusal, not the agent's card's.
+      for body <- [
+            %{"summary" => "s", "at" => nil},
+            %{"summary" => nil, "questions" => [], "at" => nil},
+            %{"questions" => [], "at" => nil},
+            # Which record it was made from is said, always: a save that
+            # does not say could overwrite one it never saw.
+            %{"summary" => "s", "questions" => []},
+            %{"summary" => "s", "questions" => [], "at" => "1"},
+            %{"summary" => "s", "questions" => [], "at" => -1},
+            %{"summary" => "s", "questions" => [], "at" => 1.5},
+            %{},
+            nil,
+            "s"
+          ] do
+        assert Rules.parse_edit(body) == {:error, {:invalid, :archive, :edit_shape}}, inspect(body)
+      end
 
-      assert Rules.parse_edit(%{"summary" => "s", "questions" => ["a", "A"]}) ==
+      assert Rules.parse_edit(%{"summary" => "s", "questions" => ["a", "A"], "at" => nil}) ==
                {:error, {:invalid, :archive, {:question, 1, :twice}}}
     end
+  end
+
+  test "what the agent is told became of a card: a tap's state, or archived from the bar when nobody tapped" do
+    assert Rules.outcome("archived", true) == "archived"
+    assert Rules.outcome("kept", true) == "kept"
+    assert Rules.outcome("cancelled", true) == "cancelled"
+    assert Rules.outcome("cancelled", false) == "archived_from_bar"
+    refute Rules.bar_words() in ["Archive", "Archive anyway", "Archive without a summary", "Approve", "Ship it"]
   end
 
   test "parse_answer knows two answers, and neither is an approval's word" do

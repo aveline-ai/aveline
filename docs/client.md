@@ -424,7 +424,8 @@ section's items and the **content** beside it.
   1024px), on the left; `side = RailRight` puts it on the right (one
   property; no section uses it, and the top bar's row assumes the left).
 - Its head (`TwoPane.head`) holds the section's primary action and its
-  filter (Chat: Show archived and New thread).
+  filter (Chat: the views' menu and New thread; "The threads' views and
+  search").
 - **One line under the heads.** The rail's head (`.av-col-head`) and the
   content's (`.av-head`: a thread's, a doc's, a release's, a member's)
   take their height (`--head-h`, 60px) and their bottom border from ONE
@@ -1242,9 +1243,12 @@ tap's message is no row at all: the card's stamp says it.
 | checking, ten minutes on (`Archive.staleMs`, by the page's clock, which ticks every 30 s) | "No agent has answered for 10 minutes; this fills in when one does."; Archive without a summary, Cancel |
 | ready | "Archive this thread?", the summary, each question a chip, the releases as links; **Archive** (the wide button), Not yet |
 | not ready | "Not ready to archive yet", what is open, a warning mark on each; **Keep open** (the wide button), Archive anyway |
-| archived | where the summary now is ("at the top of this thread"), and the stamp: who archived, a person, and when |
-| kept, cancelled, withdrawn | what it said, and a quiet stamp: "Kept open by", "Cancelled by", "Closed: the thread was archived", "Withdrawn" |
+| archived | "Thread archived", where the summary now is ("at the top of this thread"), and the stamp: who archived, a person, and when |
+| kept, cancelled, withdrawn | "Kept open", "Archive request cancelled" ("Archive request closed" when the bar's button closed it), "Archive card withdrawn"; what it said, and a quiet stamp: "Kept open by", "Cancelled by", "Closed: the thread was archived", "Withdrawn" |
 | a state this client does not know | no card: the message's words |
+
+The title follows the state (`Archive.titleOf`): a live card asks, and a
+closed one says what became of it, never the question it once asked.
 
 The wide button is the safe one where the agent says the thread is not
 ready. Archive's buttons are drawn for whoever may archive the thread
@@ -1269,7 +1273,16 @@ thread, as links; how many messages), the summary as a doc's lead, the
 questions as chips. A thread archived by the bar's button has the title
 and that line alone. **Edit** is there for whoever may archive: the
 summary and the questions, one a line, in place; Save sends once, a
-refusal is said under the fields, and what was typed stays. The record
+refusal is said under the fields, and what was typed stays. **Two
+people editing:** a save names the record it replaces (`at`, its
+`written.at_ms`), and the server refuses one made from a record written
+since. So when someone else saves while the form is open, heard live or
+learnt from that refusal (the thread is then read again), theirs is
+drawn under the fields with who saved it ("olga saved this while you
+were editing. Theirs is below; Save replaces it with yours."), what was
+typed stays, and the next Save is made from theirs: it replaces what
+its writer has seen, never what they have not (`Archive.overtaken`,
+`Archive.saving`). The record
 is heard live (`record`), so an edit or an archive by someone else is on
 every open page of the thread; a read sent before it does not put the
 old one back (`Since.Recorded`).
@@ -1283,6 +1296,50 @@ read as it opens, as any thread is.
 Nothing moves when a card changes state but the card itself: its
 buttons give way to a stamp of one line. At 390 and 320 wide a long
 button ("Archive without a summary") takes a row of its own.
+
+## The threads' views and search (`Workspace.ThreadList`)
+
+Chat's list is found as Docs' is (the owner: "like docs ... product
+consistency"). `Workspace.ThreadList` holds the rules and the rows;
+`Page` keeps `listView`, `listMenu`, `find` and `records`.
+
+- **The views.** The rail's title is the view shown and a button
+  (`#av-threads-view`): Open threads, Archived, All threads. It opens a
+  menu (`#av-threads-menu`, rows `#av-threads-view-open|archived|all`,
+  the one shown ticked) with Docs' menu's keys: the focus lands on the
+  view shown, the arrows, Home and End move, Enter or a click picks,
+  Escape or a click outside closes and the focus goes back to the
+  button. There is no "Show archived" switch. Picking a view reads its
+  list (`?archived=1`, `?archived=all`, or none) and pages as before.
+- **An archived thread's row** (`recordRow`) is a doc's row, drawn from
+  its record: the title, the summary on two lines, the first question
+  it answers as a chip and "+N" for the rest, then its releases and
+  "archived today" (or the day: "Dec 18", with the year when it is not
+  this one). With no record (archived by the bar's button), the title
+  and the day. An open thread's row is as it was; the "Archived" tag it
+  wore in the old mixed list is gone, since the row's shape says it.
+- **Live.** The list stays right in each view (`Since.rows` keeps what
+  the view keeps: open, archived, or both; fuzzed over the three). A
+  thread archived leaves Open and has Archived and All read again; one
+  brought back leaves Archived; a record rewritten has them read again
+  (the lobby's `archived`). The open thread's own record, when the
+  thread is on the page, wins over the list's copy.
+- **The search** (`#av-threads-q`, under the head, Docs' box: 16px, so a
+  phone does not zoom). After a pause of 250 ms it asks `GET
+  threads?q=&archived=all&prefix=1`: every thread, open and archived,
+  whatever view was shown, and the title says "All threads" while there
+  are words. The answer takes the list's place (`#av-found`): each row
+  (`foundRow`) says the matched question first, then the title and the
+  summary with the words marked (`<mark>`, from the parts: text, never
+  HTML), then "Open" or "Archived", the releases and the day (an open
+  thread: "active" and when). Twenty at most, and a line says so when
+  there are more; another when no thread held every word. An answer to
+  words no longer in the box is dropped; the last answer stays, dimmed,
+  while the next comes; a refusal (the limit, too slow) is said in the
+  list's place with the server's sentence. Emptied (or the x), the
+  view's list is back. Message bodies are not searched.
+- At 390 and 320 wide the same, one column: nothing is cut but a long
+  question chip, which ends in an ellipsis beside its "+N".
 
 ## Skills (`Workspace.Skills`)
 
@@ -1359,11 +1416,11 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 
 | request | |
 |---|---|
-| `GET <apiBase>?before=`, `GET <apiBase>?archived=all&before=` | the list (`role`, `me`, `shortcuts`, `threads`, `more`, `people`; also `workspace`, which the shell does not need: it has the name and role from `<meta name="me">`) |
+| `GET <apiBase>?before=`, `GET <apiBase>?archived=1\|all&before=`, `GET threads?q=&archived=all&prefix=1` | the search of the threads (`threads`, `matched`, `count`, `in`: "The threads' views and search"); the list (`role`, `me`, `shortcuts`, `threads`, `more`, `people`; also `workspace`, which the shell does not need: it has the name and role from `<meta name="me">`) |
 | `GET threads/:id?before=` | a thread (`thread`, `pinned`, `messages`, `more`, `people`, `reactions`, `doc_events`, `record`) |
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}` or multipart with `images[]`; answers `{message, thread}` |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive`, `/pin`, `/unpin`, `/agent` | |
-| `POST threads/:id/archive-card`, `POST threads/:id/archive-cards/:card/answer`, `POST threads/:id/record` | "Archive?" (answers `{message}`); a tap, `{answer: archive \| keep, at}` (answers `{message, answer}`); an archived thread's `{summary, questions}` (answers `{record}`) |
+| `POST threads/:id/archive-card`, `POST threads/:id/archive-cards/:card/answer`, `POST threads/:id/record` | "Archive?" (answers `{message}`); a tap, `{answer: archive \| keep, at}` (answers `{message, answer}`); an archived thread's `{summary, questions, at}` (answers `{record}`) |
 | `POST threads/:id/forms/:form/answer` | `{answers}`; answers `{message, answer}`: the form's own message, answered (read), and the answering one (it arrives on the thread's channel too) |
 | `POST messages/:id/answer` | `{answer: approve \| decline}`; answers `{card}` (the card's message) |
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |

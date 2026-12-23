@@ -14,7 +14,7 @@
 // cell (the dock stays put, the ends clear of the arrows and the map);
 // the archive card (the chip, checking, ready, the tap, the archived
 // thread's head, unarchive; not ready and Archive anyway; no agent
-// answering); unread and the bell; pin and archive; another workspace's list and
+// answering); the list's views and the threads' search; unread and the bell; pin and archive; another workspace's list and
 // topics; the unknown page for the stranger and for a thread id that
 // names nothing. Dark (the one scheme). It throws on the first thing that
 // is wrong.
@@ -1174,6 +1174,7 @@ async function run(browser, ownerWidth, memberWidth) {
     await owner.page.waitForSelector(".av-acard.is-archived");
     await owner.page.waitForSelector("#av-arch-head");
     check(/Archived by/.test(await cards(owner.page).innerText()) && /PERSON/.test(await cards(owner.page).innerText()), "the card says who archived, a person");
+    check((await owner.page.locator(".av-acard.is-archived .av-card-title").innerText()).trim() === "Thread archived", "its title says what became of it, and no longer asks");
     check(/Bigger tiles, five a row/.test(await owner.page.locator("#av-arch-head").innerText()), "the archived thread's head says the summary");
     check((await owner.page.locator("#av-arch-head .av-acard-chip").count()) === 2, "and the questions");
     check(/^Archived today by .+ messages/.test((await owner.page.locator("#av-arch-meta").innerText()).replace(/\s+/g, " ")), "its line says when, who and how many messages");
@@ -1191,11 +1192,31 @@ async function run(browser, ownerWidth, memberWidth) {
 
     // Edit, live to the member's open page.
     await owner.page.click("#av-arch-edit");
+    await owner.page.waitForSelector("#av-arch-questions");
+    const sizes = await owner.page.evaluate(() => ["av-arch-summary", "av-arch-questions"].map((id) => parseFloat(getComputedStyle(document.getElementById(id)).fontSize)));
+    check(sizes.every((px) => px >= 16), `the form's fields are 16px or more, so a phone does not zoom on focus (${sizes.join(", ")})`);
     await owner.page.fill("#av-arch-summary", "Bigger tiles: five a row on a phone, eight on a desk. Live in v1.");
     await owner.page.click("#av-arch-save");
     await owner.page.waitForSelector("#av-arch-form", { state: "detached" });
     await member.page.waitForFunction(() => /eight on a desk/.test(document.querySelector("#av-arch-head")?.innerText || ""), null, { timeout: 8000 });
     check(true, "an edit of the summary lands live for the member");
+
+    // Two edits at once (the owner's other tab saves while this form is open):
+    // theirs is shown under the fields, what was typed stays, Save then replaces it.
+    await owner.page.click("#av-arch-edit");
+    await owner.page.fill("#av-arch-summary", "Typed in this tab.");
+    const drawn = (await owner.page.request.get(`${base}/papi/workspaces/${wa.slug}/threads/${tid}`).then((r) => r.json())).record.written.at_ms;
+    const elsewhere = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/record`, { summary: "Saved in the other tab.", questions: ["How many tiles are in a row?"], at: drawn });
+    check(elsewhere.status === 200, "another tab saves the record first");
+    const stale = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/record`, { summary: "From the old one.", questions: [], at: drawn });
+    check(stale.status === 409 && JSON.parse(stale.body).error.code === "record_changed", "a save made from the record before it is refused (409 record_changed)");
+    await owner.page.waitForSelector("#av-arch-theirs", { timeout: 8000 });
+    check(/Saved in the other tab\./.test(await owner.page.locator("#av-arch-theirs").innerText()), "the open form shows the other's words under its fields");
+    check((await owner.page.inputValue("#av-arch-summary")) === "Typed in this tab.", "and keeps what was typed");
+    await owner.page.fill("#av-arch-summary", "Bigger tiles: five a row on a phone, eight on a desk. Live in v1.");
+    await owner.page.click("#av-arch-save");
+    await owner.page.waitForSelector("#av-arch-form", { state: "detached" });
+    check(/eight on a desk/.test(await owner.page.locator("#av-arch-head").innerText()), "Save, pressed with theirs in view, replaces it");
 
     // Opened afresh, an archived thread with a record starts at its head.
     await member.page.reload();
@@ -1212,6 +1233,72 @@ async function run(browser, ownerWidth, memberWidth) {
     await member.page.goto(`${base}/w/${wa.slug}`);
     await member.page.waitForSelector(".av-item");
     check((await member.page.locator(`a[href$='/t/${tid}']`).count()) === 0, "the archived thread left the open list");
+
+    // The views (docs/client.md, "The threads' views and search"): the
+    // rail's title opens them; Archived shows the thread as its record's row.
+    {
+      const mp = member.page;
+      check((await mp.locator("#av-archived").count()) === 0 && (await mp.locator("#av-threads-view").innerText()).trim() === "Open threads", "the list's title says Open threads, and there is no switch");
+      await mp.click("#av-threads-view");
+      await mp.waitForSelector("#av-threads-menu");
+      const names = (await mp.locator("#av-threads-menu .av-menu-row").allInnerTexts()).map((s) => s.trim());
+      check(names.join(" | ") === "Open threads | Archived | All threads", `the title opens the three views (${names.join(" | ")})`);
+      // The focus moves on the page's next frame: waited for, not read at once.
+      const focused = (id) => mp.waitForFunction((want) => document.activeElement && document.activeElement.id === want, id, { timeout: 8000 });
+      await focused("av-threads-view-open");
+      check(true, "the focus is on the view shown");
+      await mp.keyboard.press("ArrowDown");
+      await focused("av-threads-view-archived");
+      check(true, "the arrows move among them");
+      await mp.keyboard.press("Enter");
+      const row = mp.locator(`a.is-record[href$='/t/${tid}']`);
+      await row.waitFor();
+      check((await mp.locator("#av-threads-view").innerText()).trim() === "Archived" && (await mp.locator("#av-threads-menu").count()) === 0, "Enter picks it: the menu closes and the title says Archived");
+      const words = await row.innerText();
+      check(/Bigger tiles shipped/.test(words) && /eight on a desk/.test(words) && /archived today/.test(words), `an archived thread's row is its record's: title, summary, the day (${words.replace(/\n/g, " / ")})`);
+      check((await row.locator(".av-trow-q").count()) === 1 && /\?$/.test((await row.locator(".av-trow-q").innerText()).trim()), "and the first question it answers, as a chip");
+      check((await mp.locator(".av-item:not(.is-record)").count()) === 0, "the archived view has no open thread");
+
+      // Its summary rewritten elsewhere: the row follows, live.
+      const at = (await owner.page.request.get(`${base}/papi/workspaces/${wa.slug}/threads/${tid}`).then((r) => r.json())).record.written.at_ms;
+      const rewritten = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/record`, { summary: "Bigger tiles: five a row on a phone, eight on a desk. Live in v1.", questions: ["How many tiles are in a row?", "Why did the tiles grow?", "Is it live?"], at });
+      check(rewritten.status === 200, "the owner rewrites the questions");
+      await mp.waitForFunction((id) => /\+2/.test(document.querySelector(`a.is-record[href$='/t/${id}'] .av-trow-n`)?.innerText || ""), tid, { timeout: 8000 });
+      check(true, "the row follows live: the first question and +2");
+
+      // The search, as Docs' is: over titles, summaries and questions, open and archived.
+      const px = await mp.evaluate(() => parseFloat(getComputedStyle(document.getElementById("av-threads-q")).fontSize));
+      check(px >= 16, `the search box is 16px or more, so a phone does not zoom on focus (${px})`);
+      await mp.fill("#av-threads-q", "why tiles grow");
+      const hit = mp.locator(`#av-found a.is-found[href$='/t/${tid}']`);
+      await hit.waitFor({ timeout: 8000 });
+      check((await mp.locator("#av-threads-view").innerText()).trim() === "All threads", "a search is over all threads, and the title says so");
+      const first = await hit.evaluate((a) => ({ cls: a.firstElementChild.className, text: a.firstElementChild.innerText, marks: [...a.querySelectorAll("mark")].map((m) => m.innerText) }));
+      check(/av-doc-row-q/.test(first.cls) && /Why did the tiles grow\?/.test(first.text), `the matched question comes first in its row (${first.text})`);
+      check(first.marks.length >= 2 && first.marks.every((m) => /tile|grow/i.test(m)), `its words are marked (${first.marks.join(", ")})`);
+      check(/Archived/.test(await hit.locator(".av-archived-tag").innerText()), "the row says the thread is archived");
+      await mp.fill("#av-threads-q", "Step");
+      await mp.waitForSelector("#av-found-none", { timeout: 8000 });
+      check(true, "a message's words are not searched (only titles, summaries and questions)");
+      await mp.fill("#av-threads-q", "");
+      await row.waitFor();
+      check((await mp.locator("#av-found").count()) === 0 && (await mp.locator("#av-threads-view").innerText()).trim() === "Archived", "emptied, the list is the view's again");
+      await shoot(mp, `${tag}-17-archived-list`);
+
+      // The agent finds it the same way, and is answered from its questions.
+      const foundByAgent = await agent("GET", "/threads?archived=all&q=" + encodeURIComponent("why tiles grow"));
+      check(foundByAgent.threads.length >= 1 && foundByAgent.threads[0].id === tid && foundByAgent.threads[0].matched_in.includes("question"), "the agent's search finds it, by a question");
+      const answered = await agent("GET", "/doc-questions?q=" + encodeURIComponent("why tiles grow"));
+      const fromThread = answered.questions.find((q) => q.kind === "thread" && q.thread_id === tid);
+      check(!!fromThread && fromThread.ref === `#${tid}` && fromThread.archived === true, "and its questions answer from the thread, marked as one, with its reference");
+      const archivedList = await agent("GET", "/threads?archived=1");
+      check(archivedList.threads.some((t) => t.id === tid) && archivedList.threads.every((t) => t.archived), "the agent lists the archived threads alone");
+
+      await mp.click("#av-threads-view");
+      await mp.click("#av-threads-view-open");
+      await mp.waitForSelector(".av-item:not(.is-record)");
+      check((await mp.locator(`a[href$='/t/${tid}']`).count()) === 0, "Open threads again: it is not there");
+    }
     await owner.page.click("#av-unarchive");
     await owner.page.waitForSelector("#av-arch-head", { state: "detached" });
     await owner.page.waitForSelector("#av-archive");
@@ -1283,9 +1370,10 @@ async function run(browser, ownerWidth, memberWidth) {
   await owner.page.goto(`${base}/w/${wa.slug}`);
   await owner.page.waitForSelector(".av-item");
   check((await owner.page.locator(`a[href$='/t/${other.thread.id}']`).count()) === 0, "an archived thread leaves the list");
-  await owner.page.click("#av-archived");
-  await owner.page.waitForSelector(`a[href$='/t/${other.thread.id}']`);
-  check(true, "Show archived brings it back");
+  await owner.page.click("#av-threads-view");
+  await owner.page.click("#av-threads-view-all");
+  await owner.page.waitForSelector(`a.is-record[href$='/t/${other.thread.id}']`);
+  check(/archived today/.test(await owner.page.locator(`a.is-record[href$='/t/${other.thread.id}']`).innerText()), "All threads brings it back, as an archived row: its title and the day");
   await shoot(owner.page, `${tag}-12-pin-archive`);
 
   // The numbers the top bar does not show are still in the phone's drawer:

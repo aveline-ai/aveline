@@ -11,7 +11,7 @@ release, the doc).
     the right: one property of the frame (no section uses it, and the top
     bar's row starts at a left rail's edge).
   - The rail's head (`head`) holds the section's primary action and its
-    filter (Chat: Show archived and New thread; Docs: the views' menu and
+    filter (Chat: the views' menu and New thread; Docs: the views' menu and
     New doc).
   - One line under the heads: the rail's head (`av-col-head`) and the
     content's (`av-head`) take their height and bottom border from one

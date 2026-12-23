@@ -7,9 +7,11 @@ module Workspace.Api exposing
     , Author(..)
     , Card
     , DocEvent
+    , Finding
     , Form
     , FormAnswer
     , FormQuestion
+    , FoundThread
     , Grid
     , Image
     , Link
@@ -44,8 +46,11 @@ module Workspace.Api exposing
     , deployer
     , docEventDecoder
     , fetchAll
+    , fetchArchived
     , fetchThread
     , fetchThreads
+    , findThreads
+    , findingDecoder
     , formDecoder
     , linkDecoder
     , listingDecoder
@@ -85,6 +90,7 @@ import File exposing (File)
 import Http
 import Json.Decode as D exposing (Decoder)
 import Json.Encode as E
+import Url
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 
@@ -270,17 +276,28 @@ type alias ArchiveBy =
 
 {-| A thread's record: when it was archived (Nothing: it is open) and by
 whom (Nothing: with the bar's plain button), its summary and the
-questions it answers, who wrote them (`writtenBy`: "person" or "agent"),
-the releases recorded from it and its count of messages.
+questions it answers, who wrote them, the releases recorded from it and
+its count of messages.
 -}
 type alias Record =
     { archivedMs : Maybe Int
     , archivedBy : Maybe ArchiveBy
     , summary : Maybe String
     , questions : List String
-    , writtenBy : Maybe String
+    , written : Maybe Written
     , releases : List String
     , messages : Int
+    }
+
+
+{-| Who wrote a record's summary and questions (`by`: "person" or
+"agent"), and when: `atMs` is what a save of them names, so that one made
+from an older record is refused.
+-}
+type alias Written =
+    { by : String
+    , name : String
+    , atMs : Maybe Int
     }
 
 
@@ -597,9 +614,39 @@ type alias Listing =
     { role : String
     , me : String
     , shortcuts : List Shortcut
+
+    -- The records of the page's archived threads, by thread id (an
+    -- archived row draws from its record; an open thread's row has none)
+    , records : List ( Int, Record )
     , threads : List Thread
     , more : Maybe String
     , people : List Someone
+    }
+
+
+{-| A thread a search found: its list row and its record (none: no
+summary kept, or an open thread that never had one), where it matched
+(`matchedIn`: of "question", "title", "summary"), and its title, its
+summary and its matched questions as parts whose odd places are the
+matched words (`Workspace.Found.parts` draws them: never HTML).
+-}
+type alias FoundThread =
+    { thread : Thread
+    , record : Maybe Record
+    , matchedIn : List String
+    , title : List String
+    , summary : Maybe (List String)
+    , questions : List (List String)
+    }
+
+
+{-| A search's answer: its best threads (twenty at most), whether every
+word matched ("all") or any ("any"), and how many threads match in all.
+-}
+type alias Finding =
+    { threads : List FoundThread
+    , matched : String
+    , count : Int
     }
 
 
@@ -759,7 +806,18 @@ recordDecoder =
         (D.oneOf [ D.field "archived_by" (D.nullable archiveByDecoder), D.succeed Nothing ])
         (D.oneOf [ D.field "summary" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "questions" (D.list D.string), D.succeed [] ])
-        (D.oneOf [ D.at [ "written", "by" ] (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf
+            [ D.field "written"
+                (D.nullable
+                    (D.map3 Written
+                        (D.field "by" D.string)
+                        (D.oneOf [ D.field "name" D.string, D.succeed "" ])
+                        (D.oneOf [ D.field "at_ms" (D.nullable D.int), D.succeed Nothing ])
+                    )
+                )
+            , D.succeed Nothing
+            ]
+        )
         (D.oneOf [ D.field "releases" (D.list D.string), D.succeed [] ])
         (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
 
@@ -910,10 +968,9 @@ fetchThreads config before toMsg =
         toMsg
 
 
-{-| "Show archived": the open threads and the archived ones together, one
+{-| "All threads": the open threads and the archived ones together, one
 list newest activity first (an owner's pins still first), its first page
-or the page after a cursor. (`?archived=1`, the archived ones alone, is
-kept on the server for older pages.)
+or the page after a cursor.
 -}
 fetchAll : Config -> Maybe String -> (Result Api.Error Listing -> msg) -> Cmd msg
 fetchAll config before toMsg =
@@ -930,6 +987,52 @@ fetchAll config before toMsg =
         toMsg
 
 
+{-| The archived threads alone, newest activity first: the first page or
+the page after a cursor.
+-}
+fetchArchived : Config -> Maybe String -> (Result Api.Error Listing -> msg) -> Cmd msg
+fetchArchived config before toMsg =
+    fetchList config
+        ("?archived=1"
+            ++ (case before of
+                    Just cursor ->
+                        "&before=" ++ cursor
+
+                    Nothing ->
+                        ""
+               )
+        )
+        toMsg
+
+
+{-| The threads a search finds, open and archived together, the last
+word as a prefix while it is being typed (the server's rule: none after
+a space).
+-}
+findThreads : Config -> String -> (Result Api.Error Finding -> msg) -> Cmd msg
+findThreads config words toMsg =
+    Api.get config (config.apiBase ++ "/threads?archived=all&prefix=1&q=" ++ Url.percentEncode words) findingDecoder toMsg
+
+
+findingDecoder : Decoder Finding
+findingDecoder =
+    D.map3 Finding
+        (D.field "threads"
+            (D.list
+                (D.map6 FoundThread
+                    threadDecoder
+                    (D.oneOf [ D.field "record" (D.nullable recordDecoder), D.succeed Nothing ])
+                    (D.oneOf [ D.field "matched_in" (D.list D.string), D.succeed [] ])
+                    (D.oneOf [ D.field "title_parts" (D.list D.string), D.map List.singleton (D.field "title" D.string) ])
+                    (D.oneOf [ D.field "summary_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
+                    (D.oneOf [ D.field "matched_questions" (D.list (D.field "parts" (D.list D.string))), D.succeed [] ])
+                )
+            )
+        )
+        (D.oneOf [ D.field "matched" D.string, D.succeed "all" ])
+        (D.oneOf [ D.field "count" D.int, D.succeed 0 ])
+
+
 fetchList : Config -> String -> (Result Api.Error Listing -> msg) -> Cmd msg
 fetchList config query toMsg =
     Api.get config (config.apiBase ++ query) listingDecoder toMsg
@@ -939,10 +1042,20 @@ fetchList config query toMsg =
 -}
 listingDecoder : Decoder Listing
 listingDecoder =
-    D.map6 Listing
+    D.map7 Listing
         (D.field "role" D.string)
         (D.field "me" D.string)
         shortcutsDecoder
+        (D.field "threads"
+            (D.list
+                (D.oneOf
+                    [ D.map2 (\id record -> [ ( id, record ) ]) (D.field "id" D.int) (D.field "record" recordDecoder)
+                    , D.succeed []
+                    ]
+                )
+                |> D.map List.concat
+            )
+        )
         (D.field "threads" (D.list threadDecoder))
         (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
         peopleDecoder
@@ -1136,13 +1249,21 @@ archiveTap config thread tap toMsg =
 
 
 {-| An archived thread's summary and questions, rewritten (its maker or
-an owner; anyone else is told 404).
+an owner; anyone else is told 404), from the record written at `at`.
 -}
-saveRecord : Config -> Int -> { summary : String, questions : List String } -> (Result Api.Error Record -> msg) -> Cmd msg
+saveRecord : Config -> Int -> { summary : String, questions : List String, at : Maybe Int } -> (Result Api.Error Record -> msg) -> Cmd msg
 saveRecord config thread edit toMsg =
     Api.post config
         (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/record")
-        (E.object [ ( "summary", E.string edit.summary ), ( "questions", E.list E.string edit.questions ) ])
+        (E.object
+            [ ( "summary", E.string edit.summary )
+            , ( "questions", E.list E.string edit.questions )
+
+            -- When the record this was made from was written: one written
+            -- since is refused (409 `record_changed`).
+            , ( "at", edit.at |> Maybe.map E.int |> Maybe.withDefault E.null )
+            ]
+        )
         (D.field "record" recordDecoder)
         toMsg
 

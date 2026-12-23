@@ -100,8 +100,10 @@ import Workspace.Sections as Sections
 import Workspace.Settings as Settings
 import Workspace.Since as Since exposing (Since)
 import Workspace.Skills as Skills
+import Workspace.TagFilter exposing (Key)
 import Workspace.Team as Team
 import Workspace.Text as Text
+import Workspace.ThreadList as TL
 import Workspace.Time exposing (clock, month, weekday)
 import Workspace.Viewer as Viewer
 
@@ -237,7 +239,14 @@ type alias Typist =
 type alias Model =
     { config : Config
     , selected : Maybe Int
-    , showArchived : Bool
+
+    -- The threads' list (`Workspace.ThreadList`): which threads it shows,
+    -- its menu (open: the row the focus is on), its search, and the
+    -- records of the archived threads it has read, by thread id
+    , listView : TL.View
+    , listMenu : Maybe TL.View
+    , find : TL.Find
+    , records : Dict.Dict Int W.Record
     , releasesOpen : Bool
 
     -- Team (`Workspace.Team`), while its address is open
@@ -601,7 +610,10 @@ initPlain config at =
         model =
             { config = config
             , selected = selected
-            , showArchived = False
+            , listView = TL.Open
+            , listMenu = Nothing
+            , find = TL.idle
+            , records = Dict.empty
             , releasesOpen = isReleases at
             , releasePick = pickOf at
             , team = Nothing
@@ -927,7 +939,7 @@ type
     Msg
     -- Each read with its number from when it was sent (`Workspace.Since`).
     = GotListing Int (Result Api.Error W.Listing)
-    | GotMoreThreads Int Bool (Result Api.Error W.Listing)
+    | GotMoreThreads Int TL.View (Result Api.Error W.Listing)
     | MoreThreads
     | GotThread Int (Result Api.Error W.ThreadPage)
     | GotOlder Int (Result Api.Error W.ThreadPage)
@@ -982,7 +994,14 @@ type
     | Archived (Result Api.Error ())
     | Marked (Result Api.Error ())
     | GotAll Int (Result Api.Error W.Listing)
-    | ToggleArchived
+    | GotArchived Int (Result Api.Error W.Listing)
+    | OpenListMenu
+    | CloseListMenu Bool
+    | ListMenuKey Key
+    | PickListView TL.View
+    | FindTyped String
+    | FindSettled Int
+    | GotFound Int (Result Api.Error W.Finding)
     | InboxTab
     | Unarchive
     | Unarchived (Result Api.Error Thread)
@@ -1121,8 +1140,8 @@ updatePage msg model =
                 -- The lobby closed and came back: still in here.
                 update (GotListing at (Ok listing)) { model | leaving = False }
 
-            else if model.showArchived then
-                -- Asked before the toggle: the open list alone is not shown.
+            else if model.listView /= TL.Open then
+                -- Asked before the view was picked: the open list alone is not shown.
                 ( model, Cmd.none, NoOut )
 
             else
@@ -1132,7 +1151,7 @@ updatePage msg model =
             listRefused at err model
 
         GotAll at (Ok listing) ->
-            if model.showArchived then
+            if model.listView == TL.All then
                 landList at listing model
 
             else
@@ -1141,54 +1160,136 @@ updatePage msg model =
         GotAll at (Err err) ->
             listRefused at err model
 
+        GotArchived at (Ok listing) ->
+            if model.listView == TL.Archived then
+                landList at listing model
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotArchived at (Err err) ->
+            listRefused at err model
+
         -- The Inbox tab: always the page as a fresh landing shows it (the
         -- link itself goes to /workspace): a new thread left unsent is
         -- thrown away, as Back does.
         InboxTab ->
             ( leaveComposer model, Cmd.none, NoOut )
 
-        ToggleArchived ->
+        OpenListMenu ->
+            if model.listMenu == Nothing then
+                ( { model | listMenu = Just model.listView }, workspaceFocus (TL.rowId model.listView), NoOut )
+
+            else
+                update (CloseListMenu True) model
+
+        CloseListMenu back ->
+            ( { model | listMenu = Nothing }
+            , if back then
+                workspaceFocus TL.buttonId
+
+              else
+                Cmd.none
+            , NoOut
+            )
+
+        ListMenuKey pressed ->
+            case model.listMenu of
+                Just at ->
+                    case TL.key pressed at of
+                        TL.Focus row ->
+                            ( { model | listMenu = Just row }, workspaceFocus (TL.rowId row), NoOut )
+
+                        TL.Pick row ->
+                            update (PickListView row) model
+
+                        TL.Close ->
+                            update (CloseListMenu True) model
+
+                        TL.Naught ->
+                            ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        PickListView picked ->
             let
-                next =
-                    { model
-                        | showArchived = not model.showArchived
+                -- A view picked ends a search: the list is the view's.
+                closed =
+                    { model | listMenu = Nothing, find = TL.idle }
+            in
+            if picked == model.listView then
+                ( closed, workspaceFocus TL.buttonId, NoOut )
+
+            else
+                relist
+                    { closed
+                        | listView = picked
                         , listLoad = Loading
                         , threads = []
                         , listMore = Nothing
                         , listPaged = False
                         , loadingMore = False
                     }
+                    |> (\( next, cmd, out ) -> ( next, Cmd.batch [ cmd, workspaceFocus TL.buttonId ], out ))
+
+        FindTyped words ->
+            let
+                find =
+                    TL.typed words model.find
             in
-            relist next
+            ( { model | find = find }
+            , if TL.searching find then
+                Task.perform (\_ -> FindSettled find.asked) (Process.sleep (toFloat TL.pause))
+
+              else
+                Cmd.none
+            , NoOut
+            )
+
+        FindSettled asked ->
+            if TL.settled asked model.find then
+                ( model, W.findThreads model.config (String.trim model.find.words) (GotFound asked), NoOut )
+
+            else
+                ( model, Cmd.none, NoOut )
+
+        GotFound asked answer ->
+            ( { model | find = TL.landed asked (Result.mapError Api.errorMessage answer) model.find }, Cmd.none, NoOut )
 
         MoreThreads ->
             case ( model.listMore, model.loadingMore ) of
                 ( Just cursor, False ) ->
                     ( { model | loadingMore = True }
-                    , (if model.showArchived then
-                        W.fetchAll
+                    , (case model.listView of
+                        TL.All ->
+                            W.fetchAll
 
-                       else
-                        W.fetchThreads
+                        TL.Archived ->
+                            W.fetchArchived
+
+                        TL.Open ->
+                            W.fetchThreads
                       )
                         model.config
                         (Just cursor)
-                        (GotMoreThreads (Since.now model.since) model.showArchived)
+                        (GotMoreThreads (Since.now model.since) model.listView)
                     , NoOut
                     )
 
                 _ ->
                     ( model, Cmd.none, NoOut )
 
-        GotMoreThreads at archived (Ok listing) ->
-            -- A page asked for the other list (before a toggle) is not
-            -- this list's.
-            if archived /= model.showArchived || not model.loadingMore then
+        GotMoreThreads at asked (Ok listing) ->
+            -- A page asked for another list (before a view was picked) is
+            -- not this list's.
+            if asked /= model.listView || not model.loadingMore then
                 ( model, Cmd.none, NoOut )
 
             else
                 ( { model
-                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) (Since.rows { at = at, open = not archived, whole = listing.more == Nothing } model.since [] listing.threads)
+                    | threads = model.threads ++ List.filter (\t -> not (List.any (\o -> o.id == t.id) model.threads)) (Since.rows { at = at, keep = TL.keeps asked, whole = listing.more == Nothing } model.since [] listing.threads)
+                    , records = Dict.union (Dict.fromList listing.records) model.records
                     , listMore = listing.more
                     , since = Since.have listing.threads model.since
                     , listPaged = True
@@ -1198,8 +1299,8 @@ updatePage msg model =
                 , NoOut
                 )
 
-        GotMoreThreads _ archived (Err _) ->
-            if archived == model.showArchived then
+        GotMoreThreads _ asked (Err _) ->
+            if asked == model.listView then
                 ( { model | loadingMore = False }, Cmd.none, NoOut )
 
             else
@@ -1719,7 +1820,7 @@ updatePage msg model =
                 -- archived thread leaves it archived (in the list only
                 -- while archived threads are shown).
                 shown threads =
-                    if not thread.archived || model.showArchived then
+                    if TL.keeps model.listView thread.archived then
                         upsertThread thread threads
 
                     else
@@ -1917,7 +2018,7 @@ updatePage msg model =
 
                     else
                         ( { model | recordEdit = Just { draft | busy = True, error = Nothing } }
-                        , W.saveRecord model.config o.thread.id (Archive.edited draft) (RecordSaved o.thread.id)
+                        , W.saveRecord model.config o.thread.id (Archive.saving draft o.record) (RecordSaved o.thread.id)
                         , NoOut
                         )
 
@@ -1928,7 +2029,21 @@ updatePage msg model =
             ( setRecord threadId (Just record) { model | recordEdit = Nothing }, workspaceFocus "av-arch-edit", NoOut )
 
         RecordSaved _ (Err err) ->
-            ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage err) }) model.recordEdit }, Cmd.none, NoOut )
+            if Api.errorCode err == "record_changed" then
+                -- Someone else saved first. What was typed stays; the
+                -- thread is read again, so theirs is under the fields (if
+                -- it was not heard already), and Save is then made from it.
+                let
+                    since =
+                        Since.ask model.since
+                in
+                ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Nothing }) model.recordEdit, since = since }
+                , refetch { model | since = since }
+                , NoOut
+                )
+
+            else
+                ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage err) }) model.recordEdit }, Cmd.none, NoOut )
 
         OpenImage imageId ->
             if Viewer.indexOf imageId (shownImages model) == Nothing then
@@ -2676,17 +2791,20 @@ updatePage msg model =
                     ( model, Cmd.none, NoOut )
 
 
-{-| The list's first page (or the page after a cursor) of the threads it
-shows: the open ones, or (Show archived) the open and the archived
-together.
+{-| The list's first page (or the page after a cursor) of the threads its
+view shows: the open ones, the archived, or both together.
 -}
 fetchList : Model -> Maybe String -> Cmd Msg
 fetchList model before =
-    if model.showArchived then
-        W.fetchAll model.config before (GotAll (Since.now model.since))
+    case model.listView of
+        TL.All ->
+            W.fetchAll model.config before (GotAll (Since.now model.since))
 
-    else
-        W.fetchThreads model.config before (GotListing (Since.now model.since))
+        TL.Archived ->
+            W.fetchArchived model.config before (GotArchived (Since.now model.since))
+
+        TL.Open ->
+            W.fetchThreads model.config before (GotListing (Since.now model.since))
 
 
 {-| The list's first page once more, newer than any asked before it.
@@ -2701,15 +2819,36 @@ relist model =
 
 
 {-| A thread back from the archive: asked again for the open list, which may
-have it pages away; where archived ones show, its row is there.
+have it pages away; where every thread shows, its row is there (and is
+an open thread's again); among the archived alone it has left.
 -}
 backInList : Model -> ( Model, Cmd Msg, Out )
 backInList model =
-    if model.showArchived then
-        ( model, Cmd.none, NoOut )
+    case model.listView of
+        TL.Open ->
+            relist model
 
-    else
-        relist model
+        TL.All ->
+            ( model, Cmd.none, NoOut )
+
+        TL.Archived ->
+            ( model, Cmd.none, NoOut )
+
+
+{-| A thread archived (or its record rewritten): where archived ones
+show, the list is asked again, for the row and the record it draws from.
+-}
+intoArchive : Model -> ( Model, Cmd Msg, Out )
+intoArchive model =
+    case model.listView of
+        TL.Open ->
+            ( model, Cmd.none, NoOut )
+
+        TL.All ->
+            relist model
+
+        TL.Archived ->
+            relist model
 
 
 {-| Heard live, or done here: newer than any read already on its way.
@@ -2807,12 +2946,13 @@ roleOf at read model =
         read
 
 
-{-| A thread archived or back, as the list shows it: where archived ones
-show, its row stays and dims (or brightens); else an archived one leaves.
+{-| A thread archived or back, as the list shows it: where the view
+shows it still, its row stays (an archived thread's, or an open one's);
+else it leaves.
 -}
 archivedRow : Int -> Bool -> Model -> List Thread
 archivedRow threadId archived model =
-    if archived && not model.showArchived then
+    if not (TL.keeps model.listView archived) then
         List.filter (\t -> t.id /= threadId) model.threads
 
     else
@@ -3093,7 +3233,7 @@ listed : Int -> W.Listing -> Model -> Model
 listed at listing model =
     let
         fresh =
-            Since.rows { at = at, open = not model.showArchived, whole = listing.more == Nothing } model.since model.threads listing.threads |> List.map seen
+            Since.rows { at = at, keep = TL.keeps model.listView, whole = listing.more == Nothing } model.since model.threads listing.threads |> List.map seen
 
         -- The thread on the screen: the page knows what of it is read.
         seen t =
@@ -3105,6 +3245,7 @@ listed at listing model =
     in
     { model
         | listLoad = Ready
+        , records = Dict.union (Dict.fromList listing.records) model.records
         , role = roleOf at listing.role model
         , me = listing.me
         , shortcuts = listing.shortcuts
@@ -4562,8 +4703,10 @@ activity : W.Activity -> Model -> ( Model, Cmd Msg, Out )
 activity a model =
     case a.kind of
         "archived" ->
-            -- Out of the open list; dimmed where archived ones show.
-            ( markArchived a.threadId True { model | threads = archivedRow a.threadId True model }, Cmd.none, NoOut )
+            -- Out of the open list; where archived ones show, the list
+            -- is asked again for its row and its record (said again when
+            -- an archived thread's summary is rewritten).
+            markArchived a.threadId True { model | threads = archivedRow a.threadId True model } |> intoArchive
 
         "unarchived" ->
             -- Back in the open list (asked again: it may be pages away);
@@ -5190,31 +5333,32 @@ nameNow model p =
     List.filter (\someone -> someone.id == p.id) model.people |> List.head |> Maybe.map .name |> Maybe.withDefault p.name
 
 
-{-| "Show archived": the Inbox's one switch. Off (every visit starts
-there) the open threads; on, the archived ones too, in the same list by
-activity, dimmed and tagged.
+{-| What the threads' rows are drawn with (`Workspace.ThreadList`).
 -}
-archivedSwitch : Model -> Html Msg
-archivedSwitch model =
-    Html.div [ class "av-archived-wrap" ]
-        [ Html.button
-            [ A.type_ "button"
-            , class "av-switch"
-            , classList [ ( "is-on", model.showArchived ) ]
-            , id "av-archived"
-            , A.attribute "aria-pressed"
-                (if model.showArchived then
-                    "true"
+listContext : Model -> TL.Context
+listContext model =
+    { zone = model.zone
+    , now = model.now
+    , href = \id -> pathTo model (Route.Thread id)
+    , selected = model.selected
+    }
 
-                 else
-                    "false"
-                )
-            , E.onClick ToggleArchived
-            ]
-            [ Html.span [ class "av-switch-label" ] [ Html.text "Show archived" ]
-            , Html.span [ class "av-switch-track", A.attribute "aria-hidden" "true" ] [ Html.span [ class "av-switch-knob" ] [] ]
-            ]
-        ]
+
+{-| An archived thread's record as its row shows it: the open thread's is
+the page's own (as heard or saved here), any other's as the list read it.
+-}
+recordOf : Model -> Thread -> Maybe W.Record
+recordOf model thread =
+    case model.current of
+        Just o ->
+            if o.thread.id == thread.id && o.record /= Nothing then
+                o.record
+
+            else
+                Dict.get thread.id model.records
+
+        Nothing ->
+            Dict.get thread.id model.records
 
 
 {-| Team reads itself again, when it is open.
@@ -5286,13 +5430,67 @@ railView model =
 
             _ ->
                 [ TwoPane.head
-                    [ archivedSwitch model
+                    [ Html.div [ class "av-named" ]
+                        [ TL.title { view = model.listView, finding = TL.searching model.find, open = model.listMenu /= Nothing, press = OpenListMenu } ]
                     , Html.button
                         [ A.type_ "button", class "av-btn-primary av-new", id "av-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
                         [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New thread" ] ]
                     ]
-                , Html.div [ class "av-inbox", id "av-inbox" ] [ inboxBody model ]
+                , TL.searchBox { find = model.find, typed = FindTyped }
+                , Html.div [ class "av-inbox", id "av-inbox" ]
+                    [ if TL.searching model.find then
+                        foundBody model
+
+                      else
+                        inboxBody model
+                    ]
                 ]
+                    ++ (case model.listMenu of
+                            Just _ ->
+                                TL.menu { view = model.listView, pick = PickListView, close = CloseListMenu True, key = ListMenuKey }
+
+                            Nothing ->
+                                []
+                       )
+
+
+{-| A search's rows, in place of the list's: the last answer stays while
+the next comes; none yet, the list's skeleton.
+-}
+foundBody : Model -> Html Msg
+foundBody model =
+    case model.find.shown of
+        TL.Nothing_ ->
+            Html.div [ class "av-list-body" ] (List.repeat 4 (Html.div [ class "av-skel" ] []))
+
+        TL.Refused why ->
+            Html.div [ class "av-empty av-list-empty", id "av-found-refused" ] [ Html.p [ class "av-kn-refused" ] [ Html.text why ] ]
+
+        TL.Got finding ->
+            if finding.threads == [] then
+                Html.div [ class "av-empty av-list-empty", id "av-found-none" ]
+                    [ Html.p [] [ Html.text "No threads match, open or archived." ]
+                    , Html.p [ class "av-found-hint" ] [ Html.text "A search reads titles, summaries and the questions a thread answers." ]
+                    ]
+
+            else
+                Keyed.node "ul"
+                    [ class "av-list-body av-found", id "av-found", classList [ ( "is-settling", model.find.waiting ) ] ]
+                    (List.map (\f -> ( String.fromInt f.thread.id, Html.li [] [ TL.foundRow (listContext model) (ago model.zone model.now) f ] )) finding.threads
+                        ++ (case TL.more finding of
+                                Just words ->
+                                    [ ( "more", Html.li [ class "av-found-more" ] [ Html.text words ] ) ]
+
+                                Nothing ->
+                                    []
+                           )
+                        ++ (if finding.matched == "any" then
+                                [ ( "any", Html.li [ class "av-found-more" ] [ Html.text "No thread has every word: these have some." ] ) ]
+
+                            else
+                                []
+                           )
+                    )
 
 
 inboxBody : Model -> Html Msg
@@ -5305,11 +5503,15 @@ inboxBody model =
             Html.div [ class "av-empty av-list-empty" ]
                 [ Html.p []
                     [ Html.text
-                        (if model.showArchived then
-                            "No threads yet, open or archived."
+                        (case model.listView of
+                            TL.All ->
+                                "No threads yet, open or archived."
 
-                         else
-                            "No threads yet."
+                            TL.Archived ->
+                                "No archived threads yet."
+
+                            TL.Open ->
+                                "No threads yet."
                         )
                     ]
                 , Html.button [ A.type_ "button", class "av-start", E.onClick NewThread ]
@@ -5344,6 +5546,19 @@ inboxBody model =
 
 threadItem : Model -> Thread -> Html Msg
 threadItem model thread =
+    if thread.archived then
+        -- An archived thread's row is its record's, as a doc's row.
+        Html.li []
+            [ TL.recordRow (listContext model) thread (recordOf model thread)
+            , Pin.toggle { place = Pin.Row, id = "av-pin-" ++ String.fromInt thread.id, name = Just thread.title, on = thread.pinned, press = TogglePin thread.id (not thread.pinned) }
+            ]
+
+    else
+        openItem model thread
+
+
+openItem : Model -> Thread -> Html Msg
+openItem model thread =
     let
         live =
             liveStatus model thread.status
@@ -5358,18 +5573,10 @@ threadItem model thread =
                 , ( "is-unread", thread.unread > 0 )
                 , ( "is-pinned", thread.needsYou )
                 , ( "is-pin", thread.pinned )
-                , ( "is-archived", thread.archived )
                 ]
             ]
             [ Html.span [ class "av-item-top" ]
                 [ Html.span [ class "av-item-title" ] [ Html.text thread.title ]
-
-                -- Archived says so in words, not by its dimness alone.
-                , if thread.archived then
-                    Html.span [ class "av-archived-tag" ] [ Html.text "Archived" ]
-
-                  else
-                    Html.text ""
                 , Html.span [ class "av-item-time" ] [ Html.text (ago model.zone model.now thread.lastMessageMs) ]
 
                 -- The pin's room: its toggle floats over it (beside the link,

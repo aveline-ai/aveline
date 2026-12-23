@@ -33,6 +33,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   @people [
     {"GET", "/", :member, nil},
     {"POST", "/threads", :member, %{"text" => "hi"}},
+    {"GET", "/threads?q=image", :member, nil},
     {"GET", "/threads/:thread", :member, nil},
     {"POST", "/threads/:thread/messages", :member, %{"text" => "hi"}},
     {"POST", "/threads/:thread/title", :member, %{"title" => "New"}},
@@ -44,7 +45,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     # The archive card: its answer and the record before the ask (the
     # thread's one live card is the side's; a second ask is a 409).
     {"POST", "/threads/:thread/archive-cards/:acard/answer", :member, %{"answer" => "keep", "at" => 0}},
-    {"POST", "/threads/:thread/record", :member, %{"summary" => "s", "questions" => []}},
+    {"POST", "/threads/:thread/record", :member, %{"summary" => "s", "questions" => [], "at" => nil}},
     {"POST", "/threads/:thread/archive-card", :member, %{}},
     {"POST", "/threads/:thread/pin", :member, %{}},
     {"POST", "/threads/:thread/unpin", :member, %{}},
@@ -610,6 +611,57 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     %{"skill" => skill} = person_get(ctx.b.ws, ctx.b.owner, "/skills/#{ctx.b.ids.skill}") |> ok!()
     assert skill["text"] =~ "Only b reads this."
     assert %{"skills" => [_], "pending" => nil} = person_get(ctx.b.ws, ctx.b.owner, "/skills") |> ok!()
+  end
+
+  test "a threads search never crosses workspaces: titles, summaries and questions of B's are not A's to find", ctx do
+    # B's thread, named, archived with a record.
+    b = ctx.b
+    person_post(b.ws, b.owner, "/threads/#{b.ids.thread}/title", %{"title" => "xyzzyb-title"}) |> ok!()
+
+    agent_post(b.ws, b.key, "/archive-cards", %{
+      "thread_id" => b.ids.thread,
+      "summary" => "The xyzzyb summary.",
+      "questions" => ["What is the xyzzyb question?"]
+    })
+    |> ok!()
+
+    %{"messages" => messages} = person_get(b.ws, b.owner, "/threads/#{b.ids.thread}") |> ok!()
+    card = messages |> Enum.map(& &1["archive"]) |> Enum.reject(&is_nil/1) |> List.last()
+
+    person_post(b.ws, b.owner, "/threads/#{b.ids.thread}/archive-cards/#{card["id"]}/answer", %{
+      "answer" => "archive",
+      "at" => card["at"]
+    })
+    |> ok!()
+
+    # B finds it, by each of the three.
+    for q <- ["xyzzyb", "title", "summary", "question"] do
+      assert %{"threads" => [%{"id" => id}]} = person_get(b.ws, b.owner, "/threads?archived=all&q=#{q}") |> ok!()
+      assert id == b.ids.thread
+    end
+
+    assert %{"questions" => [%{"kind" => "thread"}]} =
+             agent_get(b.ws, b.key, "/doc-questions?q=xyzzyb+question") |> ok!()
+
+    # A's callers find nothing of it, whatever they ask for.
+    for {who, get} <- [
+          {"A's owner", &person_get(ctx.a.ws, ctx.a.owner, &1)},
+          {"A's member", &person_get(ctx.a.ws, ctx.a.member, &1)},
+          {"A's deployer", &agent_get(ctx.a.ws, ctx.a.key, &1)}
+        ],
+        which <- ["", "&archived=1", "&archived=all"],
+        q <- ["xyzzyb", "summary", "question"] do
+      assert %{"threads" => [], "count" => 0} = get.("/threads?q=#{q}#{which}") |> ok!(), "#{who} #{q} #{which}"
+    end
+
+    assert %{"questions" => []} = agent_get(ctx.a.ws, ctx.a.key, "/doc-questions?q=xyzzyb+question") |> ok!()
+
+    for which <- ["?archived=1", "?archived=all"] do
+      %{"threads" => listed} = agent_get(ctx.a.ws, ctx.a.key, "/threads" <> which) |> ok!()
+      refute Enum.any?(listed, &(&1["id"] == b.ids.thread))
+      %{"threads" => listed} = person_get(ctx.a.ws, ctx.a.owner, which) |> ok!()
+      refute Enum.any?(listed, &(&1["id"] == b.ids.thread))
+    end
   end
 
   describe "docs never cross workspaces" do

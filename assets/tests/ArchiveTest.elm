@@ -113,7 +113,7 @@ record =
     , archivedBy = Just { name = "mara", role = Just "owner" }
     , summary = Just "Moved the bell."
     , questions = [ "Where is the bell?" ]
-    , writtenBy = Just "agent"
+    , written = Just { by = "agent", name = "Agent", atMs = Just 4000 }
     , releases = [ "v25" ]
     , messages = 14
     }
@@ -203,7 +203,7 @@ recordJson archivedBy =
                   )
                 , ( "summary", E.string "Heard live." )
                 , ( "questions", E.list E.string [ "Q?" ] )
-                , ( "written", E.object [ ( "by", E.string "agent" ), ( "name", E.string "Agent" ) ] )
+                , ( "written", E.object [ ( "by", E.string "person" ), ( "name", E.string "olga" ), ( "at_ms", E.int 7000 ) ] )
                 , ( "releases", E.list E.string [] )
                 , ( "messages", E.int 3 )
                 ]
@@ -359,7 +359,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> draw owner asked { ready | state = "kept", answeredBy = by, closedMs = Just 1 } |> Query.has [ text "Kept open by mara · 9:02 pm", text "Moved the bell." ]
-                        , \_ -> draw owner asked { notReady | state = "kept", answeredBy = by } |> Query.has [ text "Not ready to archive yet", text "Kept open by mara" ]
+                        , \_ -> draw owner asked { notReady | state = "kept", answeredBy = by } |> Query.has [ text "A card is pending.", text "Kept open by mara" ]
                         , \_ ->
                             draw owner
                                 asked
@@ -372,6 +372,45 @@ suite =
                                 |> Query.has [ text "Cancelled by mara" ]
                         , \_ -> draw owner asked (card "cancelled") |> Query.has [ text "Closed: the thread was archived" ]
                         , \_ -> draw owner asked { ready | state = "withdrawn", closedMs = Just 1 } |> Query.has [ text "Withdrawn · 9:02 pm" ]
+                        ]
+                        ()
+            , test "the title follows the state: a live card asks, a closed one says what became of it" <|
+                \_ ->
+                    let
+                        by =
+                            Just { name = "mara", role = Just "owner" }
+
+                        titled c =
+                            ( c.state, Archive.titleOf (Archive.phase asked c) c )
+
+                        closed =
+                            [ { ready | state = "archived", answeredBy = by }
+                            , { ready | state = "kept", answeredBy = by }
+                            , { notReady | state = "kept", answeredBy = by }
+                            , { ready | state = "cancelled", answeredBy = by }
+                            , { ready | state = "cancelled" }
+                            , { ready | state = "withdrawn" }
+                            ]
+                    in
+                    Expect.all
+                        [ \_ ->
+                            List.map titled [ card "checking", ready, notReady ]
+                                |> Expect.equal
+                                    [ ( "checking", "Checking whether this thread is ready to archive" )
+                                    , ( "ready", "Archive this thread?" )
+                                    , ( "not_ready", "Not ready to archive yet" )
+                                    ]
+                        , \_ ->
+                            List.map (titled >> Tuple.second) closed
+                                |> Expect.equal [ "Thread archived", "Kept open", "Kept open", "Archive request cancelled", "Archive request closed", "Archive card withdrawn" ]
+
+                        -- No closed card still asks, in its title or anywhere on it.
+                        , \_ ->
+                            closed
+                                |> List.map (\c -> draw owner asked c |> Query.hasNot [ text "Archive this thread?" ])
+                                |> List.all (\e -> e == Expect.pass)
+                                |> Expect.equal True
+                        , \_ -> draw owner asked { ready | state = "archived", answeredBy = by, threadArchived = True } |> Query.find [ class "av-card-title" ] |> Query.has [ text "Thread archived" ]
                         ]
                         ()
             , test "a tap on its way: the buttons wait where they are" <|
@@ -578,6 +617,49 @@ suite =
                         , \_ -> opened "owner" "olga" { thread | archived = True } [] Nothing |> page |> Query.hasNot [ id "av-arch-head" ]
                         ]
                         ()
+            , test "someone else saves while the draft is open: theirs is drawn under the fields, what was typed stays, and Save is made from theirs" <|
+                \_ ->
+                    let
+                        editing =
+                            opened "owner" "mia" { thread | archived = True } [] (Just record) |> step RecordEdit |> step (RecordSummary "Mine.")
+
+                        overtaken =
+                            editing |> step (heard "record" (recordJson (Just "olga")))
+
+                        now model =
+                            model.current |> Maybe.andThen .record
+
+                        sent model =
+                            model.recordEdit |> Maybe.map (\d -> Archive.saving d (now model))
+
+                        page model =
+                            Page.view model |> Query.fromHtml
+                    in
+                    Expect.all
+                        [ \_ -> editing.recordEdit |> Maybe.map .from |> Expect.equal (Just (Just 4000))
+                        , \_ -> sent editing |> Maybe.map .at |> Expect.equal (Just (Just 4000))
+                        , \_ -> page editing |> Query.hasNot [ id "av-arch-theirs" ]
+
+                        -- Heard live: theirs under the fields, mine still in them.
+                        , \_ -> overtaken.recordEdit |> Maybe.map .summary |> Expect.equal (Just "Mine.")
+                        , \_ -> page overtaken |> Query.find [ id "av-arch-theirs" ] |> Query.has [ text "olga saved this while you were editing. Theirs is below; Save replaces it with yours.", text "Heard live.", text "Q?" ]
+                        , \_ -> sent overtaken |> Expect.equal (Just { summary = "Mine.", questions = [ "Where is the bell?" ], at = Just 7000 })
+
+                        -- Not heard, and the save refused: nothing typed is lost, no error said twice, the thread read again.
+                        , \_ ->
+                            editing
+                                |> step RecordSave
+                                |> step (RecordSaved 7 (Err (Api.ApiError { code = "record_changed", message = "Someone else saved this summary while you were editing." })))
+                                |> .recordEdit
+                                |> Maybe.map (\d -> ( d.summary, d.busy, d.error ))
+                                |> Expect.equal (Just ( "Mine.", False, Nothing ))
+
+                        -- While my own save is on its way, the record heard is not called someone else's.
+                        , \_ -> overtaken |> step RecordSave |> page |> Query.hasNot [ id "av-arch-theirs" ]
+                        , \_ -> Archive.overtaken (Archive.draftOf record) record |> Expect.equal False
+                        , \_ -> Archive.overtaken (Archive.draftOf { record | written = Nothing }) record |> Expect.equal True
+                        ]
+                        ()
             , test "Edit opens the draft, Save sends once, the saved record is the head's" <|
                 \_ ->
                     let
@@ -639,11 +721,11 @@ suite =
                     Expect.all
                         [ \_ ->
                             D.decodeValue W.recordEventDecoder (recordJson (Just "olga"))
-                                |> Result.map (\e -> ( e.threadId, e.record |> Maybe.map (\r -> ( r.archivedBy |> Maybe.map .name, r.writtenBy, r.messages )) ))
-                                |> Expect.equal (Ok ( 7, Just ( Just "olga", Just "agent", 3 ) ))
+                                |> Result.map (\e -> ( e.threadId, e.record |> Maybe.map (\r -> ( r.archivedBy |> Maybe.map .name, Maybe.map .by r.written, r.messages )) ))
+                                |> Expect.equal (Ok ( 7, Just ( Just "olga", Just "person", 3 ) ))
                         , \_ ->
                             D.decodeString W.recordDecoder """{"archived_ms":5000,"archived_by":null,"summary":null,"questions":[],"written":null,"releases":[],"messages":2}"""
-                                |> Result.map (\r -> ( r.archivedMs, r.archivedBy, ( r.summary, r.writtenBy ) ))
+                                |> Result.map (\r -> ( r.archivedMs, r.archivedBy, ( r.summary, r.written ) ))
                                 |> Expect.equal (Ok ( Just 5000, Nothing, ( Nothing, Nothing ) ))
                         ]
                         ()

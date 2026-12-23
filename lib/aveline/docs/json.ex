@@ -93,6 +93,29 @@ defmodule Aveline.Docs.Json do
     )
   end
 
+  @doc """
+  A question `doc-questions?q=` found: a doc's (`kind: "doc"`, its `slug`
+  and `title`), or one a thread answers (`kind: "thread"`, its
+  `thread_id`, its `ref` as a message names it, its `title`, whether it
+  is `archived`). `parts` mark the matched words.
+  """
+  @spec question(map()) :: json()
+  def question(%{thread_id: id} = q) do
+    object([
+      {"question", q.question},
+      {"parts", q.parts},
+      {"kind", "thread"},
+      {"thread_id", id},
+      {"ref", Aveline.Chat.ThreadSearch.Rules.ref(id)},
+      {"title", q.title},
+      {"archived", q.archived}
+    ])
+  end
+
+  def question(q) do
+    object([{"question", q.question}, {"parts", q.parts}, {"kind", "doc"}, {"slug", q.slug}, {"title", q.title}])
+  end
+
   @doc "A search's `answers` (kept for clients before 0.14.2): the docs whose questions match, five at most."
   @spec answers([map()]) :: [json()]
   def answers(results) do

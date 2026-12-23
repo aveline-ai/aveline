@@ -9,6 +9,7 @@ defmodule Aveline.Chat.Wire do
 
   import Aveline.Chat.Json, only: [object: 1]
 
+  alias Aveline.Chat.Archive.Rules, as: ArchiveRules
   alias Aveline.Chat.Rules
 
   @doc "The longest preview a list line carries (the client cuts it to fit)."
@@ -142,6 +143,27 @@ defmodule Aveline.Chat.Wire do
           {"pending_card", facts? and listed.pending},
           {"preview", preview && preview_json(preview)}
         ] ++ facts ++ pinned_json(Map.get(listed, :pinned)) ++ record_field(Keyword.get(opts, :record))
+    )
+  end
+
+  @doc """
+  A thread a search found (docs/api.md, "Searching the threads"): its
+  list row (`listed_json/4`, with its `record`), then where it matched
+  (`matched_in`), its title and its summary as parts (`summary_parts`
+  null: no summary), and its matched questions, each `{text, parts}`.
+  Parts are plain, marked, plain, ...: never HTML.
+  """
+  @spec found_json(Jason.OrderedObject.t(), Aveline.Chat.ThreadSearch.Rules.Found.t()) :: Jason.OrderedObject.t()
+  def found_json(%Jason.OrderedObject{values: values}, found) do
+    object(
+      values ++
+        [
+          {"matched_in", found.matched_in},
+          {"title_parts", found.title},
+          {"summary_parts", found.summary},
+          {"matched_questions",
+           Enum.map(found.questions, &object([{"text", Aveline.Docs.SearchRules.plain(&1)}, {"parts", &1}]))}
+        ]
     )
   end
 
@@ -558,9 +580,13 @@ defmodule Aveline.Chat.Wire do
   # The archive card on the agent's lines (docs/agents.md, "The archive
   # card"): a person's "Archive?" is `archive_request`, the agent's own
   # card `archive_card`, a person's tap `archive_answer` (its `outcome`:
-  # archived, kept or cancelled). Only these lines carry `archive`.
+  # archived, kept or cancelled; archived_from_bar when the thread was
+  # archived with its bar's button while the card waited). Only these
+  # lines carry `archive`.
   defp agent_archive(%{archive_tap: %{} = card}),
-    do: {"archive_answer", object([{"card_id", card.id}, {"outcome", card.state}])}
+    do:
+      {"archive_answer",
+       object([{"card_id", card.id}, {"outcome", ArchiveRules.outcome(card.state, card.answered_by != nil)}])}
 
   defp agent_archive(%{archive_asked: %{} = card, author: %{}}),
     do: {"archive_request", object([{"card_id", card.id}, {"state", card.state}])}

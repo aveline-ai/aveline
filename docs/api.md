@@ -113,7 +113,8 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 
 | door | body | answer |
 |---|---|---|
-| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
+| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`archived`: absent, the open threads; `1`, the archived alone; `all`, both; an archived thread's row carries its `record`, "Finding threads"; `people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
+| `GET /threads?q=&archived=&prefix=` | | a search of the threads: `{threads, matched, count, in}` ("Finding threads") |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
 | `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept) |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
@@ -121,7 +122,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `POST /threads/:id/archive`, `/unarchive` | | `{}`, `{thread}` (the maker or an owner) |
 | `POST /threads/:id/archive-card` | | `{message}`: "Archive?", the asker's message with the thread's archive card on it, checking ("The archive card"); `409 archive_open` (with `card_id`, `message_id`) when the thread has a live one |
 | `POST /threads/:id/archive-cards/:card_id/answer` | `{answer: archive\|keep, at}` | `{message, answer}`: the card's message and the tap's. `archive`: the maker or an owner; `keep`: they and whoever asked; anyone else the unknown answer |
-| `POST /threads/:id/record` | `{summary, questions}` | `{record}`: an archived thread's summary and questions rewritten (the maker or an owner); `409 not_archived` on an open thread |
+| `POST /threads/:id/record` | `{summary, questions, at}` | `{record}`: an archived thread's summary and questions rewritten (the maker or an owner); `409 not_archived` on an open thread, `409 record_changed` when it was written since `at` |
 | `POST /threads/:id/read` | `{message_id}` | `{}` |
 | `POST /threads/:id/pin`, `/unpin` | | `{thread_id, pinned}` |
 | `POST /threads/:id/forms/:form_id/answer` | `{answers: [{choices, other?} \| {skipped: true}]}` | `{message, answer}`: the form's message, now answered, and the answering one |
@@ -164,7 +165,7 @@ unknown page.
 Refusals keep the Workshop's codes and sentences: `422
 validation_failed`, `409 answered | withdrawn | closed | named |
 ref_taken | not_pending | not_approved | forms_open | archive_open |
-changed | checking | archived | not_archived`, `429 rate_limited
+changed | checking | archived | not_archived | record_changed`, `429 rate_limited
 | workshop_budget | upload_busy | forms_limited | archive_limited |
 images_unavailable`
 (the last: an instance keeping files in a bucket could not store the
@@ -194,7 +195,7 @@ is the unknown answer, as one that names nothing.
 | `POST docs/:doc/move` (people) | `{from, to}` | `{doc}` ("Moving a doc", below); 409 `moved` |
 | `POST docs/:doc/questions` | `{add \| remove, why, base?, thread?}` | `{doc}` |
 | `POST docs/:doc/delete`, `/undelete` | `{why}` | `{doc}` (never the orientation: 409) |
-| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}` |
+| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}`; an agent's search is answered from threads' questions too ("Finding threads") |
 | `GET doc-links` | | `{docs, views, queries}` for the composer's picker (`queries` is `[]` until PR 6) |
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
 | `GET docs-board?view=&q=&tag=&rows=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}`; each column's first 20 docs, or as many as `rows` asks: "A board read again", below |
@@ -588,7 +589,7 @@ answer rewrites that one.
 | who | may |
 |---|---|
 | any member | ask ("Archive?", `POST /threads/:id/archive-card`): their message, those words, with the card on it, `checking`. Counts as a post of theirs (the minute, the hour, the day's budget). Not on an archived thread (`409 archived`) |
-| an agent that may write in the thread (the deployer anywhere, a builder in a thread it owns) | answer a live card, or post one unasked: `POST agent/archive-cards {thread_id, summary, questions?}` (ready) or `{thread_id, not_ready: true, open: [1 to 5 lines of 160]}`; `POST agent/archive-cards/withdraw {thread_id}`. Thirty an hour an agent (`429 archive_limited`). **Never archive**: no agent door does |
+| an agent that may write in the thread (the deployer anywhere, a builder in a thread it owns) | answer a live card, or post one unasked: `POST agent/archive-cards {thread_id, summary, questions?}` (ready) or `{thread_id, not_ready: true, open: [1 to 5 lines of 160]}`; `POST agent/archive-cards/withdraw {thread_id}`. A body that says both (a summary or questions with `not_ready`, `open` without it) is refused whole, `422`, never half kept. Thirty an hour an agent (`429 archive_limited`). **Never archive**: no agent door does |
 | the thread's maker, every owner (`Aveline.Chat.Rules.may_manage?/3`, whoever may archive with the bar's button) | tap `archive`: Archive (ready), Archive anyway (not ready), Archive without a summary (checking for ten minutes with no answer; before that `409 checking`) |
 | they, and whoever asked | tap `keep`: Not yet, Keep open, Cancel |
 | anyone else | reads the card without those buttons; their tap is the unknown answer |
@@ -613,13 +614,28 @@ as any archive does. The tap is a text message of the person's (the
 button's words), drawn as the card's stamp and not as a line.
 
 **The bar's button** (`POST /threads/:id/archive`) is as it was: it
-writes no record, and closes a live card as `cancelled`. `unarchive`
+writes no record, and closes a live card as `cancelled` (nobody's tap:
+`answered_by` stays null). Then, and only then, the agent is told: the
+archiver's message ("Archived this thread", theirs, a post of their
+budget; drawn by pages as the card's close, not as a line) reaches the
+thread's agent as `archive_answer` with `outcome: archived_from_bar`,
+its `role` and `author_id` saying who. If that message cannot be written
+(their day's budget) the thread is archived and the card closed all the
+same. A thread with no live card says nothing to the agent when the
+bar archives or unarchives it: that would put a line in every thread on
+every archive, which the button never did. `unarchive`
 keeps the record's summary, questions and writer, and forgets who
 archived and when.
 
-**Edit** (`POST /threads/:id/record`): on an archived thread, whoever may
-archive it rewrites the summary (empty: none) and the questions; they
-become the writer. Said to the thread's open pages.
+**Edit** (`POST /threads/:id/record {summary, questions, at}`): on an
+archived thread, whoever may archive it rewrites the summary (empty:
+none) and the questions; they become the writer. Said to the thread's
+open pages. `at` is the `written.at_ms` of the record the page drew
+(null when nobody had written one), as a tap's `at` is the card's
+message: a record written since is `409 record_changed` and nothing is
+written, so of two people editing at once the second to save is told,
+and reads the first's. Every save's `written.at_ms` is later than the
+one it replaces. A body without `at` is no edit (`422`).
 
 People read the card on its message, `archive`, null on any other:
 
@@ -642,7 +658,7 @@ record with its date and counts and nothing else.
 `archive_request` (not `text`), its own card as `archive_card`, and a
 person's tap as `archive_answer`, each with `archive`: `{card_id,
 state}`, `{card_id, state, summary, questions, open}`, `{card_id,
-outcome: archived | kept | cancelled}`. `GET agent/threads/:id` says
+outcome: archived | kept | cancelled | archived_from_bar}`. `GET agent/threads/:id` says
 `record`, and each thread of `GET agent/threads` its own. An aside is in
 no summary by construction: no agent door returns one, so the agent that
 writes the summary never read it; and a person's edit is theirs to word.
@@ -656,6 +672,74 @@ know and is sent as those words, a plain message (the agent hears
 prints the new kinds of line as it prints any line.
 
 **Not kept: versions.** A record is one row; an edit overwrites it.
+
+### Finding threads
+
+**The list's three views.** `GET /?archived=` (people) and `GET
+agent/threads?archived=` (agents): absent or any other word, the open
+threads; `1`, the archived ones alone; `all`, both. Each pages by
+`before` as the list always did, newest activity first. In the people's
+list an archived thread's row carries `record` (the thread page's
+shape, "The archive card"), so a list can draw its summary, questions,
+releases and date without reading each thread; an open thread's row has
+none. The agent's rows always carried it; its cards waiting for an owner
+lead the open and the `all` list, never the archived one.
+
+**The search.** `GET /threads?q=` (people; any member) and `GET
+agent/threads?q=` (agents) search each thread's **title** and its
+record's **summary** and **questions**. No message's words are searched,
+so no aside is (an aside is in no summary: "The archive card"). An agent
+searches the threads it hears, as it lists them: a builder its own.
+
+- `archived=` names the threads searched, as for the list. The page
+  always asks for `all`; an agent that names none searches the open
+  threads, as its list is of them.
+- `prefix=1` (the page, as someone types) lets the last word be the
+  start of one.
+- Postgres full text, English, as the docs' search is: words forgive
+  their forms ("pinned" finds "pin"), and its stop words ("how", "do",
+  "the") find nothing alone. A thread must hold every word; when none
+  does, any word (`matched: "any"`, else `"all"`).
+- Best first, twenty at most, one page: a thread matched in a question,
+  then in its title, then in its summary, then one whose words are
+  spread over them; within each by rank, then by activity.
+- The answer: `{threads, matched, count, in}` (`in`: `open`, `archived`
+  or `all`; the agent's also `more: null`). Each thread is its list row
+  and
+
+      matched_in: [question | title | summary],
+      title_parts, summary_parts, matched_questions: [{text, parts}]
+
+  where parts alternate plain and matched words, starting plain: text,
+  never HTML. A long summary is cut to the fragment around its match.
+- Its limits are the docs' search's: 60 a minute a caller (a minute of
+  its own, apart from the docs'; 429 `search_limited` with
+  `retry_after_s`), two at a time a node (`search_busy`), a 2 s statement
+  timeout (`search_slow`), 200 characters, no NUL byte, and some words
+  (422 `validation_failed`).
+- Nothing is stored for it: no column, no index, no migration. The
+  words are read from the workspace's threads and records as it runs
+  (titles are 80 characters, a summary 600, eight questions of 160), in
+  one statement that carries the workspace.
+
+**An agent's questions.** `GET agent/doc-questions?q=` merges the
+questions threads answer with the docs', by rank, twenty at most. Each
+entry says its `kind`: `doc` (`{question, parts, kind, slug, title}`)
+or `thread` (`{question, parts, kind, thread_id, ref, title,
+archived}`; `ref` is the thread's reference in a message, `#12`). When
+one side holds every word and the other only some, the one that holds
+every word is the answer. Without `q` the list is the docs' alone, and
+so is the people's door: the page finds threads by their own search.
+
+**Live.** A record rewritten is said to the lobby as an archive is
+(`archived`, `{thread_id}`), so a list showing archived threads reads
+again; there is no new lobby event, and an older page takes it as it
+always took an archive.
+
+**Old clients.** A page from before this asks `?archived=all` for its
+"Show archived" and is answered as before (the row's `record` is
+ignored). A CLI from before it has no `--q`; one newer than its
+instance is answered with the list and says so (`search_unknown`).
 
 ### Who wrote it (traceability)
 
@@ -1355,7 +1439,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s); the deployer's lines include a request to sync the skills, `kind: skills_sync` ("Skills") |
 | `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
 | `PUT status` | both | `{status}` |
-| `GET threads?before=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`), `{thread, record, messages, more}` |
+| `GET threads?before=&archived=&q=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`; `archived=1\|all`, and with `q` a search: "Finding threads"), `{thread, record, messages, more}` |
 | `POST threads/:id/title` | both | `{thread}` (409 `named` once a person named it) |
 | `GET files/:id` | both | the image (never an aside's) |
 | `POST forms`, `POST forms/:id/withdraw` | both | `{form_id, message}`, `{form_id, state}` |

@@ -404,7 +404,7 @@ thread =
 
 listed : Int -> List W.Someone -> Page.Msg
 listed at found =
-    GotListing at (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = found })
+    GotListing at (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread ], more = Nothing, people = found })
 
 
 hears : String -> Maybe Int -> Page.Model -> Page.Model

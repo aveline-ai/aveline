@@ -449,11 +449,17 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
           %{"summary" => "ok", "questions" => [String.duplicate("q", 161)]},
           %{"not_ready" => true},
           %{"not_ready" => true, "open" => []},
-          %{"not_ready" => true, "open" => for(n <- 1..6, do: "Open #{n}")}
+          %{"not_ready" => true, "open" => for(n <- 1..6, do: "Open #{n}")},
+          # Ready and not ready at once: refused whole, never half kept.
+          %{"not_ready" => true, "open" => ["A card."], "summary" => "Did it."},
+          %{"summary" => "Did it.", "open" => ["A card."]}
         ] do
       assert refused(agent_post("/archive-cards", Map.put(bad, "thread_id", t))) == {422, "validation_failed"},
              inspect(bad)
     end
+
+    both = agent_post("/archive-cards", %{"thread_id" => t, "not_ready" => true, "open" => ["A."], "summary" => "s"})
+    assert json_response(both, 422)["error"]["message"] =~ "ready or not ready, never both"
 
     assert agent_post("/archive-cards", %{"thread_id" => 999_999_999, "summary" => "s"}).status == 404
     assert shown(owner, t) == nil
@@ -517,27 +523,87 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
     assert Repo.query!("SELECT count(*) FROM thread_records WHERE thread_id = $1", [t]).rows == [[0]]
   end
 
+  test "the bar's archive over a waiting card: the agent hears it, by whom; over no card it hears nothing" do
+    owner = account("owner")
+    t = thread()
+    press(owner, t) |> ok!()
+    card = shown(owner, t)
+    cursor = inbox(0) |> List.last() |> Map.fetch!("id")
+
+    person_post(owner, "/threads/#{t}/archive", %{}) |> ok!()
+
+    assert [line] = inbox(cursor)
+
+    assert %{
+             "kind" => "archive_answer",
+             "thread_id" => ^t,
+             "role" => "owner",
+             "text" => "Archived this thread",
+             "archive" => %{"card_id" => card_id, "outcome" => "archived_from_bar"}
+           } = line
+
+    assert card_id == card["id"]
+    assert line["author_id"] == owner.id
+
+    # For people it is the card's close, not a line of its own, and still nobody's tap.
+    page = read(owner, t)
+    assert %{"state" => "cancelled", "answered_by" => nil} = shown(owner, t)
+
+    assert [%{"archive_tap" => ^card_id, "body" => "Archived this thread"}] =
+             Enum.filter(page["messages"], & &1["archive_tap"])
+
+    # A Cancel tap is still told as cancelled.
+    t2 = thread()
+    press(owner, t2) |> ok!()
+    tap(owner, t2, shown(owner, t2), "keep") |> ok!()
+    assert %{"archive" => %{"outcome" => "cancelled"}} = inbox(cursor) |> List.last()
+
+    # No card: the bar's button says nothing to the agent, archiving or back.
+    after_those = inbox(cursor) |> List.last() |> Map.fetch!("id")
+    t3 = thread()
+    person_post(owner, "/threads/#{t3}/archive", %{}) |> ok!()
+    person_post(owner, "/threads/#{t3}/unarchive", %{}) |> ok!()
+    assert inbox(after_those) == []
+
+    # The archiver's line could not be written (their day's budget): the
+    # thread is archived and the card closed all the same.
+    t4 = thread()
+    press(owner, t4) |> ok!()
+    assert {%{state: "cancelled"}, nil} = Archive.close_live(scope(), t4, fn -> {:error, {:over_budget, :day}} end)
+    assert shown(owner, t4)["state"] == "cancelled"
+    assert Archive.close_live(scope(), t4, fn -> flunk("nothing is posted with no live card") end) == nil
+  end
+
   test "the record is edited by whoever may archive, live to the open pages; only an archived thread's" do
     owner = account("owner")
     member = account("member")
     t = thread()
-    edit = %{"summary" => "  What it did, said better.  ", "questions" => ["Where is the bell?"]}
+    edit = %{"summary" => "  What it did, said better.  ", "questions" => ["Where is the bell?"], "at" => nil}
 
     assert refused(person_post(owner, "/threads/#{t}/record", edit)) == {409, "not_archived"}
 
     press(owner, t) |> ok!()
     ready(t) |> ok!()
     tap(owner, t, shown(owner, t), "archive") |> ok!()
+    at = read(owner, t)["record"]["written"]["at_ms"]
+    edit = %{edit | "at" => at}
 
     assert person_post(member, "/threads/#{t}/record", edit).status == 404
     assert read(owner, t)["record"]["summary"] == @summary
 
     for bad <- [
-          %{"summary" => "s"},
-          %{"summary" => "a\nb", "questions" => []},
-          %{"summary" => "s", "questions" => ["Q?", "q?"]}
+          %{"summary" => "s", "at" => at},
+          %{"summary" => "a\nb", "questions" => [], "at" => at},
+          %{"summary" => "s", "questions" => ["Q?", "q?"], "at" => at}
         ] do
       assert refused(person_post(owner, "/threads/#{t}/record", bad)) == {422, "validation_failed"}
+    end
+
+    # A body that is no edit is told what an edit is, not what an agent's card is.
+    for bad <- [%{"summary" => nil, "questions" => [], "at" => at}, %{"summary" => "s"}, %{}] do
+      said = json_response(person_post(owner, "/threads/#{t}/record", bad), 422)["error"]["message"]
+      assert said =~ "A thread's record is {summary, questions, at}"
+      refute said =~ "archive card"
     end
 
     Phoenix.PubSub.subscribe(Aveline.PubSub, thread_topic(t))
@@ -546,7 +612,7 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
     assert %{
              "summary" => "What it did, said better.",
              "questions" => ["Where is the bell?"],
-             "written" => %{"by" => "person", "name" => name, "role" => "owner"},
+             "written" => %{"by" => "person", "name" => name, "role" => "owner", "at_ms" => at2},
              "archived_by" => %{"role" => "owner"}
            } = record
 
@@ -558,8 +624,69 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
     }
 
     # Emptied: no summary, no questions; the thread stays archived.
-    %{"record" => record} = person_post(owner, "/threads/#{t}/record", %{"summary" => "", "questions" => []}) |> ok!()
+    %{"record" => record} =
+      person_post(owner, "/threads/#{t}/record", %{"summary" => "", "questions" => [], "at" => at2}) |> ok!()
+
     assert %{"summary" => nil, "questions" => []} = record
+  end
+
+  test "two people editing: the second save is refused, not the first overwritten unseen" do
+    owner = account("owner")
+    other = account("owner")
+    t = thread()
+    press(owner, t) |> ok!()
+    ready(t) |> ok!()
+    tap(owner, t, shown(owner, t), "archive") |> ok!()
+
+    # Both open Edit on the agent's record.
+    at = read(owner, t)["record"]["written"]["at_ms"]
+    assert at == read(other, t)["record"]["written"]["at_ms"]
+
+    %{"record" => first} =
+      person_post(owner, "/threads/#{t}/record", %{"summary" => "The first.", "questions" => ["One?"], "at" => at})
+      |> ok!()
+
+    late = person_post(other, "/threads/#{t}/record", %{"summary" => "The second.", "questions" => [], "at" => at})
+    assert refused(late) == {409, "record_changed"}
+    assert %{"summary" => "The first.", "questions" => ["One?"]} = read(other, t)["record"]
+
+    # The same save from the record now shown is theirs to make.
+    assert first["written"]["at_ms"] != at
+
+    %{"record" => second} =
+      person_post(other, "/threads/#{t}/record", %{
+        "summary" => "The second.",
+        "questions" => [],
+        "at" => first["written"]["at_ms"]
+      })
+      |> ok!()
+
+    assert %{"summary" => "The second.", "written" => %{"name" => name}} = second
+    assert name == other.name
+
+    # No record written yet (archived without a summary): `at` is null, and a stale number is refused.
+    bare = thread()
+    press(owner, bare) |> ok!()
+    not_ready(bare) |> ok!()
+    tap(owner, bare, shown(owner, bare), "archive") |> ok!()
+    assert read(owner, bare)["record"]["written"] == nil
+
+    assert refused(person_post(owner, "/threads/#{bare}/record", %{"summary" => "s", "questions" => [], "at" => 5})) ==
+             {409, "record_changed"}
+
+    person_post(owner, "/threads/#{bare}/record", %{"summary" => "s", "questions" => [], "at" => nil}) |> ok!()
+
+    assert refused(person_post(other, "/threads/#{bare}/record", %{"summary" => "t", "questions" => [], "at" => nil})) ==
+             {409, "record_changed"}
+
+    # A thread archived by the bar's button has no row at all: null.
+    plain = thread()
+    person_post(owner, "/threads/#{plain}/archive", %{}) |> ok!()
+
+    person_post(owner, "/threads/#{plain}/record", %{"summary" => "Kept after all.", "questions" => [], "at" => nil})
+    |> ok!()
+
+    assert read(owner, plain)["record"]["summary"] == "Kept after all."
   end
 
   test "the agent reads the record on thread and threads; an aside is in neither count nor line" do

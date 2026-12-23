@@ -17,9 +17,13 @@ module Workspace.Archive exposing
     , mayArchive
     , mayKeep
     , opensAt
+    , overtaken
     , phase
     , questionsOf
+    , saving
     , staleMs
+    , titleOf
+    , writtenAt
     )
 
 {-| The archive card and an archived thread's head (docs/client.md, "The
@@ -220,6 +224,44 @@ type alias ViewConfig msg =
     }
 
 
+{-| The card's title: what it asks while it is live, and what became of
+it once it is closed. A closed card never still asks.
+-}
+titleOf : Phase -> W.ArchiveCard -> String
+titleOf state card =
+    case state of
+        Checking ->
+            "Checking whether this thread is ready to archive"
+
+        Stale ->
+            "Checking whether this thread is ready to archive"
+
+        Ready ->
+            "Archive this thread?"
+
+        NotReady ->
+            "Not ready to archive yet"
+
+        Archived ->
+            "Thread archived"
+
+        Kept ->
+            "Kept open"
+
+        Cancelled ->
+            if card.answeredBy == Nothing then
+                "Archive request closed"
+
+            else
+                "Archive request cancelled"
+
+        Withdrawn ->
+            "Archive card withdrawn"
+
+        Other ->
+            "Archive"
+
+
 {-| The card. Its buttons keep their place while a tap is on its way.
 -}
 cardView : ViewConfig msg -> W.ArchiveCard -> Html msg
@@ -264,25 +306,7 @@ cardView config card =
                 filled
 
         title =
-            case state of
-                Checking ->
-                    "Checking whether this thread is ready to archive"
-
-                Stale ->
-                    "Checking whether this thread is ready to archive"
-
-                NotReady ->
-                    "Not ready to archive yet"
-
-                Cancelled ->
-                    "Checking whether this thread is ready to archive"
-
-                _ ->
-                    if card.open /= [] then
-                        "Not ready to archive yet"
-
-                    else
-                        "Archive this thread?"
+            titleOf state card
 
         body =
             case state of
@@ -470,6 +494,9 @@ type alias Draft =
     , questions : String
     , busy : Bool
     , error : Maybe String
+
+    -- When the record this was begun from was written (`writtenAt`).
+    , from : Maybe Int
     }
 
 
@@ -479,7 +506,42 @@ draftOf record =
     , questions = String.join "\n" record.questions
     , busy = False
     , error = Nothing
+    , from = writtenAt record
     }
+
+
+{-| When a record's summary and questions were written; Nothing: nobody has.
+-}
+writtenAt : W.Record -> Maybe Int
+writtenAt record =
+    record.written |> Maybe.andThen .atMs
+
+
+{-| Someone else saved the record since this draft was begun: theirs is
+drawn under the fields, and the next Save is made from theirs (so it
+replaces what its writer has seen, never what they have not).
+-}
+overtaken : Draft -> W.Record -> Bool
+overtaken draft record =
+    draft.from /= writtenAt record
+
+
+{-| What is said over the other's words.
+-}
+overtakenWords : W.Record -> String
+overtakenWords record =
+    (case record.written of
+        Just w ->
+            if w.by == "person" && w.name /= "" then
+                w.name ++ " saved this"
+
+            else
+                "This was saved"
+
+        Nothing ->
+            "This was changed"
+    )
+        ++ " while you were editing. Theirs is below; Save replaces it with yours."
 
 
 {-| The questions as written: one a line, the blank lines left out.
@@ -497,6 +559,19 @@ edited draft =
     { summary = draft.summary |> String.lines |> List.map String.trim |> List.filter (\l -> l /= "") |> String.join " "
     , questions = questionsOf draft.questions
     }
+
+
+{-| What Save sends: the draft, and the record it replaces: the one on the
+page now, which its writer can see (theirs, drawn under the fields, when
+it is not the one the draft was begun from).
+-}
+saving : Draft -> Maybe W.Record -> { summary : String, questions : List String, at : Maybe Int }
+saving draft record =
+    let
+        e =
+            edited draft
+    in
+    { summary = e.summary, questions = e.questions, at = record |> Maybe.andThen writtenAt }
 
 
 type alias HeadConfig msg =
@@ -602,6 +677,20 @@ headView config record =
                             , Html.p [ class "av-doc-error-line", id "av-arch-error", A.attribute "role" "alert" ] [ Html.text (Maybe.withDefault "" draft.error) ]
                             ]
                         ]
+                            -- Not while a save of this draft is on its way:
+                            -- the record heard then may be its own.
+                            ++ (if overtaken draft record && not draft.busy then
+                                    [ Html.section [ class "av-arch-theirs", id "av-arch-theirs", A.attribute "aria-live" "polite" ]
+                                        ([ Html.p [ class "av-arch-theirs-say", A.attribute "role" "status" ] [ Html.text (overtakenWords record) ]
+                                         , Html.p [ class "av-doc-lead av-arch-summary" ] [ Html.text (Maybe.withDefault "No summary." record.summary) ]
+                                         ]
+                                            ++ chips record.questions
+                                        )
+                                    ]
+
+                                else
+                                    []
+                               )
 
                     Nothing ->
                         (case record.summary of

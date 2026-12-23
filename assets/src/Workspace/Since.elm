@@ -288,13 +288,14 @@ thread at since held found =
     }
 
 
-{-| A list's rows, the same way, in no order: the open list (`open`) has none
-archived since; one begun or written in since stays though the list has not
-got it, unless the list is `whole` (no page after it) and one before it had
+{-| A list's rows, the same way, in no order: only those its view keeps
+(`keep`, by whether a thread is archived now: the open list has none
+archived since, the archived list none brought back); one begun or written
+in since stays though the list has not got it, unless the list is `whole` (no page after it) and one before it had
 the thread: then it was archived while nobody here could hear.
 -}
-rows : { at : Int, open : Bool, whole : Bool } -> Since -> List Thread -> List Thread -> List Thread
-rows { at, open, whole } since held found =
+rows : { at : Int, keep : Bool -> Bool, whole : Bool } -> Since -> List Thread -> List Thread -> List Thread
+rows { at, keep, whole } since held found =
     let
         mine =
             Dict.fromList (List.map (\t -> ( t.id, t )) held)
@@ -304,9 +305,9 @@ rows { at, open, whole } since held found =
     in
     (found
         |> List.map (\t -> thread at since (Dict.get t.id mine) t)
-        |> List.filter (\t -> not (open && t.archived))
+        |> List.filter (\t -> keep t.archived)
     )
-        ++ List.filter (\t -> not (Dict.member t.id theirs) && newer at (Written t.id) since && not (whole && Dict.member t.id since.counted)) held
+        ++ List.filter (\t -> not (Dict.member t.id theirs) && keep t.archived && newer at (Written t.id) since && not (whole && Dict.member t.id since.counted)) held
 
 
 {-| Whether something was heard of a thread after a read of that number was
