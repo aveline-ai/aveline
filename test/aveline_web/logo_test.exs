@@ -218,8 +218,8 @@ defmodule AvelineWeb.LogoTest do
       assert logo_rows(ctx.ws) == [["set", v]]
       assert file_rows(ctx.ws) == [[v]]
 
-      # The chat's own doors keep their own length: 25 MB, a 400 past it.
-      assert AvelineWeb.Plugs.ChatBody.multipart_length() == 25_000_000
+      # The chat's own doors keep their own length: 25 MB of files.
+      assert AvelineWeb.BodyLimits.message_file_bytes() == 25_000_000
     end
   end
 

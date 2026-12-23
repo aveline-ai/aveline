@@ -156,10 +156,30 @@ Inside, every id a request names is looked up in this workspace alone:
 another workspace's thread, message, card, file or form is "not there",
 and "not there" is the unknown answer too (`AvelineWeb.Chat.Reply`).
 Bodies are read only past the door (`AvelineWeb.Plugs.Parsers` leaves
-them unread; `AvelineWeb.Plugs.ChatBody` reads them: multipart up to 25
-MB on the doors that take images, JSON alone elsewhere, `415` for a form
-body sent to a JSON door). Pages under `/w/<slug>` do the same with the
-unknown page.
+them unread; `AvelineWeb.Plugs.ChatBody` reads them: multipart on the
+doors that take images, JSON alone elsewhere, `415` for a form body sent
+to a JSON door). Pages under `/w/<slug>` do the same with the unknown
+page.
+
+**How long a body may be** (`AvelineWeb.BodyLimits`; the lengths are
+ours, not the web library's defaults, which change):
+
+| body | read up to | a longer one |
+|---|---|---|
+| JSON, at every door (a workspace's, the agent's, and `/papi` outside a workspace) | 1,500,000 bytes | `413 too_large` "That is too much to send at once: 1.5 MB at most." |
+| a form's fields sent urlencoded, where a door reads them | the same | the same |
+| multipart on a door that takes images: its files | 25,000,000 bytes together (24 MB of images, a message's most, and a margin: a little over 24 MB is still "The images on one message are 24 MB at most.") | `413 too_large` "That is too much to send at once: the images on one message are 24 MB at most, and the rest of it 1 MB." |
+| the same: its fields (every part that is no file, and every part's headers) | 1,000,000 bytes together | the same |
+| a logo's multipart | 6,500,000 bytes of file, 1,000,000 of fields | `422` "A logo is 6 MB at most." ("A workspace's logo") |
+| a sync of the skills | 8,000,000 bytes | `422 sync_too_big` ("Skills") |
+
+Nothing is read past the length, an upload's slot is given back and its
+files are removed. 1.5 MB of JSON holds the longest doc there can be,
+however a client writes it: 100,000 characters, each at most twelve bytes
+when escaped (`\uXXXX\uXXXX`), is 1,200,000, with its title, summary,
+why and questions about 1,245,000. (One request that replaces a whole doc
+of that kind through `edit`, old words and new, is longer: save the doc
+instead.)
 
 Refusals keep the Workshop's codes and sentences: `422
 validation_failed`, `409 answered | withdrawn | closed | named |
@@ -170,7 +190,8 @@ images_unavailable`
 (the last: an instance keeping files in a bucket could not store the
 images just now, docs/deploy.md "File storage"; with `retry_after_s`
 and `retry-after`), `403 deployer_only | builder_only |
-not_your_thread` (an agent, never a stranger), `400 bad_request`. Each
+not_your_thread` (an agent, never a stranger), `400 bad_request`, `413
+too_large` (above). Each
 is a reason in the code, said once by `Aveline.Chat.Refusal`
 (`test/aveline/chat_refusal_test.exs` pins every one, byte for byte).
 
@@ -739,9 +760,9 @@ are `422` "A logo is a PNG, JPEG or WebP image."; too big is `422` "A logo
 is 6 MB at most."; no file "Choose an image to upload."; more than one "A
 workspace has one logo: send one image.". The image is stored as sent
 (nothing is resized or re-encoded). The whole body is read no further
-than 6.5 MB (the image and its multipart wrapping; the chat's doors read
-25 MB): a longer one is the same "A logo is 6 MB at most." and nothing
-of it is kept. A set is an upload as a chat image
+than 6.5 MB of file (the image and a margin; the chat's doors read 25
+MB) and 1 MB of anything else: a longer one is the same "A logo is 6 MB
+at most." and nothing of it is kept. A set is an upload as a chat image
 is: it spends the account's minute of uploads (20) and an upload slot
 before its body is read (`429`); the image door has its own minute (120 a
 minute an account), as has remove (30).

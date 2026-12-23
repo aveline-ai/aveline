@@ -31,6 +31,8 @@ defmodule Aveline.Application do
         # Saved queries' runs: the cache, single flight, the cap, the hard stop.
         Aveline.Queries.Runs,
         Application.get_env(:aveline, :sweeper, true) && Aveline.Sweeper,
+        # Uploads' temporary files an earlier boot left behind.
+        Aveline.UploadDirs.Keeper,
         # The last mailed sign-in, for /dev/last-login: only where the dev
         # routes exist.
         Application.get_env(:aveline, :dev_routes, false) && Aveline.Mail.LastLogin,

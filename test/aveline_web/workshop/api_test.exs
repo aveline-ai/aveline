@@ -504,7 +504,7 @@ defmodule AvelineWeb.Workshop.ApiTest do
       assert count.() == stored
     end
 
-    test "the images on one message are 24 MB at most together; a body past 25 MB is a 400" do
+    test "the images on one message are 24 MB at most together; a body past 25 MB is the 413" do
       owner = account("owner")
       id = new_thread(signed_in(owner), "Heavy")
       count = fn -> Repo.query!("SELECT count(*) FROM files").rows end
@@ -535,8 +535,12 @@ defmodule AvelineWeb.Workshop.ApiTest do
         |> put_req_header("content-type", "multipart/form-data; boundary=b")
         |> post("/papi/workshop/agent/messages", body)
 
-      assert over.status == 400
-      assert Jason.decode!(over.resp_body)["error"]["message"] == "That is not a request."
+      assert over.status == 413
+      assert Jason.decode!(over.resp_body)["error"]["code"] == "too_large"
+
+      assert Jason.decode!(over.resp_body)["error"]["message"] ==
+               "That is too much to send at once: the images on one message are 24 MB at most, and the rest of it 1 MB."
+
       assert count.() == stored
       assert messages.() == said
 

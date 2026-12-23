@@ -7,7 +7,8 @@ defmodule AvelineWeb.Plugs.Parsers do
   (`AvelineWeb.Plugs.ChatBody`): nobody who may not see a workspace makes
   the server read an upload, and an upload's size says nothing about
   whether a workspace exists. Every other request is `Plug.Parsers` with
-  the options given.
+  the options given, and a body longer than they read is the API's own
+  413 (`AvelineWeb.BodyLimits`), not an exception for the error page.
   """
 
   @behaviour Plug
@@ -16,7 +17,11 @@ defmodule AvelineWeb.Plugs.Parsers do
   def init(opts), do: Plug.Parsers.init(opts)
 
   @impl true
-  def call(conn, opts), do: if(behind_a_door?(conn), do: conn, else: Plug.Parsers.call(conn, opts))
+  def call(conn, opts) do
+    if behind_a_door?(conn), do: conn, else: Plug.Parsers.call(conn, opts)
+  rescue
+    Plug.Parsers.RequestTooLargeError -> AvelineWeb.Plugs.ChatBody.refuse_too_large(conn, :json)
+  end
 
   @doc "Whether the request's body waits for a workspace's door."
   @spec behind_a_door?(Plug.Conn.t()) :: boolean()
