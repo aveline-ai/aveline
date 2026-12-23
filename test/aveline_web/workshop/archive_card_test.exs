@@ -523,6 +523,57 @@ defmodule AvelineWeb.Workshop.ArchiveCardTest do
     assert Repo.query!("SELECT count(*) FROM thread_records WHERE thread_id = $1", [t]).rows == [[0]]
   end
 
+  test "the bar's archive over a waiting card: the agent hears it, by whom; over no card it hears nothing" do
+    owner = account("owner")
+    t = thread()
+    press(owner, t) |> ok!()
+    card = shown(owner, t)
+    cursor = inbox(0) |> List.last() |> Map.fetch!("id")
+
+    person_post(owner, "/threads/#{t}/archive", %{}) |> ok!()
+
+    assert [line] = inbox(cursor)
+
+    assert %{
+             "kind" => "archive_answer",
+             "thread_id" => ^t,
+             "role" => "owner",
+             "text" => "Archived this thread",
+             "archive" => %{"card_id" => card_id, "outcome" => "archived_from_bar"}
+           } = line
+
+    assert card_id == card["id"]
+    assert line["author_id"] == owner.id
+
+    # For people it is the card's close, not a line of its own, and still nobody's tap.
+    page = read(owner, t)
+    assert %{"state" => "cancelled", "answered_by" => nil} = shown(owner, t)
+
+    assert [%{"archive_tap" => ^card_id, "body" => "Archived this thread"}] =
+             Enum.filter(page["messages"], & &1["archive_tap"])
+
+    # A Cancel tap is still told as cancelled.
+    t2 = thread()
+    press(owner, t2) |> ok!()
+    tap(owner, t2, shown(owner, t2), "keep") |> ok!()
+    assert %{"archive" => %{"outcome" => "cancelled"}} = inbox(cursor) |> List.last()
+
+    # No card: the bar's button says nothing to the agent, archiving or back.
+    after_those = inbox(cursor) |> List.last() |> Map.fetch!("id")
+    t3 = thread()
+    person_post(owner, "/threads/#{t3}/archive", %{}) |> ok!()
+    person_post(owner, "/threads/#{t3}/unarchive", %{}) |> ok!()
+    assert inbox(after_those) == []
+
+    # The archiver's line could not be written (their day's budget): the
+    # thread is archived and the card closed all the same.
+    t4 = thread()
+    press(owner, t4) |> ok!()
+    assert {%{state: "cancelled"}, nil} = Archive.close_live(scope(), t4, fn -> {:error, {:over_budget, :day}} end)
+    assert shown(owner, t4)["state"] == "cancelled"
+    assert Archive.close_live(scope(), t4, fn -> flunk("nothing is posted with no live card") end) == nil
+  end
+
   test "the record is edited by whoever may archive, live to the open pages; only an archived thread's" do
     owner = account("owner")
     member = account("member")

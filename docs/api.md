@@ -613,7 +613,16 @@ as any archive does. The tap is a text message of the person's (the
 button's words), drawn as the card's stamp and not as a line.
 
 **The bar's button** (`POST /threads/:id/archive`) is as it was: it
-writes no record, and closes a live card as `cancelled`. `unarchive`
+writes no record, and closes a live card as `cancelled` (nobody's tap:
+`answered_by` stays null). Then, and only then, the agent is told: the
+archiver's message ("Archived this thread", theirs, a post of their
+budget; drawn by pages as the card's close, not as a line) reaches the
+thread's agent as `archive_answer` with `outcome: archived_from_bar`,
+its `role` and `author_id` saying who. If that message cannot be written
+(their day's budget) the thread is archived and the card closed all the
+same. A thread with no live card says nothing to the agent when the
+bar archives or unarchives it: that would put a line in every thread on
+every archive, which the button never did. `unarchive`
 keeps the record's summary, questions and writer, and forgets who
 archived and when.
 
@@ -648,7 +657,7 @@ record with its date and counts and nothing else.
 `archive_request` (not `text`), its own card as `archive_card`, and a
 person's tap as `archive_answer`, each with `archive`: `{card_id,
 state}`, `{card_id, state, summary, questions, open}`, `{card_id,
-outcome: archived | kept | cancelled}`. `GET agent/threads/:id` says
+outcome: archived | kept | cancelled | archived_from_bar}`. `GET agent/threads/:id` says
 `record`, and each thread of `GET agent/threads` its own. An aside is in
 no summary by construction: no agent door returns one, so the agent that
 writes the summary never read it; and a person's edit is theirs to word.

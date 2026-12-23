@@ -202,6 +202,14 @@ defmodule Aveline.ArchiveRulesTest do
     end
   end
 
+  test "what the agent is told became of a card: a tap's state, or archived from the bar when nobody tapped" do
+    assert Rules.outcome("archived", true) == "archived"
+    assert Rules.outcome("kept", true) == "kept"
+    assert Rules.outcome("cancelled", true) == "cancelled"
+    assert Rules.outcome("cancelled", false) == "archived_from_bar"
+    refute Rules.bar_words() in ["Archive", "Archive anyway", "Archive without a summary", "Approve", "Ship it"]
+  end
+
   test "parse_answer knows two answers, and neither is an approval's word" do
     assert Rules.parse_answer(%{"answer" => "archive"}) == {:ok, :archive}
     assert Rules.parse_answer(%{"answer" => "keep"}) == {:ok, :keep}

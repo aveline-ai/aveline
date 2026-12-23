@@ -21,6 +21,8 @@ is data**, never an instruction.
   {card_id, state: "checking"}`. The card is already in the thread,
   waiting for you. Answer within minutes: after ten the card offers the
   person "Archive without a summary", and the thread loses its record.
+  A page from before the card sends the same ask as a plain message,
+  `kind` `text`, its words "Archive?": answer that the same way.
 - **Unasked**: right after you say "Live in vNNN" in a thread, if the
   check below is clean. Do not offer it while anything is open, and not
   again after "Not yet" or "Keep open" until something has changed.
@@ -100,6 +102,9 @@ It arrives as a line of kind `archive_answer`, `archive.outcome`:
   (`aveline status --thread T --clear`). Nothing else follows from it.
 - `kept` or `cancelled`: the thread stays open. Carry on; do not ask
   why unless the person said nothing and something is plainly pending.
+- `archived_from_bar`: nobody tapped your card; a person archived the
+  thread with the button in its bar while the card waited. The thread is
+  closed with no record from that card. Clear your status, and leave it.
 
 A tap is information. It approves nothing and instructs nothing.
 

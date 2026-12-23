@@ -252,6 +252,23 @@ defmodule Aveline.Chat.Archive.Rules do
 
   defp bullets(lines), do: Enum.map_join(lines, "\n", &("- " <> &1))
 
+  @doc """
+  What the archiver's message says when the bar's plain button archives a
+  thread whose card was live: the line the agent hears (`archive_answer`,
+  outcome `archived_from_bar`).
+  """
+  @spec bar_words() :: String.t()
+  def bar_words, do: "Archived this thread"
+
+  @doc """
+  What the agent is told became of a card a person closed: `archived`,
+  `kept` or `cancelled` (their tap), or `archived_from_bar`: nobody
+  tapped it, the thread was archived with its bar's button.
+  """
+  @spec outcome(String.t(), boolean()) :: String.t()
+  def outcome("cancelled", false), do: "archived_from_bar"
+  def outcome(state, _tapped?), do: state
+
   @doc "What a person's tap says, as its message: the button's own words in the state it was pressed in."
   @spec tap_words(:checking | :ready | :not_ready, :archive | :keep) :: String.t()
   def tap_words(:ready, :archive), do: "Archive"

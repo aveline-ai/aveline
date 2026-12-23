@@ -259,19 +259,78 @@ defmodule Aveline.Chat.Archive.Store do
 
   @doc """
   The thread was archived with its bar's plain button: its live card, if
-  any, closes as cancelled (nobody's tap). The card, or nil.
+  any, closes as cancelled. It is nobody's tap on the card (`answered_by`
+  stays empty), but the agent that wrote the card is told: `post` writes
+  the archiver's message, which stands as the card's answer
+  (`answer_message_id`), in one transaction with the close, holding the
+  thread's lock. `{card, message}`, or nil when there was no live card
+  (then nothing is posted). A post that cannot be written (the account's
+  budget) does not stop the close: `{card, nil}`, and the agent hears
+  nothing, as before.
   """
-  @spec close_live(Scope.t(), integer()) :: map() | nil
-  def close_live(scope, thread_id) do
+  @spec close_live(Scope.t(), integer(), (-> {:ok, map()} | {:error, term()})) :: {map(), map() | nil} | nil
+  def close_live(scope, thread_id, post) do
+    said =
+      Repo.transaction(fn ->
+        lock(scope, thread_id)
+
+        case live_id(scope, thread_id) do
+          nil ->
+            nil
+
+          id ->
+            case post.() do
+              {:ok, message} ->
+                closed(scope, id, message.id)
+                {get(scope, id), message}
+
+              {:error, reason} ->
+                Repo.rollback(reason)
+            end
+        end
+      end)
+
+    case said do
+      {:ok, result} ->
+        result
+
+      {:error, _unsaid} ->
+        # The post was refused (and its transaction with it): close all the same.
+        Repo.transaction(fn ->
+          lock(scope, thread_id)
+
+          case live_id(scope, thread_id) do
+            nil ->
+              nil
+
+            id ->
+              closed(scope, id, nil)
+              {get(scope, id), nil}
+          end
+        end)
+        |> elem(1)
+    end
+  end
+
+  defp live_id(scope, thread_id) do
     case Store.run!(
            scope,
-           "UPDATE archive_cards SET state = 'cancelled', closed_at = #{@now} " <>
-             "WHERE workspace_id = $W AND thread_id = $1 AND state IN #{@live} RETURNING id",
+           "SELECT c.id FROM archive_cards c WHERE c.workspace_id = $W AND c.thread_id = $1 " <>
+             "AND c.state IN #{@live} FOR UPDATE",
            [thread_id]
          ).rows do
-      [[id]] -> get(scope, id)
+      [[id]] -> id
       [] -> nil
     end
+  end
+
+  defp closed(scope, card_id, message_id) do
+    Store.run!(
+      scope,
+      "UPDATE archive_cards SET state = 'cancelled', closed_at = #{@now}, answer_message_id = $2 " <>
+        "WHERE workspace_id = $W AND id = $1",
+      [card_id, message_id]
+    )
   end
 
   @doc """

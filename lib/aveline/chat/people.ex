@@ -813,7 +813,7 @@ defmodule Aveline.Chat.People do
 
   @doc "`POST /threads/:id/archive`: out of the list for everyone (its address still opens it)."
   @spec archive_json(Scope.t(), Member.t(), term()) :: answer()
-  def archive_json(scope, me, raw_id) do
+  def archive_json(scope, %Member{user_id: user_id} = me, raw_id) do
     with {:ok, thread} <- manage(scope, me, raw_id) do
       Store.Threads.archive_thread(scope, thread.id)
 
@@ -822,8 +822,24 @@ defmodule Aveline.Chat.People do
       if Facts.thread(thread).status?, do: Store.Threads.set_status(scope, thread.id, nil)
 
       # Its archive card, if one waits, closes with it (nobody's tap; no
-      # record is written: this button keeps none).
-      with %{} = card <- Archive.close_live(scope, thread.id), do: announce_card(scope, thread.id, card.message_id)
+      # record is written: this button keeps none). The agent that wrote
+      # or owes the card is told, by a message of the archiver's that it
+      # hears as `archive_answer` (outcome `archived_from_bar`). A thread
+      # with no live card says nothing, as before.
+      case Archive.close_live(scope, thread.id, fn -> say(scope, thread.id, user_id, ArchiveRules.bar_words()) end) do
+        nil ->
+          :ok
+
+        {card, said} ->
+          if said do
+            said = Store.Messages.message(scope, said.id) || said
+            Store.Reads.mark_read(scope, user_id, thread.id, said.id)
+            announce_message(scope, thread, said, nil)
+            Store.Broadcasts.announce(scope, :inbox)
+          end
+
+          announce_card(scope, thread.id, card.message_id)
+      end
 
       announce_archived(scope, thread)
       {:ok, ok([])}

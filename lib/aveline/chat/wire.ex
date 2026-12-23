@@ -9,6 +9,7 @@ defmodule Aveline.Chat.Wire do
 
   import Aveline.Chat.Json, only: [object: 1]
 
+  alias Aveline.Chat.Archive.Rules, as: ArchiveRules
   alias Aveline.Chat.Rules
 
   @doc "The longest preview a list line carries (the client cuts it to fit)."
@@ -558,9 +559,13 @@ defmodule Aveline.Chat.Wire do
   # The archive card on the agent's lines (docs/agents.md, "The archive
   # card"): a person's "Archive?" is `archive_request`, the agent's own
   # card `archive_card`, a person's tap `archive_answer` (its `outcome`:
-  # archived, kept or cancelled). Only these lines carry `archive`.
+  # archived, kept or cancelled; archived_from_bar when the thread was
+  # archived with its bar's button while the card waited). Only these
+  # lines carry `archive`.
   defp agent_archive(%{archive_tap: %{} = card}),
-    do: {"archive_answer", object([{"card_id", card.id}, {"outcome", card.state}])}
+    do:
+      {"archive_answer",
+       object([{"card_id", card.id}, {"outcome", ArchiveRules.outcome(card.state, card.answered_by != nil)}])}
 
   defp agent_archive(%{archive_asked: %{} = card, author: %{}}),
     do: {"archive_request", object([{"card_id", card.id}, {"state", card.state}])}

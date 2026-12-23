@@ -41,6 +41,13 @@ key, its configuration in a temporary directory:
 - The CLI from before this command (aveline-ai/cli at 190ff9f): `wait`
   prints the new kinds of line as any line; `thread` exits 0.
 
+## Added since
+
+- An old page's plain "Archive?" (`docs/agents.md`, "The archive
+  card"), and the outcome `archived_from_bar`, which the server's door
+  tests cover (`test/aveline_web/workshop/archive_card_test.exs`); no
+  session was run over either.
+
 ## Not verified
 
 - The check before saying ready is a list of things to look at; nothing
