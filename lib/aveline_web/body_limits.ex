@@ -12,7 +12,8 @@ defmodule AvelineWeb.BodyLimits do
       (1,200,000 bytes for a body of them), with its title, summary, why
       and questions beside it (`longest_doc_bytes/0`). The rest is room.
     * **multipart**: `field_bytes/0` of fields (the parts with no file,
-      kept in memory, and every part's headers) beside the files, which go
+      kept in memory, and every part's headers: so a little less than
+      that of the fields' own words) beside the files, which go
       to disk: `message_file_bytes/0` on a message (24 MB of images at
       most, `Aveline.Chat.Rules.max_message_image_bytes/0`, and a margin,
       so that a little too much is still told by the images' own
@@ -48,15 +49,18 @@ defmodule AvelineWeb.BodyLimits do
 
   @doc """
   What a body too long is told (413, `too_large`): `:message` for a
-  multipart body at a door that takes images, `:json` for any other.
+  multipart body at a door that takes images, `:logo_fields` for what was
+  sent beside a logo, `:json` for any other.
   """
-  @spec sentence(:json | :message) :: String.t()
+  @spec sentence(:json | :message | :logo_fields) :: String.t()
   def sentence(:json), do: "That is too much to send at once: #{megabytes(@json_bytes)} MB at most."
 
   def sentence(:message) do
     "That is too much to send at once: the images on one message are " <>
       "#{megabytes(Rules.max_message_image_bytes())} MB at most, and the rest of it #{megabytes(@field_bytes)} MB."
   end
+
+  def sentence(:logo_fields), do: "That is too much to send with a logo: send the image alone."
 
   defp megabytes(bytes) do
     case {div(bytes, 1_000_000), rem(bytes, 1_000_000)} do

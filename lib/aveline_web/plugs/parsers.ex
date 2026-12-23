@@ -20,7 +20,7 @@ defmodule AvelineWeb.Plugs.Parsers do
   def call(conn, opts) do
     if behind_a_door?(conn), do: conn, else: Plug.Parsers.call(conn, opts)
   rescue
-    Plug.Parsers.RequestTooLargeError -> AvelineWeb.Plugs.ChatBody.refuse_too_large(conn, :json)
+    e in Plug.Parsers.RequestTooLargeError -> AvelineWeb.Plugs.ChatBody.too_large(conn, e)
   end
 
   @doc "Whether the request's body waits for a workspace's door."

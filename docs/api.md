@@ -169,12 +169,20 @@ ours, not the web library's defaults, which change):
 | JSON, at every door (a workspace's, the agent's, and `/papi` outside a workspace) | 1,500,000 bytes | `413 too_large` "That is too much to send at once: 1.5 MB at most." |
 | a form's fields sent urlencoded, where a door reads them | the same | the same |
 | multipart on a door that takes images: its files | 25,000,000 bytes together (24 MB of images, a message's most, and a margin: a little over 24 MB is still "The images on one message are 24 MB at most.") | `413 too_large` "That is too much to send at once: the images on one message are 24 MB at most, and the rest of it 1 MB." |
-| the same: its fields (every part that is no file, and every part's headers) | 1,000,000 bytes together | the same |
-| a logo's multipart | 6,500,000 bytes of file, 1,000,000 of fields | `422` "A logo is 6 MB at most." ("A workspace's logo") |
+| the same: its fields (every part that is no file) | 1,000,000 bytes together, each part's headers counted in it: a little less of the fields' own words | the same |
+| a logo's multipart: its file | 6,500,000 bytes | `422` "A logo is 6 MB at most." ("A workspace's logo") |
+| the same: anything sent beside the file | 1,000,000 bytes, as above | `413 too_large` "That is too much to send with a logo: send the image alone." (a body that does not say its length, sent in chunks: the logo's sentence) |
 | a sync of the skills | 8,000,000 bytes | `422 sync_too_big` ("Skills") |
 
 Nothing is read past the length, an upload's slot is given back and its
-files are removed. 1.5 MB of JSON holds the longest doc there can be,
+files are removed. Each of these answers carries `connection: close`
+(HTTP/1): the rest of the body is still on its way, so the connection
+carries no further request, and a client opens another.
+
+JSON within the length can still take more memory to decode than a
+request may (millions of small values; nothing a door accepts looks like
+it): it is read whole and is `400 bad_request` "That is not a request.",
+the connection kept; a sync says its own (`sync_too_big`, "Skills"). 1.5 MB of JSON holds the longest doc there can be,
 however a client writes it: 100,000 characters, each at most twelve bytes
 when escaped (`\uXXXX\uXXXX`), is 1,200,000, with its title, summary,
 why and questions about 1,245,000. (One request that replaces a whole doc

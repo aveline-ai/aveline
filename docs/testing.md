@@ -75,9 +75,7 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   door reads, at its edges, through the real parsers (JSON at the length
   and one byte more, a doc of 100,000 escaped characters, a multipart's
   fields and its files, a logo, the endpoint's own parser), and the 413
-  each longer one is told, byte for byte. `test/aveline/upload_dirs_test.exs`:
-  which upload directories of earlier boots are removed, on a temp root
-  of the test's own, and that this server's is marked.
+  each longer one is told, byte for byte, with `connection: close`.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's

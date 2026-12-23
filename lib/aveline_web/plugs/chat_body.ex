@@ -21,7 +21,8 @@ defmodule AvelineWeb.Plugs.ChatBody do
   one is a 415 before anything decodes it. A body that cannot be read is a
   400; one longer than its door reads is a 413 `too_large` with the most
   it reads (`AvelineWeb.BodyLimits`, where every length here is, and
-  why), unread past that. All in the API's envelope.
+  why), unread past that, the connection closed after it (`too_large/2`).
+  All in the API's envelope.
   """
 
   @behaviour Plug
@@ -139,36 +140,78 @@ defmodule AvelineWeb.Plugs.ChatBody do
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
-  # Too long to be a logo: said as the logo's door says it.
-  defp too_large(%Plug.Conn{private: %{chat_files: :logo}} = conn, _e) do
-    AvelineWeb.Chat.Reply.refuse(conn, Aveline.Workspaces.LogoRefusal.render({:invalid, :logo, :too_big}))
+  @doc """
+  The answer to a body `Plug.Parsers` would not read (`e`), halted. Plug
+  raises the one error for two things, and says which in its message
+  (test/aveline_web/body_limits_test.exs and skills_test.exs pin that):
+
+    * JSON within the length and too dense to decode in the memory a
+      decode may take (millions of small values): read whole, and not a
+      request (a sync: its own refusal, `AvelineWeb.Plugs.SyncJson`);
+    * a body longer than its door reads: the door's sentence
+      (`AvelineWeb.BodyLimits`; a logo's and a sync's own), with
+      `connection: close`, because the rest of the body is still on its
+      way and the connection cannot carry another request.
+  """
+  @spec too_large(Plug.Conn.t(), Plug.Parsers.RequestTooLargeError.t()) :: Plug.Conn.t()
+  def too_large(conn, %Plug.Parsers.RequestTooLargeError{} = e) do
+    if String.contains?(Exception.message(e), "max_parse_heap_size"),
+      do: too_dense(conn),
+      else: conn |> closing() |> too_long()
   end
 
-  # Too long to be a sync, or within the length and too dense to decode
-  # in the memory a sync's decode may take (`AvelineWeb.Plugs.SyncJson`;
-  # Plug raises the one error for both, and says which in its message:
-  # test/aveline_web/skills_test.exs pins that): said as the sync's door
-  # says each.
-  defp too_large(%Plug.Conn{private: %{chat_files: :skills}} = conn, e) do
-    reason =
-      if String.contains?(Exception.message(e), "max_parse_heap_size"),
-        do: {:invalid, :sync, :too_dense},
-        else: {:invalid, :sync, {:too_big, Aveline.Skills.Rules.max_sync_bytes()}}
+  defp too_dense(%Plug.Conn{private: %{chat_files: :skills}} = conn),
+    do: AvelineWeb.Chat.Reply.refuse(conn, Aveline.Skills.Refusal.render({:invalid, :sync, :too_dense}))
 
+  defp too_dense(conn), do: refuse(conn, 400, "bad_request", "That is not a request.")
+
+  defp too_long(%Plug.Conn{private: %{chat_files: :skills}} = conn) do
+    reason = {:invalid, :sync, {:too_big, Aveline.Skills.Rules.max_sync_bytes()}}
     AvelineWeb.Chat.Reply.refuse(conn, Aveline.Skills.Refusal.render(reason))
   end
 
-  defp too_large(%Plug.Conn{private: %{chat_files: true}} = conn, _e) do
-    multipart? = Enum.any?(get_req_header(conn, "content-type"), &String.starts_with?(&1, "multipart/"))
-    refuse_too_large(conn, if(multipart?, do: :message, else: :json))
+  # A logo: a body no longer than a logo's file may be was too long in
+  # what it sent beside the file; any other is too long to be a logo,
+  # said as the logo's door says it.
+  defp too_long(%Plug.Conn{private: %{chat_files: :logo}} = conn) do
+    cond do
+      not multipart?(conn) ->
+        too_long(conn, :json)
+
+      declared_length(conn) <= Aveline.Workspaces.LogoRules.max_body_bytes() ->
+        too_long(conn, :logo_fields)
+
+      true ->
+        AvelineWeb.Chat.Reply.refuse(conn, Aveline.Workspaces.LogoRefusal.render({:invalid, :logo, :too_big}))
+    end
   end
 
-  defp too_large(conn, _e), do: refuse_too_large(conn, :json)
+  defp too_long(%Plug.Conn{private: %{chat_files: true}} = conn),
+    do: too_long(conn, if(multipart?(conn), do: :message, else: :json))
 
-  @doc "The answer to a body longer than its door reads: 413 `too_large`, halted."
-  @spec refuse_too_large(Plug.Conn.t(), :json | :message) :: Plug.Conn.t()
-  def refuse_too_large(conn, kind) when kind in [:json, :message],
-    do: refuse(conn, 413, "too_large", BodyLimits.sentence(kind))
+  defp too_long(conn), do: too_long(conn, :json)
+
+  defp too_long(conn, kind), do: refuse(conn, 413, "too_large", BodyLimits.sentence(kind))
+
+  # HTTP/1 alone has the header (HTTP/2 ends the stream, not the connection).
+  defp closing(conn) do
+    if get_http_protocol(conn) in [:"HTTP/1.0", :"HTTP/1.1"],
+      do: put_resp_header(conn, "connection", "close"),
+      else: conn
+  end
+
+  defp multipart?(conn),
+    do: Enum.any?(get_req_header(conn, "content-type"), &String.starts_with?(&1, "multipart/"))
+
+  # The length the request says it has; one that says none is taken for long.
+  defp declared_length(conn) do
+    with [value] <- get_req_header(conn, "content-length"),
+         {n, ""} <- Integer.parse(value) do
+      n
+    else
+      _ -> :infinity
+    end
+  end
 
   defp form?(conn) do
     Enum.any?(get_req_header(conn, "content-type"), fn type ->
