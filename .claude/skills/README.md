@@ -45,6 +45,7 @@ secret in a skill.
 | `briefing-a-builder` | handing a build to a build agent, and reading its report |
 | `mocks-first` | a request changes how a screen looks, before any build |
 | `the-loop` | a session that takes requests through a workspace's chat with the `aveline` CLI |
+| `archiving-threads` | a person presses "Archive?" in a thread, or a thread's work is live and nothing else is open in it |
 | `answering-from-docs` | a person asks a question in a thread, or a thread settles something worth keeping |
 | `shipping` | the deployer session carding, merging, deploying and recording a release |
 

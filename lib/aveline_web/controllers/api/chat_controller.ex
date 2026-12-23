@@ -114,6 +114,22 @@ defmodule AvelineWeb.Api.ChatController do
   def answer_form(conn, %{"id" => id, "form_id" => form_id}),
     do: said(conn, People.answer_form_json(Conn.scope(conn), Conn.member(conn), id, form_id, conn.body_params))
 
+  @spec archive_ask(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def archive_ask(conn, %{"id" => id}),
+    do: said(conn, People.archive_ask_json(Conn.scope(conn), Conn.member(conn), id))
+
+  @spec archive_answer(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def archive_answer(conn, %{"id" => id, "card_id" => card_id}),
+    do:
+      said(
+        conn,
+        People.archive_answer_json(Conn.scope(conn), Conn.member(conn), id, card_id, conn.body_params, now_ms())
+      )
+
+  @spec record(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def record(conn, %{"id" => id}),
+    do: said(conn, People.record_json(Conn.scope(conn), Conn.member(conn), id, conn.body_params))
+
   @spec review_grid(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def review_grid(conn, %{"id" => id, "message_id" => message_id}),
     do: said(conn, People.review_grid_json(Conn.scope(conn), Conn.member(conn), id, message_id, conn.body_params))

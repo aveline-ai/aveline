@@ -45,7 +45,7 @@ thread =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
 
 asking : List String -> Message
@@ -93,6 +93,8 @@ card state =
     , answersTo = Nothing
     , grid = Nothing
     , review = Nothing
+    , archive = Nothing
+    , archiveTap = Nothing
     }
 
 
@@ -155,6 +157,7 @@ opened role messages =
                         , people = people
                         , reactionKinds = kinds
                         , docEvents = []
+                        , record = Nothing
                         }
                     )
                 )
@@ -411,7 +414,7 @@ viewerSuite =
                             |> step (OpenImage 12)
                             |> step
                                 (GotThread 0
-                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], docEvents = [] })
+                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], docEvents = [], record = Nothing })
                                 )
 
                     gone model =
@@ -550,6 +553,9 @@ suite =
                                     CardRow _ ->
                                         "card"
 
+                                    ArchiveRow _ _ ->
+                                        "archive"
+
                                     Handover _ ->
                                         "handover"
 
@@ -566,7 +572,7 @@ suite =
                         ( model, _ ) =
                             Page.init config (Route.Thread 7)
                     in
-                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
+                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.has [ text "A line of a kind from later." ]
@@ -967,7 +973,7 @@ suite =
 
                         land m =
                             m
-                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
 
                         on =
                             model
@@ -1020,7 +1026,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         page t =
-                            step (GotThread 0 (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
+                            step (GotThread 0 (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -1045,7 +1051,7 @@ suite =
                             model
                                 |> step ToggleArchived
                                 |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [] }))
-                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
 
                         back =
                             step (Unarchived (Ok thread)) opened_

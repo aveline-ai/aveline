@@ -79,6 +79,7 @@ import Ui.Pin as Pin
 import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
+import Workspace.Archive as Archive
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
@@ -216,6 +217,10 @@ type alias Open =
 
     -- A doc's changes recorded against the thread: quiet lines in the flow.
     , docEvents : List W.DocEvent
+
+    -- The thread's record (docs/client.md, "The archive card"): when and by
+    -- whom it was archived, its summary and questions.
+    , record : Maybe W.Record
     }
 
 
@@ -371,6 +376,11 @@ type alias Model =
     -- draft is sent
     , reviewIds : Dict.Dict Int String
     , reviewTray : Bool
+
+    -- An archived thread's summary and questions being rewritten in its head
+    -- (`Workspace.Archive`), and whether "Archive?" is on its way.
+    , recordEdit : Maybe Archive.Draft
+    , archiveAsking : Bool
 
     -- The viewer's mini-map drawn at a finger's size (on a phone, where it
     -- is small until it is tapped).
@@ -665,6 +675,8 @@ initPlain config at =
             , reviewDrafts = Dict.empty
             , reviewIds = Dict.empty
             , reviewTray = False
+            , recordEdit = Nothing
+            , archiveAsking = False
             , viewerMap = False
             , viewerFrom = Nothing
             , docsOpen = False
@@ -776,6 +788,8 @@ openPlain at model =
                     , renaming = Nothing
                     , viewer = Nothing
                     , reviewTray = False
+                    , recordEdit = Nothing
+                    , archiveAsking = False
                     , viewerFrom = Nothing
                     , typing = []
                     , reacting = Nothing
@@ -937,6 +951,15 @@ type
     | Discard String
     | Answer Int Bool
     | Answered Int (Result Api.Error Message)
+    | ArchiveAsked (Result Api.Error Message)
+    | ArchiveTap Int W.ArchiveCard Archive.Tap
+    | ArchiveTapped Int (Result Api.Error { message : Maybe Message, answer : Message })
+    | RecordEdit
+    | RecordEditCancel
+    | RecordSummary String
+    | RecordQuestions String
+    | RecordSave
+    | RecordSaved Int (Result Api.Error W.Record)
     | OpenImage Int
     | CloseImage
     | ViewerStep Int (Maybe String)
@@ -1243,10 +1266,18 @@ updatePage msg model =
 
                                         else
                                             page.docEvents
+
+                                    -- One heard since the read was sent is newer.
+                                    , record =
+                                        if Since.newer at (Since.Recorded page.thread.id) since then
+                                            o.record
+
+                                        else
+                                            page.record
                                     }
 
                                 Nothing ->
-                                    { thread = page.thread, messages = page.messages, more = page.more, older = Nothing, again = Nothing, sure = Nothing, docEvents = page.docEvents }
+                                    { thread = page.thread, messages = page.messages, more = page.more, older = Nothing, again = Nothing, sure = Nothing, docEvents = page.docEvents, record = page.record }
 
                         landed =
                             { model
@@ -1295,8 +1326,10 @@ updatePage msg model =
                             else
                                 landed
 
+                        -- An archived thread with a record opens on it, at
+                        -- the top, as a doc opens on its head.
                         ( seen, seeing ) =
-                            reading (Reading.Landed new) next
+                            readingAt (Archive.opensAt { first = held == Nothing, archived = page.thread.archived, record = page.record }) (Reading.Landed new) next
 
                         ( asked, again ) =
                             readAgain (List.head page.messages |> Maybe.map .id |> Maybe.withDefault 0) seen
@@ -1627,6 +1660,21 @@ updatePage msg model =
             if shortcut.action == "attach" then
                 ( model, File.Select.files [ "image/png", "image/jpeg", "image/webp", "image/gif" ] Picked, NoOut )
 
+            else if shortcut.action == "archive" then
+                -- "Archive?": the thread's card, checking. One a thread: a
+                -- second press goes to the one there.
+                case ( model.current, model.archiveAsking ) of
+                    ( Just o, False ) ->
+                        case Archive.liveCard o.messages of
+                            Just ( _, card ) ->
+                                ( model, workspaceFocus (Archive.cardId card), NoOut )
+
+                            Nothing ->
+                                ( { model | archiveAsking = True, said = Nothing }, W.archiveAsk model.config o.thread.id ArchiveAsked, NoOut )
+
+                    _ ->
+                        ( model, Cmd.none, NoOut )
+
             else
                 sendOnly shortcut.label model
 
@@ -1781,6 +1829,106 @@ updatePage msg model =
 
                 Nothing ->
                     ( { model | answering = Nothing }, Cmd.none, NoOut )
+
+        ArchiveAsked (Ok message) ->
+            ( addMessage message { model | archiveAsking = False } |> changed [ Since.Written message.threadId ], workspaceScroll "smooth", NoOut )
+
+        ArchiveAsked (Err err) ->
+            -- A card is there already (asked in another tab, or by someone
+            -- else a moment ago), or the thread is archived: the thread is
+            -- read again, so the page shows what the server says.
+            let
+                since =
+                    Since.ask model.since
+            in
+            ( { model | archiveAsking = False, said = Just (Api.errorMessage err), since = since }
+            , refetch { model | since = since }
+            , NoOut
+            )
+
+        ArchiveTap messageId card tap ->
+            case ( model.answering, model.current ) of
+                ( Nothing, Just o ) ->
+                    ( { model | answering = Just messageId, said = Nothing }
+                    , W.archiveTap model.config o.thread.id { card = card.id, at = card.at, archive = tap == Archive.TapArchive } (ArchiveTapped messageId)
+                    , NoOut
+                    )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        ArchiveTapped _ (Ok tapped) ->
+            let
+                landed =
+                    { model | answering = Nothing }
+                        |> (\m -> tapped.message |> Maybe.map (\card -> replaceMessage card m) |> Maybe.withDefault m)
+                        |> addMessage tapped.answer
+                        |> changed [ Since.Written tapped.answer.threadId ]
+
+                archived =
+                    tapped.message |> Maybe.andThen .archive |> Maybe.map (\card -> card.state == "archived") |> Maybe.withDefault False
+            in
+            -- Archived: out of the open list (the lobby says so too), and
+            -- the reader stays in the thread, under its new head.
+            if archived then
+                ( { landed | threads = archivedRow tapped.answer.threadId True landed } |> markArchived tapped.answer.threadId True
+                , workspaceScroll "keep"
+                , NoOut
+                )
+
+            else
+                ( landed, workspaceScroll "keep", NoOut )
+
+        ArchiveTapped _ (Err err) ->
+            -- Closed already (another tap, another tab), changed by the
+            -- agent since it was drawn, or not the reader's to tap: the
+            -- thread is read again, so the card shows what the server says.
+            let
+                since =
+                    Since.ask model.since
+            in
+            ( { model | answering = Nothing, said = Just (Api.errorMessage err), since = since }
+            , refetch { model | since = since }
+            , NoOut
+            )
+
+        RecordEdit ->
+            case model.current |> Maybe.andThen .record of
+                Just record ->
+                    ( { model | recordEdit = Just (Archive.draftOf record) }, workspaceFocus "av-arch-summary", NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        RecordEditCancel ->
+            ( { model | recordEdit = Nothing }, workspaceFocus "av-arch-edit", NoOut )
+
+        RecordSummary text ->
+            ( { model | recordEdit = Maybe.map (\d -> { d | summary = text, error = Nothing }) model.recordEdit }, Cmd.none, NoOut )
+
+        RecordQuestions text ->
+            ( { model | recordEdit = Maybe.map (\d -> { d | questions = text, error = Nothing }) model.recordEdit }, Cmd.none, NoOut )
+
+        RecordSave ->
+            case ( model.recordEdit, model.current ) of
+                ( Just draft, Just o ) ->
+                    if draft.busy then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | recordEdit = Just { draft | busy = True, error = Nothing } }
+                        , W.saveRecord model.config o.thread.id (Archive.edited draft) (RecordSaved o.thread.id)
+                        , NoOut
+                        )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        RecordSaved threadId (Ok record) ->
+            ( setRecord threadId (Just record) { model | recordEdit = Nothing }, workspaceFocus "av-arch-edit", NoOut )
+
+        RecordSaved _ (Err err) ->
+            ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage err) }) model.recordEdit }, Cmd.none, NoOut )
 
         OpenImage imageId ->
             if Viewer.indexOf imageId (shownImages model) == Nothing then
@@ -2333,7 +2481,19 @@ updatePage msg model =
         Unarchived (Ok thread) ->
             -- It reads as before; only its row changes: back in the open
             -- list (asked again), or undimmed where archived ones show.
-            { model | threads = archivedRow thread.id False model } |> markArchived thread.id False |> backInList
+            { model | threads = archivedRow thread.id False model, recordEdit = Nothing }
+                |> markArchived thread.id False
+                |> (\m ->
+                        -- Its summary stays; nobody archived it now (the
+                        -- channel's `record` says the same).
+                        case m.current |> Maybe.andThen .record of
+                            Just record ->
+                                setRecord thread.id (Just { record | archivedMs = Nothing, archivedBy = Nothing }) m
+
+                            Nothing ->
+                                m
+                   )
+                |> backInList
 
         Unarchived (Err _) ->
             ( model, Cmd.none, NoOut )
@@ -3063,14 +3223,22 @@ refused err model =
 (`Workspace.Reading` decides).
 -}
 reading : Reading.What -> Model -> ( Model, Cmd Msg )
-reading what model =
+reading =
+    readingAt identity
+
+
+{-| As `reading`, with where the pane goes passed through `place` (an
+archived thread opens at its head: `Archive.opensAt`).
+-}
+readingAt : (Maybe String -> Maybe String) -> Reading.What -> Model -> ( Model, Cmd Msg )
+readingAt place what model =
     let
         { pane, scroll, mark } =
             Reading.step what model
     in
     ( rowRead (mark || (model.below > 0 && pane.below == 0 && not pane.unseen)) pane
     , Cmd.batch
-        [ scroll |> Maybe.map workspaceScroll |> Maybe.withDefault Cmd.none
+        [ place scroll |> Maybe.map workspaceScroll |> Maybe.withDefault Cmd.none
         , if mark then
             markNewest pane
 
@@ -3698,6 +3866,16 @@ incoming value model =
             case D.decodeValue W.messageDecoder payload of
                 Ok card ->
                     ( replaceMessage card model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- The open thread's record as it is now: archived (by a card's
+        -- tap or the bar's button), opened again, or rewritten.
+        Ok ( "record", payload ) ->
+            case D.decodeValue W.recordEventDecoder payload of
+                Ok e ->
+                    ( setRecord e.threadId e.record model, Cmd.none, NoOut )
 
                 Err _ ->
                     ( model, Cmd.none, NoOut )
@@ -4337,6 +4515,26 @@ setStatus threadId status model =
         |> changed [ Since.Status threadId ]
 
 
+{-| The open thread's record, as heard or as saved: newer than any read
+sent before it.
+-}
+setRecord : Int -> Maybe W.Record -> Model -> Model
+setRecord threadId record model =
+    { model
+        | current =
+            Maybe.map
+                (\o ->
+                    if o.thread.id == threadId then
+                        { o | record = record }
+
+                    else
+                        o
+                )
+                model.current
+        , since = Since.heard [ Since.Recorded threadId ] model.since
+    }
+
+
 {-| The open thread, archived or back: its head's button follows.
 -}
 markArchived : Int -> Bool -> Model -> Model
@@ -4493,6 +4691,7 @@ type Row
     | Group { author : Author, mine : Bool, at : Int, messages : List Message }
     | Quiet Message
     | CardRow Message
+    | ArchiveRow Message W.ArchiveCard
     | Handover Message
     | DocLine W.DocEvent
 
@@ -4509,8 +4708,9 @@ a group, as any quiet line does.
 rowsWith : Time.Zone -> Int -> String -> List Message -> List W.DocEvent -> List Row
 rowsWith zone now me messages events =
     let
+        -- A tap on an archive card is not a row either: its card says it.
         shown =
-            List.filter (\m -> m.kind /= "answer") messages
+            List.filter (\m -> m.kind /= "answer" && m.archiveTap == Nothing) messages
 
         sorted =
             List.sortBy (\e -> ( e.afterId, e.id )) events
@@ -4573,6 +4773,14 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
                         Nothing ->
                             False
                    )
+
+        said =
+            case ( sameGroup, withDay ) of
+                ( True, (Group g) :: rest ) ->
+                    ( Group { g | messages = g.messages ++ [ m ] } :: rest, Just day, Just ( key, m.at ) )
+
+                _ ->
+                    ( Group { author = m.author, mine = key == "u:" ++ me, at = m.at, messages = [ m ] } :: withDay, Just day, Just ( key, m.at ) )
     in
     case m.kind of
         "status" ->
@@ -4588,12 +4796,35 @@ step zone now me m ( acc, lastDay, lastAuthor ) =
             ( Quiet m :: withDay, Just day, Nothing )
 
         _ ->
-            case ( sameGroup, withDay ) of
-                ( True, (Group g) :: rest ) ->
-                    ( Group { g | messages = g.messages ++ [ m ] } :: rest, Just day, Just ( key, m.at ) )
+            -- A card in a state this client does not know is its message's words.
+            case
+                ( m.archive
+                    |> Maybe.andThen
+                        (\card ->
+                            if Archive.phase 0 card == Archive.Other then
+                                Nothing
 
-                _ ->
-                    ( Group { author = m.author, mine = key == "u:" ++ me, at = m.at, messages = [ m ] } :: withDay, Just day, Just ( key, m.at ) )
+                            else
+                                Just card
+                        )
+                , isAgent m.author
+                )
+            of
+                ( Just card, True ) ->
+                    -- The agent's archive card: the card alone (its words
+                    -- are the card's plain copy).
+                    ( ArchiveRow m card :: withDay, Just day, Nothing )
+
+                ( Just card, False ) ->
+                    -- A person's "Archive?", then the card it asked for.
+                    let
+                        ( withWords, _, _ ) =
+                            said
+                    in
+                    ( ArchiveRow m card :: withWords, Just day, Nothing )
+
+                ( Nothing, _ ) ->
+                    said
 
 
 authorKey : Author -> String
@@ -4633,10 +4864,27 @@ chips model =
                 ( True, List.map (\r -> { label = r, action = "send" }) m.replies )
 
             else
-                ( False, model.shortcuts )
+                ( False, shortcutsHere model )
 
         Nothing ->
-            ( False, model.shortcuts )
+            ( False, shortcutsHere model )
+
+
+{-| The role's chips where they make sense: "Archive?" only in an open
+thread that is here (never a new one, never an archived one).
+-}
+shortcutsHere : Model -> List Shortcut
+shortcutsHere model =
+    case model.current of
+        Just o ->
+            if o.thread.archived then
+                List.filter (\c -> c.action /= "archive") model.shortcuts
+
+            else
+                model.shortcuts
+
+        Nothing ->
+            List.filter (\c -> c.action /= "archive") model.shortcuts
 
 
 
@@ -5697,13 +5945,31 @@ headView model =
                         Nothing ->
                             ""
 
+                -- An archived thread says so, where its last activity would be.
+                archivedLine =
+                    case ( thread, model.current |> Maybe.andThen .record ) of
+                        ( Just t, Just record ) ->
+                            case ( t.archived, record.archivedMs ) of
+                                ( True, Just at ) ->
+                                    Just
+                                        ("Archived "
+                                            ++ archivedDay model at
+                                            ++ (record.archivedBy |> Maybe.map (\who -> " · " ++ who.name) |> Maybe.withDefault "")
+                                        )
+
+                                _ ->
+                                    Nothing
+
+                        _ ->
+                            Nothing
+
                 rest =
                     case status of
                         Just s ->
                             statusLine model.config listener s
 
                         Nothing ->
-                            Html.span [ class "av-head-quiet" ] [ Html.text active ]
+                            Html.span [ class "av-head-quiet", id "av-head-quiet" ] [ Html.text (Maybe.withDefault active archivedLine) ]
 
                 listener =
                     thread |> Maybe.andThen .agent
@@ -5809,7 +6075,7 @@ logView model =
             rowsWith model.zone model.now model.me messages (Maybe.map .docEvents model.current |> Maybe.withDefault [])
     in
     Html.div [ class "av-log", id "av-log", A.attribute "role" "log", A.attribute "aria-live" "polite" ]
-        [ Html.text ""
+        [ recordHead model
         , if more then
             Html.button [ A.type_ "button", class "av-older", E.onClick LoadOlder ] [ Html.text "Earlier" ]
 
@@ -5854,6 +6120,9 @@ rowKey i row =
         CardRow m ->
             "c-" ++ String.fromInt m.id
 
+        ArchiveRow m _ ->
+            "a-" ++ String.fromInt m.id
+
         Handover m ->
             "h-" ++ String.fromInt m.id
 
@@ -5869,6 +6138,62 @@ msgId m =
     A.attribute "data-msg-id" (String.fromInt m.id)
 
 
+{-| The reader as the archive card asks: who may archive the open thread
+(its maker and every owner), who may keep it open.
+-}
+archiveReader : Model -> Archive.Reader
+archiveReader model =
+    { me = model.me, role = model.role, startedBy = model.current |> Maybe.andThen (.thread >> .startedBy) }
+
+
+{-| An archived thread's head, over its messages: the record, as a doc's.
+-}
+recordHead : Model -> Html Msg
+recordHead model =
+    case model.current of
+        Just o ->
+            case ( o.thread.archived, o.record ) of
+                ( True, Just record ) ->
+                    Archive.headView
+                        { reader = archiveReader model
+                        , title = o.thread.title
+                        , day = archivedDay model
+                        , releasePath = \version -> pathTo model (Route.Release version)
+                        , draft = model.recordEdit
+                        , edit = RecordEdit
+                        , cancel = RecordEditCancel
+                        , summary = RecordSummary
+                        , questions = RecordQuestions
+                        , save = RecordSave
+                        }
+                        record
+
+                _ ->
+                    Html.text ""
+
+        Nothing ->
+            Html.text ""
+
+
+{-| When a thread was archived, in a sentence: "today", "yesterday", "Mon 3 Dec".
+-}
+archivedDay : Model -> Int -> String
+archivedDay model at =
+    if model.now <= 0 then
+        ""
+
+    else
+        case dayLabel model.zone model.now at of
+            "Today" ->
+                "today"
+
+            "Yesterday" ->
+                "yesterday"
+
+            day ->
+                day
+
+
 rowView : Model -> Row -> Html Msg
 rowView model row =
     case row of
@@ -5880,6 +6205,27 @@ rowView model row =
 
         CardRow m ->
             cardView model m
+
+        ArchiveRow m card ->
+            Archive.cardView
+                { reader = archiveReader model
+                , now = model.now
+                , clock = clock model.zone
+                , at = m.at
+                , messageId = m.id
+                , isNew = Set.member m.id model.arrived
+                , busy = model.answering /= Nothing
+                , agent =
+                    case model.current |> Maybe.andThen (.thread >> .agent) of
+                        Just a ->
+                            a.name
+
+                        Nothing ->
+                            Actor.deployerLabel model.config
+                , releasePath = \version -> pathTo model (Route.Release version)
+                , tap = ArchiveTap m.id card
+                }
+                card
 
         Handover m ->
             handoverView model m

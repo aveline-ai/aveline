@@ -28,7 +28,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   # {verb, path under the slug, who: :people | :agent, guard, body}.
   # guard: :member (any member), :owner (an owner only), :both (either
   # kind of agent), :deployer, :builder. Ids in a path are written
-  # :thread, :message, :card, :file, :form, :grid, and filled in per caller.
+  # :thread, :message, :card, :file, :form, :acard (an archive card), :grid,
+  # and filled in per caller.
   @people [
     {"GET", "/", :member, nil},
     {"POST", "/threads", :member, %{"text" => "hi"}},
@@ -40,6 +41,11 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/threads/:thread/read", :member, %{"message_id" => 1}},
     {"POST", "/threads/:thread/forms/:form/answer", :member, %{"answers" => [%{"choices" => ["Yes"]}]}},
     {"POST", "/threads/:thread/grids/:grid/review", :member, %{"comment" => "The first one."}},
+    # The archive card: its answer and the record before the ask (the
+    # thread's one live card is the side's; a second ask is a 409).
+    {"POST", "/threads/:thread/archive-cards/:acard/answer", :member, %{"answer" => "keep", "at" => 0}},
+    {"POST", "/threads/:thread/record", :member, %{"summary" => "s", "questions" => []}},
+    {"POST", "/threads/:thread/archive-card", :member, %{}},
     {"POST", "/threads/:thread/pin", :member, %{}},
     {"POST", "/threads/:thread/unpin", :member, %{}},
     {"POST", "/messages/:card/answer", :owner, %{"answer" => "approve"}},
@@ -150,6 +156,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
        "questions" => [%{"header" => "Q", "question" => "Ok?", "options" => [%{"label" => "Yes"}, %{"label" => "No"}]}]
      }},
     {"POST", "/forms/:form/withdraw", :both, %{}},
+    {"POST", "/archive-cards", :both, %{"thread_id" => :thread, "not_ready" => true, "open" => ["A card waits."]}},
+    {"POST", "/archive-cards/withdraw", :both, %{"thread_id" => :thread}},
     {"GET", "/releases", :both, nil},
     {"POST", "/releases", :deployer,
      %{"version" => "v9", "sha" => String.duplicate("a", 40), "text" => "x", "thread_ids" => [:thread]}},
@@ -246,6 +254,10 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
       })
       |> ok!()
 
+    # An archive card, checking (`:acard` in a path).
+    %{"message" => %{"archive" => %{"id" => acard}}} =
+      person_post(ws, owner, "/threads/#{thread}/archive-card", %{}) |> ok!()
+
     tag = "status:#{name}open"
     person_post(ws, owner, "/doc-tags", %{"slug" => tag, "description" => "Open in #{name}"}) |> ok!()
 
@@ -341,6 +353,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         logo: logo,
         photo: photo,
         form: form,
+        acard: acard,
         grid: grid,
         doc: doc,
         tag: tag,
@@ -483,6 +496,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     logo: 999_999_999,
     photo: 999_999_999,
     form: 999_999_999,
+    acard: 999_999_999,
     grid: 999_999_999,
     doc: "no-such-doc",
     tag: "status:nothing",
@@ -533,6 +547,11 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     %{"thread" => thread} = person_get(ctx.b.ws, ctx.b.owner, "/threads/#{ctx.b.ids.thread}") |> ok!()
     assert thread["title"] == "with an image"
     assert thread["archived"] == false
+
+    # B's archive card is as it was: checking, on B's thread.
+    %{"messages" => messages} = person_get(ctx.b.ws, ctx.b.owner, "/threads/#{ctx.b.ids.thread}") |> ok!()
+    assert [%{"id" => id, "state" => "checking"}] = for(%{"archive" => %{} = a} <- messages, do: a)
+    assert id == ctx.b.ids.acard
   end
 
   test "the members a workspace lists are its own", ctx do

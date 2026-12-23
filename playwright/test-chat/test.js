@@ -12,7 +12,9 @@
 // the viewer (full width, scrolling inside the stage, fitted by the
 // toggle, the next image fitted, the page behind still) and as a grid's
 // cell (the dock stays put, the ends clear of the arrows and the map);
-// unread and the bell; pin and archive; another workspace's list and
+// the archive card (the chip, checking, ready, the tap, the archived
+// thread's head, unarchive; not ready and Archive anyway; no agent
+// answering); unread and the bell; pin and archive; another workspace's list and
 // topics; the unknown page for the stranger and for a thread id that
 // names nothing. Dark (the one scheme). It throws on the first thing that
 // is wrong.
@@ -1104,6 +1106,153 @@ async function run(browser, ownerWidth, memberWidth) {
     where,
     me: memberId,
   });
+
+  // The archive card (docs/client.md, "The archive card"): the chip, the
+  // card checking, the agent's answer, a person's tap, the archived
+  // thread's head, unarchive; then not ready and Archive anyway; then no
+  // agent answering for ten minutes. The member (not the thread's maker,
+  // not an owner) watches all of it and is never offered a button.
+  {
+    const done = await agent("POST", "/messages", { title: "Bigger tiles shipped", text: "Live in v1. Nothing else is open here." });
+    const tid = done.thread.id;
+    // Long enough to scroll on any screen here.
+    for (const n of [1, 2, 3, 4]) await agent("POST", "/messages", { thread_id: tid, text: `Step ${n} of the work.\n\nWhat was built.\n\nWhat was checked.\n\nWhat is left.` });
+    const cards = (page) => page.locator(".av-acard");
+    const openBoth = async () => {
+      for (const b of [owner, member]) {
+        await b.page.goto(`${base}/w/${wa.slug}/t/${tid}`);
+        await b.page.waitForSelector("#av-log");
+      }
+      await until("both pages to join the archive thread", () => [owner, member].every((b) => b.joined.includes(`w:${wa.id}:t:${tid}`)));
+    };
+    const lines = async () => (await agent("GET", "/inbox?after=0")).messages.filter((m) => m.thread_id === tid);
+    const tapOf = (page, tap) => page.locator(`.av-acard [data-tap='${tap}']`);
+    await openBoth();
+
+    // The chip, second over the composer; pressed, the card is there at once.
+    const chips = await owner.page.locator(".av-chips .av-chip").allInnerTexts();
+    check(chips[1].trim() === "Archive?", `Archive? is the second chip (${chips.slice(0, 3).join(" | ")})`);
+    await owner.page.locator(".av-chips .av-chip", { hasText: "Archive?" }).click();
+    await owner.page.waitForSelector(".av-acard.is-checking");
+    check(/Checking whether this thread is ready to archive/.test(await cards(owner.page).innerText()), "the chip makes the card, checking");
+    await member.page.waitForSelector(".av-acard.is-checking", { timeout: 8000 });
+    check((await member.page.locator(".av-acard button").count()) === 0, "the member, who may not archive and did not ask, has no button on it");
+    check(/maker and the owners can archive/.test(await cards(member.page).innerText()), "and reads who can");
+    let asked = (await lines()).filter((m) => m.kind === "archive_request");
+    check(asked.length === 1 && asked[0].archive.state === "checking", "the agent hears it as a line of its own kind, naming the card");
+    const cardId = asked[0].archive.card_id;
+    check(!(await lines()).some((m) => m.kind === "text"), "and not as a person's text");
+    // A second press goes to the card that is there.
+    await owner.page.locator(".av-chips .av-chip", { hasText: "Archive?" }).click();
+    const again = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/archive-card`, {});
+    check(again.status === 409 && JSON.parse(again.body).error.code === "archive_open", "a second Archive? is told of the card that is there (409)");
+    check((await cards(owner.page).count()) === 1, "one live card a thread");
+    await shoot(owner.page, `${tag}-15-archive-checking`);
+
+    // The agent answers: ready. Live for both; only the owner may archive.
+    await agent("POST", "/archive-cards", { thread_id: tid, summary: "Bigger tiles, five a row on a phone. Live in v1.", questions: ["How many tiles are in a row?", "Why did the tiles get bigger?"] });
+    for (const b of [owner, member]) {
+      await b.page.waitForSelector(".av-acard.is-ready", { timeout: 8000 });
+      await b.page.waitForSelector(".av-acard.is-checking", { state: "detached", timeout: 8000 });
+    }
+    check(/Bigger tiles, five a row/.test(await cards(owner.page).innerText()), "the agent's answer fills the card live: the summary");
+    check((await owner.page.locator(".av-acard .av-acard-chip").count()) === 2, "and its questions, as chips");
+    check((await cards(owner.page).count()) === 1, "it is the same card, not a second one");
+    check((await member.page.locator(".av-acard button").count()) === 0, "the member still has no button");
+    const shown = (await owner.page.request.get(`${base}/papi/workspaces/${wa.slug}/threads/${tid}`).then((r) => r.json())).messages.map((m) => m.archive).filter(Boolean).pop();
+    const memberTap = await papiPost(member, `/papi/workspaces/${wa.slug}/threads/${tid}/archive-cards/${cardId}/answer`, { answer: "archive", at: shown.at });
+    check(memberTap.status === 404, "the server refuses the member's tap (the unknown answer)");
+    const oldTap = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/archive-cards/${cardId}/answer`, { answer: "archive", at: shown.at - 1 });
+    check(oldTap.status === 409 && JSON.parse(oldTap.body).error.code === "changed", "a tap from a page that drew the card before the agent changed it is refused (409 changed)");
+    check((await agent("GET", `/threads/${tid}`)).thread.archived === false, "the thread is still open");
+    await shoot(owner.page, `${tag}-16-archive-ready`);
+    await shoot(member.page, `${tag}-16-archive-ready-member`);
+
+    // The owner taps Archive: the thread is archived, its record kept.
+    check((await tapOf(owner.page, "archive").innerText()).trim() === "Archive", "the wide button says Archive");
+    await tapOf(owner.page, "archive").click();
+    await owner.page.waitForSelector(".av-acard.is-archived");
+    await owner.page.waitForSelector("#av-arch-head");
+    check(/Archived by/.test(await cards(owner.page).innerText()) && /PERSON/.test(await cards(owner.page).innerText()), "the card says who archived, a person");
+    check(/Bigger tiles, five a row/.test(await owner.page.locator("#av-arch-head").innerText()), "the archived thread's head says the summary");
+    check((await owner.page.locator("#av-arch-head .av-acard-chip").count()) === 2, "and the questions");
+    check(/^Archived today by .+ messages/.test((await owner.page.locator("#av-arch-meta").innerText()).replace(/\s+/g, " ")), "its line says when, who and how many messages");
+    check((await owner.page.locator(".av-chips .av-chip", { hasText: "Archive?" }).count()) === 0, "Archive? is not offered on an archived thread");
+    await member.page.waitForSelector("#av-arch-head", { timeout: 8000 });
+    check((await member.page.locator("#av-arch-edit").count()) === 0, "the member sees the head live, without Edit");
+    const heardTap = (await lines()).filter((m) => m.kind === "archive_answer");
+    check(heardTap.length === 1 && heardTap[0].archive.outcome === "archived" && heardTap[0].role === "owner", "the agent hears the tap: archived, by an owner");
+    const read = await agent("GET", `/threads/${tid}`);
+    check(read.thread.archived === true && read.record.summary === "Bigger tiles, five a row on a phone. Live in v1." && read.record.questions.length === 2, "the agent reads the thread's record");
+    const dead = await fetch(`${base}/api/workspaces/${wa.slug}/agent/approvals/${shown.at}`, { headers: { authorization: `Bearer ${key}` } });
+    check(dead.status === 404, "the card is no approval: the approval check finds nothing by its message");
+    await owner.page.evaluate(() => (document.getElementById("av-log").scrollTop = 0));
+    await shoot(owner.page, `${tag}-17-archived-head`);
+
+    // Edit, live to the member's open page.
+    await owner.page.click("#av-arch-edit");
+    await owner.page.fill("#av-arch-summary", "Bigger tiles: five a row on a phone, eight on a desk. Live in v1.");
+    await owner.page.click("#av-arch-save");
+    await owner.page.waitForSelector("#av-arch-form", { state: "detached" });
+    await member.page.waitForFunction(() => /eight on a desk/.test(document.querySelector("#av-arch-head")?.innerText || ""), null, { timeout: 8000 });
+    check(true, "an edit of the summary lands live for the member");
+
+    // Opened afresh, an archived thread with a record starts at its head.
+    await member.page.reload();
+    await member.page.waitForSelector("#av-arch-head");
+    const headBox = await stableBox(member.page, "#av-arch-head");
+    const logNow = await member.page.evaluate(() => {
+      const l = document.getElementById("av-log");
+      return { top: l.getBoundingClientRect().top, scrollTop: l.scrollTop, more: l.scrollHeight - l.clientHeight };
+    });
+    check(logNow.more > 100, `the archived thread is longer than the screen (${logNow.more}px more)`);
+    check(logNow.scrollTop === 0 && headBox.y >= logNow.top, "opened afresh it starts at its head, not at its newest message");
+
+    // It left the open list; unarchive keeps the record.
+    await member.page.goto(`${base}/w/${wa.slug}`);
+    await member.page.waitForSelector(".av-item");
+    check((await member.page.locator(`a[href$='/t/${tid}']`).count()) === 0, "the archived thread left the open list");
+    await owner.page.click("#av-unarchive");
+    await owner.page.waitForSelector("#av-arch-head", { state: "detached" });
+    await owner.page.waitForSelector("#av-archive");
+    const reopened = await agent("GET", `/threads/${tid}`);
+    check(reopened.thread.archived === false && /eight on a desk/.test(reopened.record.summary), "unarchived: open again, the record kept");
+    check((await cards(owner.page).count()) === 1 && (await owner.page.locator(".av-acard button").count()) === 0, "the old card stays, closed");
+
+    // Not ready, and Archive anyway.
+    await owner.page.locator(".av-chips .av-chip", { hasText: "Archive?" }).click();
+    await owner.page.waitForSelector(".av-acard.is-checking");
+    await agent("POST", "/archive-cards", { thread_id: tid, not_ready: true, open: ["A ship card is waiting for an owner."] });
+    await owner.page.waitForSelector(".av-acard.is-not_ready", { timeout: 8000 });
+    await owner.page.waitForSelector(".av-acard.is-checking", { state: "detached", timeout: 8000 });
+    check(/A ship card is waiting for an owner\./.test(await owner.page.locator(".av-acard.is-not_ready").innerText()), "not ready: the card lists what is open");
+    check((await tapOf(owner.page, "keep").innerText()).trim() === "Keep open" && (await tapOf(owner.page, "archive").innerText()).trim() === "Archive anyway", "Keep open is the wide button; Archive anyway beside it");
+    await shoot(owner.page, `${tag}-18-archive-not-ready`);
+    await tapOf(owner.page, "archive").click();
+    await owner.page.waitForSelector("#av-arch-head");
+    check(/eight on a desk/.test(await owner.page.locator("#av-arch-head").innerText()), "archived anyway: the thread keeps the summary it had");
+    check((await lines()).filter((m) => m.kind === "archive_answer").pop().archive.outcome === "archived", "the agent hears that tap too");
+
+    // No agent answers for ten minutes: Archive without a summary.
+    const quiet = await agent("POST", "/messages", { title: "A quiet one", text: "Nothing came of this." });
+    await owner.page.goto(`${base}/w/${wa.slug}/t/${quiet.thread.id}`);
+    await owner.page.waitForSelector("#av-log");
+    await owner.page.locator(".av-chips .av-chip", { hasText: "Archive?" }).click();
+    await owner.page.waitForSelector(".av-acard.is-checking");
+    check((await tapOf(owner.page, "archive").count()) === 0, "while it checks there is only Cancel");
+    sql(`UPDATE archive_cards SET inserted_at = inserted_at - interval '11 minutes' WHERE thread_id = ${quiet.thread.id}`);
+    await owner.page.reload();
+    await owner.page.waitForSelector(".av-acard [data-tap='archive']", { timeout: 8000 });
+    check(/No agent has answered for 10 minutes/.test(await cards(owner.page).innerText()), "ten minutes on, the card says no agent answered");
+    check((await tapOf(owner.page, "archive").innerText()).trim() === "Archive without a summary", "and offers Archive without a summary");
+    await shoot(owner.page, `${tag}-19-archive-no-agent`);
+    await tapOf(owner.page, "archive").click();
+    await owner.page.waitForSelector("#av-arch-head");
+    const bare = await agent("GET", `/threads/${quiet.thread.id}`);
+    check(bare.thread.archived === true && bare.record.summary === null && bare.record.questions.length === 0, "archived, with a record that has no summary");
+    const late = await fetch(`${base}/api/workspaces/${wa.slug}/agent/archive-cards`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ thread_id: quiet.thread.id, summary: "Too late." }) });
+    check(late.status === 409, "an agent answering after that is told the thread is archived (409)");
+  }
 
   // Unread and the bell: the agent writes in another thread.
   const other = await agent("POST", "/messages", { title: "Release notes", text: "Shall I write the notes?" });

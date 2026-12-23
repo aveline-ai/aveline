@@ -107,13 +107,14 @@ Elm client  <──(/papi JSON envelope, the shell's metas)──  Phoenix (thin
    `members_refusals_test.exs`); builder agents and "My agent"
    (`Aveline.Agents.Refusal`, `agents_refusals_test.exs`); and the chat
    side: threads, messages, images, reads, reactions, pins, the bell,
-   cards, forms, grids, a grid's reviews, releases and the agents' chat doors
+   cards, forms, grids, a grid's reviews, the archive card, releases and the agents' chat doors
    (`Aveline.Chat.Refusal`; `test/aveline/chat_refusal_test.exs`). The
    chat's pure door steps are `Aveline.Chat.Commands` (people),
    `Aveline.Chat.AgentCommands` (agents), `Aveline.Cards.Commands`,
    `Aveline.Chat.Uploads` and `Aveline.Releases.Commands`, deciding on
    typed facts (`Aveline.Chat.Facts`: `Actor`, `Thread`, `Message`;
-   `Aveline.Chat.Forms.Form`, `Aveline.Chat.Grids.Grid`); the live
+   `Aveline.Chat.Forms.Form`, `Aveline.Chat.Grids.Grid`,
+   `Aveline.Chat.Archive.Card`); the live
    channel's decisions are `Aveline.Chat.LiveRules`. No module returns a
    sentence-carrying tuple (`Aveline.Chat.Json.error/0`) but a renderer
    (`refusal_tuples_test.exs`).
@@ -297,7 +298,8 @@ lib/aveline/boot_config.ex       the production settings, parsed and checked (pu
 lib/aveline/chat/                the Chat (lifted from the Workshop): store (every query scoped), people
                                  and agent_doors (the doors), rules, wire, json, text, image (pure),
                                  forms/, grids/ and reviews/ (rules + store; a review of a
-                                 mock grid), bell/{rules,nudges}, news (every workspace's bell count), limiter, upload_slots,
+                                 mock grid), archive/ (rules + store: the archive card and a
+                                 thread's record; never an approval), bell/{rules,nudges}, news (every workspace's bell count), limiter, upload_slots,
                                  presence, scope, member
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,

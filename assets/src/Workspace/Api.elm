@@ -1,6 +1,8 @@
 module Workspace.Api exposing
     ( Activity
     , AgentRef
+    , ArchiveBy
+    , ArchiveCard
     , Ask(..)
     , Author(..)
     , Card
@@ -19,6 +21,8 @@ module Workspace.Api exposing
     , Reaction
     , ReactionKind
     , Reactions
+    , Record
+    , RecordEvent
     , Review
     , ReviewItem
     , Shortcut
@@ -33,6 +37,9 @@ module Workspace.Api exposing
     , activityDecoder
     , answer
     , archive
+    , archiveAsk
+    , archiveCardDecoder
+    , archiveTap
     , authorDecoder
     , deployer
     , docEventDecoder
@@ -51,7 +58,10 @@ module Workspace.Api exposing
     , postJson
     , react
     , reactionsDecoder
+    , recordDecoder
+    , recordEventDecoder
     , rename
+    , saveRecord
     , someoneDecoder
     , statusEventDecoder
     , threadDecoder
@@ -219,6 +229,66 @@ type alias Message =
     -- A person's review of a grid, carried by this message (docs/client.md,
     -- "A review of a grid").
     , review : Maybe Review
+
+    -- The thread's archive card, drawn on this message; the card this
+    -- person's message answered (docs/client.md, "The archive card").
+    , archive : Maybe ArchiveCard
+    , archiveTap : Maybe Int
+    }
+
+
+{-| The archive card (docs/api.md, "The archive card"): its state
+(`checking`, `ready`, `not_ready`; closed: `archived`, `kept`, `cancelled`,
+`withdrawn`), the message it stands on (`at`, which a tap names), who
+asked (Nothing: the agent offered it) and when, the agent's summary and
+questions or what is still open, the releases recorded from the thread,
+and whose tap closed it. Never an approval.
+-}
+type alias ArchiveCard =
+    { id : Int
+    , state : String
+    , at : Int
+    , askedBy : Maybe Named
+    , askedMs : Int
+    , summary : Maybe String
+    , questions : List String
+    , open : List String
+    , releases : List String
+    , answeredBy : Maybe ArchiveBy
+    , closedMs : Maybe Int
+    , threadArchived : Bool
+    }
+
+
+{-| Who archived, or wrote a record: their name and the role they held.
+-}
+type alias ArchiveBy =
+    { name : String
+    , role : Maybe String
+    }
+
+
+{-| A thread's record: when it was archived (Nothing: it is open) and by
+whom (Nothing: with the bar's plain button), its summary and the
+questions it answers, who wrote them (`writtenBy`: "person" or "agent"),
+the releases recorded from it and its count of messages.
+-}
+type alias Record =
+    { archivedMs : Maybe Int
+    , archivedBy : Maybe ArchiveBy
+    , summary : Maybe String
+    , questions : List String
+    , writtenBy : Maybe String
+    , releases : List String
+    , messages : Int
+    }
+
+
+{-| The thread channel's `record`: a thread's record as it is now.
+-}
+type alias RecordEvent =
+    { threadId : Int
+    , record : Maybe Record
     }
 
 
@@ -543,6 +613,7 @@ type alias ThreadPage =
     , people : List Someone
     , reactionKinds : List ReactionKind
     , docEvents : List DocEvent
+    , record : Maybe Record
     }
 
 
@@ -653,6 +724,53 @@ cardDecoder =
         (D.oneOf [ D.field "live_in" (D.nullable D.string), D.succeed Nothing ])
 
 
+archiveByDecoder : Decoder ArchiveBy
+archiveByDecoder =
+    D.map2 ArchiveBy
+        (D.field "name" D.string)
+        (D.oneOf [ D.field "role" (D.nullable D.string), D.succeed Nothing ])
+
+
+archiveCardDecoder : Decoder ArchiveCard
+archiveCardDecoder =
+    D.map8 ArchiveCard
+        (D.field "id" D.int)
+        (D.field "state" D.string)
+        (D.field "at" D.int)
+        (D.oneOf [ D.field "asked_by" (D.nullable (D.map2 Named (D.field "id" D.string) (D.field "name" D.string))), D.succeed Nothing ])
+        (D.field "asked_ms" D.int)
+        (D.oneOf [ D.field "summary" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "questions" (D.list D.string), D.succeed [] ])
+        (D.oneOf [ D.field "open" (D.list D.string), D.succeed [] ])
+        |> D.andThen
+            (\card ->
+                D.map4 card
+                    (D.oneOf [ D.field "releases" (D.list D.string), D.succeed [] ])
+                    (D.oneOf [ D.field "answered_by" (D.nullable archiveByDecoder), D.succeed Nothing ])
+                    (D.oneOf [ D.field "closed_ms" (D.nullable D.int), D.succeed Nothing ])
+                    (D.oneOf [ D.field "thread_archived" D.bool, D.succeed False ])
+            )
+
+
+recordDecoder : Decoder Record
+recordDecoder =
+    D.map7 Record
+        (D.oneOf [ D.field "archived_ms" (D.nullable D.int), D.succeed Nothing ])
+        (D.oneOf [ D.field "archived_by" (D.nullable archiveByDecoder), D.succeed Nothing ])
+        (D.oneOf [ D.field "summary" (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "questions" (D.list D.string), D.succeed [] ])
+        (D.oneOf [ D.at [ "written", "by" ] (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf [ D.field "releases" (D.list D.string), D.succeed [] ])
+        (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
+
+
+recordEventDecoder : Decoder RecordEvent
+recordEventDecoder =
+    D.map2 RecordEvent
+        (D.field "thread_id" D.int)
+        (D.field "record" (D.nullable recordDecoder))
+
+
 imageDecoder : Decoder Image
 imageDecoder =
     D.map4 Image
@@ -694,7 +812,12 @@ messageDecoder =
                                     (\withGrid ->
                                         -- A review an older server never sends, or one this
                                         -- client cannot read: the message's words stand.
-                                        D.map withGrid (D.oneOf [ D.field "review" (D.nullable reviewDecoder), D.succeed Nothing ])
+                                        -- The archive card likewise: one this client cannot
+                                        -- read leaves the message's words.
+                                        D.map3 withGrid
+                                            (D.oneOf [ D.field "review" (D.nullable reviewDecoder), D.succeed Nothing ])
+                                            (D.oneOf [ D.field "archive" (D.nullable archiveCardDecoder), D.succeed Nothing ])
+                                            (D.oneOf [ D.field "archive_tap" (D.nullable D.int), D.succeed Nothing ])
                                     )
                         )
             )
@@ -854,10 +977,12 @@ fetchThread config id before toMsg =
             (D.oneOf [ D.field "more" D.bool, D.succeed False ])
             |> D.andThen
                 (\page ->
-                    D.map3 page
+                    D.map4 page
                         peopleDecoder
                         (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
                         (D.oneOf [ D.field "doc_events" (D.list docEventDecoder), D.succeed [] ])
+                        -- A server from before the record sends none.
+                        (D.oneOf [ D.field "record" (D.nullable recordDecoder), D.succeed Nothing ])
                 )
         )
         toMsg
@@ -966,6 +1091,59 @@ archive config thread toMsg =
         (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/archive")
         (E.object [])
         (D.succeed ())
+        toMsg
+
+
+{-| "Archive?": the reader's message with the thread's archive card on
+it, checking (409 `archive_open`: the thread has a live card already;
+409 `archived`: it is archived).
+-}
+archiveAsk : Config -> Int -> (Result Api.Error Message -> msg) -> Cmd msg
+archiveAsk config thread toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/archive-card")
+        (E.object [])
+        (D.field "message" messageDecoder)
+        toMsg
+
+
+{-| A tap on the thread's archive card: `archive` (True) or keep it open.
+`at` is the message the card stood on as it was drawn (409 `changed`
+when the agent changed it since). The card's message and the tap's own.
+-}
+archiveTap : Config -> Int -> { card : Int, at : Int, archive : Bool } -> (Result Api.Error { message : Maybe Message, answer : Message } -> msg) -> Cmd msg
+archiveTap config thread tap toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/archive-cards/" ++ String.fromInt tap.card ++ "/answer")
+        (E.object
+            [ ( "answer"
+              , E.string
+                    (if tap.archive then
+                        "archive"
+
+                     else
+                        "keep"
+                    )
+              )
+            , ( "at", E.int tap.at )
+            ]
+        )
+        (D.map2 (\m a -> { message = m, answer = a })
+            (D.field "message" (D.nullable messageDecoder))
+            (D.field "answer" messageDecoder)
+        )
+        toMsg
+
+
+{-| An archived thread's summary and questions, rewritten (its maker or
+an owner; anyone else is told 404).
+-}
+saveRecord : Config -> Int -> { summary : String, questions : List String } -> (Result Api.Error Record -> msg) -> Cmd msg
+saveRecord config thread edit toMsg =
+    Api.post config
+        (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/record")
+        (E.object [ ( "summary", E.string edit.summary ), ( "questions", E.list E.string edit.questions ) ])
+        (D.field "record" recordDecoder)
         toMsg
 
 

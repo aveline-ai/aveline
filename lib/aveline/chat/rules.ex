@@ -91,12 +91,17 @@ defmodule Aveline.Chat.Rules do
 
   @doc """
   The chips over the composer, by role: `{:send, words}` sends the words
-  as the reader's message, `{:attach, label}` opens the image picker.
+  as the reader's message, `{:attach, label}` opens the image picker,
+  `{:archive, label}` asks for the thread's archive card (a client that
+  does not know it sends the label as words).
   """
-  @spec shortcuts(Aveline.Workspaces.Rules.role()) :: [{:send | :attach, String.t()}]
+  @spec shortcuts(Aveline.Workspaces.Rules.role()) :: [{:send | :attach | :archive, String.t()}]
   def shortcuts(:owner) do
     [
       {:send, "Status?"},
+      # Asks the agent whether the thread is ready to archive: a card, and
+      # only a tap on that card archives.
+      {:archive, "Archive?"},
       # Words can ask for cards; only a tap on a card approves.
       {:send, "What's ready?"},
       {:send, "Show me stills"},
@@ -106,7 +111,7 @@ defmodule Aveline.Chat.Rules do
   end
 
   def shortcuts(:member),
-    do: [{:send, "Status?"}, {:send, "Show me stills"}, {:attach, "New nit"}]
+    do: [{:send, "Status?"}, {:archive, "Archive?"}, {:send, "Show me stills"}, {:attach, "New nit"}]
 
   @doc "What one account may send a day: messages, and image bytes."
   @spec day_messages() :: pos_integer()

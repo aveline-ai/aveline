@@ -149,8 +149,13 @@ defmodule Aveline.Chat.RulesTest do
   end
 
   test "shortcuts depend on the role" do
-    assert length(Rules.shortcuts(:owner)) == 5
-    assert Rules.shortcuts(:member) == [{:send, "Status?"}, {:send, "Show me stills"}, {:attach, "New nit"}]
+    assert length(Rules.shortcuts(:owner)) == 6
+
+    assert Rules.shortcuts(:member) ==
+             [{:send, "Status?"}, {:archive, "Archive?"}, {:send, "Show me stills"}, {:attach, "New nit"}]
+
+    # "Archive?" is the second chip for both, and its own kind of chip.
+    for role <- [:owner, :member], do: assert(Enum.at(Rules.shortcuts(role), 1) == {:archive, "Archive?"})
   end
 
   test "an agent is online for a minute after it checked in" do

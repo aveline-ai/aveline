@@ -141,9 +141,14 @@ defmodule Aveline.Chat.Wire do
           {"needs_you", needs_you? and listed.pending},
           {"pending_card", facts? and listed.pending},
           {"preview", preview && preview_json(preview)}
-        ] ++ facts ++ pinned_json(Map.get(listed, :pinned))
+        ] ++ facts ++ pinned_json(Map.get(listed, :pinned)) ++ record_field(Keyword.get(opts, :record))
     )
   end
+
+  # A list that says each thread's record passes `record: {record | nil}`
+  # (the agent's list); one that does not has no such field.
+  defp record_field({record}), do: [{"record", record_json(record)}]
+  defp record_field(nil), do: []
 
   # The reader's own pin, on people's list only (the agent's has none).
   defp pinned_json(nil), do: []
@@ -479,9 +484,99 @@ defmodule Aveline.Chat.Wire do
       {"handover_ref", Map.get(message, :handover_ref)},
       # A person's review of a grid, carried by this message (docs/api.md,
       # "A review of a grid"): which cells, picked or noted, and a comment.
-      {"review", review_json(Map.get(message, :review))}
+      {"review", review_json(Map.get(message, :review))},
+      # The archive card drawn on this message (docs/api.md, "The archive
+      # card"), and the card this person's message answered (its id).
+      {"archive", archive_json(Map.get(message, :archive))},
+      {"archive_tap", Map.get(message, :archive_tap) && message.archive_tap.id}
     ])
   end
+
+  @doc """
+  An archive card for people: its state, the message it stands on (`at`:
+  a tap names it, so a tap on a card that changed since is refused), who
+  asked and when, what the agent wrote (the summary and the questions, or
+  what is still open), the releases recorded from the thread, and whose
+  tap closed it. Never an approval: it has no ref and no `card` field.
+  """
+  @spec archive_json(map() | nil) :: Jason.OrderedObject.t() | nil
+  def archive_json(nil), do: nil
+
+  def archive_json(card) do
+    object([
+      {"id", card.id},
+      {"state", card.state},
+      {"at", card.message_id},
+      {"asked_by", card.asked_by && object([{"id", card.asked_by.id}, {"name", card.asked_by.name || "Someone"}])},
+      {"asked_ms", card.asked_ms},
+      {"summary", card.summary},
+      {"questions", card.questions},
+      {"open", card.open},
+      {"releases", card.releases},
+      {"answered_by",
+       card.answered_by &&
+         object([
+           {"id", card.answered_by.id},
+           {"name", card.answered_by.name || "Someone"},
+           {"role", card.answered_by.role}
+         ])},
+      {"closed_ms", card.closed_ms},
+      {"thread_archived", card.thread_archived}
+    ])
+  end
+
+  @doc """
+  A thread's record for people and agents alike: when it was archived and
+  by whom (`archived_by` null: with the bar's plain button), its summary
+  and questions and who wrote them (`written`: a person, or an agent),
+  the releases recorded from the thread and its count of messages.
+  """
+  @spec record_json(map() | nil) :: Jason.OrderedObject.t() | nil
+  def record_json(nil), do: nil
+
+  def record_json(record) do
+    object([
+      {"archived_ms", record.archived_ms},
+      {"archived_by",
+       record.archived_by && object([{"name", record.archived_by.name}, {"role", record.archived_by.role}])},
+      {"summary", record.summary},
+      {"questions", record.questions},
+      {"written", written_json(record.written)},
+      {"releases", record.releases},
+      {"messages", record.messages}
+    ])
+  end
+
+  defp written_json(nil), do: nil
+
+  defp written_json(%{kind: "user"} = w),
+    do: object([{"by", "person"}, {"name", w.name || "Someone"}, {"role", w.role}, {"at_ms", w.at_ms}])
+
+  defp written_json(%{kind: "agent"} = w),
+    do: object([{"by", "agent"}, {"name", agent_label()}, {"role", nil}, {"at_ms", w.at_ms}])
+
+  # The archive card on the agent's lines (docs/agents.md, "The archive
+  # card"): a person's "Archive?" is `archive_request`, the agent's own
+  # card `archive_card`, a person's tap `archive_answer` (its `outcome`:
+  # archived, kept or cancelled). Only these lines carry `archive`.
+  defp agent_archive(%{archive_tap: %{} = card}),
+    do: {"archive_answer", object([{"card_id", card.id}, {"outcome", card.state}])}
+
+  defp agent_archive(%{archive_asked: %{} = card, author: %{}}),
+    do: {"archive_request", object([{"card_id", card.id}, {"state", card.state}])}
+
+  defp agent_archive(%{archive: %{} = card, author: :agent}) do
+    {"archive_card",
+     object([
+       {"card_id", card.id},
+       {"state", card.state},
+       {"summary", card.summary},
+       {"questions", card.questions},
+       {"open", card.open}
+     ])}
+  end
+
+  defp agent_archive(_message), do: nil
 
   @doc """
   Approved, by an account that was an owner when it answered (the role
@@ -599,6 +694,12 @@ defmodule Aveline.Chat.Wire do
         _ -> {message.kind, nil}
       end
 
+    {kind, archive} =
+      case agent_archive(message) do
+        {archive_kind, fields} when form == nil -> {archive_kind, [{"archive", fields}]}
+        _ -> {kind, []}
+      end
+
     object(
       [
         {"id", message.id},
@@ -618,6 +719,7 @@ defmodule Aveline.Chat.Wire do
         {"agent", writer_json(message)}
       ] ++
         if(form, do: [{"form", form}], else: []) ++
+        archive ++
         review_field(Map.get(message, :review)) ++ look_field(Map.get(message, :grid))
     )
   end

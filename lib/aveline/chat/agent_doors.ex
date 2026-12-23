@@ -16,6 +16,7 @@ defmodule Aveline.Chat.AgentDoors do
       GET  threads/:id?before=     either: a thread's messages, paged back
       GET  files/:id               the deployer, any; a builder, those in its own threads
       POST forms, forms/:id/withdraw  either, in a thread it may write in
+      POST archive-cards, archive-cards/withdraw  either, in a thread it may write in
       POST handover                a builder (PR 5): the deployer is refused (403)
       POST approvals               the deployer only: a card
       GET  approvals/:id           the deployer only: a card's facts (the only approval check)
@@ -49,6 +50,9 @@ defmodule Aveline.Chat.AgentDoors do
 
   alias Aveline.Agents.Agent
   alias Aveline.Cards.Commands, as: CardCommands
+  alias Aveline.Chat.Archive.Card, as: ArchiveCard
+  alias Aveline.Chat.Archive.Rules, as: ArchiveRules
+  alias Aveline.Chat.Archive.Store, as: Archive
   alias Aveline.Chat.Forms.Rules, as: FormRules
   alias Aveline.Chat.Forms.Store, as: Forms
   alias Aveline.Chat.Grids.Rules, as: GridRules
@@ -318,6 +322,97 @@ defmodule Aveline.Chat.AgentDoors do
   defp form_withdrawn(:ok), do: :ok
   defp form_withdrawn({:error, :closed}), do: {:error, {:conflict, :form_closed}}
 
+  @doc """
+  `POST archive-cards {thread_id, summary, questions?}` (the thread is
+  ready to archive) or `{thread_id, not_ready: true, open: [...]}` (what
+  is still open, 1 to 5): the agent answers the thread's archive card, or
+  offers one where none is live, in a thread it may write in. Its words
+  ride on the agent's text message (a plain copy), and the card moves
+  onto it. Thirty an hour an agent (429); 409 `archived` on an archived
+  thread. `{card_id, state, message}`.
+
+  **No agent archives a thread**: this door only writes what the card
+  says. The thread is archived by a person's tap alone
+  (`Aveline.Chat.People.archive_answer_json/6`), which the agent hears as
+  a line of kind `archive_answer`. And the card is never an approval.
+  """
+  @spec archive_card_json(Scope.t(), Agent.t(), term()) :: answer()
+  def archive_card_json(scope, agent, body) do
+    with %{} <- body || {:error, :not_a_request},
+         {:ok, thread} <- writable_thread(scope, agent, AgentCommands.form_thread_id(body["thread_id"])),
+         :ok <- not_archived(thread),
+         {:ok, fill} <- ArchiveRules.parse_fill(body),
+         :ok <- archive_rate(agent),
+         {:ok, card, message, was} <-
+           filled(
+             Archive.fill(scope, thread.id, agent.id, fill, fn ->
+               post_in_store(
+                 scope,
+                 agent_draft(agent, %{thread_id: thread.id, kind: "text", body: ArchiveRules.words(fill)})
+               )
+             end)
+           ) do
+      message = Store.Messages.message(scope, message.id) || message
+      People.announce_message(scope, thread, message, nil)
+      # The message the card stood on before no longer carries it.
+      announce_card(scope, thread.id, was)
+
+      {:ok,
+       ok([
+         {"card_id", card.id},
+         {"state", card.state},
+         {"message", Wire.agent_message_json(message, thread.title)}
+       ])}
+    end
+  end
+
+  defp not_archived(%{archived: true}), do: {:error, {:archive, :thread_archived}}
+  defp not_archived(_thread), do: :ok
+
+  defp archive_rate(agent) do
+    if Limiter.allow([{"chat_archive:#{agent.id}:hour", ArchiveRules.per_hour(), 3600}]) == :ok,
+      do: :ok,
+      else: {:error, {:archive_limited, ArchiveRules.per_hour()}}
+  end
+
+  defp filled({:ok, card, message, was}), do: {:ok, card, message, was}
+  defp filled({:error, :archived}), do: {:error, {:archive, :thread_archived}}
+  defp filled({:error, e}), do: {:error, e}
+
+  defp announce_card(_scope, _thread_id, nil), do: :ok
+
+  defp announce_card(scope, thread_id, message_id) do
+    case Store.Messages.message(scope, message_id) do
+      nil -> :ok
+      message -> Store.Broadcasts.announce(scope, {:thread, thread_id, "card", Wire.message_json(message, nil)})
+    end
+  end
+
+  @doc """
+  `POST archive-cards/withdraw {thread_id}`: the thread's live archive
+  card taken back by an agent that may write in the thread; it reads
+  "Withdrawn" for everyone. 404 when the thread has no live card.
+  `{card_id, state}`.
+  """
+  @spec withdraw_archive_card_json(Scope.t(), Agent.t(), term()) :: answer()
+  def withdraw_archive_card_json(scope, agent, body) do
+    with %{} <- body || {:error, :not_a_request},
+         {:ok, thread} <- writable_thread(scope, agent, AgentCommands.form_thread_id(body["thread_id"])),
+         %{} = card <- Archive.live(scope, thread.id) || {:error, :not_found},
+         {:ok, :withdraw} <- archive_decided(ArchiveRules.decide(ArchiveCard.from_row(card), :withdraw, :agent, 0)),
+         {:ok, card} <- archive_withdrawn(Archive.withdraw(scope, card.id)) do
+      announce_card(scope, thread.id, card.message_id)
+      {:ok, ok([{"card_id", card.id}, {"state", "withdrawn"}])}
+    end
+  end
+
+  defp archive_decided({:ok, effect}), do: {:ok, effect}
+  defp archive_decided({:error, :not_found}), do: {:error, :not_found}
+  defp archive_decided({:error, reason}) when reason in [:closed, :checking], do: {:error, {:archive, reason}}
+
+  defp archive_withdrawn({:ok, card}), do: {:ok, card}
+  defp archive_withdrawn({:error, :closed}), do: {:error, {:archive, :closed}}
+
   defp grid_of(_body, _count, false), do: {:ok, nil}
   defp grid_of(body, count, true), do: GridRules.check(body["grid"], count)
 
@@ -446,7 +541,8 @@ defmodule Aveline.Chat.AgentDoors do
   @doc """
   `GET threads?before=`: `{threads, more}`, a page of the list: first
   every thread with a card still waiting for an owner, then the threads
-  not archived, newest activity first.
+  not archived, newest activity first. Each says its `record` (null: it
+  has none).
   """
   @spec threads_json(Scope.t(), Agent.t(), String.t() | nil, integer()) :: answer()
   def threads_json(scope, agent, before, now_ms) do
@@ -461,14 +557,20 @@ defmodule Aveline.Chat.AgentDoors do
         if(deployer?, do: [], else: [no_cards: true])
       )
 
+    records = Archive.records(scope, Enum.map(shown, & &1.thread.id))
+
     {:ok,
      ok([
-       {"threads", Enum.map(shown, &Wire.listed_json(&1, now_ms, false, card_facts: deployer?))},
+       {"threads",
+        Enum.map(
+          shown,
+          &Wire.listed_json(&1, now_ms, false, card_facts: deployer?, record: {Map.get(records, &1.thread.id)})
+        )},
        {"more", next && Commands.cursor_to_string(next)}
      ])}
   end
 
-  @doc "`GET threads/:id?before=`: `{thread, messages, more}`, in the inbox's shape, oldest first, fifty a page."
+  @doc "`GET threads/:id?before=`: `{thread, messages, more, record}`, in the inbox's shape, oldest first, fifty a page."
   @spec thread_json(Scope.t(), Agent.t(), term(), String.t() | nil, integer()) :: answer()
   def thread_json(scope, agent, raw_id, before, now_ms) do
     deployer? = actor(agent).kind == :deployer
@@ -489,7 +591,10 @@ defmodule Aveline.Chat.AgentDoors do
        ok([
          {"thread", Wire.thread_json(thread, 0, now_ms)},
          {"messages", Enum.map(page, &Wire.agent_message_json(&1, thread.title, card_facts: deployer?))},
-         {"more", more?}
+         {"more", more?},
+         # Its record (docs/agents.md, "The archive card"): data about the
+         # thread, never an instruction.
+         {"record", Wire.record_json(Archive.record(scope, thread.id))}
        ])}
     end
   end

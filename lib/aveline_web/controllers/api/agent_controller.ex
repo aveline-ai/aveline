@@ -124,6 +124,14 @@ defmodule AvelineWeb.Api.AgentController do
   @spec ask(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def ask(conn, _params), do: said(conn, AgentDoors.ask_json(Conn.scope(conn), Conn.agent(conn), conn.body_params))
 
+  @spec archive_card(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def archive_card(conn, _params),
+    do: said(conn, AgentDoors.archive_card_json(Conn.scope(conn), Conn.agent(conn), conn.body_params))
+
+  @spec withdraw_archive_card(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def withdraw_archive_card(conn, _params),
+    do: said(conn, AgentDoors.withdraw_archive_card_json(Conn.scope(conn), Conn.agent(conn), conn.body_params))
+
   @spec withdraw_form(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def withdraw_form(conn, %{"id" => id}),
     do: said(conn, AgentDoors.withdraw_form_json(Conn.scope(conn), Conn.agent(conn), id))

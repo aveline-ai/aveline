@@ -134,6 +134,9 @@ defmodule AvelineWeb.Router do
     post "/threads/:id/unarchive", ChatController, :unarchive
     post "/threads/:id/read", ChatController, :read
     post "/threads/:id/forms/:form_id/answer", ChatController, :answer_form
+    post "/threads/:id/archive-card", ChatController, :archive_ask
+    post "/threads/:id/archive-cards/:card_id/answer", ChatController, :archive_answer
+    post "/threads/:id/record", ChatController, :record
     # A person's review of a mock grid (docs/api.md, "A review of a grid").
     post "/threads/:id/grids/:message_id/review", ChatController, :review_grid
     post "/threads/:id/pin", ChatController, :pin
@@ -253,6 +256,8 @@ defmodule AvelineWeb.Router do
     post "/approvals/:id/withdraw", AgentController, :withdraw, private: %{agent_kinds: :deployer}
     post "/forms", AgentController, :ask, private: %{agent_kinds: :both}
     post "/forms/:id/withdraw", AgentController, :withdraw_form, private: %{agent_kinds: :both}
+    post "/archive-cards", AgentController, :archive_card, private: %{agent_kinds: :both}
+    post "/archive-cards/withdraw", AgentController, :withdraw_archive_card, private: %{agent_kinds: :both}
     get "/releases", AgentController, :releases, private: %{agent_kinds: :both}
     post "/releases", AgentController, :post_release, private: %{agent_kinds: :deployer}
 
