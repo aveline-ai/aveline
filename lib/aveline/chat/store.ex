@@ -71,6 +71,25 @@ defmodule Aveline.Chat.Store do
     |> Enum.map(fn [id, name] -> {id, name} end)
   end
 
+  @doc """
+  Someone by that username (any case) who wrote a message in the
+  workspace, whether or not they still hold a role in it: `{id,
+  username}`, or nil. A search of a person's messages finds a removed
+  member's by it.
+  """
+  @spec once_wrote(scope(), String.t()) :: {String.t(), String.t()} | nil
+  def once_wrote(scope, username) when is_binary(username) do
+    case query!(
+           scope,
+           "SELECT u.id::text, u.username FROM users u WHERE lower(u.username) = lower($1) AND EXISTS (" <>
+             "SELECT 1 FROM messages m WHERE m.workspace_id = $W AND m.user_id = u.id) LIMIT 1",
+           [username]
+         ).rows do
+      [[id, name]] -> {id, name}
+      [] -> nil
+    end
+  end
+
   @doc "The account's role in the workspace now (\"owner\", \"member\"), or nil."
   @spec role(scope(), String.t()) :: String.t() | nil
   def role(scope, user_id) when is_binary(user_id) do

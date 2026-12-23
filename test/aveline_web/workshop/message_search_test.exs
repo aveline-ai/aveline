@@ -256,7 +256,15 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       assert answer["matched"] == "all"
       assert answer["count"] == 6
       assert answer["counts"] == %{"docs" => 2, "threads" => 4}
-      assert answer["read"] == %{"q" => "walrus", "near" => nil, "in" => "all", "state" => "all", "from" => nil}
+
+      assert answer["read"] == %{
+               "q" => "walrus",
+               "near" => nil,
+               "maybe" => nil,
+               "in" => "all",
+               "state" => "all",
+               "from" => nil
+             }
     end
 
     test "the twenty are the best twenty: a title is not crowded out by threads that say the word more" do
@@ -433,10 +441,19 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       # As typed, when asked: nothing, and no other reading.
       answer = found(owner, "walruss", "&exact=1")
       assert answer["count"] == 0
-      assert answer["read"] == %{"q" => "walruss", "near" => nil, "in" => "all", "state" => "all", "from" => nil}
+      assert %{"q" => "walruss", "near" => nil, "maybe" => nil} = answer["read"]
 
-      # Beside a word that is right.
+      # Beside a word that is right: what the words as typed find is
+      # the answer, and the other reading is offered.
       answer = found(owner, "plan walrsu")
+      assert answer["matched"] == "any"
+      assert answer["read"]["q"] == "plan walrsu"
+      assert answer["read"]["near"] == nil
+      assert answer["read"]["maybe"] == "plan walrus"
+      assert threads(answer) == [t]
+
+      # Both mistyped: nothing as typed, so the nearest reading.
+      answer = found(owner, "paln walrsu")
       assert answer["matched"] == "near"
       assert answer["read"]["q"] == "plan walrus"
       assert answer["read"]["near"] == "plan walrus"
@@ -512,7 +529,15 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       assert found(c.owner, "is:archived walrus in:threads") |> threads() == [c.closed]
       assert found(c.owner, "walrus from:@Filtb", "&from=filta") |> threads() == [c.open]
       answer = found(c.owner, "walrus is:open", "&state=archived")
-      assert answer["read"] == %{"q" => "walrus", "near" => nil, "in" => "all", "state" => "open", "from" => nil}
+
+      assert answer["read"] == %{
+               "q" => "walrus",
+               "near" => nil,
+               "maybe" => nil,
+               "in" => "all",
+               "state" => "open",
+               "from" => nil
+             }
     end
 
     test "a name and a word: that person's messages with the word, the person's first", c do

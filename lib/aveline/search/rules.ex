@@ -19,21 +19,23 @@ defmodule Aveline.Search.Rules do
     none left). `kinds`: everything, threads (and their messages) or
     docs. `which`: open threads, archived ones, or all. `from`: whose
     messages, as written (nil: anyone's). `prefix`: the last word is
-    unfinished.
+    unfinished. `offset`: how many of the best results to pass over.
     """
     @enforce_keys [:q, :kinds, :which, :from, :prefix]
-    defstruct [:q, :kinds, :which, :from, :prefix]
+    defstruct [:q, :kinds, :which, :from, :prefix, offset: 0]
 
     @type t :: %__MODULE__{
             q: String.t() | nil,
             kinds: :all | :threads | :docs,
             which: :open | :archived | :all,
             from: String.t() | nil,
-            prefix: boolean()
+            prefix: boolean(),
+            offset: non_neg_integer()
           }
   end
 
   @results 20
+  @max_offset 1000
   @snippet SearchRules.snippet_chars()
   @lead 48
 
@@ -86,9 +88,23 @@ defmodule Aveline.Search.Rules do
       kinds: forms[:in] || kinds(params["in"]) || :all,
       which: forms[:is] || which(params["state"]) || :all,
       from: forms[:from] || from(params["from"]),
-      prefix: q != nil and prefix
+      prefix: q != nil and prefix,
+      offset: offset(params["offset"])
     }
   end
+
+  # How many results to pass over: a whole number from 0; anything else
+  # is none, and one past the most is the most.
+  defp offset(v) when is_integer(v) and v >= 0, do: min(v, @max_offset)
+
+  defp offset(v) when is_binary(v) do
+    case Integer.parse(v) do
+      {n, ""} when n >= 0 -> min(n, @max_offset)
+      _ -> 0
+    end
+  end
+
+  defp offset(_), do: 0
 
   defp kinds(v) when v in ["docs", "doc"], do: :docs
   defp kinds(v) when v in ["threads", "thread", "messages"], do: :threads
@@ -193,14 +209,117 @@ defmodule Aveline.Search.Rules do
   end
 
   @doc """
-  The release a search of one word names (`v28`, any case), lowercase;
-  nil for anything else. A thread shipped in that release is found by
-  it.
+  The release a search names (`v28`, any case, alone or among other
+  words: "what shipped in v30"), lowercase; nil when no word is one.
+  The first such word counts. A thread shipped in that release is
+  found by it, whatever the other words are.
   """
   @spec version(String.t()) :: String.t() | nil
   def version(q) do
-    word = q |> String.trim() |> String.downcase()
-    if String.match?(word, ~r/^v\d+(\.\d+)*$/), do: word
+    q
+    |> String.downcase()
+    |> String.split(~r/[\s?!,;]+/u, trim: true)
+    |> Enum.find(&String.match?(&1, ~r/^v\d+(\.\d+)*$/))
+  end
+
+  # ---------- The same words, written another way ----------
+
+  @alternates 6
+
+  @doc """
+  A search of plain words read the other ways a person writes the same
+  thing, `#{@alternates}` at most: `[{q, words}]`, each `q` the whole
+  search with one thing written differently (loosened, as `loose/1`
+  does), `words` the words that differ (for the marks).
+
+    * two neighbours as one word: `time zone` also reads `timezone`,
+      `visual viewport` reads `visualviewport`, `25 mb` reads `25mb`;
+    * a word of two glued: `visualViewport` also reads the phrase
+      `visual viewport`, `25mb` reads `25 mb`;
+    * a number's digit groups: `50000` also reads `50 000` (what the
+      parser makes of `50,000`), and `50,000` reads `50000`.
+
+  None for a search with a phrase or a word left out.
+  """
+  @spec alternates(String.t()) :: [{String.t(), [String.t()]}]
+  def alternates(q) when is_binary(q) do
+    tokens = String.split(q, ~r/\s+/u, trim: true)
+
+    if String.match?(q, ~r/"|(^|\s)-/u) do
+      []
+    else
+      splits =
+        for {token, i} <- Enum.with_index(tokens), words = split(token), words != nil do
+          {List.replace_at(
+             tokens,
+             i,
+             if(match?([_], words), do: hd(words), else: ~s(") <> Enum.join(words, " ") <> ~s("))
+           ), words}
+        end
+
+      joins =
+        for {[a, b], i} <- tokens |> Enum.chunk_every(2, 1, :discard) |> Enum.with_index(),
+            String.match?(a, ~r/^[\p{L}\p{N}]+$/u) and String.match?(b, ~r/^[\p{L}\p{N}]+$/u),
+            not (String.match?(a, ~r/^\d+$/) and String.match?(b, ~r/^\d+$/)) do
+          {tokens |> List.replace_at(i, a <> b) |> List.delete_at(i + 1), [a <> b]}
+        end
+
+      (splits ++ joins)
+      |> Enum.take(@alternates)
+      |> Enum.map(fn {tokens, words} -> {tokens |> Enum.join(" ") |> loose(), Enum.map(words, &String.downcase/1)} end)
+    end
+  end
+
+  # A word that is two glued, as its parts; nil for any other.
+  defp split(token) do
+    cond do
+      String.match?(token, ~r/^\d{1,3}(,\d{3})+$/) ->
+        [String.replace(token, ",", "")]
+
+      String.match?(token, ~r/^\d{4,}$/) ->
+        token
+        |> String.reverse()
+        |> String.graphemes()
+        |> Enum.chunk_every(3)
+        |> Enum.map(&(&1 |> Enum.join() |> String.reverse()))
+        |> Enum.reverse()
+
+      m = Regex.run(~r/^(\d+)(\p{L}{1,4})$/u, token) ->
+        tl(m)
+
+      String.match?(token, ~r/^[\p{L}\p{N}]*[\p{Ll}\p{N}]\p{Lu}[\p{L}\p{N}]*$/u) ->
+        ~r/(?<=[\p{Ll}\p{N}])(?=\p{Lu})/u |> Regex.split(token) |> Enum.reject(&(&1 == ""))
+
+      true ->
+        nil
+    end
+  end
+
+  @doc """
+  A search of two plain words or more as one line of text to look for
+  in order, as it was typed (lowercase, each run of anything but letters
+  and digits one space, a space before it, and one after unless the
+  last word is unfinished): what a message's text is compared with, so
+  "is production down" stands in "Is production down?" and not in
+  "the product docs went down". Nil for one word, a phrase or a word
+  left out.
+  """
+  @spec in_order(String.t(), boolean()) :: String.t() | nil
+  def in_order(q, prefix \\ false) do
+    line = plain(q)
+
+    if String.match?(line, ~r/^ \S+ $/) or line == " " or String.match?(q, ~r/"|(^|\s)-/u),
+      do: nil,
+      else: if(prefix, do: String.trim_trailing(line), else: line)
+  end
+
+  @doc "A text as `in_order/2` compares it: lowercase, each run of anything but letters and digits one space, a space at each end."
+  @spec plain(String.t()) :: String.t()
+  def plain(text) when is_binary(text) do
+    case text |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true) do
+      [] -> " "
+      words -> " " <> Enum.join(words, " ") <> " "
+    end
   end
 
   # ---------- Loosened words ----------
@@ -353,15 +472,20 @@ defmodule Aveline.Search.Rules do
   @doc """
   Docs and threads in one order, `limit` at most: each side is
   `%{matched: "all" | "any", count, found: [%{titled, matches, at_ms}]}`,
-  best first. A match in a title (or a question) first, then the most
-  matches, then the newest; of two alike, the doc. When either side
+  best first. One that holds the words in order as they were typed
+  first (`in_order`; a doc's title is all that is known of a doc), then
+  a match in a title (or a question), then one that holds every word in
+  one place (`whole`: one message, or the thread's own words; a doc
+  always does) before one whose messages hold them between them, then
+  the most matches, then the newest; of two alike, the doc. `offset`
+  passes over that many of the best. When either side
   holds every word, a side that fell back to any word is left out, and
   counts nothing. `kinds` keeps one side's results; the counts are both
   sides' whatever it keeps. `%{matched, count, counts: %{docs,
   threads}, found: [{:doc | :thread, item}]}`.
   """
-  @spec merge(map(), map(), :all | :threads | :docs, pos_integer()) :: map()
-  def merge(docs, threads, kinds, limit \\ @results) do
+  @spec merge(map(), map(), :all | :threads | :docs, pos_integer(), non_neg_integer()) :: map()
+  def merge(docs, threads, kinds, limit \\ @results, offset \\ 0) do
     matched = if "all" in [docs.matched, threads.matched], do: "all", else: "any"
     side = fn s -> if s.matched == matched, do: s, else: %{s | count: 0, found: []} end
     docs = side.(docs)
@@ -384,7 +508,11 @@ defmodule Aveline.Search.Rules do
         end,
       found:
         kept
-        |> Enum.sort_by(fn {_kind, item, n, i} -> {not item.titled, -item.matches, -item.at_ms, n, i} end)
+        |> Enum.sort_by(fn {_kind, item, n, i} ->
+          {not Map.get(item, :in_order, false), not item.titled, not Map.get(item, :whole, true), -item.matches,
+           -item.at_ms, n, i}
+        end)
+        |> Enum.drop(offset)
         |> Enum.take(limit)
         |> Enum.map(fn {kind, item, _n, _i} -> {kind, item} end)
     }
@@ -400,10 +528,11 @@ defmodule Aveline.Search.Rules do
   texts hold (it is no mistake), for one of three characters or fewer,
   and when the first letter differs.
 
-  Near is one slip: a letter too many, one missing, two swapped, or (in
-  a word of five characters or more: `care` is not `card`) one wrong;
-  two slips in a word of eight or more. The nearest wins; of two as
-  near, the one more texts hold.
+  Near is one slip: two letters swapped, or (in a word of five
+  characters or more: `care` is not `card`, `plan` is not `plain`) a
+  letter too many, one missing or one wrong; two slips in a word of
+  eight or more. The nearest wins; of two as near, the one more texts
+  hold.
   """
   @spec near([String.t()], [{String.t(), non_neg_integer()}]) :: String.t() | nil
   def near(forms, vocabulary) do
@@ -450,7 +579,7 @@ defmodule Aveline.Search.Rules do
     long = length(a)
 
     cond do
-      d == 1 and (long >= 5 or length(a) != length(b) or Enum.sort(a) == Enum.sort(b)) -> 1
+      d == 1 and (long >= 5 or (length(a) == length(b) and Enum.sort(a) == Enum.sort(b))) -> 1
       d == 2 and long >= 8 -> 2
       true -> nil
     end

@@ -103,10 +103,13 @@ defmodule Aveline.SearchRulesTest do
     end
   end
 
-  test "version/1: one word that names a release" do
+  test "version/1: a word that names a release, alone or among others" do
     assert Rules.version("v28") == "v28"
     assert Rules.version(" V2.1 ") == "v2.1"
-    assert Rules.version("v28 card") == nil
+    assert Rules.version("v28 card") == "v28"
+    assert Rules.version("what shipped in v30?") == "v30"
+    assert Rules.version("the v8 engine and v30") == "v8"
+    assert Rules.version("vv30 30 v-30") == nil
     assert Rules.version("v") == nil
     assert Rules.version("version") == nil
   end
@@ -191,6 +194,57 @@ defmodule Aveline.SearchRulesTest do
     assert Rules.marked_words(["plain"]) == []
   end
 
+  test "parse/1: offset is a whole number from 0, a thousand at most" do
+    offset = fn v -> Rules.parse(%{"q" => "crop", "offset" => v}) |> elem(1) |> Map.fetch!(:offset) end
+    assert Enum.map(["20", 40, "0", "-1", "x", "2.5", nil, "99999"], offset) == [20, 40, 0, 0, 0, 0, 0, 1000]
+  end
+
+  describe "alternates/1" do
+    defp alts(q), do: Rules.alternates(q) |> Enum.map(&elem(&1, 0))
+
+    test "two neighbours as one word" do
+      assert alts("time zone") == ["timezone"]
+
+      assert alts("the visual viewport bug") == [
+               "thevisual viewport bug",
+               "the visualviewport bug",
+               "the visual viewportbug"
+             ]
+
+      assert Rules.alternates("25 mb") == [{"25mb", ["25mb"]}]
+    end
+
+    test "a word of two glued: camelCase, a number and its unit, a number's digit groups" do
+      assert Rules.alternates("visualViewport") == [{~s("visual Viewport"), ["visual", "viewport"]}]
+      assert alts("25mb limit") == [~s("25 mb" limit), "25mblimit"]
+      assert alts("50000") == [~s("50 000")]
+      assert alts("1234567") == [~s("1 234 567")]
+      assert alts("50,000") == ["50000"]
+      # A version, a plain word and a short number are themselves.
+      assert alts("v30") == [] and alts("crop") == [] and alts("404") == []
+      # Two numbers are not one.
+      assert alts("404 500") == []
+    end
+
+    test "none for a phrase or a word left out; six at most" do
+      assert alts(~s("time zone")) == []
+      assert alts("time -zone") == []
+      assert length(alts("a b c d e f g h i j")) == 6
+    end
+  end
+
+  test "in_order/2 and plain/1: the words as one line, as typed" do
+    assert Rules.in_order("Is production down?") == " is production down "
+    assert Rules.in_order("is production do", true) == " is production do"
+    assert Rules.in_order("workspace-logo") == " workspace logo "
+    assert Rules.in_order("crop") == nil
+    assert Rules.in_order(~s("crop box")) == nil
+    assert Rules.in_order("crop -box") == nil
+    assert Rules.plain("The Product-docs, went DOWN.") == " the product docs went down "
+    assert String.contains?(Rules.plain("Is production down? Nothing loads."), Rules.in_order("is production down"))
+    refute String.contains?(Rules.plain("The product docs went down."), Rules.in_order("is production down"))
+  end
+
   describe "merge/4" do
     defp side(matched, items), do: %{matched: matched, count: length(items), found: items}
     defp item(name, titled, matches, at_ms), do: %{name: name, titled: titled, matches: matches, at_ms: at_ms}
@@ -240,6 +294,31 @@ defmodule Aveline.SearchRulesTest do
       assert merged.count == 30
       assert hd(names(merged)) == {:doc, "d15"}
     end
+
+    test "in order as typed first, then a title, then every word in one place, then the most matches" do
+      order = fn items ->
+        Rules.merge(side("all", []), side("all", items), :all) |> names() |> Enum.map(&elem(&1, 1))
+      end
+
+      spread = Map.merge(item("spread", false, 90, 9), %{whole: false})
+      whole = Map.merge(item("whole", false, 2, 1), %{whole: true})
+      titled = Map.merge(item("titled", true, 1, 1), %{whole: true})
+      said = Map.merge(item("said", false, 1, 1), %{whole: true, in_order: true})
+      assert order.([spread, whole, titled, said]) == ["said", "titled", "whole", "spread"]
+      # A doc says nothing of either: it holds every word in one place.
+      merged = Rules.merge(side("all", [item("doc", false, 1, 1)]), side("all", [spread]), :all)
+      assert names(merged) == [{:doc, "doc"}, {:thread, "spread"}]
+    end
+
+    test "offset passes over the best; the count is still all of them" do
+      docs = side("all", for(n <- 1..15, do: item("d#{n}", false, n, 1)))
+      threads = side("all", for(n <- 1..15, do: item("t#{n}", false, n, 0)))
+      first = Rules.merge(docs, threads, :all, 20, 0)
+      rest = Rules.merge(docs, threads, :all, 20, 20)
+      assert length(rest.found) == 10 and rest.count == 30
+      assert names(first) ++ names(rest) == names(Rules.merge(docs, threads, :all, 30, 0))
+      assert Rules.merge(docs, threads, :all, 20, 30).found == []
+    end
   end
 
   test "written/2: a stem as the results show it" do
@@ -288,6 +367,14 @@ defmodule Aveline.SearchRulesTest do
       assert Rules.near(["phane"], @vocabulary) == "phone"
       assert Rules.near(["conet"], @vocabulary) == nil
       assert Rules.near(["connnectt"], @vocabulary) == "connect"
+    end
+
+    test "a letter more or fewer only in a word of five or more: a short word spelled right is not its neighbour" do
+      assert Rules.near(["plan"], [{"plain", 9}]) == nil
+      assert Rules.near(["redis", "redi"], [{"red", 9}]) == nil
+      assert Rules.near(["form"], [{"from", 9}]) == "from"
+      assert Rules.near(["cropp"], [{"crop", 1}]) == "crop"
+      assert Rules.near(["walruss"], [{"walrus", 1}]) == "walrus"
     end
 
     test "not a short word, not one the texts hold, not another first letter, not another word" do
