@@ -91,6 +91,12 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   and one of 150 KB at 6, all read; and senders that stop half way (a
   doc, a sign-in, a logo, a photo): told so in the envelope after 15
   seconds, closed, and nothing in the log. One test, all at once: 25 s.
+  Then the clock on the whole (its minute made 3 s): senders that keep
+  every piece alive and are too slow over all, cut with the 408 and the
+  slot given back; and one account with two uploads held and a key it
+  minted refused a third, while another account's upload is answered.
+  `test/aveline_web/body_clock_test.exs`: the clock itself, on an
+  adapter of the test's.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's

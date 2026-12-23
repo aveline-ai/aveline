@@ -225,8 +225,7 @@ defmodule AvelineWeb.BodyLimitsTest do
             {"a JSON door", signed_in(ctx.owner), papi(ctx.ws) <> "/docs"},
             {"the agent's", as_agent(ctx.key), api(ctx.ws) <> "/docs"},
             {"a door that takes images", signed_in(ctx.owner), papi(ctx.ws) <> "/threads"},
-            {"the logo's", signed_in(ctx.owner), papi(ctx.ws) <> "/logo"},
-            {"outside a workspace", signed_in(ctx.owner), "/papi/workspaces"}
+            {"the logo's", signed_in(ctx.owner), papi(ctx.ws) <> "/logo"}
           ] do
         assert raw(conn, path, dense()) |> closing() == @not_a_request, door
       end
@@ -260,23 +259,38 @@ defmodule AvelineWeb.BodyLimitsTest do
     end
   end
 
-  describe "outside a workspace (the endpoint's own parser)" do
-    test "a body past the length is the same 413, never the error page's", ctx do
-      over = padded(~s({"name":"Too long a body"}), @json + 1)
+  describe "outside a workspace (the endpoint's own parser, before anyone is known)" do
+    @outside AvelineWeb.BodyLimits.outside_bytes()
+    @outside_refusal {413,
+                      ~s({"ok":false,"error":{"code":"too_large","message":"That is too much to send at once: 64 KB at most."}})}
+
+    test "64 KB, which is many times the longest thing sent there" do
+      assert @outside == 64_000
+    end
+
+    test "a body past the length is its own 413, never the error page's", ctx do
+      over = padded(~s({"name":"Too long a body"}), @outside + 1)
       answer = signed_in(ctx.owner) |> raw("/papi/workspaces", over)
-      assert closing(answer) == @json_refusal
+      assert closing(answer) == @outside_refusal
       assert Plug.Conn.get_resp_header(answer, "content-type") == ["application/json; charset=utf-8"]
 
-      form = "name=" <> String.duplicate("a", @json)
+      form = "name=" <> String.duplicate("a", @outside)
 
       assert signed_in(ctx.owner) |> raw("/papi/workspaces", form, "application/x-www-form-urlencoded") |> closing() ==
-               @json_refusal
+               @outside_refusal
 
       # Signed out it is no different: nothing is read past the length.
-      assert Phoenix.ConnTest.build_conn() |> raw("/papi/sign-in/start", over) |> closing() == @json_refusal
+      for path <- ["/papi/auth/start", "/papi/auth/code", "/papi/auth/link", "/papi/me/username", "/papi/me/zone"] do
+        assert Phoenix.ConnTest.build_conn() |> raw(path, over) |> closing() == @outside_refusal, path
+      end
 
-      at = signed_in(ctx.owner) |> raw("/papi/workspaces", padded(~s({"name":"Just fits"}), @json))
+      at = signed_in(ctx.owner) |> raw("/papi/workspaces", padded(~s({"name":"Just fits"}), @outside))
       refute at.status == 413
+    end
+
+    test "a workspace's doors still read 1.5 MB: the short length is the endpoint's alone", ctx do
+      path = papi(ctx.ws) <> "/docs"
+      assert signed_in(ctx.owner) |> raw(path, padded(doc("Long, inside"), @outside + 1)) |> Map.fetch!(:status) != 413
     end
   end
 end

@@ -170,7 +170,8 @@ ours, not the web library's defaults, which change):
 
 | body | read up to | a longer one |
 |---|---|---|
-| JSON, at every door (a workspace's, the agent's, and `/papi` outside a workspace) | 1,500,000 bytes | `413 too_large` "That is too much to send at once: 1.5 MB at most." |
+| JSON at a workspace's doors and the agent's | 1,500,000 bytes | `413 too_large` "That is too much to send at once: 1.5 MB at most." |
+| JSON (or urlencoded) under `/papi` outside a workspace: signing in, an account's name and zone, a new workspace, an invite. Read before anyone is known, and none is longer than a few hundred bytes | 64,000 bytes | `413 too_large` "That is too much to send at once: 64 KB at most." |
 | a form's fields sent urlencoded, where a door reads them | the same | the same |
 | multipart on a door that takes images: its files | 25,000,000 bytes together (24 MB of images, a message's most, and a margin: a little over 24 MB is still "The images on one message are 24 MB at most.") | `413 too_large` "That is too much to send at once: the images on one message are 24 MB at most, and the rest of it 1 MB." |
 | the same: its fields (every part that is no file) | 1,000,000 bytes together, each part's headers counted in it: a little less of the fields' own words | the same |
@@ -202,15 +203,25 @@ connection fail in place of the answer. A body sent without its length
 at once, and closes. A refusal of a body that was read (a `422` from a
 rule) keeps the connection.
 
-**How slowly a body may come** (`AvelineWeb.BodyLimits`). A body is read
-a piece at a time, each piece given 15 seconds: JSON 16 KB at a time, so
-anything faster than about 1 KB a second arrives; a multipart body 64 KB
-at a time, about 4.4 KB a second (a phone on a poor line sends a picture;
-slower than that and its upload slot would be held for hours: at the
-floor, the 26 MB a message may be take about 100 minutes). A body that
-stops, or comes slower, is `408 too_slow` "That took too long to arrive.
-Try again." after those 15 seconds, in the envelope, with `connection:
-close`; a person's photo says its own ("The photo took too long to
+**How slowly a body may come** (`AvelineWeb.BodyLimits`,
+`AvelineWeb.BodyClock`). Two things hold a body to a pace:
+
+- **each piece**: a body is read a piece at a time, each given 15
+  seconds (JSON 16 KB, a multipart body 64 KB). A sender that stops is
+  given up on after those 15 seconds;
+- **the whole**: a minute, and the time the body's declared length takes
+  at a floor: 2 KB a second for JSON (the longest doc there can be, 1.5
+  MB, saves from a line of 3 KB a second; nothing is held for more than
+  13.5 minutes), 8 KB a second for a body that holds an upload slot (a
+  multipart body, a sync of skills: a 657 KB picture gets 142 seconds,
+  the 26 MB a message may be 55 minutes). A length past what the door
+  reads buys no more time than the door's most; a body with no declared
+  length gets the minute. The clock is looked at before every piece, so
+  dripping does not outwait it.
+
+Past either it is `408 too_slow` "That took too long to arrive. Try
+again.", in the envelope, with `connection: close`, the upload slot
+given back; a person's photo says its own ("The photo took too long to
 arrive. Try again."). Nothing is logged as an error for it.
 
 1.5 MB of JSON holds the longest doc there can be,
@@ -1089,7 +1100,7 @@ other text the request sent:
 | `422 sync_too_big` | the body is within 8,000,000 bytes and its JSON takes more memory to decode than a sync may (below, "The caps": no body of skills within the caps does) | A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once. |
 | `400 bad_request` | the body is not a JSON object: not JSON, bytes that are not UTF-8, a content type that is not JSON (`text/plain`, `application/octet-stream`, ...) or no content type, no bytes at all, or JSON that is an array, a string, a number, `true`, `false` or `null` | That is not a request. |
 | `415 unsupported_media_type` | a form or multipart body | Send JSON. |
-| `429 upload_busy` | two syncs of this key are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
+| `429 upload_busy` | two syncs or uploads of this key, or of the account that minted it, are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
 | `429 rate_limited` | more than 30 syncs a minute from one key (with `retry_after_s`) | That's a lot at once. Try again in a minute. |
 | `422 validation_failed` | `commit` missing or not a full lowercase sha | A commit is its full id: 40 or 64 lowercase hex characters. |
 | `422` | `skills` missing or not a list | Send skills: the list of every skill the checkout holds. |

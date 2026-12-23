@@ -25,7 +25,9 @@ defmodule AvelineWeb.SmallBody do
           | {:error, :too_big | :too_slow | :cut_off | :no_length, Plug.Conn.t()}
   def read(conn, max, opts \\ []) do
     piece_ms = Keyword.get(opts, :piece_ms, 15_000)
-    until = now() + Keyword.get(opts, :whole_ms, 60_000)
+    # A minute, and the time the most it may be takes at the floor.
+    whole = AvelineWeb.BodyClock.whole_ms(conn, max, AvelineWeb.BodyLimits.json_floor())
+    until = now() + Keyword.get(opts, :whole_ms, whole)
 
     if Plug.Conn.get_req_header(conn, "transfer-encoding") == [],
       do: pieces(conn, max, piece_ms, until, []),

@@ -54,8 +54,8 @@ defmodule AvelineWeb.Endpoint do
   # A workspace's chat bodies are read after its door (AvelineWeb.Plugs.ChatBody).
   plug AvelineWeb.Plugs.Parsers,
     parsers: [
-      {:urlencoded, [length: AvelineWeb.BodyLimits.json_bytes()] ++ AvelineWeb.BodyLimits.json_read()},
-      {:json, [length: AvelineWeb.BodyLimits.json_bytes()] ++ AvelineWeb.BodyLimits.json_read()}
+      {:urlencoded, [length: AvelineWeb.BodyLimits.outside_bytes()] ++ AvelineWeb.BodyLimits.json_read()},
+      {:json, [length: AvelineWeb.BodyLimits.outside_bytes()] ++ AvelineWeb.BodyLimits.json_read()}
     ],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()

@@ -126,9 +126,16 @@ defmodule AvelineWeb.BodyEndTest do
           {"dense", dense()},
           {"not JSON", "{not json"},
           {"long and not JSON", "{" <> String.duplicate("a", 400_000)},
+          {"long enough to matter and not JSON", "{" <> String.duplicate("a", 60_000)},
           {"not UTF-8", <<"{\"a\":\"", 0xFF, "\"}">>}
         ] do
-      assert refusal(ctx.port, &send_post(&1, "/papi/auth/start", @json, body)) == {400, "bad_request", :closed}, what
+      # Outside a workspace only 64 KB is read: a longer body is told so, whatever is in it.
+      outside =
+        if byte_size(body) > BodyLimits.outside_bytes(),
+          do: {413, "too_large", :closed},
+          else: {400, "bad_request", :closed}
+
+      assert refusal(ctx.port, &send_post(&1, "/papi/auth/start", @json, body)) == outside, what
 
       assert refusal(ctx.port, &send_post(&1, docs, @json, body, bearer(ctx.key))) == {400, "bad_request", :closed},
              what
@@ -181,7 +188,7 @@ defmodule AvelineWeb.BodyEndTest do
     assert {200, headers, _} = answer(socket)
     # Any session cookie the server set (a signed-out reader has a CSRF token of their own).
     cookie = headers |> Map.get("set-cookie", "") |> String.split(";") |> hd()
-    send_post(socket, "/papi/workspaces", @json, long_json(1_000_000), [{"cookie", cookie}])
+    send_post(socket, "/papi/workspaces", @json, long_json(50_000), [{"cookie", cookie}])
     assert {status, _, body} = first = answer(socket)
     assert {status, code(body)} in [{403, "csrf"}, {401, "signed_out"}]
     assert afterwards(socket, first) == :kept

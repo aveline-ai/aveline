@@ -7,14 +7,18 @@ defmodule AvelineWeb.Plugs.Parsers do
   (`AvelineWeb.Plugs.ChatBody`): nobody who may not see a workspace makes
   the server read an upload, and an upload's size says nothing about
   whether a workspace exists. Every other request is `Plug.Parsers` with
-  the options given, and a body longer than they read is the API's own
-  413 (`AvelineWeb.BodyLimits`), one that cannot be read its 400: not an
+  the options given (a short length: nobody is known yet,
+  `AvelineWeb.BodyLimits.outside_bytes/0`) and a clock on the whole body
+  (`AvelineWeb.BodyClock`), and a body longer than they read is the API's
+  own 413 (`AvelineWeb.BodyLimits`), one that cannot be read its 400: not an
   exception for the error page, which would answer on the connection as
   it was before the body was read (`AvelineWeb.Plugs.BodyEnd`).
   """
 
   @behaviour Plug
 
+  alias AvelineWeb.BodyClock
+  alias AvelineWeb.BodyLimits
   alias AvelineWeb.Plugs.ChatBody
 
   @impl true
@@ -25,18 +29,20 @@ defmodule AvelineWeb.Plugs.Parsers do
     cond do
       behind_a_door?(conn) -> conn
       raw?(conn) -> Plug.Parsers.call(conn, opts)
-      true -> conn |> Plug.Parsers.call(opts) |> AvelineWeb.Plugs.ChatBody.read_or_not_json()
+      true -> conn |> clocked() |> Plug.Parsers.call(opts) |> BodyClock.stop() |> ChatBody.read_or_not_json()
     end
   rescue
     e in Plug.Parsers.RequestTooLargeError ->
-      ChatBody.too_large(conn, e)
+      conn |> Plug.Conn.put_private(:chat_files, :outside) |> ChatBody.too_large(e)
 
     e in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
       if ChatBody.too_slow?(e), do: ChatBody.too_slow(conn), else: ChatBody.unreadable(conn)
 
-    e in Bandit.HTTPError ->
+    e in [Bandit.HTTPError, BodyClock.TooSlow] ->
       if ChatBody.too_slow?(e), do: ChatBody.too_slow(conn), else: reraise(e, __STACKTRACE__)
   end
+
+  defp clocked(conn), do: BodyClock.start(conn, BodyLimits.outside_bytes(), BodyLimits.json_floor())
 
   @doc "Whether the request's body waits for a workspace's door."
   @spec behind_a_door?(Plug.Conn.t()) :: boolean()

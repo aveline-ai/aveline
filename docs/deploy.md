@@ -330,11 +330,24 @@ The server takes a body at the pace of whoever sends it. Nothing in
 until it is whole (it ends TLS and passes requests on), so a slow sender
 is taken to be the server's to wait for, and it does, a piece at a time
 (docs/api.md, "How slowly a body may come"). Behind a proxy that does
-hold bodies back, they arrive fast and none of this is reached. At most four uploads are read at once on a machine, two for one
-account; four senders from two accounts, each just above the floor, hold
-all four for as long as they keep sending (up to about 100 minutes a
-request), and others' uploads are `429 upload_busy` meanwhile. Messages
-without images are not held up.
+hold bodies back, they arrive fast and none of this is reached.
+
+What a slow sender can cost, at the worst:
+
+- **signed out**: a body under `/papi` outside a workspace is 64 KB at
+  most and has 92 seconds at most, so a connection that only drips
+  holds 64 KB for a minute and a half;
+- **uploads**: at most four are read at once on a machine, two for one
+  account, and a key counts as the account that minted it, in whatever
+  workspace: one person with every key they minted holds two, half.
+  Holding all four takes two accounts, each connection sending at about
+  4.4 KB a second or more (a piece in its 15 seconds), 55 minutes a
+  request at most and then again;
+  others' uploads are `429 upload_busy` meanwhile, and messages without
+  images are not held up. A workspace is not counted: its people and its
+  agents upload side by side, two each;
+- **JSON behind a door**: 1.5 MB for 13.5 minutes at most, from someone
+  the door let in.
 
 ## Logs
 

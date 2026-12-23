@@ -10,7 +10,10 @@ defmodule AvelineWeb.Plugs.ChatUploads do
   Anything that is not multipart passes untouched.
 
   With `agent: true` (the agent's pipeline, after the key's door): each
-  agent takes its slots under its own key (`"agent:<id>"`). A sync of the
+  agent takes its slots under its own key (`"agent:<id>"`) and under the
+  account that minted the key, the name that person's own uploads are
+  held under: a person and every key they minted are two at a time
+  together, half of the node's. A sync of the
   workspace's skills (`chat_files: :skills`: JSON, up to 8 MB read into
   memory and decoded) takes a slot as an upload does, whatever its type
   says: the deployer's key reads two at a time at most.
@@ -29,9 +32,9 @@ defmodule AvelineWeb.Plugs.ChatUploads do
   @impl true
   def call(conn, opts) do
     cond do
-      skills_sync?(conn, opts) -> hold(conn, "agent:" <> Integer.to_string(Conn.agent(conn).id))
+      skills_sync?(conn, opts) -> hold(conn, agent_names(conn))
       not multipart?(conn) -> conn
-      Keyword.get(opts, :agent, false) -> hold(conn, "agent:" <> Integer.to_string(Conn.agent(conn).id))
+      Keyword.get(opts, :agent, false) -> hold(conn, agent_names(conn))
       true -> gate(conn)
     end
   end
@@ -48,6 +51,14 @@ defmodule AvelineWeb.Plugs.ChatUploads do
       {:ok, user_id} -> hold(conn, user_id)
       {:error, reason} -> Reply.refuse(conn, Aveline.Chat.Refusal.render(reason))
     end
+  end
+
+  # The names an agent's upload is held under: its key, and the account
+  # that minted it (the person it works for, if none did), which is the
+  # name that person's own uploads are held under.
+  defp agent_names(conn) do
+    agent = Conn.agent(conn)
+    ["agent:" <> Integer.to_string(agent.id) | List.wrap(agent.minted_by || agent.user_id)]
   end
 
   defp hold(conn, holder) do

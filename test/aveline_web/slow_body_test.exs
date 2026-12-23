@@ -18,7 +18,9 @@ defmodule AvelineWeb.SlowBodyTest do
     Aveline.Chat.Limiter.reset()
     owner = account("own")
     ws = workspace(owner, "slow")
-    %{owner: owner, ws: ws, key: deployer(ws), port: listen()}
+    # Another account, with a workspace of its own: an account's uploads are two at a time.
+    other = account("other")
+    %{owner: owner, ws: ws, key: deployer(ws), other: other, other_ws: workspace(other, "slow-too"), port: listen()}
   end
 
   defp bearer(key), do: [{"authorization", "Bearer " <> key}]
@@ -62,8 +64,9 @@ defmodule AvelineWeb.SlowBodyTest do
     messages = api(ctx.ws) <> "/messages"
     agent = bearer(ctx.key)
     session = session(ctx.owner)
+    other = session(ctx.other)
+    other_ws = ctx.other_ws
     port = ctx.port
-    ws = ctx.ws
 
     cases = %{
       # 90 KB of doc: 18 s, 4.5 s and 1.8 s.
@@ -82,7 +85,7 @@ defmodule AvelineWeb.SlowBodyTest do
       :stalled_outside => fn ->
         stalled(port, "/papi/auth/start", @json, Jason.encode!(%{"email" => String.duplicate("a", 60_000)}))
       end,
-      :stalled_logo => fn -> stalled(port, papi(ws) <> "/logo", @form ++ session, picture(300_000)) end,
+      :stalled_logo => fn -> stalled(port, papi(other_ws) <> "/logo", @form ++ other, picture(300_000)) end,
       :stalled_photo => fn ->
         stalled(port, "/papi/me/photo", [{"content-type", "image/jpeg"} | session], :binary.copy(<<0xFF>>, 100_000))
       end
@@ -126,5 +129,101 @@ defmodule AvelineWeb.SlowBodyTest do
     # A poor line is no error of ours.
     refute log =~ "[error]"
     assert Aveline.Chat.UploadSlots.held() == {0, %{}}
+  end
+
+  test "the whole body has a clock: a sender that keeps every piece alive and is too slow over all is cut", ctx do
+    # The minute every body is given, made 3 s: the rest of the clock is the length at the floor.
+    Application.put_env(:aveline, :body_clock_ms, 3_000)
+    on_exit(fn -> Application.delete_env(:aveline, :body_clock_ms) end)
+
+    agent = bearer(ctx.key)
+    port = ctx.port
+    docs = api(ctx.ws) <> "/docs"
+    messages = api(ctx.ws) <> "/messages"
+
+    # 12 KB of JSON at 1.2 KB a second needs 10 s and has 3 + 6; 60 KB of
+    # picture at 5 KB a second needs 12 s and has 3 + 7.5. Each piece
+    # would have come within its own 15 s.
+    cut = fn path, headers, body, rate ->
+      socket = open(port)
+      began = System.monotonic_time(:millisecond)
+      Task.start(fn -> send_slowly(socket, "POST", path, headers, body, rate) end)
+      {status, answer_headers, answer} = answer(socket, 20_000)
+
+      {status, answer_headers["connection"], Jason.decode!(answer)["error"]["code"],
+       System.monotonic_time(:millisecond) - began}
+    end
+
+    {got, log} =
+      with_log(fn ->
+        [
+          doc: fn -> cut.(docs, @json ++ agent, doc("Slow over all", 12_000 - 40), 1_200) end,
+          outside: fn ->
+            cut.("/papi/auth/start", @json, Jason.encode!(%{"email" => String.duplicate("a", 12_000)}), 1_200)
+          end,
+          picture: fn -> cut.(messages, @form ++ agent, picture(60_000), 5_000) end
+        ]
+        |> Enum.map(fn {name, run} -> {name, Task.async(run)} end)
+        |> Map.new(fn {name, task} -> {name, Task.await(task, 30_000)} end)
+      end)
+
+    assert {408, "close", "too_slow", took} = got.doc
+    assert took in 8_500..10_000, "#{took} ms"
+    assert {408, "close", "too_slow", took} = got.outside
+    assert took in 8_500..10_000, "#{took} ms"
+    assert {408, "close", "too_slow", took} = got.picture
+    assert took in 10_000..11_800, "#{took} ms"
+
+    refute log =~ "[error]"
+    # The slot is given back with the answer.
+    assert Aveline.Chat.UploadSlots.held() == {0, %{}}
+    assert %{"docs" => docs} = person_get(ctx.ws, ctx.owner, "/docs") |> ok!()
+    refute Enum.any?(docs, &(&1["title"] == "Slow over all"))
+  end
+
+  test "one account, with the keys it minted, holds half the node's upload slots and no more", ctx do
+    port = ctx.port
+    session = session(ctx.owner)
+    logo = papi(ctx.ws) <> "/logo"
+    messages = api(ctx.ws) <> "/messages"
+    upload = picture(100_000)
+
+    # Two uploads of the owner's in flight (sent half way, and held there).
+    held =
+      for _ <- 1..2 do
+        socket = open(port)
+        half = binary_part(upload, 0, 50_000)
+        write(socket, "POST", logo, [{"content-length", byte_size(upload)} | @form ++ session], half)
+        socket
+      end
+
+    wait_until(fn -> elem(Aveline.Chat.UploadSlots.held(), 0) == 2 end)
+
+    # The deployer key the owner minted is the owner's account: it gets no third.
+    {:ok, %{key: minted}} = Aveline.Agents.mint_deployer(ctx.ws.scope, ctx.owner.id, DateTime.utc_now())
+    socket = open(port)
+    send_post(socket, messages, "multipart/form-data; boundary=b", upload, bearer(minted))
+    assert {429, _, body} = answer(socket)
+    assert Jason.decode!(body)["error"]["code"] == "upload_busy"
+    assert elem(Aveline.Chat.UploadSlots.held(), 0) == 2
+
+    # Another account's workspace is not held up: its upload is read and answered.
+    other_key = deployer(ctx.other_ws)
+    socket = open(port)
+    text = "--b\r\ncontent-disposition: form-data; name=\"text\"\r\n\r\nNot held up\r\n--b--\r\n"
+    send_post(socket, api(ctx.other_ws) <> "/messages", "multipart/form-data; boundary=b", text, bearer(other_key))
+    assert {200, _, body} = answer(socket)
+    assert %{"ok" => true} = Jason.decode!(body)
+
+    Enum.each(held, &:gen_tcp.close/1)
+    wait_until(fn -> Aveline.Chat.UploadSlots.held() == {0, %{}} end)
+  end
+
+  defp wait_until(check, tries \\ 100) do
+    cond do
+      check.() -> :ok
+      tries == 0 -> flunk("it did not come to pass")
+      true -> Process.sleep(20) && wait_until(check, tries - 1)
+    end
   end
 end
