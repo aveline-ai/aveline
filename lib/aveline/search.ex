@@ -131,7 +131,7 @@ defmodule Aveline.Search do
   defp may_search(user_id) do
     case Limiter.allow([{"search:user:" <> user_id <> ":minute", Rules.per_minute(), 60}]) do
       :ok -> :ok
-      {:refused, _key, retry_after_s} -> {:error, {:search_limited, max(retry_after_s, 1)}}
+      {:refused, _key, retry_after_s} -> {:error, {:search_limited, max(retry_after_s, 1), Rules.per_minute()}}
     end
   end
 
@@ -383,8 +383,7 @@ defmodule Aveline.Search do
          {:ok, asked} <- Rules.parse(params),
          :ok <- if(asked.q, do: :ok, else: {:error, {:search, :empty}}),
          :ok <- may_search(user_id) do
-      people = Store.role_holders(scope)
-      from = Rules.whose(asked.from, people)
+      {from, people} = whose(scope, asked.from, Store.role_holders(scope))
 
       search = %{
         w: SearchRules.words(asked.q, prefix: asked.prefix),

@@ -234,8 +234,11 @@ defmodule Aveline.Search.Rules do
 
     * two neighbours as one word: `time zone` also reads `timezone`,
       `visual viewport` reads `visualviewport`, `25 mb` reads `25mb`;
-    * a word of two glued: `visualViewport` also reads the phrase
-      `visual viewport`, `25mb` reads `25 mb`;
+    * a word of two glued by a capital: `visualViewport` also reads the
+      phrase `visual viewport`. A digit glued to letters (`25mb`, `2fa`,
+      `3am`, `10x`) is read as typed alone: the stored words already
+      hold `25mb` for "25 MB", and parted, a lone digit would count as a
+      word and find anything with a 2 in it;
     * a number's digit groups: `50000` also reads `50 000` (what the
       parser makes of `50,000`), and `50,000` reads `50000`.
 
@@ -248,13 +251,16 @@ defmodule Aveline.Search.Rules do
     if String.match?(q, ~r/"|(^|\s)-/u) do
       []
     else
+      # A number's parts are read as the phrase alone: a lone "50" or
+      # "000" is no word of the search (none for the any-word pass, none
+      # marked).
       splits =
         for {token, i} <- Enum.with_index(tokens), words = split(token), words != nil do
           {List.replace_at(
              tokens,
              i,
              if(match?([_], words), do: hd(words), else: ~s(") <> Enum.join(words, " ") <> ~s("))
-           ), words}
+           ), if(match?([_, _ | _], words) and String.match?(token, ~r/^\d+$/), do: [], else: words)}
         end
 
       joins =
@@ -283,9 +289,6 @@ defmodule Aveline.Search.Rules do
         |> Enum.chunk_every(3)
         |> Enum.map(&(&1 |> Enum.join() |> String.reverse()))
         |> Enum.reverse()
-
-      m = Regex.run(~r/^(\d+)(\p{L}{1,4})$/u, token) ->
-        tl(m)
 
       String.match?(token, ~r/^[\p{L}\p{N}]*[\p{Ll}\p{N}]\p{Lu}[\p{L}\p{N}]*$/u) ->
         ~r/(?<=[\p{Ll}\p{N}])(?=\p{Lu})/u |> Regex.split(token) |> Enum.reject(&(&1 == ""))

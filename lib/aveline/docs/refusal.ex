@@ -75,6 +75,7 @@ defmodule Aveline.Docs.Refusal do
           | {:conflict, {:pins_full, PinRules.thing()}}
           | {:over_cap, pos_integer()}
           | {:search_limited, pos_integer()}
+          | {:search_limited, pos_integer(), pos_integer()}
           | :search_slow
           | :threads_slow
           | :search_busy
@@ -231,9 +232,11 @@ defmodule Aveline.Docs.Refusal do
   def render({:over_cap, cap}),
     do: {:limited, "docs_budget", "#{cap} doc versions a day for each writer. Try again tomorrow.", 3600}
 
-  def render({:search_limited, s}),
-    do:
-      {:limited, "search_limited", "#{SearchRules.per_minute()} searches a minute: wait a moment and search again.", s}
+  def render({:search_limited, s}), do: render({:search_limited, s, SearchRules.per_minute()})
+
+  # A search with a minute of its own (the search of everything) says its own number.
+  def render({:search_limited, s, per_minute}),
+    do: {:limited, "search_limited", "#{per_minute} searches a minute: wait a moment and search again.", s}
 
   def render(:search_slow),
     do: {:limited, "search_slow", "That search took too long: try fewer or plainer words.", 2}

@@ -943,9 +943,12 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
   number without its commas (`50,000` by `50000`). And the search reads
   its plain words the other ways too (`Rules.alternates/1`): two
   neighbours as one word (`time zone` finds `timezone`, `visual
-  viewport` finds `visualViewport`), a glued word parted (`25mb`,
-  `visualViewport`), a long number in groups of three (`50000` finds
-  `50,000`). A word found only by such a form is not marked in the
+  viewport` finds `visualViewport`), a camelCase word parted
+  (`visualViewport`), a long number in groups of three (`50000` finds
+  `50,000`, as that phrase alone: a lone `50` is no word of the
+  search). A digit glued to letters (`2fa`, `3am`, `10x`, `25mb`) is
+  read as typed and nothing else: parted, the lone digit would count as
+  a word. A word found only by such a form is not marked in the
   text.
 - **A name and a word** (`mara crop`): also the messages that person
   wrote that hold the rest, theirs first among a thread's.
@@ -1092,7 +1095,7 @@ it answered before are unchanged, so an older CLI reads what it read.
 sentences of "Finding threads"); the 2 s statement timeout and the
 workspace's thread-search slots; a minute of its own, 240 searches a
 person (a page that searches as its reader types asks often), 429
-`search_limited`.
+`search_limited`, its sentence saying that number.
 
 **The words are stored** (`message_search`: one row a message, its
 thread, its aside flag and a vector of its text, with a GIN index).

@@ -526,6 +526,30 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       assert %{"written" => "quill", "kind" => "user", "name" => "quill"} = answer["read"]["from"]
       # Someone who never wrote here is still nobody.
       assert found(c.mara, "narwhal from:nobodyhere")["count"] == 0
+      # And the thread's stepper finds the same message.
+      assert [_] = matches(c.mara, t, "narwhal from:quill")["ids"]
+      assert matches(c.mara, t, "narwhal from:nobodyhere")["ids"] == []
+    end
+
+    test "21. a digit glued to letters is one word, not a digit and a word", c do
+      fa = thread_of("sign-in-hardening", [{nil, "2FA is on for every owner now."}])
+
+      thread_of("disk-and-waits", [
+        {nil, "The volume is at 2.1 GB of 3, and a retry waits 2s."},
+        {nil, "It took 3 tries, 4 of them slow, 10 in all; fa la la."}
+      ])
+
+      backup = thread_of("night-jobs", [{nil, "The 3am backup ran long."}])
+
+      for {q, t} <- [{"2fa", fa}, {"3am backup", backup}] do
+        answer = found(c.mara, q)
+        assert Enum.map(answer["results"], & &1["id"]) == [t], q
+        assert answer["matched"] == "all", q
+      end
+
+      for q <- ["3d", "4k", "10x"] do
+        assert found(c.mara, q)["count"] == 0, q
+      end
     end
 
     test "20. past the first twenty: offset and next", c do
