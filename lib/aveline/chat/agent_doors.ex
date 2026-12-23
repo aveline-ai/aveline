@@ -604,19 +604,23 @@ defmodule Aveline.Chat.AgentDoors do
     deployer? = actor(agent).kind == :deployer
 
     with :ok <- People.may_search("agent:#{agent.id}"),
-         {:ok, {result, rows, records}} <-
+         {:ok, result} <-
            People.searched(
              Aveline.Chat.ThreadSearch.Slots.bounded(scope, fn ->
-               result = Store.ThreadSearch.run(scope, :agent, asked.q, asked.which, prefix: asked.prefix)
-               ids = Enum.map(result.found, & &1.thread_id)
-               {result, Store.Threads.listed(scope, nil, ids, row_opts(deployer?)), Archive.records(scope, ids)}
+               Aveline.Search.threads(scope, if(deployer?, do: :deployer, else: :builder), nil, asked.q,
+                 which: asked.which,
+                 prefix: asked.prefix,
+                 row: row_opts(deployer?)
+               )
              end)
            ) do
       {:ok,
        ok([
          {"threads",
-          People.found_rows(result.found, rows, fn row ->
-            Wire.listed_json(row, now_ms, false, card_facts: deployer?, record: {Map.get(records, row.thread.id)})
+          Enum.map(result.found, fn thread ->
+            Aveline.Search.thread_json(thread, :agent, fn row, record ->
+              Wire.listed_json(row, now_ms, false, card_facts: deployer?, record: record)
+            end)
           end)},
          {"more", nil},
          {"matched", result.matched},

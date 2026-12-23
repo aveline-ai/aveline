@@ -35,6 +35,10 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/threads", :member, %{"text" => "hi"}},
     {"GET", "/threads?q=image", :member, nil},
     {"GET", "/threads/:thread", :member, nil},
+    # The one search, a thread opened at a message, and its matches.
+    {"GET", "/search?q=image", :member, nil},
+    {"GET", "/threads/:thread?around=:message", :member, nil},
+    {"GET", "/threads/:thread/matches?q=image", :member, nil},
     {"POST", "/threads/:thread/messages", :member, %{"text" => "hi"}},
     {"POST", "/threads/:thread/title", :member, %{"title" => "New"}},
     {"POST", "/threads/:thread/archive", :member, %{}},
@@ -651,7 +655,25 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         ],
         which <- ["", "&archived=1", "&archived=all"],
         q <- ["xyzzyb", "summary", "question"] do
-      assert %{"threads" => [], "count" => 0} = get.("/threads?q=#{q}#{which}") |> ok!(), "#{who} #{q} #{which}"
+      answer = get.("/threads?q=#{q}#{which}") |> ok!()
+      # The agent's search reads messages too, and A's own may hold a common word: never B's thread.
+      if q == "xyzzyb", do: assert(%{"threads" => [], "count" => 0} = answer, "#{who} #{q} #{which}")
+      refute Enum.any?(answer["threads"], &(&1["id"] == b.ids.thread)), "#{who} #{q} #{which}"
+      refute Jason.encode!(answer) =~ "xyzzyb", "#{who} #{q} #{which}"
+    end
+
+    # The one search, and a thread's matches: B finds its own, A's people nothing of it.
+    assert %{"results" => [%{"id" => id, "kind" => "thread"}]} =
+             person_get(b.ws, b.owner, "/search?q=xyzzyb&in=threads") |> ok!()
+
+    assert id == b.ids.thread
+
+    for who <- [ctx.a.owner, ctx.a.member], q <- ["xyzzyb", "summary", "question", "xyzzyc"] do
+      answer = person_get(ctx.a.ws, who, "/search?q=#{q}") |> ok!()
+      # (A mistyped word is read as the nearest one A's own texts hold, never B's.)
+      refute Enum.any?(answer["results"], &(&1["id"] == b.ids.thread)), q
+      refute Jason.encode!(answer) =~ "xyzzyb", q
+      assert person_get(ctx.a.ws, who, "/threads/#{b.ids.thread}/matches?q=#{q}").status == 404
     end
 
     assert %{"questions" => []} = agent_get(ctx.a.ws, ctx.a.key, "/doc-questions?q=xyzzyb+question") |> ok!()

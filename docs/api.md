@@ -116,7 +116,9 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`archived`: absent, the open threads; `1`, the archived alone; `all`, both; an archived thread's row carries its `record`, "Finding threads"; `people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
 | `GET /threads?q=&archived=&prefix=` | | a search of the threads: `{threads, matched, count, in}` ("Finding threads") |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
-| `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept) |
+| `GET /threads/:id?before=&around=&after=` | | `{role, me, thread, shortcuts, messages, doc_events, more, newer, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept; `around`, `after`, `newer`: "Searching everything", a thread opened at a message) |
+| `GET /search?q=&in=&state=&from=&prefix=&exact=&offset=` | | docs, threads and messages in one search: `{results, matched, count, counts, offset, next, read}` ("Searching everything") |
+| `GET /threads/:id/matches?q=&from=&prefix=` | | a thread's messages a search matches, oldest first: `{thread_id, ids, matched, words}` ("Searching everything") |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
 | `POST /threads/:id/title` | `{title}` | `{thread}` (the thread's maker or an owner) |
 | `POST /threads/:id/archive`, `/unarchive` | | `{}`, `{thread}` (the maker or an owner) |
@@ -772,8 +774,11 @@ lead the open and the `all` list, never the archived one.
 
 **The search.** `GET /threads?q=` (people; any member) and `GET
 agent/threads?q=` (agents) search each thread's **title** and its
-record's **summary** and **questions**. No message's words are searched,
-so no aside is (an aside is in no summary: "The archive card"). An agent
+record's **summary** and **questions**. The people's door here searches
+no message's words, so no aside (an aside is in no summary: "The
+archive card"); messages are the one search's ("Searching everything"),
+and the agent's door finds a thread by its messages too, as that
+section says, never by an aside. An agent
 searches the threads it can list and read, which for a builder key is
 every thread of the workspace, as for the deployer's (a builder writes
 only in its own threads; it reads them all, as `GET agent/threads` and
@@ -873,6 +878,238 @@ always took an archive.
 "Show archived" and is answered as before (the row's `record` is
 ignored). A CLI from before it has no `--q`; one newer than its
 instance is answered with the list and says so (`search_unknown`).
+
+### Searching everything
+
+One search over the workspace's docs, its threads and every message in
+them: `GET /search?q=` (people; any member). The rules are
+`Aveline.Search.Rules` (pure), the door `Aveline.Search`, the
+statements `Aveline.Chat.Store.MessageSearch` and, for docs,
+`Aveline.Docs.Search`.
+
+**What is searched.**
+
+- A doc: as the docs' search does (title, questions, summary, body).
+- A thread's own words: its title and its record's summary and
+  questions ("Finding threads").
+- A message: its text. A card: its title and its body. A mock grid:
+  its text and the names of its looks and pages. A form's questions, a
+  person's answers to one and a review of a grid (its comment and its
+  notes) are each a message whose text says them, so they are searched
+  as text. An owner's answer to a card is its words ("Ship it").
+- Not searched: a file's name (none is stored), and the message an
+  archive card with a summary stands on (it says what the thread's
+  record says, which is searched as the thread's own). A card with no
+  summary keeps its message: what a card that is not ready lists as
+  still open is found, and so is the "Archive?" a person asked with.
+- A release: a search with a version among its words (`v28`, "what
+  shipped in v30") also finds the threads that release lists, whatever
+  the other words are, `matched_in: ["release"]`, among the first.
+
+**Who is given what.** A person reads every message here, asides too
+(each found message says `aside`). An agent is never given an aside:
+not found by it, not counted, not quoted, and a thread whose only
+match is an aside is not in its answer; a builder is not given an
+owner's answer to a card either, as in the thread it reads. Every
+statement carries the workspace.
+
+**The words.** As the docs' search reads them (`SearchRules.words/2`:
+forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
+`prefix=1`), and then:
+
+- **Typed forms**, outside quotes, taken out of the words and winning
+  over the parameter of the same name: `in:docs`, `in:threads`
+  (`in:all`); `is:open`, `is:archived` (`is:all`); `from:mara`,
+  `from:@mara`, `from:agent`. One with a value the search does not
+  know stays a word.
+- **Parameters**: `in` (`all`, `threads`, `docs`; default all), `state`
+  (`open`, `archived`, `all`; default all; docs are neither),
+  `from` (a username in any case; `agent` or `agents` for any agent,
+  `deployer` for the deployer). With `from`, only that author's
+  messages are searched: no thread by its own words, no doc. A name no
+  one here has finds nothing (`read.from.kind: null`), not a 422.
+  `exact=1`: the words as typed, never their nearest ("A mistyped
+  word").
+- **Code words.** A message's words are stored with `. / _ : @ < > &`
+  and the backslash read as spaces, and the search reads its own words
+  the same way, so `search.ex`, `docs/search.ex` and `connection:
+  close` find `lib/aveline/docs/search.ex` and `Connection: close`.
+  Marks sit on the text as it was written. A doc's body is not stored
+  this way: a path in a doc is found by its whole token only.
+- **The same thing written glued or parted** (messages; not docs, not a
+  thread's title). Stored beside a message's own words: a camelCase
+  word's parts (`visualViewport` is found by `viewport`), a number and
+  its unit joined and parted (`25 MB` by `25mb`, `10mb` by `10 mb`), a
+  number without its commas (`50,000` by `50000`). And the search reads
+  its plain words the other ways too (`Rules.alternates/1`): two
+  neighbours as one word (`time zone` finds `timezone`, `visual
+  viewport` finds `visualViewport`), a camelCase word parted
+  (`visualViewport`), a long number in groups of three (`50000` finds
+  `50,000`, as that phrase alone: a lone `50` is no word of the
+  search). A digit glued to letters (`2fa`, `3am`, `10x`, `25mb`) is
+  read as typed and nothing else: parted, the lone digit would count as
+  a word. A word found only by such a form is not marked in the
+  text.
+- **A name and a word** (`mara crop`): also the messages that person
+  wrote that hold the rest, theirs first among a thread's.
+- **Every word, then any.** A doc must hold every word. A thread does
+  when one message holds them all, or its own words do, or (plain
+  words: no phrase, nothing left out) its messages and its own words
+  hold them all between them: `logo 44px` finds the thread named for
+  the logo in which someone said 44px. Its matching messages are those
+  that hold every word, or, when none does, those that hold any. When
+  neither a doc nor a thread holds every word, any word (`matched:
+  "any"`); when one kind holds every word, the other's any-word
+  results are left out and counted 0. A `-word` leaves out a message
+  or a thread's own words that hold it, each on its own: a thread
+  named with the word is still found by a message without it.
+- **An unfinished last word that is a whole dropped word** (`prefix=1`
+  and the last word is "down", "the", "do": words the English
+  configuration drops) narrows nothing after other words, so "is
+  production down" is found while it is typed.
+- **A mistyped word.** When nothing holds every word and the words are
+  plain, each word no text here holds (and that is no one's username)
+  has a nearest word the workspace's texts do hold: same first letter,
+  four characters or more, one slip (two letters swapped; in a word of
+  five or more a letter too many, one missing or one wrong: `plan` is
+  not `plain`), two slips in a word of eight or more. **What the words
+  as typed find is never given up for it**: `trail logo` stays `trail
+  logo` while `logo` finds something (`matched: "any"`), and if the
+  other reading holds every word it is only offered, `read.maybe`
+  ("train logo"), for a page to show as a suggestion. Only when the
+  words as typed find nothing (or nothing but by a person's name) is
+  the other reading the answer: `matched: "near"`, `read.near` the
+  words as read, `read.q` their stems. A page must say so and offer the
+  words as typed (`exact=1`). No extension is used: the vocabulary is
+  read from the stored vectors of this workspace (the people's search
+  only; an agent's search is not corrected).
+
+**The answer.** `{results, matched, count, counts: {docs, threads},
+offset, next, read}`. `results`: twenty at most, docs and threads
+together, best first:
+
+1. **the words in order as they were typed** (two words or more, plain),
+   in a thread's title or in one of its messages, or in a doc's title:
+   "is production down" before a text that says the product docs went
+   down, which the stems alone cannot tell apart;
+2. **a match in a title or a question** (every word there; or the
+   release the search names shipped the thread);
+3. **every word in one place** (one message, or the thread's own words;
+   a doc always) before a thread whose messages hold the words only
+   between them: a long chatty thread does not come before the thread
+   whose one message says it;
+4. **the most matches** (how many times the words stand in the doc, or
+   in the thread's own words and its matching messages);
+5. **the newest**; of two alike, the doc.
+
+`count` is every result of the kinds asked for; `counts` both kinds',
+whichever is shown. **Past the first twenty**: `offset=N` passes over
+the best N (a whole number from 0, 1,000 at most; anything else is 0);
+`next` is the `offset` of the following page, null when there is none.
+The search is run again for each page: a result that arrives between
+two pages can move the rest by one.
+
+    {kind: "doc", ...}                  what the docs' search answers for it
+    {kind: "thread", ...,               its list row, with matched_in (also
+     matched_in, title_parts,           "message", "release"), the parts of
+     summary_parts, matched_questions,  "Finding threads",
+     message_count,                     how many of its messages match
+     message_matched,                   "all": each of those holds every word;
+                                        "any": they hold only some (the thread
+                                        holds the words between its messages,
+                                        or the search fell back to any word)
+     found_messages: [{id, kind, author, at_ms, aside, text, parts}]}
+
+`found_messages` are its best two: the words around the first match
+(240 characters at most, an ellipsis where words are left out), `parts`
+alternating plain and matched, starting plain: text, never HTML.
+`read`: `{q, near, maybe, in, state, from: {written, kind: user | agent
+| null, id, name} | null}`: what was searched after the typed forms
+were taken out; `near` and `maybe` as "A mistyped word" says (each null
+when it does not apply). `from` names a person who holds a role here,
+or one who wrote here and has since been removed: their messages are
+still found by their name.
+
+**A thread opened at a message.** `GET /threads/:id?around=ID` is the
+thread's page around message `ID`: the 25 up to and with it and the 25
+after it, oldest first, with `more` (older messages are left) and
+`newer` (newer ones are). A message that is not this thread's is the
+unknown answer. From there `before=` (the page's first id) pages back
+as ever and `after=ID` forward (50 after message `ID`, oldest first).
+`doc_events` are those of the page's span, each on one page. The
+newest page answers `newer: false`.
+
+`GET /threads/:id/matches?q=&from=&prefix=` answers `{thread_id, ids,
+matched, words}`: the ids of the thread's matching messages, oldest
+first (500 at most), which are the messages the search counted for it,
+and the words marked in them, lowercase, for a page to mark in the
+messages it shows. It reads `q`, `from` and `prefix` as the search does:
+pass what the search was passed (after a `near` answer, `read.q` and no
+`prefix`).
+
+**What it still does poorly** (known, and not hidden):
+
+- **Typos**: one slip, same first letter, and only for a word no text
+  here holds. `xrop` (first letter), `bxo` (three letters) and a typo
+  that is itself a word here are not corrected. When the words as typed
+  find nothing, a word spelled right that the workspace never used can
+  still be read as its neighbour (`slack` as `stack`, `black` as
+  `back`): the answer says `near`, and a page must show it and offer
+  the words as typed.
+- **One word mistyped among right ones** (`reconect jitter`): the
+  answer is the any-word one on the words as typed, with the corrected
+  reading only in `read.maybe`; the best thread is in the results but
+  not always first.
+- **Glued words the other way**: `timezone` typed does not find "time
+  zone" written (a search word is not parted without a dictionary);
+  `time zone` typed does find "timezone". A word found only by a glued
+  or parted form is found but not marked.
+- **Docs and thread titles** are not stored with the glued and parted
+  forms, nor loosened: `search.ex` or `viewport` inside a doc's body or
+  a thread's title is found only by its whole token.
+- **Substrings**: `earch.ex` and `searchrules` find nothing.
+- **`-word` is per text**: `crop -phone` still shows the thread titled
+  "...on-phones", through a message that lacks "phone".
+- **A doc beside a thread that holds every word**: when a thread holds
+  every word and a doc only some, the doc is left out (and the other
+  way round).
+- **A ready archive card not yet answered**: its summary is in no
+  stored words until the thread is archived (then it is the record's).
+- **The words in order** are known for a thread's title and messages
+  and a doc's title, not a doc's body.
+- **Speed at scale**: on a 63,000-message workspace a rare word takes
+  0.15 s, a word in every message 1 s, a miss with the typo pass 1.4 s
+  (measured before the in-order and alternate readings were added,
+  which read each matching message's text once more). A small instance
+  is far below this.
+- `pg_trgm` (not installed, by decision) would fix wrong first
+  letters, short words and substrings.
+
+**The agent's door.** `GET agent/threads?q=&archived=` finds threads
+the same way (their own words, their messages, a release), in the same
+order, and each thread adds `kind`, `message_count`, `message_matched`
+and `found_messages: [{id, agent, name, at_ms, text, parts}]`. The fields
+it answered before are unchanged, so an older CLI reads what it read.
+
+**Limits.** 200 characters, no NUL byte, some words (422, the
+sentences of "Finding threads"); the 2 s statement timeout and the
+workspace's thread-search slots; a minute of its own, 240 searches a
+person (a page that searches as its reader types asks often), 429
+`search_limited`, its sentence saying that number.
+
+**The words are stored** (`message_search`: one row a message, its
+thread, its aside flag and a vector of its text, with a GIN index).
+Triggers on `messages` (an insert; an update of the text, should a
+release ever edit one), `grids` and `archive_cards` keep it right on
+every write, and a message deleted with its thread takes its row. No
+door edits or deletes a message today. Measured on a laptop in a
+workspace of 63,000 messages: a rare word 0.15 s, two words 0.3 s, a
+word in every message 1 s, a word nothing holds (with the mistyped
+word's pass) 1.4 s; in a workspace of a few thousand messages each is
+a few milliseconds.
+
+**Live.** A message posted while a search is open is found by the next
+search, not pushed to the page.
 
 ### Who wrote it (traceability)
 
@@ -1572,7 +1809,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s); the deployer's lines include a request to sync the skills, `kind: skills_sync` ("Skills") |
 | `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
 | `PUT status` | both | `{status}` |
-| `GET threads?before=&archived=&q=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`; `archived=1\|all`, and with `q` a search: "Finding threads"), `{thread, record, messages, more}` |
+| `GET threads?before=&archived=&q=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`; `archived=1\|all`, and with `q` a search of the threads and their messages, never an aside: "Finding threads", "Searching everything"), `{thread, record, messages, more}` |
 | `POST threads/:id/title` | both | `{thread}` (409 `named` once a person named it) |
 | `GET files/:id` | both | the image (never an aside's) |
 | `POST forms`, `POST forms/:id/withdraw` | both | `{form_id, message}`, `{form_id, state}` |

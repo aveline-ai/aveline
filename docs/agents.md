@@ -366,9 +366,13 @@ the record; **a person archives.**
   nothing to the agent: `aveline thread ID` says whether it is archived.
 - **Finding a thread again.** `aveline threads --archived` lists the
   archived threads, `--all` them with the open ones. `aveline threads
-  --q "profile picture" --all` searches titles, summaries and questions
-  (never a message's words, so never an aside), best first: each hit
-  says where it matched (`matched_in`) and the matched questions.
+  --q "profile picture" --all` searches titles, summaries, questions
+  and the messages an agent reads (never an aside), best first: each
+  hit says where it matched (`matched_in`), the matched questions, how
+  many of its messages match (`message_count`) and its best two
+  (`found_messages`: who, when, the words around the match). A file
+  name finds the message that names it (`search.ex`), a version the
+  thread its release lists (`v28`).
   Without `--all` or `--archived` a search is over the open threads, as
   the list is. `aveline questions --q "..."` answers from threads'
   questions as well as the docs': an entry of `kind: "thread"` names

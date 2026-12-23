@@ -129,6 +129,10 @@ defmodule AvelineWeb.Router do
     post "/threads", ChatController, :create, private: %{chat_files: true}
     get "/threads", ChatController, :search
     get "/threads/:id", ChatController, :show
+    # Docs, threads and messages in one search, and a thread's matching
+    # messages for the page that opens it at one (`Aveline.Search`).
+    get "/search", ChatController, :search_all
+    get "/threads/:id/matches", ChatController, :matches
     post "/threads/:id/messages", ChatController, :post_message, private: %{chat_files: true}
     post "/threads/:id/title", ChatController, :rename
     post "/threads/:id/archive", ChatController, :archive
