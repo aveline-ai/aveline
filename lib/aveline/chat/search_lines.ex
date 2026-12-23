@@ -49,7 +49,7 @@ defmodule Aveline.Chat.SearchLines do
       {:ok, thread_id} ->
         answer = door.()
 
-        case note(scope, agent, thread_id, place, params["q"], answer) do
+        case note(scope, agent, thread_id, place, params, answer) do
           :failed -> unrecorded(answer)
           _ -> answer
         end
@@ -84,17 +84,17 @@ defmodule Aveline.Chat.SearchLines do
   # no search, or one refused) or :failed. Recording never breaks the
   # search: whatever goes wrong here is logged, and the search's answer
   # stands.
-  defp note(scope, agent, thread_id, place, raw_q, {:ok, json}) when is_binary(json) do
-    with q when is_binary(q) <- Rules.words(raw_q),
-         {:ok, decoded} <- Jason.decode(json),
+  defp note(scope, agent, thread_id, place, params, {:ok, json}) when is_binary(json) do
+    with {:ok, decoded} <- Jason.decode(json),
          n when is_integer(n) <- Rules.found(place, decoded) do
-      case record(scope, thread_id, agent, place, q, n) do
-        %{} = line ->
-          Store.Broadcasts.announce(scope, {:thread, thread_id, "search_event", Wire.search_event_json(line)})
-          :ok
-
-        nil ->
-          :failed
+      # A search answered. Words that cannot be kept (one character
+      # longer than the table holds) leave no line: said, as any failure.
+      with q when is_binary(q) <- Rules.words(params["q"]),
+           %{} = line <- record(scope, thread_id, agent, place, q, n, Rules.paged?(params)) do
+        Store.Broadcasts.announce(scope, {:thread, thread_id, "search_event", Wire.search_event_json(line)})
+        :ok
+      else
+        _ -> :failed
       end
     else
       _ -> :none
@@ -109,14 +109,18 @@ defmodule Aveline.Chat.SearchLines do
       :failed
   end
 
-  defp note(_scope, _agent, _thread_id, _place, _q, _refused), do: :none
+  defp note(_scope, _agent, _thread_id, _place, _params, _refused), do: :none
 
   @doc """
   Write one search of a thread and drop the thread's oldest past
   #{Rules.keep()}. Answers the line, or nil when the thread is gone.
+  The same search again within a minute is its line: asked again whole
+  (`paged?` false), the line says what it found this time; a later page
+  of it (`paged?`), the most any page found.
   """
-  @spec record(Scope.t(), integer(), Agent.t(), Rules.place(), String.t(), non_neg_integer()) :: map() | nil
-  def record(scope, thread_id, %Agent{kind: kind, id: agent_id}, place, q, found) do
+  @spec record(Scope.t(), integer(), Agent.t(), Rules.place(), String.t(), non_neg_integer(), boolean()) ::
+          map() | nil
+  def record(scope, thread_id, %Agent{kind: kind, id: agent_id}, place, q, found, paged? \\ false) do
     {:ok, id} =
       Repo.transaction(fn ->
         # One writer a thread: the count kept is exact.
@@ -125,18 +129,18 @@ defmodule Aveline.Chat.SearchLines do
         ])
 
         # The same search again within a minute (a search read a page at
-        # a time), when it is the thread's last line: that line, with the
-        # most it found.
+        # a time, or asked again), when it is the thread's last line:
+        # that line.
         again =
           Store.run!(
             scope,
-            "UPDATE agent_searches s SET found = greatest(s.found, $6) WHERE s.workspace_id = $W AND s.thread_id = $1 " <>
+            "UPDATE agent_searches s SET found = CASE WHEN $8 THEN greatest(s.found, $6) ELSE $6 END WHERE s.workspace_id = $W AND s.thread_id = $1 " <>
               "AND s.actor_kind = $2 AND s.actor_agent = $3 AND s.q = $4 AND s.place = $5 " <>
               "AND s.inserted_at > #{@now} - make_interval(secs => $7::int) " <>
               "AND s.id = (SELECT max(x.id) FROM agent_searches x WHERE x.workspace_id = $W AND x.thread_id = $1) " <>
               "AND s.after_message = (SELECT coalesce(max(m.id), 0) FROM messages m WHERE m.workspace_id = $W " <>
               "AND m.thread_id = $1) RETURNING s.id",
-            [thread_id, kind, agent_id, q, Atom.to_string(place), found, Rules.again_s()]
+            [thread_id, kind, agent_id, q, Atom.to_string(place), found, Rules.again_s(), paged?]
           ).rows
 
         inserted =

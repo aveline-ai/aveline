@@ -251,6 +251,13 @@ defmodule AvelineWeb.Workshop.AgentSearchLinesTest do
         assert String.valid?(q)
       end
 
+      # One character longer than the table holds: nothing to keep, and the answer says so.
+      huge = "a" <> String.duplicate("\u0301", 250)
+      assert String.length(huge) == 1
+      answer = agent_get("/docs?q=#{URI.encode_www_form(huge)}&thread_id=#{t}") |> ok!()
+      assert answer["recorded"] == false
+      assert length(lines(owner, t)) == 6
+
       # Whole characters: a hundred accented letters, twenty-eight families.
       assert hd(kept) == String.duplicate("e\u0301", 100)
       assert Enum.at(kept, 2) == String.duplicate("\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}", 28)
@@ -263,11 +270,14 @@ defmodule AvelineWeb.Workshop.AgentSearchLinesTest do
       t = thread()
       agent = deployer_agent()
       first = SearchLines.record(scope(), t, agent, :docs, "crop", 7)
-      # The next page finds fewer (a docs search past its page finds none).
-      again = SearchLines.record(scope(), t, agent, :docs, "crop", 0)
+      # The next page finds fewer (a docs search past its page finds none): the biggest page stands.
+      again = SearchLines.record(scope(), t, agent, :docs, "crop", 0, true)
       assert again.id == first.id
       assert again.found == 7
-      assert SearchLines.record(scope(), t, agent, :docs, "crop", 9).found == 9
+      assert SearchLines.record(scope(), t, agent, :docs, "crop", 9, true).found == 9
+      # Asked again whole: what it found this time, more or fewer.
+      assert SearchLines.record(scope(), t, agent, :docs, "crop", 4).found == 4
+      assert SearchLines.record(scope(), t, agent, :docs, "crop", 9).id == first.id
       assert [%{"q" => "crop", "found" => 9}] = lines(owner, t)
 
       # Another place, other words, another agent's, a message between, or a minute on: a line of its own.

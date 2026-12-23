@@ -7073,6 +7073,9 @@ searchLineView model run =
                     , Html.span [ class "av-search-q" ] [ bdi s.q ]
                     , Html.span [ class "av-search-where" ] [ Html.text ("in " ++ SearchLines.where_ s.place) ]
                     , Html.span [ class "av-search-found" ] [ Html.text (SearchLines.noun s.found) ]
+
+                    -- Its time, for a screen reader (a mouse and a finger have the tip).
+                    , Html.span [ class "sr-only" ] [ Html.text (", " ++ when s) ]
                     ]
             in
             Html.li [ class "av-search-step", classList [ ( "is-none", s.found <= 0 ) ], A.attribute "data-search-event" (String.fromInt s.id) ]
@@ -7082,8 +7085,9 @@ searchLineView model run =
                             (inside ++ [ Icon.icon "arrow-top-right-on-square" Icon.S12 ])
 
                     Nothing ->
-                        -- Its time is its tip: by the keyboard's focus and a finger's tap too.
-                        Html.span [ class "av-search-step-row", A.tabindex 0, A.attribute "data-tip" (when s) ] inside
+                        -- Its time is its tip, under a mouse or a finger's tap. No
+                        -- stop of its own: the list is the one stop.
+                        Html.span [ class "av-search-step-row", A.attribute "data-tip" (when s) ] inside
                 ]
     in
     -- Not read out as it arrives or as its count grows: the log is a live
@@ -7142,7 +7146,9 @@ searchLineView model run =
                         Icon.S16
                     ]
                 , if unfolded then
-                    Html.ul [ class "av-search-steps", id listId ] (List.map found (SearchLines.all run))
+                    -- One stop for the keyboard, however many rows: the arrows
+                    -- scroll it.
+                    Html.ul [ class "av-search-steps", id listId, A.tabindex 0, A.attribute "aria-label" (who ++ "'s searches") ] (List.map found (SearchLines.all run))
 
                   else
                     Html.text ""

@@ -1916,9 +1916,11 @@ a.av-search-line-btn:hover, button.av-search-line-btn:hover { background: var(--
   list-style: none; margin: 0; padding: 4px; width: min(520px, 100%); box-sizing: border-box;
   border: 1px solid var(--av-line); border-radius: var(--round-md); background: var(--av-theirs);
   /* About ten rows, then the list scrolls in itself: a thread's hundred
-     searches are never a list taller than the screen. */
-  max-height: 280px; overflow-y: auto; overscroll-behavior: contain;
+     searches are never a list taller than the screen. At its ends the
+     wheel and the finger go on to the thread (no overscroll-behavior). */
+  max-height: 280px; overflow-y: auto;
 }
+.av-search-steps:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .av-search-step-row {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 8px; border-radius: var(--round-sm);
   font-size: var(--fs-sm); line-height: 1.4; color: var(--av-muted); text-decoration: none;

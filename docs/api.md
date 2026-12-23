@@ -412,11 +412,16 @@ by being called through it.
   nothing, and so does a search without `thread_id`.
 - **Recording never breaks the search.** The line is written after the
   door has answered; whatever fails there is logged and the search's
-  answer stands, with `recorded: false`.
+  answer stands, with `recorded: false`. Words that cannot be kept (one
+  character of more code points than the table holds) are the same: no
+  line, `recorded: false`.
 - **One search read a page at a time is one line.** The same agent,
   words and place again within 60 seconds, when that line is still the
-  thread's last and no message came since, is that line (its `found`
-  the most any page found), not a new one.
+  thread's last and no message came since, is that line, not a new one:
+  asked again whole, its `found` is what it found this time; a later
+  page of it (`before`, `offset`), the most any page found. The filters
+  (`archived`, `tag`) are not part of what is the same search: they are
+  not stored.
 - **Bounds.** A thread keeps its newest 100 searches
   (`Aveline.Chat.SearchLines.Rules.keep/0`): one more drops the oldest,
   so an agent in a loop cannot fill a thread. The agents' own limits

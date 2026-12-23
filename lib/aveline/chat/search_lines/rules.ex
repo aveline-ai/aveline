@@ -48,6 +48,10 @@ defmodule Aveline.Chat.SearchLines.Rules do
 
   def thread(_), do: {:error, {:invalid, :search_thread, :format}}
 
+  @doc "Whether a search asks for a later page of itself (`before`, `offset`)."
+  @spec paged?(map()) :: boolean()
+  def paged?(params), do: Enum.any?(["before", "offset"], &(params[&1] not in [nil, "", "0"]))
+
   @doc """
   The words kept, cut as the search cuts them: the door's own reading
   (trimmed, 200 characters at most: `Aveline.Docs.SearchRules.query/1`)

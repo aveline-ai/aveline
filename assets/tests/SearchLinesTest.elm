@@ -328,9 +328,27 @@ suite =
                         |> Query.findAll [ class "av-search-step-row" ]
                         |> Query.first
                         |> Expect.all
-                            [ Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "data-tip" "12:00 am") ]
+                            [ Query.has [ attribute (Html.Attributes.attribute "data-tip" "12:00 am") ]
+                            , Query.hasNot [ attribute (Html.Attributes.tabindex 0) ]
                             , Query.find [ tag "bdi" ] >> Query.has [ text "crop" ]
                             , Query.has [ text "in docs" ]
+
+                            -- Its time is said to a screen reader.
+                            , Query.find [ class "sr-only" ] >> Query.has [ text ", 12:00 am" ]
+                            ]
+            , test "an open fold is one stop for the keyboard, however many rows it has" <|
+                \_ ->
+                    opened [ message 1 "Looking." ] [] (List.map (\n -> search (n + 1) 1 ("q" ++ String.fromInt n) 1) (List.range 1 40))
+                        |> step (SearchFold 2)
+                        |> html
+                        |> Query.find [ class "av-search-line" ]
+                        |> Expect.all
+                            [ Query.findAll [ class "av-search-step" ] >> Query.count (Expect.equal 40)
+
+                            -- The button and the list: two stops.
+                            , Query.findAll [ attribute (Html.Attributes.tabindex 0) ] >> Query.count (Expect.equal 1)
+                            , Query.find [ class "av-search-steps" ] >> Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "aria-label" "The deployer's searches") ]
+                            , Query.findAll [ tag "a" ] >> Query.count (Expect.equal 0)
                             ]
             , test "a search of another thread is not this thread's line" <|
                 \_ ->

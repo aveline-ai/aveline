@@ -40,6 +40,15 @@ defmodule Aveline.SearchLinesRulesTest do
     # The cut leaves no space at the end.
     assert Rules.words(String.duplicate("a", 198) <> " " <> "e\u0301") == String.duplicate("a", 198)
     assert Rules.max_points() == 200
+    assert Rules.words("a" <> String.duplicate("\u0301", 250)) == nil
+  end
+
+  test "a later page of a search: before or offset, not an empty one or the first" do
+    assert Rules.paged?(%{"q" => "a", "before" => "5_7"})
+    assert Rules.paged?(%{"q" => "a", "offset" => "20"})
+
+    for first <- [%{"q" => "a"}, %{"q" => "a", "offset" => "0"}, %{"q" => "a", "before" => ""}],
+        do: refute(Rules.paged?(first))
   end
 
   test "the count: the threads' own, else the rows; nothing for an answer that is no search's" do

@@ -285,6 +285,23 @@ async function run(browser, width) {
   await owner.page.waitForFunction(() => document.querySelectorAll(".av-search-step").length === 14);
   const box = await owner.page.evaluate(() => { const l = document.querySelector(".av-search-steps"); return { h: l.getBoundingClientRect().height, scroll: l.scrollHeight }; });
   check(box.h <= 280 && box.scroll > box.h, `a long fold is ${box.h}px tall and scrolls in itself (${box.scroll}px of rows)`);
+  check((await owner.page.locator(".av-search-line button, .av-search-line a[href], .av-search-line [tabindex]").count()) === 2, "an open fold of fourteen is two stops for the keyboard: its button and its list");
+  // The open fold is no trap: the wheel over it, at its end, moves the thread.
+  const full = owner.page.viewportSize();
+  await owner.page.setViewportSize({ width: full.width, height: 440 });
+  const over = await owner.page.evaluate(() => {
+    const log = document.querySelector("#av-log"), list = document.querySelector(".av-search-steps");
+    list.scrollTop = 0;
+    log.scrollTop = log.scrollHeight;
+    const r = log.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    return { x, y, top: log.scrollTop, onList: !!document.elementFromPoint(x, y).closest(".av-search-steps") };
+  });
+  check(over.onList && over.top > 0, `the pointer is over the open fold, the thread scrolled down (${over.top}px)`);
+  await owner.page.mouse.move(over.x, over.y);
+  await owner.page.mouse.wheel(0, -600);
+  await owner.page.waitForFunction((top) => document.querySelector("#av-log").scrollTop < top, over.top);
+  check(true, "the wheel over an open fold, past its end, moves the thread");
+  await owner.page.setViewportSize(full);
   check((await owner.page.locator(".av-search-line a").count()) === 0, "no link to a Search Desk the page does not have yet");
   await shoot(owner.page, `${tag}-06b-agent-searches`);
   await owner.page.reload();

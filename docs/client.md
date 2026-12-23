@@ -1319,7 +1319,8 @@ see".
   Enter or Space opens the list, one row a search: the words, where
   ("in docs"; on a phone the row wraps) and how many. The list is 280px
   tall at most (about ten rows) and scrolls in itself, so a thread's
-  hundred searches are never taller than the screen. Which folds are open
+  hundred searches are never taller than the screen; at its ends the
+  wheel and the finger go on to the thread. Which folds are open
   is the open thread's (`Open.unfolded`, by the fold's first search), so
   a search arriving live grows an open fold in place.
 - **Nothing found** is said ("nothing found", never a zero) and dimmed
@@ -1332,9 +1333,11 @@ see".
   from it), and nothing as lines arrive or a count grows: each line is
   `aria-live="off"` inside the log's polite region. Each query is in a
   `<bdi>`: its direction is its own.
-- **The time** is the line's tip (`data-tip`): a line that is no link
-  yet (and each row of a fold) takes the keyboard's focus (`tabindex`),
-  and a finger's tap pins the tip.
+- **The time** is the line's tip (`data-tip`): a single line that is no
+  link yet takes the keyboard's focus (`tabindex`), and a finger's tap
+  pins the tip. An open fold is one stop, the list itself (the arrows
+  scroll it), however many rows it holds: a row's time is its tip under
+  a mouse or a finger, and hidden text for a screen reader.
 
 **Opening a search in the Search Desk.** `Workspace.SearchAddress` builds
 the one address:
