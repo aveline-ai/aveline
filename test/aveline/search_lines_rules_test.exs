@@ -29,6 +29,19 @@ defmodule Aveline.SearchLinesRulesTest do
     assert String.length(Rules.words(String.duplicate("a", 200))) == 200
   end
 
+  test "the words fit the table's 200 code points, cut between whole characters" do
+    accented = String.duplicate("e\u0301", 150)
+    assert String.length(accented) == 150
+    assert Rules.words(accented) == String.duplicate("e\u0301", 100)
+    family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
+    assert Rules.words(String.duplicate(family, 40)) == String.duplicate(family, 28)
+    # 199 letters, then a character of two code points: it is left out whole.
+    assert Rules.words(String.duplicate("a", 199) <> "e\u0301") == String.duplicate("a", 199)
+    # The cut leaves no space at the end.
+    assert Rules.words(String.duplicate("a", 198) <> " " <> "e\u0301") == String.duplicate("a", 198)
+    assert Rules.max_points() == 200
+  end
+
   test "the count: the threads' own, else the rows; nothing for an answer that is no search's" do
     assert Rules.found(:threads, %{"matched" => "all", "count" => 41, "threads" => [1, 2]}) == 41
     assert Rules.found(:threads, %{"matched" => "all", "threads" => [1, 2]}) == 2

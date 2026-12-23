@@ -570,7 +570,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     before = held.()
 
     # A's agents name B's thread: not there, and nothing is written.
-    for key <- [ctx.a.key, ctx.builder],
+    for key <- [ctx.a.key, ctx.a.builder],
         door <- ["/threads?q=image", "/docs?q=plan", "/doc-questions?q=plan"] do
       assert agent_get(ctx.a.ws, key, door <> "&thread_id=#{b.ids.thread}").status == 404, door
     end

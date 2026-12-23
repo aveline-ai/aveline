@@ -187,7 +187,8 @@ the terminal.
   never a message.
 - **Searching for a thread**: add `--thread T` to `threads --q`, `doc
   search` and `questions --q` when the search is for a thread you are
-  working (one you may write in). The search answers the same; the
+  working (in a thread you only read, the search answers with
+  `recorded: false` and leaves no line). The search answers the same; the
   thread's people see a quiet line saying what you searched and how many
   it found, so they can see how the answer was found. It is not a
   message: nobody is notified, and no agent receives it.

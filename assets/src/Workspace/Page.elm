@@ -7024,6 +7024,7 @@ searchLineView model run =
             else
                 run.first.by
 
+        -- One sentence for a screen reader, whatever the words are drawn in.
         said =
             SearchLines.sentence who run
 
@@ -7039,11 +7040,37 @@ searchLineView model run =
         listId =
             "av-search-steps-" ++ String.fromInt run.first.id
 
+        -- A search's words are another's text: its direction is its own.
+        bdi q =
+            Html.node "bdi" [] [ Html.text q ]
+
+        single =
+            Html.span []
+                [ Html.text (who ++ " searched " ++ SearchLines.where_ run.first.place ++ " for “")
+                , bdi run.first.q
+                , Html.text ("” · " ++ SearchLines.noun run.first.found)
+                ]
+
+        ( shown, more ) =
+            SearchLines.named run
+
+        folded =
+            Html.span []
+                (Html.text (who ++ " searched " ++ String.fromInt (SearchLines.count run) ++ " times: ")
+                    :: List.intersperse (Html.text ", ") (List.map bdi shown)
+                    ++ (if more > 0 then
+                            [ Html.text (", +" ++ String.fromInt more) ]
+
+                        else
+                            []
+                       )
+                )
+
         found s =
             let
                 inside =
                     [ Icon.icon "magnifying-glass" Icon.S12
-                    , Html.span [ class "av-search-q" ] [ Html.text s.q ]
+                    , Html.span [ class "av-search-q" ] [ bdi s.q ]
                     , Html.span [ class "av-search-where" ] [ Html.text ("in " ++ SearchLines.where_ s.place) ]
                     , Html.span [ class "av-search-found" ] [ Html.text (SearchLines.noun s.found) ]
                     ]
@@ -7055,10 +7082,13 @@ searchLineView model run =
                             (inside ++ [ Icon.icon "arrow-top-right-on-square" Icon.S12 ])
 
                     Nothing ->
-                        Html.span [ class "av-search-step-row", A.attribute "data-tip" (when s) ] inside
+                        -- Its time is its tip: by the keyboard's focus and a finger's tap too.
+                        Html.span [ class "av-search-step-row", A.tabindex 0, A.attribute "data-tip" (when s) ] inside
                 ]
     in
-    Html.div [ class "av-search-line", A.attribute "data-search-line" (String.fromInt run.first.id) ]
+    -- Not read out as it arrives or as its count grows: the log is a live
+    -- region for what people and agents say, and a search is not said.
+    Html.div [ class "av-search-line", A.attribute "data-search-line" (String.fromInt run.first.id), A.attribute "aria-live" "off" ]
         (case run.rest of
             [] ->
                 [ case opens run.first of
@@ -7067,19 +7097,21 @@ searchLineView model run =
                             [ class "av-search-line-btn"
                             , classList [ ( "is-none", run.first.found <= 0 ) ]
                             , A.href href
+                            , A.attribute "aria-label" said
                             , A.attribute "data-tip" ("Open in Search: as it is now, not as it was at " ++ when run.first)
                             , A.attribute "data-search-event" (String.fromInt run.first.id)
                             ]
-                            [ Icon.icon "magnifying-glass" Icon.S16, Html.span [] [ Html.text said ] ]
+                            [ Icon.icon "magnifying-glass" Icon.S16, single ]
 
                     Nothing ->
                         Html.span
                             [ class "av-search-line-btn"
                             , classList [ ( "is-none", run.first.found <= 0 ) ]
+                            , A.tabindex 0
                             , A.attribute "data-tip" (when run.first)
                             , A.attribute "data-search-event" (String.fromInt run.first.id)
                             ]
-                            [ Icon.icon "magnifying-glass" Icon.S16, Html.span [] [ Html.text said ] ]
+                            [ Icon.icon "magnifying-glass" Icon.S16, single ]
                 ]
 
             _ ->
@@ -7087,6 +7119,7 @@ searchLineView model run =
                     [ A.type_ "button"
                     , class "av-search-line-btn"
                     , classList [ ( "is-none", List.all (\s -> s.found <= 0) (SearchLines.all run) ) ]
+                    , A.attribute "aria-label" said
                     , A.attribute "aria-expanded"
                         (if unfolded then
                             "true"
@@ -7098,7 +7131,7 @@ searchLineView model run =
                     , E.onClick (SearchFold run.first.id)
                     ]
                     [ Icon.icon "magnifying-glass" Icon.S16
-                    , Html.span [] [ Html.text said ]
+                    , folded
                     , Icon.icon
                         (if unfolded then
                             "chevron-down"

@@ -393,19 +393,30 @@ was found. One place does it for the three doors
 `AvelineWeb.Chat.Reply.search_reply/4`); a door widened later is covered
 by being called through it.
 
-- **Who may.** `T` is a thread the agent may write in, the rule `send`
-  has: the deployer any thread, a builder a thread it owns. Another
-  agent's thread is 403 `not_your_thread`; a thread that is not there
-  (or another workspace's) is the unknown answer; anything that is no id
-  is 422. A refused thread runs no search and records nothing. A
-  person's call ignores `thread_id`.
+- **Who may.** A line is written in a thread the agent may write in,
+  the rule `send` has: the deployer any thread, a builder a thread it
+  owns. In another agent's thread (one it only reads) the search still
+  runs and no line is written: the answer then carries `recorded:
+  false`. A thread that is not there (or another workspace's) is the
+  unknown answer, and anything that is no id is 422: both before the
+  search runs. A person's call ignores `thread_id`.
 - **What is recorded.** Only a search that answered: `q` as the door
   read it (trimmed, 200 characters at most, cut to the 16 words a search
-  reads), `in` (`threads`, `docs` or `questions`: which door), `found`
+  reads, then to the table's 200 code points between whole characters:
+  the door counts characters as a person sees them, so a letter with a
+  combining accent or a family of faces is one there and several in the
+  table), `in` (`threads`, `docs` or `questions`: which door), `found`
   (the threads' `count`; for the docs and the questions, the rows
   answered), who, when, and the thread's newest message then
   (`after_id`). A call with `thread_id` and no `q` (a list) records
   nothing, and so does a search without `thread_id`.
+- **Recording never breaks the search.** The line is written after the
+  door has answered; whatever fails there is logged and the search's
+  answer stands, with `recorded: false`.
+- **One search read a page at a time is one line.** The same agent,
+  words and place again within 60 seconds, when that line is still the
+  thread's last and no message came since, is that line (its `found`
+  the most any page found), not a new one.
 - **Bounds.** A thread keeps its newest 100 searches
   (`Aveline.Chat.SearchLines.Rules.keep/0`): one more drops the oldest,
   so an agent in a loop cannot fill a thread. The agents' own limits

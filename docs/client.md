@@ -1317,7 +1317,9 @@ see".
   rule over a list). The order is never changed to make a fold.
 - **The fold is a button** (`aria-expanded`, `aria-controls`): a click,
   Enter or Space opens the list, one row a search: the words, where
-  ("in docs"; left out on a phone), and how many. Which folds are open
+  ("in docs"; on a phone the row wraps) and how many. The list is 280px
+  tall at most (about ten rows) and scrolls in itself, so a thread's
+  hundred searches are never taller than the screen. Which folds are open
   is the open thread's (`Open.unfolded`, by the fold's first search), so
   a search arriving live grows an open fold in place.
 - **Nothing found** is said ("nothing found", never a zero) and dimmed
@@ -1325,9 +1327,14 @@ see".
 - **Live**: `search_event` on the thread's topic adds the line, or folds
   it into the one before; a reader at the bottom stays at the bottom.
   "Earlier" brings the older pages' searches with their messages.
-- **A screen reader** hears one sentence a line (the button's or the
-  line's own words; the icons are hidden from it), in the log's polite
-  region. The time is the line's tip (`data-tip`).
+- **A screen reader** hears one sentence a line when it is reached (the
+  button's `aria-label`, or the line's own words; the icons are hidden
+  from it), and nothing as lines arrive or a count grows: each line is
+  `aria-live="off"` inside the log's polite region. Each query is in a
+  `<bdi>`: its direction is its own.
+- **The time** is the line's tip (`data-tip`): a line that is no link
+  yet (and each row of a fold) takes the keyboard's focus (`tabindex`),
+  and a finger's tap pins the tip.
 
 **Opening a search in the Search Desk.** `Workspace.SearchAddress` builds
 the one address:

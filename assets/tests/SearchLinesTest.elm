@@ -242,7 +242,12 @@ suite =
                         |> html
                         |> Expect.all
                             [ Query.findAll [ class "av-search-line" ] >> Query.count (Expect.equal 1)
-                            , Query.find [ class "av-search-line" ] >> Query.has [ text "The deployer searched docs for “zoom” · 1 found" ]
+                            , Query.find [ class "av-search-line" ] >> Query.has [ text "The deployer searched docs for “", text "” · 1 found" ]
+                            , Query.find [ class "av-search-line" ] >> Query.find [ tag "bdi" ] >> Query.has [ text "zoom" ]
+
+                            -- Not read out as it arrives; its time (its tip) by the keyboard too.
+                            , Query.find [ class "av-search-line" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-live" "off") ]
+                            , Query.find [ class "av-search-line-btn" ] >> Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "data-tip" "12:00 am") ]
                             , Query.find [ class "av-search-line" ] >> Query.hasNot [ tag "a" ]
                             , Query.find [ class "av-search-line" ] >> Query.hasNot [ tag "button" ]
                             , Query.find [ class "av-search-line" ] >> Query.hasNot [ class "is-none" ]
@@ -253,7 +258,7 @@ suite =
                     opened [ message 1 "Looking." ] [] [ search 2 1 "zoom" 0 ]
                         |> html
                         |> Query.find [ class "av-search-line-btn" ]
-                        |> Query.has [ class "is-none", text "The deployer searched docs for “zoom” · nothing found" ]
+                        |> Query.has [ class "is-none", text "” · nothing found" ]
             , test "a fold is one button that says it all, closed; pressed, it lists each search; pressed again, it closes" <|
                 \_ ->
                     let
@@ -271,7 +276,9 @@ suite =
                     in
                     Expect.all
                         [ html >> Query.findAll [ class "av-search-line" ] >> Query.count (Expect.equal 1)
-                        , html >> Query.find [ tag "button", class "av-search-line-btn" ] >> Query.has [ text "The deployer searched 2 times: crop, 44px", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        , html >> Query.find [ tag "button", class "av-search-line-btn" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-label" "The deployer searched 2 times: crop, 44px"), text "The deployer searched 2 times: ", attribute (Html.Attributes.attribute "aria-expanded" "false") ]
+                        , html >> Query.find [ tag "button", class "av-search-line-btn" ] >> Query.findAll [ tag "bdi" ] >> Query.count (Expect.equal 2)
+                        , html >> Query.find [ class "av-search-line" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-live" "off") ]
                         , html >> Query.hasNot [ class "av-search-steps" ]
                         , press >> html >> Query.find [ tag "button", class "av-search-line-btn" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-expanded" "true"), attribute (Html.Attributes.attribute "aria-controls" "av-search-steps-2") ]
                         , press >> html >> Query.find [ class "av-search-steps" ] >> Query.has [ attribute (Html.Attributes.id "av-search-steps-2") ]
@@ -294,15 +301,37 @@ suite =
                             two |> step (SearchFold 2) |> step (Incoming (live 4 "handle" 1))
                     in
                     Expect.all
-                        [ \_ -> one |> html |> Query.find [ class "av-search-line" ] |> Query.has [ text "The deployer searched docs for “crop” · 5 found" ]
+                        [ \_ -> one |> html |> Query.find [ class "av-search-line" ] |> Query.has [ text "The deployer searched docs for “", text "crop", text "” · 5 found" ]
                         , \_ -> two |> html |> Query.findAll [ class "av-search-line" ] |> Query.count (Expect.equal 1)
-                        , \_ -> two |> html |> Query.find [ class "av-search-line" ] |> Query.has [ text "The deployer searched 2 times: crop, 44px" ]
+                        , \_ -> two |> html |> Query.find [ tag "button", class "av-search-line-btn" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "The deployer searched 2 times: crop, 44px") ]
                         , \_ -> three |> html |> Query.findAll [ class "av-search-step" ] |> Query.count (Expect.equal 3)
 
                         -- Heard twice (a line already here), it is one.
                         , \_ -> three |> step (Incoming (live 4 "handle" 1)) |> html |> Query.findAll [ class "av-search-step" ] |> Query.count (Expect.equal 3)
                         ]
                         ()
+            , test "a fold names three searches and how many more, each query in its own direction" <|
+                \_ ->
+                    opened [ message 1 "Looking." ] [] [ search 2 1 "crop" 5, search 3 1 "44px" 0, search 4 1 "שלום" 1, search 5 1 "d" 1, search 6 1 "e" 1 ]
+                        |> html
+                        |> Query.find [ tag "button", class "av-search-line-btn" ]
+                        |> Expect.all
+                            [ Query.findAll [ tag "bdi" ] >> Query.count (Expect.equal 3)
+                            , Query.findAll [ tag "bdi" ] >> Query.index 2 >> Query.has [ text "שלום" ]
+                            , Query.has [ text ", +2", attribute (Html.Attributes.attribute "aria-label" "The deployer searched 5 times: crop, 44px, שלום, +2") ]
+                            ]
+            , test "an open fold's rows: the words, where, how many, and the time by the keyboard" <|
+                \_ ->
+                    opened [ message 1 "Looking." ] [] [ search 2 1 "crop" 5, search 3 1 "44px" 0 ]
+                        |> step (SearchFold 2)
+                        |> html
+                        |> Query.findAll [ class "av-search-step-row" ]
+                        |> Query.first
+                        |> Expect.all
+                            [ Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "data-tip" "12:00 am") ]
+                            , Query.find [ tag "bdi" ] >> Query.has [ text "crop" ]
+                            , Query.has [ text "in docs" ]
+                            ]
             , test "a search of another thread is not this thread's line" <|
                 \_ ->
                     opened [ message 1 "Looking." ] [] []

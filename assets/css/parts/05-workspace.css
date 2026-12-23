@@ -1915,6 +1915,9 @@ a.av-search-line-btn:hover, button.av-search-line-btn:hover { background: var(--
 .av-search-steps {
   list-style: none; margin: 0; padding: 4px; width: min(520px, 100%); box-sizing: border-box;
   border: 1px solid var(--av-line); border-radius: var(--round-md); background: var(--av-theirs);
+  /* About ten rows, then the list scrolls in itself: a thread's hundred
+     searches are never a list taller than the screen. */
+  max-height: 280px; overflow-y: auto; overscroll-behavior: contain;
 }
 .av-search-step-row {
   display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 8px; border-radius: var(--round-sm);
@@ -1927,9 +1930,11 @@ a.av-search-step-row:hover { background: var(--surface-hover); }
 .av-search-found { flex: none; margin-left: auto; padding-left: 8px; white-space: nowrap; }
 .av-search-step.is-none .av-search-q { color: var(--av-muted); }
 .av-search-step.is-none .av-search-found { font-style: italic; opacity: .8; }
+/* A phone: the row wraps, the words on a line of their own when they
+   are long; where it searched stays said. */
 @media (max-width: 599.98px) {
   .av-search-line { max-width: 100%; }
-  .av-search-where { display: none; }
+  .av-search-step-row { flex-wrap: wrap; row-gap: 0; }
 }
 /* A message that draws a chart takes the conversation's whole column (the
    owner: "you really need it to take as much space as available"): its

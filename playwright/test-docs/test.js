@@ -261,6 +261,14 @@ async function run(browser, width) {
   await owner.page.waitForSelector(".av-search-line");
   const one = await owner.page.textContent(".av-search-line");
   check(/searched docs for “tiles” · \d+ found/.test(one), `an agent's search with the thread is a quiet line as it happens: ${one}`);
+  check((await owner.page.getAttribute(".av-search-line", "aria-live")) === "off", "the line is not read out as it arrives");
+  // By the keyboard alone: back from the composer, a Tab at a time, to the line.
+  await owner.page.focus("#av-input");
+  for (let i = 0; i < 60 && !(await owner.page.evaluate(() => document.activeElement.matches(".av-search-line-btn"))); i++) await owner.page.keyboard.press("Shift+Tab");
+  check(await owner.page.evaluate(() => document.activeElement.matches(".av-search-line-btn")), "the line is reached by Tab");
+  await owner.page.waitForFunction(() => { const t = document.querySelector("#av-tip"); return t && t.getBoundingClientRect().width > 0 && /\d:\d\d/.test(t.textContent); });
+  check(true, "the line's time is its tip, by the keyboard's focus");
+  await owner.page.evaluate(() => document.activeElement.blur());
   await agent("GET", `/doc-questions?q=nothing-such-here&thread_id=${threadId}`);
   await owner.page.waitForSelector("button.av-search-line-btn");
   check((await owner.page.locator(".av-search-line").count()) === 1, "the next search folds into the same line");
@@ -272,11 +280,16 @@ async function run(browser, width) {
   await owner.page.waitForSelector(".av-search-steps");
   check((await owner.page.locator(".av-search-step").count()) === 2, "Enter opens the fold: one row a search; a search without the thread is no row");
   check((await owner.page.locator(".av-search-step.is-none").count()) === 1, "the search that found nothing is dimmed");
+  // Twelve more, each of other words: the open list stays 280px tall at most and scrolls in itself.
+  for (let i = 0; i < 12; i++) await agent("GET", `/docs?q=tiles+${i}&thread_id=${threadId}`);
+  await owner.page.waitForFunction(() => document.querySelectorAll(".av-search-step").length === 14);
+  const box = await owner.page.evaluate(() => { const l = document.querySelector(".av-search-steps"); return { h: l.getBoundingClientRect().height, scroll: l.scrollHeight }; });
+  check(box.h <= 280 && box.scroll > box.h, `a long fold is ${box.h}px tall and scrolls in itself (${box.scroll}px of rows)`);
   check((await owner.page.locator(".av-search-line a").count()) === 0, "no link to a Search Desk the page does not have yet");
   await shoot(owner.page, `${tag}-06b-agent-searches`);
   await owner.page.reload();
   await owner.page.waitForSelector("button.av-search-line-btn");
-  check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 2 times"), "read again, the searches are still the thread's");
+  check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 14 times"), "read again, the searches are still the thread's");
 
   // A tag with a position, a view, the view as a board.
   await papi(owner, "POST", `/papi/workspaces/${wa.slug}/doc-tags`, { slug: "status:draft", description: "Being written", position: 2 });

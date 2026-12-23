@@ -7,8 +7,9 @@ defmodule AvelineWeb.Workshop.AgentSearchLinesTest do
   message: the unread counts, the bell, the list's preview and order,
   the archive card and the record, and what an agent reads all stay as
   they were. Without `thread_id` nothing is recorded; a thread the key
-  may not write in is refused before the search and nothing is
-  recorded; a thread keeps a hundred.
+  only reads still gets its search and no line (`recorded: false`); a
+  thread that is not there is refused before the search; a record that
+  fails never breaks the search; a thread keeps a hundred.
   """
   use AvelineWeb.WorkshopCase, async: false
 
@@ -174,9 +175,18 @@ defmodule AvelineWeb.Workshop.AgentSearchLinesTest do
       deployers = thread()
       mine = thread(key, "Mine")
 
+      # A thread it only reads: the search answers, and says no line was left.
       for door <- ["/threads?q=starting", "/docs?q=zoom", "/doc-questions?q=zoom"] do
-        assert {403, "not_your_thread"} = agent_get(door <> "&thread_id=#{deployers}", key) |> refused()
+        plain = agent_get(door, key) |> ok!()
+        answer = agent_get(door <> "&thread_id=#{deployers}", key) |> ok!()
+        assert answer["recorded"] == false, door
+        assert Map.delete(answer, "recorded") |> Map.keys() == Map.keys(plain), door
+        assert Map.has_key?(answer, "matched"), door
+        refute Map.has_key?(plain, "recorded")
       end
+
+      # Not a search: nothing is said of a line.
+      refute Map.has_key?(agent_get("/docs?thread_id=#{deployers}", key) |> ok!(), "recorded")
 
       assert rows() == 0
       assert lines(owner, deployers) == []
@@ -187,6 +197,99 @@ defmodule AvelineWeb.Workshop.AgentSearchLinesTest do
       # The deployer, in the builder's thread.
       agent_get("/docs?q=crop&thread_id=#{mine}") |> ok!()
       assert [_, %{"by" => %{"kind" => "deployer"}, "q" => "crop"}] = lines(owner, mine)
+    end
+  end
+
+  describe "recording never breaks the search" do
+    test "a record that fails: the search answers all the same, says so, and nothing is said on the channel" do
+      import ExUnit.CaptureLog
+      owner = account("owner")
+      doc!("Zoom levels", ["How far does zoom go?"])
+      t = thread()
+      # No row can be written (rolled back with the test).
+      Repo.query!("ALTER TABLE agent_searches ADD CONSTRAINT never CHECK (found < 0) NOT VALID")
+      Phoenix.PubSub.subscribe(Aveline.PubSub, thread_topic(t))
+
+      log =
+        capture_log(fn ->
+          for door <- ["/threads?q=starting&archived=all", "/docs?q=zoom", "/doc-questions?q=zoom"] do
+            plain = agent_get(door) |> ok!()
+            answer = agent_get(door <> "&thread_id=#{t}") |> ok!()
+            assert answer["recorded"] == false, door
+            assert answer[String.split(door, ["/", "?"]) |> Enum.at(1) |> String.replace("doc-", "")] != nil
+            assert length(Map.keys(answer)) == length(Map.keys(plain)) + 1
+          end
+        end)
+
+      assert log =~ "an agent's search was not recorded"
+      refute_receive %Phoenix.Socket.Broadcast{event: "search_event"}, 50
+      assert lines(owner, t) == []
+    end
+
+    test "words within the door's 200 characters but over 200 code points are cut to fit, between characters" do
+      owner = account("owner")
+      t = thread()
+
+      for q <- [
+            String.duplicate("e\u0301", 150),
+            String.duplicate("\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}", 40),
+            String.duplicate("\u0915\u094D\u0937\u093F ", 99)
+          ] do
+        assert String.length(String.trim(q)) <= 200
+        assert length(String.codepoints(q)) > 200
+        plain = agent_get("/docs?q=#{URI.encode_www_form(q)}")
+        assert plain.status == 200
+        assert agent_get("/docs?q=#{URI.encode_www_form(q)}&thread_id=#{t}").status == 200
+        refute Map.has_key?(agent_get("/doc-questions?q=#{URI.encode_www_form(q)}&thread_id=#{t}") |> ok!(), "recorded")
+      end
+
+      kept = Enum.map(lines(owner, t), & &1["q"])
+      assert length(kept) == 6
+
+      for q <- kept do
+        assert length(String.codepoints(q)) <= 200
+        assert String.valid?(q)
+      end
+
+      # Whole characters: a hundred accented letters, twenty-eight families.
+      assert hd(kept) == String.duplicate("e\u0301", 100)
+      assert Enum.at(kept, 2) == String.duplicate("\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}", 28)
+    end
+  end
+
+  describe "one search read a page at a time" do
+    test "the same agent, words and place again within a minute is the same line, with the most it found" do
+      owner = account("owner")
+      t = thread()
+      agent = deployer_agent()
+      first = SearchLines.record(scope(), t, agent, :docs, "crop", 7)
+      # The next page finds fewer (a docs search past its page finds none).
+      again = SearchLines.record(scope(), t, agent, :docs, "crop", 0)
+      assert again.id == first.id
+      assert again.found == 7
+      assert SearchLines.record(scope(), t, agent, :docs, "crop", 9).found == 9
+      assert [%{"q" => "crop", "found" => 9}] = lines(owner, t)
+
+      # Another place, other words, another agent's, a message between, or a minute on: a line of its own.
+      SearchLines.record(scope(), t, agent, :questions, "crop", 1)
+      SearchLines.record(scope(), t, agent, :docs, "crop", 1)
+      SearchLines.record(scope(), t, agent, :docs, "crops", 1)
+      text(t, owner.id, "And?")
+      SearchLines.record(scope(), t, agent, :docs, "crops", 1)
+      Repo.query!("UPDATE agent_searches SET inserted_at = inserted_at - interval '61 seconds'")
+      SearchLines.record(scope(), t, agent, :docs, "crops", 1)
+      assert length(lines(owner, t)) == 6
+    end
+
+    test "through the door: two pages of one search are one line" do
+      owner = account("owner")
+      doc!("Zoom levels", ["How far does zoom go?"])
+      t = thread()
+      agent_get("/doc-questions?q=zoom&thread_id=#{t}") |> ok!()
+      agent_get("/doc-questions?q=zoom&offset=20&thread_id=#{t}") |> ok!()
+      agent_get("/docs?q=zoom&thread_id=#{t}") |> ok!()
+      agent_get("/docs?q=zoom&before=5_7&thread_id=#{t}") |> ok!()
+      assert [%{"in" => "questions"}, %{"in" => "docs", "found" => 1}] = lines(owner, t)
     end
   end
 

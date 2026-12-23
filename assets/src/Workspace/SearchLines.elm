@@ -1,4 +1,4 @@
-module Workspace.SearchLines exposing (Run, Search, all, count, decoder, join, noun, one, runs, sentence, where_, words)
+module Workspace.SearchLines exposing (Run, Search, all, count, decoder, join, named, noun, one, runs, sentence, where_, words)
 
 {-| An agent's searches in a thread (docs/client.md, "An agent's
 searches"): each a quiet line where it happened ("The agent searched
@@ -129,12 +129,11 @@ noun found =
         String.fromInt found ++ " found"
 
 
-{-| The words of a folded line: the first three different searches, each
-cut at forty characters, then how many more ("crop, 44px, handle size,
-+2").
+{-| What a folded line names: its first three different searches, each
+cut at forty characters, and how many more there are.
 -}
-words : Run -> String
-words run =
+named : Run -> ( List String, Int )
+named run =
     let
         different =
             List.foldl
@@ -154,12 +153,20 @@ words run =
 
             else
                 q
+    in
+    ( List.map cut (List.take 3 different), max 0 (List.length different - 3) )
 
-        more =
-            List.length different - 3
+
+{-| The words of a folded line ("crop, 44px, handle size, +2").
+-}
+words : Run -> String
+words run =
+    let
+        ( shown, more ) =
+            named run
     in
     String.join ", "
-        (List.map cut (List.take 3 different)
+        (shown
             ++ (if more > 0 then
                     [ "+" ++ String.fromInt more ]
 

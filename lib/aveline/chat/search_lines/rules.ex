@@ -13,6 +13,20 @@ defmodule Aveline.Chat.SearchLines.Rules do
   @type place :: :threads | :docs | :questions
 
   @keep 100
+  @max_points 200
+  @again_s 60
+
+  @doc "The most code points of a search's words the table holds."
+  @spec max_points() :: pos_integer()
+  def max_points, do: @max_points
+
+  @doc """
+  For how many seconds the same search again (the same agent, words and
+  place, the thread's last line) is that line and not a new one: a
+  search read a page at a time is one search.
+  """
+  @spec again_s() :: pos_integer()
+  def again_s, do: @again_s
 
   @doc "The most searches a thread keeps: a newer one drops the oldest."
   @spec keep() :: pos_integer()
@@ -38,8 +52,11 @@ defmodule Aveline.Chat.SearchLines.Rules do
   The words kept, cut as the search cuts them: the door's own reading
   (trimmed, 200 characters at most: `Aveline.Docs.SearchRules.query/1`)
   and no more than the words a search reads
-  (#{SearchRules.max_words()}). Nil for no search, or one the door
-  refuses.
+  (#{SearchRules.max_words()}). Then cut to the #{@max_points} code
+  points the table holds, between two characters as a person sees them:
+  the door counts those (a letter with its accent is one, a family of
+  four faces is one), the table counts code points. Nil for no search,
+  or one the door refuses.
   """
   @spec words(term()) :: String.t() | nil
   def words(raw) do
@@ -47,12 +64,33 @@ defmodule Aveline.Chat.SearchLines.Rules do
       {:ok, q} when is_binary(q) ->
         tokens = String.split(q, ~r/\s+/u, trim: true)
 
-        if length(tokens) > SearchRules.max_words(),
-          do: tokens |> Enum.take(SearchRules.max_words()) |> Enum.join(" "),
-          else: q
+        fit(
+          if length(tokens) > SearchRules.max_words(),
+            do: tokens |> Enum.take(SearchRules.max_words()) |> Enum.join(" "),
+            else: q
+        )
 
       _ ->
         nil
+    end
+  end
+
+  # The longest head of `q` that is whole characters and no more than
+  # the table's code points.
+  defp fit(q) do
+    q
+    |> String.graphemes()
+    |> Enum.reduce_while({[], 0}, fn g, {kept, n} ->
+      points = n + length(String.codepoints(g))
+      if points > @max_points, do: {:halt, {kept, n}}, else: {:cont, {[g | kept], points}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+    |> Enum.join()
+    |> String.trim()
+    |> case do
+      "" -> nil
+      cut -> cut
     end
   end
 
