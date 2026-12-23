@@ -383,8 +383,6 @@ defmodule AvelineWeb.BodyEndTest do
     assert afterwards(socket, first) == :kept
   end
 
-  # Quiet about what the doors log of bodies that are nothing they read.
-  @tag capture_log: true
   test "no address that takes a body keeps a caller waiting, whoever they are and whatever they send", ctx do
     routes =
       for route <- Phoenix.Router.routes(AvelineWeb.Router),
@@ -412,8 +410,8 @@ defmodule AvelineWeb.BodyEndTest do
       for {method, path} <- routes, {who, headers} <- callers, {what, type, body} <- bodies do
         Aveline.Chat.Limiter.reset()
         {got, took} = timed(ctx.port, method, path, [{"content-type", type} | headers], body)
-        # Answered, or (a body cut off) closed: never left waiting.
-        if took >= 1_000 or got == :waited,
+        # Answered, or (a body cut off) closed: never left waiting, and never an error of ours.
+        if took >= 1_000 or got == :waited or elem_or(got) == 500,
           do: "#{method} #{path}, #{who}, #{what}: #{inspect(elem_or(got))} in #{took} ms"
       end
 
@@ -422,6 +420,24 @@ defmodule AvelineWeb.BodyEndTest do
 
   defp elem_or({status, _, _}), do: status
   defp elem_or(other), do: other
+
+  test "a body of a type no parser reads, at a door that takes JSON: the 415 a form gets, closed", ctx do
+    bytes = :binary.copy(<<0>>, 1_000)
+    session = session(ctx.owner)
+
+    for {door, path, headers} <- [
+          {"an agent's", api(ctx.ws) <> "/docs", bearer(ctx.key)},
+          {"a session's, in a workspace", papi(ctx.ws) <> "/docs", session},
+          {"a session's, outside one", "/papi/workspaces", session}
+        ],
+        type <- ["application/octet-stream", "text/plain", "image/png"] do
+      socket = open(ctx.port)
+      send_post(socket, path, type, bytes, headers)
+      assert {415, _, body} = first = answer(socket), door
+      assert Jason.decode!(body)["error"] == %{"code" => "unsupported_media_type", "message" => "Send JSON."}
+      assert afterwards(socket, first) == :closed
+    end
+  end
 
   test "an answer that is no refusal is left alone", ctx do
     socket = open(ctx.port)

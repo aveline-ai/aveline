@@ -47,7 +47,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
       form?(conn) ->
         # An upload in `body_params` is no JSON field: refused before
         # anything decodes it.
-        refuse(conn, 415, "unsupported_media_type", "Send JSON.")
+        not_json(conn)
 
       conn.private[:chat_files] == :skills and not match?(%Plug.Conn.Unfetched{}, conn.body_params) ->
         # Already read (a test's connection hands its params over as a
@@ -58,9 +58,21 @@ defmodule AvelineWeb.Plugs.ChatBody do
         conn |> parse(skills_parsers()) |> a_json_body()
 
       true ->
-        parse(conn, json_only())
+        conn |> parse(json_only()) |> read_or_not_json()
     end
   end
+
+  @doc """
+  A body of a type no parser here reads (`application/octet-stream`, an
+  image, text) is passed over unread, its params never set: at a door
+  that takes JSON that is the 415 a form gets, not a controller reading
+  params that are not there.
+  """
+  @spec read_or_not_json(Plug.Conn.t()) :: Plug.Conn.t()
+  def read_or_not_json(%Plug.Conn{halted: false, body_params: %Plug.Conn.Unfetched{}} = conn), do: not_json(conn)
+  def read_or_not_json(conn), do: conn
+
+  defp not_json(conn), do: refuse(conn, 415, "unsupported_media_type", "Send JSON.")
 
   @parsers Plug.Parsers.init(
              parsers: [

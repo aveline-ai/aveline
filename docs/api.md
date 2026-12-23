@@ -1071,7 +1071,7 @@ other text the request sent:
 | `422 sync_too_big` | the body is longer than 8,000,000 bytes (refused unread past that) | A sync is 8 MB at most: send fewer changed skills at once. |
 | `422 sync_too_big` | the body is within 8,000,000 bytes and its JSON takes more memory to decode than a sync may (below, "The caps": no body of skills within the caps does) | A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once. |
 | `400 bad_request` | the body is not a JSON object: not JSON, bytes that are not UTF-8, a content type that is not JSON (`text/plain`, `application/octet-stream`, ...) or no content type, no bytes at all, or JSON that is an array, a string, a number, `true`, `false` or `null` | That is not a request. |
-| `415 unsupported_media_type` | a form or multipart body | Send JSON. |
+| `415 unsupported_media_type` | a form or multipart body, or one of a type that is not JSON (`application/octet-stream`, text, an image), at a door that takes JSON | Send JSON. |
 | `429 upload_busy` | two syncs of this key are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
 | `429 rate_limited` | more than 30 syncs a minute from one key (with `retry_after_s`) | That's a lot at once. Try again in a minute. |
 | `422 validation_failed` | `commit` missing or not a full lowercase sha | A commit is its full id: 40 or 64 lowercase hex characters. |

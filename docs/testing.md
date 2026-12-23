@@ -85,7 +85,7 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   without its length; a photo too big (read by hand,
   `AvelineWeb.SmallBody`); and every POST, PUT, PATCH and DELETE address
   in the router, as nobody, a session and an agent, with five bodies:
-  none keeps its caller waiting a second.
+  none keeps its caller waiting a second, and none is answered 500.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's

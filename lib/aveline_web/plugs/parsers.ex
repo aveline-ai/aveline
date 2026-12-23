@@ -20,7 +20,11 @@ defmodule AvelineWeb.Plugs.Parsers do
 
   @impl true
   def call(conn, opts) do
-    if behind_a_door?(conn), do: conn, else: Plug.Parsers.call(conn, opts)
+    cond do
+      behind_a_door?(conn) -> conn
+      raw?(conn) -> Plug.Parsers.call(conn, opts)
+      true -> conn |> Plug.Parsers.call(opts) |> AvelineWeb.Plugs.ChatBody.read_or_not_json()
+    end
   rescue
     e in Plug.Parsers.RequestTooLargeError -> AvelineWeb.Plugs.ChatBody.too_large(conn, e)
     _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] -> AvelineWeb.Plugs.ChatBody.unreadable(conn)
@@ -31,4 +35,10 @@ defmodule AvelineWeb.Plugs.Parsers do
   def behind_a_door?(%Plug.Conn{path_info: ["papi", "workspaces", _slug | _]}), do: true
   def behind_a_door?(%Plug.Conn{path_info: ["api" | _]}), do: true
   def behind_a_door?(_conn), do: false
+
+  # The one address whose body is a file as it is, read by its own door
+  # (`AvelineWeb.SmallBody`). Everywhere else a body of a type no parser
+  # reads is the 415.
+  defp raw?(%Plug.Conn{path_info: ["papi", "me", "photo"]}), do: true
+  defp raw?(_conn), do: false
 end
