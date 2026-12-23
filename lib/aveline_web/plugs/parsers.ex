@@ -15,6 +15,8 @@ defmodule AvelineWeb.Plugs.Parsers do
 
   @behaviour Plug
 
+  alias AvelineWeb.Plugs.ChatBody
+
   @impl true
   def init(opts), do: Plug.Parsers.init(opts)
 
@@ -26,8 +28,14 @@ defmodule AvelineWeb.Plugs.Parsers do
       true -> conn |> Plug.Parsers.call(opts) |> AvelineWeb.Plugs.ChatBody.read_or_not_json()
     end
   rescue
-    e in Plug.Parsers.RequestTooLargeError -> AvelineWeb.Plugs.ChatBody.too_large(conn, e)
-    _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] -> AvelineWeb.Plugs.ChatBody.unreadable(conn)
+    e in Plug.Parsers.RequestTooLargeError ->
+      ChatBody.too_large(conn, e)
+
+    e in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
+      if ChatBody.too_slow?(e), do: ChatBody.too_slow(conn), else: ChatBody.unreadable(conn)
+
+    e in Bandit.HTTPError ->
+      if ChatBody.too_slow?(e), do: ChatBody.too_slow(conn), else: reraise(e, __STACKTRACE__)
   end
 
   @doc "Whether the request's body waits for a workspace's door."

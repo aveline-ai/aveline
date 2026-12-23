@@ -68,4 +68,38 @@ defmodule AvelineWeb.BodyLimits do
       {whole, rest} -> "#{whole}.#{div(rest, 100_000)}"
     end
   end
+
+  # ---------- how slowly a body may come ----------
+
+  @read_ms 15_000
+  @json_piece 16_384
+  @upload_piece 65_536
+
+  @doc """
+  How a JSON (or urlencoded) body is read: `read_length` bytes at a time,
+  each piece given `read_timeout`. The server gives that time to the
+  whole piece, not to each arrival, so the slowest sender that gets
+  through sends a piece in it: 16 KB in 15 s, about 1 KB a second, which
+  is anything that is moving at all. One that stops is given up on after
+  the 15 s. The most a body can take is its length at that speed (1.5 MB:
+  23 minutes); it holds no upload slot.
+  """
+  @spec json_read() :: keyword()
+  def json_read, do: [read_length: @json_piece, read_timeout: @read_ms]
+
+  @doc """
+  How a multipart body is read: 64 KB in 15 s, a floor of about 4.4 KB a
+  second. Lower than that and a message's images would hold their upload
+  slot for hours; higher and a phone on a poor line (5 KB a second) could
+  not send a picture at all. At the floor the 26 MB a message may be take
+  about 100 minutes, which is the longest one request can hold a slot
+  (`Aveline.Chat.UploadSlots`); a sender that stops is given up on after
+  15 s.
+  """
+  @spec upload_read() :: keyword()
+  def upload_read, do: [read_length: @upload_piece, read_timeout: @read_ms]
+
+  @doc "The sentence of a body that came too slowly, or stopped (the 408)."
+  @spec too_slow() :: String.t()
+  def too_slow, do: "That took too long to arrive. Try again."
 end

@@ -325,6 +325,17 @@ its request is read, in a directory only the server's user can open, and
 is removed when the request ends. A server killed outright (`kill -9`)
 can leave such files there until the machine or container is replaced.
 
+The server takes a body at the pace of whoever sends it. Nothing in
+`fly.toml` or in this guide has the proxy in front hold a request back
+until it is whole (it ends TLS and passes requests on), so a slow sender
+is taken to be the server's to wait for, and it does, a piece at a time
+(docs/api.md, "How slowly a body may come"). Behind a proxy that does
+hold bodies back, they arrive fast and none of this is reached. At most four uploads are read at once on a machine, two for one
+account; four senders from two accounts, each just above the floor, hold
+all four for as long as they keep sending (up to about 100 minutes a
+request), and others' uploads are `429 upload_busy` meanwhile. Messages
+without images are not held up.
+
 ## Logs
 
     fly logs --app YOUR-APP

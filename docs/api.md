@@ -157,8 +157,12 @@ another workspace's thread, message, card, file or form is "not there",
 and "not there" is the unknown answer too (`AvelineWeb.Chat.Reply`).
 Bodies are read only past the door (`AvelineWeb.Plugs.Parsers` leaves
 them unread; `AvelineWeb.Plugs.ChatBody` reads them: multipart on the
-doors that take images, JSON alone elsewhere, `415` for a form body sent
-to a JSON door). Pages under `/w/<slug>` do the same with the unknown
+doors that take images, JSON alone elsewhere, `415
+unsupported_media_type` "Send JSON." for a form body sent to a JSON
+door, and at every door, and under `/papi` outside a workspace, for a
+body of a type nothing there reads: `application/octet-stream`,
+`text/plain`, an image as it is; a person's photo alone is sent so,
+"Photos", and the skills sync says its own). Pages under `/w/<slug>` do the same with the unknown
 page.
 
 **How long a body may be** (`AvelineWeb.BodyLimits`; the lengths are
@@ -196,7 +200,20 @@ second (16 KB in a quarter of a second): such a client may see the
 connection fail in place of the answer. A body sent without its length
 (`transfer-encoding: chunked`) is not read away at all: the answer goes
 at once, and closes. A refusal of a body that was read (a `422` from a
-rule) keeps the connection. 1.5 MB of JSON holds the longest doc there can be,
+rule) keeps the connection.
+
+**How slowly a body may come** (`AvelineWeb.BodyLimits`). A body is read
+a piece at a time, each piece given 15 seconds: JSON 16 KB at a time, so
+anything faster than about 1 KB a second arrives; a multipart body 64 KB
+at a time, about 4.4 KB a second (a phone on a poor line sends a picture;
+slower than that and its upload slot would be held for hours: at the
+floor, the 26 MB a message may be take about 100 minutes). A body that
+stops, or comes slower, is `408 too_slow` "That took too long to arrive.
+Try again." after those 15 seconds, in the envelope, with `connection:
+close`; a person's photo says its own ("The photo took too long to
+arrive. Try again."). Nothing is logged as an error for it.
+
+1.5 MB of JSON holds the longest doc there can be,
 however a client writes it: 100,000 characters, each at most twelve bytes
 when escaped (`\uXXXX\uXXXX`), is 1,200,000, with its title, summary,
 why and questions about 1,245,000. (One request that replaces a whole doc
@@ -213,7 +230,7 @@ images_unavailable`
 images just now, docs/deploy.md "File storage"; with `retry_after_s`
 and `retry-after`), `403 deployer_only | builder_only |
 not_your_thread` (an agent, never a stranger), `400 bad_request`, `413
-too_large` (above). Each
+too_large`, `408 too_slow`, `415 unsupported_media_type` (above). Each
 is a reason in the code, said once by `Aveline.Chat.Refusal`
 (`test/aveline/chat_refusal_test.exs` pins every one, byte for byte).
 
@@ -1071,7 +1088,7 @@ other text the request sent:
 | `422 sync_too_big` | the body is longer than 8,000,000 bytes (refused unread past that) | A sync is 8 MB at most: send fewer changed skills at once. |
 | `422 sync_too_big` | the body is within 8,000,000 bytes and its JSON takes more memory to decode than a sync may (below, "The caps": no body of skills within the caps does) | A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once. |
 | `400 bad_request` | the body is not a JSON object: not JSON, bytes that are not UTF-8, a content type that is not JSON (`text/plain`, `application/octet-stream`, ...) or no content type, no bytes at all, or JSON that is an array, a string, a number, `true`, `false` or `null` | That is not a request. |
-| `415 unsupported_media_type` | a form or multipart body, or one of a type that is not JSON (`application/octet-stream`, text, an image), at a door that takes JSON | Send JSON. |
+| `415 unsupported_media_type` | a form or multipart body | Send JSON. |
 | `429 upload_busy` | two syncs of this key are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
 | `429 rate_limited` | more than 30 syncs a minute from one key (with `retry_after_s`) | That's a lot at once. Try again in a minute. |
 | `422 validation_failed` | `commit` missing or not a full lowercase sha | A commit is its full id: 40 or 64 lowercase hex characters. |
