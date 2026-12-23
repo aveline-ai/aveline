@@ -1174,6 +1174,7 @@ async function run(browser, ownerWidth, memberWidth) {
     await owner.page.waitForSelector(".av-acard.is-archived");
     await owner.page.waitForSelector("#av-arch-head");
     check(/Archived by/.test(await cards(owner.page).innerText()) && /PERSON/.test(await cards(owner.page).innerText()), "the card says who archived, a person");
+    check((await owner.page.locator(".av-acard.is-archived .av-card-title").innerText()).trim() === "Thread archived", "its title says what became of it, and no longer asks");
     check(/Bigger tiles, five a row/.test(await owner.page.locator("#av-arch-head").innerText()), "the archived thread's head says the summary");
     check((await owner.page.locator("#av-arch-head .av-acard-chip").count()) === 2, "and the questions");
     check(/^Archived today by .+ messages/.test((await owner.page.locator("#av-arch-meta").innerText()).replace(/\s+/g, " ")), "its line says when, who and how many messages");

@@ -359,7 +359,7 @@ suite =
                     in
                     Expect.all
                         [ \_ -> draw owner asked { ready | state = "kept", answeredBy = by, closedMs = Just 1 } |> Query.has [ text "Kept open by mara · 9:02 pm", text "Moved the bell." ]
-                        , \_ -> draw owner asked { notReady | state = "kept", answeredBy = by } |> Query.has [ text "Not ready to archive yet", text "Kept open by mara" ]
+                        , \_ -> draw owner asked { notReady | state = "kept", answeredBy = by } |> Query.has [ text "A card is pending.", text "Kept open by mara" ]
                         , \_ ->
                             draw owner
                                 asked
@@ -372,6 +372,45 @@ suite =
                                 |> Query.has [ text "Cancelled by mara" ]
                         , \_ -> draw owner asked (card "cancelled") |> Query.has [ text "Closed: the thread was archived" ]
                         , \_ -> draw owner asked { ready | state = "withdrawn", closedMs = Just 1 } |> Query.has [ text "Withdrawn · 9:02 pm" ]
+                        ]
+                        ()
+            , test "the title follows the state: a live card asks, a closed one says what became of it" <|
+                \_ ->
+                    let
+                        by =
+                            Just { name = "mara", role = Just "owner" }
+
+                        titled c =
+                            ( c.state, Archive.titleOf (Archive.phase asked c) c )
+
+                        closed =
+                            [ { ready | state = "archived", answeredBy = by }
+                            , { ready | state = "kept", answeredBy = by }
+                            , { notReady | state = "kept", answeredBy = by }
+                            , { ready | state = "cancelled", answeredBy = by }
+                            , { ready | state = "cancelled" }
+                            , { ready | state = "withdrawn" }
+                            ]
+                    in
+                    Expect.all
+                        [ \_ ->
+                            List.map titled [ card "checking", ready, notReady ]
+                                |> Expect.equal
+                                    [ ( "checking", "Checking whether this thread is ready to archive" )
+                                    , ( "ready", "Archive this thread?" )
+                                    , ( "not_ready", "Not ready to archive yet" )
+                                    ]
+                        , \_ ->
+                            List.map (titled >> Tuple.second) closed
+                                |> Expect.equal [ "Thread archived", "Kept open", "Kept open", "Archive request cancelled", "Archive request closed", "Archive card withdrawn" ]
+
+                        -- No closed card still asks, in its title or anywhere on it.
+                        , \_ ->
+                            closed
+                                |> List.map (\c -> draw owner asked c |> Query.hasNot [ text "Archive this thread?" ])
+                                |> List.all (\e -> e == Expect.pass)
+                                |> Expect.equal True
+                        , \_ -> draw owner asked { ready | state = "archived", answeredBy = by, threadArchived = True } |> Query.find [ class "av-card-title" ] |> Query.has [ text "Thread archived" ]
                         ]
                         ()
             , test "a tap on its way: the buttons wait where they are" <|

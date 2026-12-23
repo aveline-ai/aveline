@@ -1242,9 +1242,12 @@ tap's message is no row at all: the card's stamp says it.
 | checking, ten minutes on (`Archive.staleMs`, by the page's clock, which ticks every 30 s) | "No agent has answered for 10 minutes; this fills in when one does."; Archive without a summary, Cancel |
 | ready | "Archive this thread?", the summary, each question a chip, the releases as links; **Archive** (the wide button), Not yet |
 | not ready | "Not ready to archive yet", what is open, a warning mark on each; **Keep open** (the wide button), Archive anyway |
-| archived | where the summary now is ("at the top of this thread"), and the stamp: who archived, a person, and when |
-| kept, cancelled, withdrawn | what it said, and a quiet stamp: "Kept open by", "Cancelled by", "Closed: the thread was archived", "Withdrawn" |
+| archived | "Thread archived", where the summary now is ("at the top of this thread"), and the stamp: who archived, a person, and when |
+| kept, cancelled, withdrawn | "Kept open", "Archive request cancelled" ("Archive request closed" when the bar's button closed it), "Archive card withdrawn"; what it said, and a quiet stamp: "Kept open by", "Cancelled by", "Closed: the thread was archived", "Withdrawn" |
 | a state this client does not know | no card: the message's words |
+
+The title follows the state (`Archive.titleOf`): a live card asks, and a
+closed one says what became of it, never the question it once asked.
 
 The wide button is the safe one where the agent says the thread is not
 ready. Archive's buttons are drawn for whoever may archive the thread

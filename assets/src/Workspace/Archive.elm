@@ -22,6 +22,7 @@ module Workspace.Archive exposing
     , questionsOf
     , saving
     , staleMs
+    , titleOf
     , writtenAt
     )
 
@@ -223,6 +224,44 @@ type alias ViewConfig msg =
     }
 
 
+{-| The card's title: what it asks while it is live, and what became of
+it once it is closed. A closed card never still asks.
+-}
+titleOf : Phase -> W.ArchiveCard -> String
+titleOf state card =
+    case state of
+        Checking ->
+            "Checking whether this thread is ready to archive"
+
+        Stale ->
+            "Checking whether this thread is ready to archive"
+
+        Ready ->
+            "Archive this thread?"
+
+        NotReady ->
+            "Not ready to archive yet"
+
+        Archived ->
+            "Thread archived"
+
+        Kept ->
+            "Kept open"
+
+        Cancelled ->
+            if card.answeredBy == Nothing then
+                "Archive request closed"
+
+            else
+                "Archive request cancelled"
+
+        Withdrawn ->
+            "Archive card withdrawn"
+
+        Other ->
+            "Archive"
+
+
 {-| The card. Its buttons keep their place while a tap is on its way.
 -}
 cardView : ViewConfig msg -> W.ArchiveCard -> Html msg
@@ -267,25 +306,7 @@ cardView config card =
                 filled
 
         title =
-            case state of
-                Checking ->
-                    "Checking whether this thread is ready to archive"
-
-                Stale ->
-                    "Checking whether this thread is ready to archive"
-
-                NotReady ->
-                    "Not ready to archive yet"
-
-                Cancelled ->
-                    "Checking whether this thread is ready to archive"
-
-                _ ->
-                    if card.open /= [] then
-                        "Not ready to archive yet"
-
-                    else
-                        "Archive this thread?"
+            titleOf state card
 
         body =
             case state of
