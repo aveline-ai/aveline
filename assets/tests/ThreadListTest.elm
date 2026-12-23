@@ -144,7 +144,80 @@ suite =
                         ()
             ]
         , describe "the search box"
-            [ test "typed: a pause is asked for the newest words alone" <|
+            [ test "a phrase typed is one search; typed slowly, at most one a gap, and never the server's sixty a minute" <|
+                \_ ->
+                    let
+                        -- What the page does with the box, in ms: a key at each time,
+                        -- its pause's end, a gap's end. The searches sent, by time.
+                        run keys =
+                            let
+                                events =
+                                    List.concatMap (\at -> [ ( at, 0, Key at ) ]) keys
+
+                                go queue find n sent =
+                                    case List.sortBy (\( at, order, _ ) -> ( at, order )) queue of
+                                        [] ->
+                                            List.reverse sent
+
+                                        ( at, _, event ) :: rest ->
+                                            case event of
+                                                Key _ ->
+                                                    let
+                                                        next =
+                                                            TL.typed (String.repeat (n + 1) "a") find
+                                                    in
+                                                    go (( at + TL.pause, 1, Settled next.asked ) :: rest) next (n + 1) sent
+
+                                                Settled asked ->
+                                                    thenSend at rest n sent (TL.settled asked find)
+
+                                                Cooled ->
+                                                    thenSend at rest n sent (TL.cooled find)
+
+                                thenSend at rest n sent ( find, send ) =
+                                    if send then
+                                        go (( at + TL.gap, 2, Cooled ) :: rest) find n (( at, find.words ) :: sent)
+
+                                    else
+                                        go rest find n sent
+                            in
+                            go events TL.idle 0 []
+
+                        every ms count =
+                            List.map (\i -> i * ms) (List.range 1 count)
+                    in
+                    Expect.all
+                        [ -- Twenty-two keys, 120 ms apart: one search, of all of it.
+                          \_ -> run (every 120 22) |> Expect.equal [ ( 22 * 120 + TL.pause, String.repeat 22 "a" ) ]
+
+                        -- A key every 501 ms for over three minutes: each pause ends, but the gap holds any one minute to 55.
+                        , \_ -> run (every 501 400) |> List.map Tuple.first |> busiestMinute |> Expect.atMost 55
+                        , \_ -> run (every 501 120) |> List.map Tuple.first |> gaps |> List.minimum |> Maybe.withDefault 0 |> Expect.atLeast TL.gap
+
+                        -- And the last search sent is of the last words typed.
+                        , \_ -> run (every 501 120) |> List.reverse |> List.head |> Maybe.map Tuple.second |> Expect.equal (Just (String.repeat 120 "a"))
+                        , \_ -> run (every 700 5) |> List.reverse |> List.head |> Maybe.map Tuple.second |> Expect.equal (Just (String.repeat 5 "a"))
+                        , \_ -> (60000 // TL.gap) |> Expect.lessThan 60
+                        ]
+                        ()
+            , test "a view picked while the box cools: the next search still waits its gap" <|
+                \_ ->
+                    let
+                        ( sent, first ) =
+                            TL.settled 1 (TL.typed "card" TL.idle)
+
+                        again =
+                            TL.typed "pin" (TL.cleared sent)
+                    in
+                    Expect.all
+                        [ \_ -> first |> Expect.equal True
+                        , \_ -> TL.searching (TL.cleared sent) |> Expect.equal False
+                        , \_ -> TL.settled again.asked again |> Tuple.second |> Expect.equal False
+                        , \_ -> TL.settled again.asked again |> Tuple.first |> TL.cooled |> Tuple.second |> Expect.equal True
+                        , \_ -> TL.cooled (TL.cleared sent) |> Expect.equal ( { idle_ | asked = 2 }, False )
+                        ]
+                        ()
+            , test "typed: a pause is asked for the newest words alone" <|
                 \_ ->
                     let
                         one =
@@ -157,10 +230,11 @@ suite =
                         [ \_ -> TL.searching TL.idle |> Expect.equal False
                         , \_ -> TL.searching one |> Expect.equal True
                         , \_ -> one.waiting |> Expect.equal True
-                        , \_ -> TL.settled one.asked two |> Expect.equal False
-                        , \_ -> TL.settled two.asked two |> Expect.equal True
+                        , \_ -> TL.settled one.asked two |> Expect.equal ( two, False )
+                        , \_ -> TL.settled two.asked two |> Tuple.second |> Expect.equal True
                         , \_ -> TL.searching (TL.typed "   " TL.idle) |> Expect.equal False
-                        , \_ -> TL.settled 1 (TL.typed "   " TL.idle) |> Expect.equal False
+                        , \_ -> TL.settled 1 (TL.typed "   " TL.idle) |> Tuple.second |> Expect.equal False
+                        , \_ -> TL.pause |> Expect.equal 500
                         ]
                         ()
             , test "an answer to older words is dropped; the newest lands; the last one stays while the next comes" <|
@@ -207,7 +281,7 @@ suite =
                 \_ ->
                     let
                         said f =
-                            TL.note { words = "card", asked = 1, waiting = False, shown = f }
+                            TL.note { words = "card", asked = 1, waiting = False, shown = f, cooling = False, held = False }
                     in
                     Expect.all
                         [ \_ -> said (Got (finding [])) |> Expect.equal "No threads match."
@@ -518,3 +592,29 @@ suite =
                             ]
             ]
         ]
+
+
+type Event
+    = Key Int
+    | Settled Int
+    | Cooled
+
+
+{-| The most searches sent in any one minute.
+-}
+busiestMinute : List Int -> Int
+busiestMinute times =
+    times
+        |> List.map (\from -> List.length (List.filter (\t -> t >= from && t < from + 60000) times))
+        |> List.maximum
+        |> Maybe.withDefault 0
+
+
+gaps : List Int -> List Int
+gaps times =
+    List.map2 (\a b -> b - a) times (List.drop 1 times)
+
+
+idle_ : TL.Find
+idle_ =
+    TL.idle

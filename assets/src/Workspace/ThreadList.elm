@@ -5,8 +5,11 @@ module Workspace.ThreadList exposing
     , Shown(..)
     , View(..)
     , buttonId
+    , cleared
+    , cooled
     , day
     , foundRow
+    , gap
     , idle
     , keeps
     , key
@@ -262,12 +265,22 @@ type alias Find =
     , asked : Int
     , waiting : Bool
     , shown : Shown
+    , cooling : Bool
+    , held : Bool
     }
 
 
 idle : Find
 idle =
-    { words = "", asked = 0, waiting = False, shown = Nothing_ }
+    { words = "", asked = 0, waiting = False, shown = Nothing_, cooling = False, held = False }
+
+
+{-| The box emptied by the page (a view picked): no search, but a search
+sent a moment ago still counts against the next (`gap`).
+-}
+cleared : Find -> Find
+cleared find =
+    { idle | asked = find.asked + 1, cooling = find.cooling }
 
 
 {-| Whether the list is a search's: there are words in the box.
@@ -277,11 +290,21 @@ searching find =
     String.trim find.words /= ""
 
 
-{-| How long after the last key the search is asked, in ms: Docs' pause.
+{-| How long after the last key the search is asked, in ms: Docs' pause
+(`DocsPane.searchPause`), so a phrase typed is one search, not one a key.
 -}
 pause : Int
 pause =
-    250
+    500
+
+
+{-| The least time between two searches sent, in ms. Someone typing a key
+every 501 ms would otherwise send two a second; with this the box sends
+at most 54 a minute, under the server's 60, however it is typed in.
+-}
+gap : Int
+gap =
+    1100
 
 
 {-| The box as typed. Emptied, the list is the view's again.
@@ -289,18 +312,39 @@ pause =
 typed : String -> Find -> Find
 typed words find =
     if String.trim words == "" then
-        { words = words, asked = find.asked + 1, waiting = False, shown = Nothing_ }
+        { find | words = words, asked = find.asked + 1, waiting = False, shown = Nothing_, held = False }
 
     else
         { find | words = words, asked = find.asked + 1, waiting = True }
 
 
-{-| Whether a pause that began at `asked` is still the newest: then the
-search is sent.
+{-| A pause that began at `asked` has ended. When it is still the newest
+(nothing was typed since) the search is sent, and the box cools for
+`gap`; while it cools the search is held, and `cooled` sends it. The
+Bool: whether to send now (and start the cooling).
 -}
-settled : Int -> Find -> Bool
+settled : Int -> Find -> ( Find, Bool )
 settled asked find =
-    asked == find.asked && searching find
+    if asked /= find.asked || not (searching find) then
+        ( find, False )
+
+    else if find.cooling then
+        ( { find | held = True }, False )
+
+    else
+        ( { find | cooling = True, held = False }, True )
+
+
+{-| The gap after a search has passed: one held meanwhile is sent now (the
+words as they are), and the box cools again.
+-}
+cooled : Find -> ( Find, Bool )
+cooled find =
+    if find.held && searching find then
+        ( { find | held = False, cooling = True }, True )
+
+    else
+        ( { find | held = False, cooling = False }, False )
 
 
 {-| An answer to the words as they were at `asked`.
