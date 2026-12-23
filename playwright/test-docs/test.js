@@ -251,6 +251,33 @@ async function run(browser, width) {
   check((await owner.page.textContent(".av-ref-doc")).includes("Tile sizes"), "a #doc: reference is a chip with the doc's title");
   await shoot(owner.page, `${tag}-06-doc-in-chat`);
 
+  // The agent's searches for this thread (docs/client.md, "An agent's
+  // searches"): each appears while the person watches, as a quiet line
+  // and no message; a second folds into the first; the fold opens by
+  // the keyboard; a reload reads them back.
+  const unreadBefore = await owner.page.locator(".av-item.is-unread").count();
+  const said = await owner.page.locator(".av-msg").count();
+  await agent("GET", `/docs?q=tiles&thread_id=${threadId}`);
+  await owner.page.waitForSelector(".av-search-line");
+  const one = await owner.page.textContent(".av-search-line");
+  check(/searched docs for “tiles” · \d+ found/.test(one), `an agent's search with the thread is a quiet line as it happens: ${one}`);
+  await agent("GET", `/doc-questions?q=nothing-such-here&thread_id=${threadId}`);
+  await owner.page.waitForSelector("button.av-search-line-btn");
+  check((await owner.page.locator(".av-search-line").count()) === 1, "the next search folds into the same line");
+  check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 2 times: tiles, nothing-such-here"), "the fold says how many times and for what");
+  check((await owner.page.locator(".av-msg").count()) === said && (await owner.page.locator(".av-item.is-unread").count()) === unreadBefore, "a search is no message: none added, nothing unread");
+  await agent("GET", `/docs?q=tiles`);
+  await owner.page.focus("button.av-search-line-btn");
+  await owner.page.keyboard.press("Enter");
+  await owner.page.waitForSelector(".av-search-steps");
+  check((await owner.page.locator(".av-search-step").count()) === 2, "Enter opens the fold: one row a search; a search without the thread is no row");
+  check((await owner.page.locator(".av-search-step.is-none").count()) === 1, "the search that found nothing is dimmed");
+  check((await owner.page.locator(".av-search-line a").count()) === 0, "no link to a Search Desk the page does not have yet");
+  await shoot(owner.page, `${tag}-06b-agent-searches`);
+  await owner.page.reload();
+  await owner.page.waitForSelector("button.av-search-line-btn");
+  check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 2 times"), "read again, the searches are still the thread's");
+
   // A tag with a position, a view, the view as a board.
   await papi(owner, "POST", `/papi/workspaces/${wa.slug}/doc-tags`, { slug: "status:draft", description: "Being written", position: 2 });
   await papi(owner, "POST", `/papi/workspaces/${wa.slug}/doc-tags`, { slug: "status:done", description: "Settled", position: 1 });

@@ -35,7 +35,7 @@ card id body =
 
 opened : String -> W.Thread -> List W.Message -> W.ThreadPage
 opened role t messages =
-    { role = role, me = "sam", thread = t, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }
+    { role = role, me = "sam", thread = t, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }
 
 
 step : Msg -> Model -> Model

@@ -133,6 +133,8 @@ defmodule AvelineWeb.Router do
     post "/threads/:id/title", ChatController, :rename
     post "/threads/:id/archive", ChatController, :archive
     post "/threads/:id/unarchive", ChatController, :unarchive
+    # One agent's search, as its thread shows it (docs/api.md, "An agent's searches in a thread").
+    get "/agent-searches/:id", ChatController, :agent_search
     post "/threads/:id/read", ChatController, :read
     post "/threads/:id/forms/:form_id/answer", ChatController, :answer_form
     post "/threads/:id/archive-card", ChatController, :archive_ask

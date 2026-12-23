@@ -116,7 +116,8 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`archived`: absent, the open threads; `1`, the archived alone; `all`, both; an archived thread's row carries its `record`, "Finding threads"; `people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
 | `GET /threads?q=&archived=&prefix=` | | a search of the threads: `{threads, matched, count, in}` ("Finding threads") |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
-| `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept) |
+| `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned, search_events, record}` (`record`: "The archive card"; null when nothing was kept; `search_events`: "An agent's searches in a thread") |
+| `GET /agent-searches/:id` | | `{search}`: one agent's search, as its thread shows it ("An agent's searches in a thread") |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
 | `POST /threads/:id/title` | `{title}` | `{thread}` (the thread's maker or an owner) |
 | `POST /threads/:id/archive`, `/unarchive` | | `{}`, `{thread}` (the maker or an owner) |
@@ -378,6 +379,52 @@ by an agent with `thread` adds a quiet line, `doc_events` on
 `GET threads/:id` and `doc_event` pushed on the thread's topic:
 `{id, thread_id, after_id, doc: {slug, title}, change, why, by: {kind,
 name, agent_key_id, for}, changes, at_ms, updated_ms}`.
+
+### An agent's searches in a thread
+
+An agent that searches while it works a thread says which: `thread_id=T`
+on any of its three search doors, `GET agent/threads?q=`, `GET
+agent/docs?q=` and `GET agent/doc-questions?q=`. The search answers
+exactly as it does without it, and is recorded against the thread for
+its people to see: a quiet line where it happened ("The deployer
+searched docs for "zoom" · 1 found"), so a person can see how an answer
+was found. One place does it for the three doors
+(`Aveline.Chat.SearchLines.around/5`, called by their controllers through
+`AvelineWeb.Chat.Reply.search_reply/4`); a door widened later is covered
+by being called through it.
+
+- **Who may.** `T` is a thread the agent may write in, the rule `send`
+  has: the deployer any thread, a builder a thread it owns. Another
+  agent's thread is 403 `not_your_thread`; a thread that is not there
+  (or another workspace's) is the unknown answer; anything that is no id
+  is 422. A refused thread runs no search and records nothing. A
+  person's call ignores `thread_id`.
+- **What is recorded.** Only a search that answered: `q` as the door
+  read it (trimmed, 200 characters at most, cut to the 16 words a search
+  reads), `in` (`threads`, `docs` or `questions`: which door), `found`
+  (the threads' `count`; for the docs and the questions, the rows
+  answered), who, when, and the thread's newest message then
+  (`after_id`). A call with `thread_id` and no `q` (a list) records
+  nothing, and so does a search without `thread_id`.
+- **Bounds.** A thread keeps its newest 100 searches
+  (`Aveline.Chat.SearchLines.Rules.keep/0`): one more drops the oldest,
+  so an agent in a loop cannot fill a thread. The agents' own limits
+  (240 requests a minute, 60 searches) hold as before.
+- **Not a message.** A table of its own (`agent_searches`): nothing
+  that reads `messages` reads it. No unread count moves, no bell rings,
+  the thread keeps its place and its preview in the list, an archive
+  card stays as it was read and the record as written, and no agent
+  receives it: not in `inbox`, not in `GET agent/threads/:id`, and no
+  waiting inbox read is woken.
+- **People read it** with the thread: `search_events` on `GET
+  threads/:id`, each on exactly one page of the thread's messages (those
+  made after a message of the page; before its first too when no older
+  message is left, after its last when no newer one is), oldest first;
+  and `search_event` pushed on the thread's topic alone as it happens.
+  One line: `{id, thread_id, after_id, q, in, found, by: {kind, name,
+  agent_key_id, for}, at_ms}`. `GET agent-searches/:id` answers one as
+  `{search}` (any member; another workspace's is the unknown answer):
+  the Search Desk's banner reads it.
 
 ### Connections and saved queries (docs/queries.md)
 

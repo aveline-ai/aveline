@@ -55,7 +55,7 @@ opened messages =
             [ thread 7 "here" 9000 False, thread 12 "upload-retry-button" 8000 False, thread 15 "dark-mode-contrast" 7000 False ]
     in
     model
-        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "bo", name = "Bo", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = [], record = Nothing }))
+        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "bo", name = "Bo", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
         |> step (GotListing 0 (Ok (listing open)))
         |> step (DraftChanged "#")
         |> step (GotRefThreads (Ok (listing (open ++ [ thread 21 "old-upload-test" 9500 True, thread 3 "Upload sound" 100 False ]))))

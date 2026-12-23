@@ -395,7 +395,10 @@ why and a question, then edited by the deployer through its key with a
 thread (the quiet line in the chat); History's three versions with their
 writers (PERSON and the role then, AGENT and for whom); a search by
 another form of a word finding the question first, marked; a `#doc:`
-chip in a message; tags with positions and a view drawn as a board; a
+chip in a message; the agent's searches for the thread appearing as the
+owner watches (a quiet line, the second folded into it, the fold opened
+by Enter, no message and nothing unread, read back after a reload); tags
+with positions and a view drawn as a board; a
 second workspace seeing none of it. Then the queries: a connection added
 and tested in Settings, to a scratch database `<lane database>_q` it
 makes with psql (named from the lane's, so the guard's refusals hold),

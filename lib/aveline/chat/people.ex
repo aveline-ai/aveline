@@ -236,6 +236,26 @@ defmodule Aveline.Chat.People do
     with {:ok, id} <- Commands.parse_id(raw), do: found(Store.Threads.thread(scope, id))
   end
 
+  @doc """
+  `GET /agent-searches/:id`: `{search}`, one agent's search as its
+  thread shows it (the Search Desk's banner reads it: who searched,
+  when, where, how many it found then).
+  """
+  @spec agent_search_json(Scope.t(), term()) :: answer()
+  def agent_search_json(scope, raw_id) do
+    with {:ok, id} <- Commands.parse_id(raw_id),
+         {:ok, line} <- found(Aveline.Chat.SearchLines.line(scope, id)) do
+      {:ok, ok([{"search", Wire.search_event_json(line)}])}
+    end
+  end
+
+  # The agents' searches a page of a thread's messages covers
+  # (`Aveline.Chat.SearchLines.lines/4`), as people's wire carries them.
+  defp search_events(scope, thread_id, page) do
+    {first, last} = if page == [], do: {nil, nil}, else: {hd(page).id, List.last(page).id}
+    scope |> Aveline.Chat.SearchLines.lines(thread_id, first, last) |> Enum.map(&Wire.search_event_json/1)
+  end
+
   # Load: a message of this workspace by the path's id, else not there.
   defp find_message(scope, raw) do
     with {:ok, id} <- Commands.parse_id(raw), do: found(Store.Messages.message(scope, id))
@@ -281,6 +301,7 @@ defmodule Aveline.Chat.People do
          {"people", people_json(scope)},
          {"reactions", Wire.reaction_kinds_json()},
          {"pinned", Store.Threads.pinned?(scope, user_id, thread.id)},
+         {"search_events", search_events(scope, thread.id, page)},
          # The thread's record (docs/api.md, "The archive card"): null
          # while it was never archived and holds no summary.
          {"record", Wire.record_json(Archive.record(scope, thread.id))}

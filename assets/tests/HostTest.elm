@@ -117,7 +117,7 @@ suite =
                             { id = 7, title = "T", lastMessageMs = 0, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
 
                         ( landed, _, _ ) =
-                            Page.update (GotThread 0 (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
+                            Page.update (GotThread 0 (Ok { role = "member", me = "m1", thread = thread, shortcuts = [], messages = [ card ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing })) model
                     in
                     Page.view landed
                         |> Query.fromHtml

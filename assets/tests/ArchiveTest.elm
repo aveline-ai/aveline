@@ -178,7 +178,7 @@ opened : String -> String -> W.Thread -> List W.Message -> Maybe W.Record -> Pag
 opened role me t messages r =
     Page.init Config.defaults (Route.Thread 7)
         |> Tuple.first
-        |> step (GotThread 0 (Ok { role = role, me = me, thread = t, shortcuts = shortcuts, messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], record = r }))
+        |> step (GotThread 0 (Ok { role = role, me = me, thread = t, shortcuts = shortcuts, messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = r }))
 
 
 heard : String -> E.Value -> Msg
@@ -593,7 +593,7 @@ suite =
                             start |> step (heard "record" (recordJson (Just "olga")))
 
                         stale =
-                            heardLive |> step (GotThread 0 (Ok { role = "owner", me = "olga", thread = { thread | archived = True }, shortcuts = shortcuts, messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Just record }))
+                            heardLive |> step (GotThread 0 (Ok { role = "owner", me = "olga", thread = { thread | archived = True }, shortcuts = shortcuts, messages = [], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Just record }))
 
                         summary model =
                             model.current |> Maybe.andThen .record |> Maybe.andThen .summary

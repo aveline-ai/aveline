@@ -305,7 +305,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // away), so the page hears "joined" every time.
       thread = joinOnce(
         `${topic}:t:${threadId}`,
-        ["message", "card", "status", "thread", "reactions", "typing", "doc_event", "record"],
+        ["message", "card", "status", "thread", "reactions", "typing", "doc_event", "search_event", "record"],
         () => send({ type: "joined", payload: { thread: threadId } }),
       );
     }

@@ -133,7 +133,7 @@ page g =
         ( landed, _, _ ) =
             Page.init Config.defaults (Route.Thread 7)
                 |> Tuple.first
-                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
+                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
     in
     landed
 

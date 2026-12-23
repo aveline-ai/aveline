@@ -300,6 +300,8 @@ lib/aveline/chat/                the Chat (lifted from the Workshop): store (eve
                                  forms/, grids/ and reviews/ (rules + store; a review of a
                                  mock grid), archive/ (rules + store: the archive card and a
                                  thread's record; never an approval), bell/{rules,nudges}, news (every workspace's bell count), limiter, upload_slots,
+                                 search_lines + search_lines/rules (an agent's searches shown in its thread: a table of
+                                 its own, never a message; docs/api.md, "An agent's searches in a thread"),
                                  presence, scope, member
 lib/aveline/cards/rules.ex       the approval card's state machine (pure)
 lib/aveline/queries.ex, queries/ connections and saved queries (lifted from the Workshop): the doors; rules,
@@ -342,6 +344,8 @@ assets/src/Workspace/            a workspace's page, lifted from the Workshop (d
                                  PersonCard (who someone is, under a mouse or pressed in a thread;
                                  PersonHover: when the mouse opens it, pure), Online (who is, pure),
                                  Reading (what of the open thread is read, pure),
+                                 SearchLines (an agent's searches as a thread's quiet lines, the fold; pure),
+                                 SearchAddress (where one opens in the Search Desk),
                                  Skills (the repository's skills, read only), ...
 assets/css/parts/                00-preamble, 01-tokens, 02-base, 03-shell, 04-signin, 05-workspace, 06-pages,
                                  07-person

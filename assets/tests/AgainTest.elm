@@ -34,7 +34,7 @@ said id body =
 
 read : Int -> Bool -> List W.Message -> W.ThreadPage
 read id more messages =
-    { role = "owner", me = "sam", thread = thread id, shortcuts = [], messages = messages, more = more, people = [], reactionKinds = [], docEvents = [], record = Nothing }
+    { role = "owner", me = "sam", thread = thread id, shortcuts = [], messages = messages, more = more, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }
 
 
 old : List Int -> List W.Message
