@@ -1191,6 +1191,8 @@ async function run(browser, ownerWidth, memberWidth) {
 
     // Edit, live to the member's open page.
     await owner.page.click("#av-arch-edit");
+    const sizes = await owner.page.evaluate(() => ["av-arch-summary", "av-arch-questions"].map((id) => parseFloat(getComputedStyle(document.getElementById(id)).fontSize)));
+    check(sizes.every((px) => px >= 16), `the form's fields are 16px or more, so a phone does not zoom on focus (${sizes.join(", ")})`);
     await owner.page.fill("#av-arch-summary", "Bigger tiles: five a row on a phone, eight on a desk. Live in v1.");
     await owner.page.click("#av-arch-save");
     await owner.page.waitForSelector("#av-arch-form", { state: "detached" });

@@ -598,6 +598,9 @@
 .av-arch-edit:hover { text-decoration: underline; }
 .av-arch-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
 .av-arch-form { margin-top: 4px; }
+/* 16px, as the composer's field: an iPhone zooms the page when a field
+   with smaller text takes the focus. */
+.av-arch-form .av-input { font-size: 16px; }
 .av-arch-save { display: flex; gap: 8px; margin-top: 10px; }
 /* Someone else saved while this was being edited: theirs, under the fields. */
 .av-arch-theirs { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--av-line); border-radius: var(--round-lg); background: var(--surface-sunken); }
