@@ -298,6 +298,12 @@ new migration while the old code still serves.
 `test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
 migration. An upgrade is then step 5 again: `bin/deploy`.
 
+An index built `CONCURRENTLY` in a migration (the threads' search's)
+waits for every transaction already open when it starts, so a deploy
+can sit there while one long transaction ends; and a build that is
+interrupted leaves an invalid index, which the next deploy's run of
+that migration drops and builds again.
+
 **Postgres 15 or newer.** The workspace logo's migration
 (`20261217000001_workspace_logos.exs`) uses `ON DELETE SET NULL
 (file_id)`, a column list on a foreign key's action, which Postgres 15

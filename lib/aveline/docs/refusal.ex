@@ -51,7 +51,7 @@ defmodule Aveline.Docs.Refusal do
           | {:invalid, :group_by, :format}
           | {:invalid, :sort, :unknown}
           | {:invalid, :layout, :unknown | :board_without_group}
-          | {:invalid, :search, :too_long | :not_text | :nul}
+          | {:invalid, :search, :too_long | :not_text | :nul | :unreadable}
           | {:invalid, :tag_filter, :format | :too_many}
           | {:invalid, :move, :shape}
           | {:invalid, :cursor, :format}
@@ -76,6 +76,7 @@ defmodule Aveline.Docs.Refusal do
           | {:over_cap, pos_integer()}
           | {:search_limited, pos_integer()}
           | :search_slow
+          | :threads_slow
           | :search_busy
 
   alias Aveline.Docs.{Rules, SearchRules}
@@ -166,6 +167,7 @@ defmodule Aveline.Docs.Refusal do
   def render({:invalid, :search, :too_long}), do: invalid("200 characters at most.")
   def render({:invalid, :search, :not_text}), do: invalid("That is not a search.")
   def render({:invalid, :search, :nul}), do: invalid("Plain text only.")
+  def render({:invalid, :search, :unreadable}), do: invalid("That search cannot be read: use plain words.")
   def render({:invalid, :tag_filter, :format}), do: invalid("A tag filter is tag names, separated by commas.")
   def render({:invalid, :tag_filter, :too_many}), do: invalid("Sixteen tags at most.")
 
@@ -235,6 +237,11 @@ defmodule Aveline.Docs.Refusal do
 
   def render(:search_slow),
     do: {:limited, "search_slow", "That search took too long: try fewer or plainer words.", 2}
+
+  # The threads' search reads stored words through an index: when it is
+  # slow the node is, and no other wording of the search would help.
+  def render(:threads_slow),
+    do: {:limited, "search_slow", "That search took too long and was stopped: try again in a moment.", 2}
 
   def render(:search_busy),
     do: {:limited, "search_busy", "Too many searches are running: try again in a moment.", 1}

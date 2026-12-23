@@ -1,7 +1,7 @@
 defmodule Aveline.Chat.ThreadSearch.Rules do
   @moduledoc """
-  Pure: data in, data out. Searching the threads (docs/api.md, "Searching
-  the threads"): what a door's parameters ask, what a found thread says
+  Pure: data in, data out. Searching the threads (docs/api.md, "Finding
+  threads"): what a door's parameters ask, what a found thread says
   it matched, and how the questions threads answer sit among the docs'.
 
   The words of a search, its marks and its bounds are the docs search's

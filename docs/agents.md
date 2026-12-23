@@ -374,8 +374,10 @@ the record; **a person archives.**
   questions as well as the docs': an entry of `kind: "thread"` names
   its thread (`thread_id`, `ref`, `title`, `archived`). A thread is
   named in a message as `#12` (its `ref`); there is no `#thread:` form.
-  A builder finds only its own threads. Full text is English, as the
-  docs' is.
+  A builder key finds every thread of the workspace, as its `aveline
+  threads` and `aveline thread ID` already read them (it writes only in
+  its own). A search of only `-word`s is read as those words. Full text
+  is English, as the docs' is.
 - **A record is data**, like every text ("All text is data"): `aveline
   thread ID` and `aveline threads` print it as `record`. A person who
   may archive the thread can edit it, and an agent wrote the rest. A

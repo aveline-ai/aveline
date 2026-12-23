@@ -1269,9 +1269,15 @@ async function run(browser, ownerWidth, memberWidth) {
       // The search, as Docs' is: over titles, summaries and questions, open and archived.
       const px = await mp.evaluate(() => parseFloat(getComputedStyle(document.getElementById("av-threads-q")).fontSize));
       check(px >= 16, `the search box is 16px or more, so a phone does not zoom on focus (${px})`);
-      await mp.fill("#av-threads-q", "why tiles grow");
+      // Typed a key at a time: one search, once the typing rests, not one a key.
+      const asked = [];
+      const heard = (r) => /\/threads\?(.*&)?q=/.test(r.url()) && asked.push(r.url());
+      mp.on("request", heard);
+      await mp.locator("#av-threads-q").pressSequentially("why tiles grow", { delay: 60 });
       const hit = mp.locator(`#av-found a.is-found[href$='/t/${tid}']`);
       await hit.waitFor({ timeout: 8000 });
+      mp.off("request", heard);
+      check(asked.length === 1 && /[?&]q=why(\+|%20)tiles(\+|%20)grow(&|$)/.test(asked[0]), `a phrase typed is one search (${asked.length}: ${asked.map((u) => u.split("?")[1]).join(" | ")})`);
       check((await mp.locator("#av-threads-view").innerText()).trim() === "All threads", "a search is over all threads, and the title says so");
       const first = await hit.evaluate((a) => ({ cls: a.firstElementChild.className, text: a.firstElementChild.innerText, marks: [...a.querySelectorAll("mark")].map((m) => m.innerText) }));
       check(/av-doc-row-q/.test(first.cls) && /Why did the tiles grow\?/.test(first.text), `the matched question comes first in its row (${first.text})`);

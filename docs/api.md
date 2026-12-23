@@ -211,7 +211,9 @@ a view return who changed them last (`by`, and a view's `who`). The
 orientation is seeded per workspace on its first read. Search runs with
 the Workshop's limits: 60 a minute a caller, two at a time a node
 (`search_busy`), a 2 s statement timeout (`search_slow`), 200 characters,
-no NUL byte (422).
+no NUL byte (422). A search of nothing but `-word`s is read as those
+words, and a text the database cannot read as a search is a 422 ("That
+search cannot be read: use plain words."): "Finding threads".
 
 **Filtering by tags.** `tag=` takes tags with commas between them,
 sixteen at most. Tags of one scope (the part before the colon) ask for
@@ -689,7 +691,11 @@ lead the open and the `all` list, never the archived one.
 agent/threads?q=` (agents) search each thread's **title** and its
 record's **summary** and **questions**. No message's words are searched,
 so no aside is (an aside is in no summary: "The archive card"). An agent
-searches the threads it hears, as it lists them: a builder its own.
+searches the threads it can list and read, which for a builder key is
+every thread of the workspace, as for the deployer's (a builder writes
+only in its own threads; it reads them all, as `GET agent/threads` and
+`GET agent/threads/:id` already let it): the search opens nothing those
+doors do not.
 
 - `archived=` names the threads searched, as for the list. The page
   always asks for `all`; an agent that names none searches the open
@@ -699,7 +705,16 @@ searches the threads it hears, as it lists them: a builder its own.
 - Postgres full text, English, as the docs' search is: words forgive
   their forms ("pinned" finds "pin"), and its stop words ("how", "do",
   "the") find nothing alone. A thread must hold every word; when none
-  does, any word (`matched: "any"`, else `"all"`).
+  does, any word (`matched: "any"`, else `"all"`). A minus before a
+  word leaves out the threads that hold it, and only narrows a search
+  that has a word to find: a search of nothing but `-word`s is read as
+  those words (it would otherwise list every thread without them), and
+  so is one of nothing but negated phrases (`-"a phrase"`). A run of
+  minuses is one, so `zebra --quokka` leaves quokka out. A minus alone
+  between words is dropped: `zebra - quokka` needs both (it used to
+  mean zebra without quokka; write `zebra -quokka` for that). The docs'
+  search reads its words the same way
+  (`Aveline.Docs.SearchRules.words/2`).
 - Best first, twenty at most, one page: a thread matched in a question,
   then in its title, then in its summary, then one whose words are
   spread over them; within each by rank, then by activity.
@@ -712,15 +727,48 @@ searches the threads it hears, as it lists them: a builder its own.
 
   where parts alternate plain and matched words, starting plain: text,
   never HTML. A long summary is cut to the fragment around its match.
-- Its limits are the docs' search's: 60 a minute a caller (a minute of
-  its own, apart from the docs'; 429 `search_limited` with
-  `retry_after_s`), two at a time a node (`search_busy`), a 2 s statement
-  timeout (`search_slow`), 200 characters, no NUL byte, and some words
-  (422 `validation_failed`).
-- Nothing is stored for it: no column, no index, no migration. The
-  words are read from the workspace's threads and records as it runs
-  (titles are 80 characters, a summary 600, eight questions of 160), in
-  one statement that carries the workspace.
+- Its limits are the docs' search's in size: 60 a minute a caller (a
+  minute of its own, apart from the docs'; 429 `search_limited` with
+  `retry_after_s`), a 2 s statement timeout (429 `search_slow`: "That
+  search took too long and was stopped: try again in a moment.", since
+  no other wording of it would be faster), 200 characters, no NUL byte,
+  and some words (422 `validation_failed`).
+- **Its slots are its own** (`Aveline.Chat.ThreadSearch.Slots`): two at
+  a time a workspace and six a node, apart from the docs' two. A slow
+  search of the threads never makes a docs search wait, and one
+  workspace's searches cannot hold every slot against another's. Past
+  either, after half a second's wait, 429 `search_busy`.
+- **The words are stored** (`thread_search`: one row a thread, `words`
+  a vector of its title, summary and questions with a GIN index, and
+  `questions`, a vector a question). Triggers on `threads` (an insert,
+  a new title) and `thread_records` (an insert, a new summary or
+  questions, a delete) keep the row right on every write, whoever
+  makes it; archiving and unarchiving change no word. A search parses
+  nothing but its own words: it ranks the matching threads in rows of
+  an id and three numbers and reads titles, summaries and questions
+  only for the twenty it answers with. `count` is every thread that
+  matched (the page says "The best 20 of N"); counting them costs
+  nothing more than ranking them does.
+- Measured on a laptop, records at full size (a title of 80 characters,
+  a summary of 600, eight questions of 160), the median of five:
+
+  | threads in the workspace | a rare word | a word in a third of them | words in four of five | no thread has them (both passes) |
+  |---|---|---|---|---|
+  | 5,000 | 1 ms | 25 ms | 47 ms | 1 ms |
+  | 21,000 | 3 ms | 85 ms | 209 ms | 1 ms |
+
+  (before the words were stored: 650 ms at 5,000, and past the two
+  seconds at 21,000). The agent's `doc-questions` over the same
+  threads: 1 ms to 102 ms.
+- **A text the database cannot read as a search** is a 422 ("That
+  search cannot be read: use plain words."), never a 500, here and at
+  the docs' search and `doc-questions` (`Aveline.Docs.Search.bounded/2`).
+  Fifty minuses in a row were one such ("tsquery stack too small").
+  The words' rule above takes out the runs of minuses, the tokens with
+  no word in them and the empty quotes before a term, which are the
+  ways found to nest that deep; it does not parse a search as Postgres
+  does, so a text it lets through that Postgres cannot read is still
+  possible, and is this 422.
 
 **An agent's questions.** `GET agent/doc-questions?q=` merges the
 questions threads answer with the docs', by rank, twenty at most. Each
@@ -728,7 +776,9 @@ entry says its `kind`: `doc` (`{question, parts, kind, slug, title}`)
 or `thread` (`{question, parts, kind, thread_id, ref, title,
 archived}`; `ref` is the thread's reference in a message, `#12`). When
 one side holds every word and the other only some, the one that holds
-every word is the answer. Without `q` the list is the docs' alone, and
+every word is the answer. It runs the docs' search in a docs slot and
+then the threads' in a thread-search slot of the workspace, so either
+being full is 429 `search_busy`. Without `q` the list is the docs' alone, and
 so is the people's door: the page finds threads by their own search.
 
 **Live.** A record rewritten is said to the lobby as an archive is

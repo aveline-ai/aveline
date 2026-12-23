@@ -606,7 +606,7 @@ defmodule Aveline.Chat.AgentDoors do
     with :ok <- People.may_search("agent:#{agent.id}"),
          {:ok, {result, rows, records}} <-
            People.searched(
-             Aveline.Docs.Search.bounded(fn ->
+             Aveline.Chat.ThreadSearch.Slots.bounded(scope, fn ->
                result = Store.ThreadSearch.run(scope, :agent, asked.q, asked.which, prefix: asked.prefix)
                ids = Enum.map(result.found, & &1.thread_id)
                {result, Store.Threads.listed(scope, nil, ids, row_opts(deployer?)), Archive.records(scope, ids)}

@@ -1001,6 +1001,7 @@ type
     | PickListView TL.View
     | FindTyped String
     | FindSettled Int
+    | FindCooled
     | GotFound Int (Result Api.Error W.Finding)
     | InboxTab
     | Unarchive
@@ -1216,7 +1217,7 @@ updatePage msg model =
             let
                 -- A view picked ends a search: the list is the view's.
                 closed =
-                    { model | listMenu = Nothing, find = TL.idle }
+                    { model | listMenu = Nothing, find = TL.cleared model.find }
             in
             if picked == model.listView then
                 ( closed, workspaceFocus TL.buttonId, NoOut )
@@ -1248,11 +1249,10 @@ updatePage msg model =
             )
 
         FindSettled asked ->
-            if TL.settled asked model.find then
-                ( model, W.findThreads model.config (String.trim model.find.words) (GotFound asked), NoOut )
+            sendFound (TL.settled asked model.find) model
 
-            else
-                ( model, Cmd.none, NoOut )
+        FindCooled ->
+            sendFound (TL.cooled model.find) model
 
         GotFound asked answer ->
             ( { model | find = TL.landed asked (Result.mapError Api.errorMessage answer) model.find }, Cmd.none, NoOut )
@@ -2833,6 +2833,25 @@ backInList model =
 
         TL.Archived ->
             ( model, Cmd.none, NoOut )
+
+
+{-| The search box after a pause or a gap (`TL.settled`, `TL.cooled`):
+when it says to, the words as they are go to the server, and the gap
+before the next begins.
+-}
+sendFound : ( TL.Find, Bool ) -> Model -> ( Model, Cmd Msg, Out )
+sendFound ( find, now ) model =
+    ( { model | find = find }
+    , if now then
+        Cmd.batch
+            [ W.findThreads model.config (String.trim find.words) (GotFound find.asked)
+            , Task.perform (\_ -> FindCooled) (Process.sleep (toFloat TL.gap))
+            ]
+
+      else
+        Cmd.none
+    , NoOut
+    )
 
 
 {-| A thread archived (or its record rewritten): where archived ones

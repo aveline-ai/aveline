@@ -210,6 +210,7 @@ defmodule Aveline.Docs do
   defp searched({:ok, value}), do: {:ok, value}
   defp searched({:error, :slow}), do: {:error, :search_slow}
   defp searched({:error, :busy}), do: {:error, :search_busy}
+  defp searched({:error, :unreadable}), do: {:error, {:invalid, :search, :unreadable}}
 
   # A view's or a board's statements with a search: bounded as a search
   # is (a slot, one transaction, the statement timeout, one budget for
@@ -272,8 +273,10 @@ defmodule Aveline.Docs do
   # by how well each matches (`ThreadSearch.Rules.merge/3`); only threads
   # it may read. A person's Docs page asks for the docs' alone.
   defp with_threads(scope, {:agent, _}, q, prefix, docs) do
-    with {:ok, threads} <- searched(Search.bounded(fn -> ChatStore.ThreadSearch.questions(scope, q, prefix) end)) do
-      {:ok, Aveline.Chat.ThreadSearch.Rules.merge(docs, threads)}
+    case Aveline.Chat.ThreadSearch.Slots.bounded(scope, fn -> ChatStore.ThreadSearch.questions(scope, q, prefix) end) do
+      {:ok, threads} -> {:ok, Aveline.Chat.ThreadSearch.Rules.merge(docs, threads)}
+      {:error, :slow} -> {:error, :threads_slow}
+      other -> searched(other)
     end
   end
 

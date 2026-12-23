@@ -2,7 +2,7 @@ defmodule Aveline.DocsSearchBoundTest do
   @moduledoc """
   A search that runs out of its time is `{:error, :slow}` (the door's 429
   `search_slow`), never a 500: the statement timeout (2 s) inside
-  `Aveline.Docs.Search.bounded/1`. Replaces the Workshop's test that
+  `Aveline.Docs.Search.bounded/2`. Replaces the Workshop's test that
   lowered `search_timeout_ms` (no such config in v2).
   """
   use Aveline.DataCase, async: false
