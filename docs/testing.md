@@ -95,8 +95,13 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   every piece alive and are too slow over all, cut with the 408 and the
   slot given back; and one account with two uploads held and a key it
   minted refused a third, while another account's upload is answered.
+  A body with no length in chunks of a byte, at five doors: each ended
+  at the clock, no slot left held, nothing logged; the same drip over
+  HTTP/2 (curl): the 408; a head that declares more than its door reads:
+  refused at once.
   `test/aveline_web/body_clock_test.exs`: the clock itself, on an
-  adapter of the test's.
+  adapter of the test's, and a read that never comes back: its process
+  ended at the clock, and the upload slot it held given back.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's

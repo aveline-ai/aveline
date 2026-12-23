@@ -739,6 +739,53 @@ suite =
                         , \_ -> Expect.equal [ False ] (List.map .failed (step (Retry ref) failed).pending)
                         ]
                         ()
+            , test "a send the server is too busy to read goes again by itself three times, then says so with Retry" <|
+                \_ ->
+                    let
+                        sent =
+                            opened "owner" [] |> step (DraftChanged "a picture") |> step (Composed True)
+
+                        ref =
+                            sent.pending |> List.map .ref |> List.head |> Maybe.withDefault ""
+
+                        busy =
+                            Sent ref (Err (Api.ApiError { code = "upload_busy", message = "One upload at a time. Try again in a moment." }))
+
+                        state m =
+                            List.map (\p -> ( p.failed, p.tries )) m.pending
+
+                        thrice =
+                            sent |> step busy |> step (Resend ref) |> step busy |> step (Resend ref) |> step busy |> step (Resend ref)
+
+                        fourth =
+                            thrice |> step busy
+                    in
+                    Expect.all
+                        [ \_ -> Expect.equal [ ( False, 1 ) ] (state (step busy sent))
+                        , \_ -> Expect.equal Nothing (step busy sent).notice
+                        , \_ -> Expect.equal [ ( False, 3 ) ] (state thrice)
+                        , \_ -> Expect.equal [ ( True, 3 ) ] (state fourth)
+                        , \_ -> Expect.equal (Just "One upload at a time. Try again in a moment.") fourth.notice
+                        , \_ ->
+                            Page.view fourth
+                                |> Query.fromHtml
+                                |> Query.find [ class "av-sending" ]
+                                |> Query.has [ text "One upload at a time. Try again in a moment.", text "Retry" ]
+
+                        -- Retry by hand starts the count again.
+                        , \_ -> Expect.equal [ ( False, 0 ) ] (state (step (Retry ref) fourth))
+
+                        -- Any other refusal fails at once, as before.
+                        , \_ ->
+                            sent
+                                |> step (Sent ref (Err (Api.ApiError { code = "rate_limited", message = "That's a lot at once." })))
+                                |> state
+                                |> Expect.equal [ ( True, 0 ) ]
+
+                        -- Discarded while it waited: the resend finds nothing to send.
+                        , \_ -> Expect.equal [] (sent |> step busy |> step (Discard ref) |> step (Resend ref)).pending
+                        ]
+                        ()
             , test "words alone go as JSON (no upload slot); multipart only with images" <|
                 \_ ->
                     Expect.all

@@ -214,15 +214,23 @@ rule) keeps the connection.
   MB, saves from a line of 3 KB a second; nothing is held for more than
   13.5 minutes), 8 KB a second for a body that holds an upload slot (a
   multipart body, a sync of skills: a 657 KB picture gets 142 seconds,
-  the 26 MB a message may be 55 minutes). A length past what the door
-  reads buys no more time than the door's most; a body with no declared
-  length gets the minute. The clock is looked at before every piece, so
-  dripping does not outwait it.
+  the 26 MB a message may be 55 minutes). A body with no declared
+  length (`transfer-encoding: chunked`) gets the minute, whatever its
+  size. The clock is looked at before every piece, so dripping does not
+  outwait it.
 
-Past either it is `408 too_slow` "That took too long to arrive. Try
+A body that says it is longer than its door reads (`content-length`) is
+that door's refusal at once, before any of it is read.
+
+Past either pace it is `408 too_slow` "That took too long to arrive. Try
 again.", in the envelope, with `connection: close`, the upload slot
 given back; a person's photo says its own ("The photo took too long to
-arrive. Try again."). Nothing is logged as an error for it.
+arrive. Try again."). One case gets no answer: a body with no declared
+length sent in chunks so small that no read of it ever ends (a byte
+every few seconds) is ended from outside when the minute is gone, and on
+HTTP/1 the connection closes with it, the slot given back all the same.
+Over HTTP/2 the same sender gets the 408. Nothing is logged as an error
+for any of it.
 
 1.5 MB of JSON holds the longest doc there can be,
 however a client writes it: 100,000 characters, each at most twelve bytes
@@ -1100,7 +1108,7 @@ other text the request sent:
 | `422 sync_too_big` | the body is within 8,000,000 bytes and its JSON takes more memory to decode than a sync may (below, "The caps": no body of skills within the caps does) | A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once. |
 | `400 bad_request` | the body is not a JSON object: not JSON, bytes that are not UTF-8, a content type that is not JSON (`text/plain`, `application/octet-stream`, ...) or no content type, no bytes at all, or JSON that is an array, a string, a number, `true`, `false` or `null` | That is not a request. |
 | `415 unsupported_media_type` | a form or multipart body | Send JSON. |
-| `429 upload_busy` | two syncs or uploads of this key, or of the account that minted it, are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
+| `429 upload_busy` | two syncs or uploads of this key, or of the account that minted it, are already being read on this node, or four uploads are (with `retry-after` and `retry_after_s`, 2 seconds; the page sends again by itself after it, three times at most, docs/client.md) | One upload at a time. Try again in a moment. |
 | `429 rate_limited` | more than 30 syncs a minute from one key (with `retry_after_s`) | That's a lot at once. Try again in a minute. |
 | `422 validation_failed` | `commit` missing or not a full lowercase sha | A commit is its full id: 40 or 64 lowercase hex characters. |
 | `422` | `skills` missing or not a list | Send skills: the list of every skill the checkout holds. |

@@ -80,6 +80,7 @@ import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread)
 import Workspace.Archive as Archive
+import Workspace.Busy as Busy
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
@@ -195,6 +196,9 @@ type alias Pending =
     , urls : List String
     , failed : Bool
     , at : Int
+
+    -- How many times it has gone again by itself (`Workspace.Busy`).
+    , tries : Int
     }
 
 
@@ -948,6 +952,7 @@ type
     | DragOver Bool
     | Sent String (Result Api.Error { message : Message, thread : Thread })
     | Retry String
+    | Resend String
     | Discard String
     | Answer Int Bool
     | Answered Int (Result Api.Error Message)
@@ -1743,8 +1748,30 @@ updatePage msg model =
                 ( landed, workspaceScroll "smooth", NoOut )
 
         Sent ref (Err err) ->
-            case err of
-                Api.ApiError { message } ->
+            let
+                tries =
+                    model.pending |> List.filter (\p -> p.ref == ref) |> List.head |> Maybe.map .tries
+            in
+            case ( err, tries |> Maybe.andThen (\n -> Busy.again { code = Api.errorCode err, tries = n }) ) of
+                -- Too busy to read it just now: it goes again by itself, a few times.
+                ( _, Just wait ) ->
+                    ( { model
+                        | pending =
+                            List.map
+                                (\p ->
+                                    if p.ref == ref then
+                                        { p | tries = p.tries + 1 }
+
+                                    else
+                                        p
+                                )
+                                model.pending
+                      }
+                    , Process.sleep wait |> Task.perform (\_ -> Resend ref)
+                    , NoOut
+                    )
+
+                ( Api.ApiError { message }, Nothing ) ->
                     ( { model
                         | pending =
                             List.map
@@ -1762,7 +1789,7 @@ updatePage msg model =
                     , NoOut
                     )
 
-                _ ->
+                ( _, Nothing ) ->
                     ( { model
                         | pending =
                             List.map
@@ -1779,6 +1806,18 @@ updatePage msg model =
                     , NoOut
                     )
 
+        -- Still on its way (not discarded meanwhile): sent again as it was.
+        Resend ref ->
+            case List.filter (\p -> p.ref == ref && not p.failed) model.pending of
+                p :: _ ->
+                    ( model
+                    , W.post model.config model.selected { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
+                    , NoOut
+                    )
+
+                [] ->
+                    ( model, Cmd.none, NoOut )
+
         Retry ref ->
             case List.filter (\p -> p.ref == ref) model.pending of
                 p :: _ ->
@@ -1787,7 +1826,7 @@ updatePage msg model =
                             List.map
                                 (\q ->
                                     if q.ref == ref then
-                                        { q | failed = False }
+                                        { q | failed = False, tries = 0 }
 
                                     else
                                         q
@@ -3362,7 +3401,7 @@ send words model =
                 "c" ++ String.fromInt model.nextRef ++ "-" ++ String.fromInt (modBy 100000 model.now)
 
             pending =
-                { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now }
+                { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now, tries = 0 }
         in
         ( { model
             | pending = model.pending ++ [ pending ]

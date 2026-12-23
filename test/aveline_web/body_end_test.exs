@@ -386,7 +386,9 @@ defmodule AvelineWeb.BodyEndTest do
     assert status.(api(ctx.ws) <> "/docs", "an agent", "small JSON") == 422
     assert status.(api(ctx.ws) <> "/messages", "an agent", "plain text") == 415
     assert status.(api(ctx.ws) <> "/approvals", "an agent", "a type that is not one") == 415
-    assert status.(papi(ctx.ws) <> "/docs", "a session", "bytes of no kind") == 415
+    assert status.(papi(ctx.ws) <> "/docs", "a session", "plain text") == 415
+    # Longer than the door reads, by its own account: told so before its type is looked at.
+    assert status.(papi(ctx.ws) <> "/docs", "a session", "bytes of no kind") == 413
     assert status.(papi(ctx.ws) <> "/logo", "a session", "plain text") == 415
     assert status.("/papi/workspaces", "a session", "plain text") == 415
   end

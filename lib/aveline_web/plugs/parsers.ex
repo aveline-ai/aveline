@@ -17,7 +17,6 @@ defmodule AvelineWeb.Plugs.Parsers do
 
   @behaviour Plug
 
-  alias AvelineWeb.BodyClock
   alias AvelineWeb.BodyLimits
   alias AvelineWeb.Plugs.ChatBody
 
@@ -27,22 +26,19 @@ defmodule AvelineWeb.Plugs.Parsers do
   @impl true
   def call(conn, opts) do
     cond do
-      behind_a_door?(conn) -> conn
-      raw?(conn) -> Plug.Parsers.call(conn, opts)
-      true -> conn |> clocked() |> Plug.Parsers.call(opts) |> BodyClock.stop() |> ChatBody.read_or_not_json()
+      behind_a_door?(conn) ->
+        conn
+
+      raw?(conn) ->
+        Plug.Parsers.call(conn, opts)
+
+      true ->
+        conn
+        |> Plug.Conn.put_private(:chat_files, :outside)
+        |> ChatBody.read(opts, BodyLimits.outside_bytes(), BodyLimits.json_floor())
+        |> ChatBody.read_or_not_json()
     end
-  rescue
-    e in Plug.Parsers.RequestTooLargeError ->
-      conn |> Plug.Conn.put_private(:chat_files, :outside) |> ChatBody.too_large(e)
-
-    e in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
-      if ChatBody.too_slow?(e), do: ChatBody.too_slow(conn), else: ChatBody.unreadable(conn)
-
-    e in [Bandit.HTTPError, BodyClock.TooSlow] ->
-      if ChatBody.too_slow?(e), do: ChatBody.too_slow(conn), else: reraise(e, __STACKTRACE__)
   end
-
-  defp clocked(conn), do: BodyClock.start(conn, BodyLimits.outside_bytes(), BodyLimits.json_floor())
 
   @doc "Whether the request's body waits for a workspace's door."
   @spec behind_a_door?(Plug.Conn.t()) :: boolean()

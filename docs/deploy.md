@@ -334,9 +334,10 @@ hold bodies back, they arrive fast and none of this is reached.
 
 What a slow sender can cost, at the worst:
 
-- **signed out**: a body under `/papi` outside a workspace is 64 KB at
-  most and has 92 seconds at most, so a connection that only drips
-  holds 64 KB for a minute and a half;
+- **signed out**: a body under `/papi` outside a workspace that says it
+  is over 64 KB is refused before any of it is read; one within that has
+  92 seconds at most, and one that says no length a minute, so a
+  connection that only drips holds 64 KB for a minute and a half;
 - **uploads**: at most four are read at once on a machine, two for one
   account, and a key counts as the account that minted it, in whatever
   workspace: one person with every key they minted holds two, half.

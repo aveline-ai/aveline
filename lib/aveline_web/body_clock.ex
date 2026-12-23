@@ -13,9 +13,92 @@ defmodule AvelineWeb.BodyClock do
   comes: a sender that drips to keep each piece alive is cut between two
   of them.
 
+  One kind of read does not come back to be looked at: a body sent
+  without its length in small chunks. The server times each chunk, not
+  the piece, so a one-byte chunk every few seconds keeps a single read
+  going for as long as the sender likes. So `run/3` also sets a watch, a
+  process of its own that waits for the clock (and `grace_ms/0` more, so
+  that the clock's own answer comes first where it can). If the reading
+  is not done by then, the watch ends it from outside:
+
+    * on HTTP/1 over a plain socket (how a proxy in front reaches the
+      server) it shuts the reading side of the connection. The read in
+      hand ends as if the sender had hung up, and the socket closes with
+      it, so there is no answer: a sender this slow sees the connection
+      end. The request goes on to its refusal all the same (the caller
+      sees the clock has passed), so the upload slot is given back and
+      the files removed as after any answer, and nothing is logged as an
+      error;
+    * anywhere else (TLS ended by the server itself) it kills the
+      request's process: no answer either. The upload slot is held by a
+      monitor on that process (`Aveline.Chat.UploadSlots`), and its
+      files by one of Plug's, so both go with it.
+
+  Over HTTP/2 the watch is not reached: each frame of the body comes back
+  to the clock, and the answer is the 408.
+
   Only reading is passed on; an answer is never sent through it (the
   parsers do not send, and `stop/1` comes before anything else does).
   """
+
+  @grace_ms 250
+
+  @doc "How long past the clock the watch waits before it ends a read from outside."
+  @spec grace_ms() :: pos_integer()
+  def grace_ms, do: @grace_ms
+
+  @doc """
+  `read` (a function of the connection that reads its body and gives the
+  connection back) under the clock and the watch, until `until`.
+  """
+  @spec run(Plug.Conn.t(), integer(), (Plug.Conn.t() -> Plug.Conn.t())) :: Plug.Conn.t()
+  def run(conn, until, read) do
+    watch = watch(conn, until)
+
+    try do
+      conn |> start(until) |> read.() |> stop()
+    after
+      send(watch, :done)
+    end
+  end
+
+  defp watch(conn, until) do
+    request = self()
+    reading = reading_side(conn)
+
+    spawn(fn ->
+      ref = Process.monitor(request)
+
+      receive do
+        :done -> :ok
+        {:DOWN, ^ref, _, _, _} -> :ok
+      after
+        max(until - now(), 0) + @grace_ms -> cut(reading, request)
+      end
+    end)
+  end
+
+  # The server's own socket, where it is one this process may shut.
+  defp reading_side(%Plug.Conn{adapter: {Bandit.Adapter, %{transport: %Bandit.HTTP1.Socket{socket: %{socket: port}}}}})
+       when is_port(port),
+       do: port
+
+  defp reading_side(_conn), do: nil
+
+  defp cut(nil, request), do: Process.exit(request, :kill)
+
+  defp cut(port, request) do
+    _ = :gen_tcp.shutdown(port, :read)
+    ref = Process.monitor(request)
+
+    # Should the read not end for that either, the process does.
+    receive do
+      :done -> :ok
+      {:DOWN, ^ref, _, _, _} -> :ok
+    after
+      2_000 -> Process.exit(request, :kill)
+    end
+  end
 
   @behaviour Plug.Conn.Adapter
 

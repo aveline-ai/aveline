@@ -1,5 +1,5 @@
 defmodule AvelineWeb.BodyClockTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias AvelineWeb.{BodyClock, BodyLimits}
 
@@ -100,5 +100,42 @@ defmodule AvelineWeb.BodyClockTest do
   test "an answer is never sent with the clock on" do
     assert_raise ArgumentError, fn -> conn("abc") |> BodyClock.start(far()) |> Plug.Conn.send_resp(200, "") end
     assert %Plug.Conn{status: 200} = conn("abc") |> BodyClock.start(far()) |> BodyClock.stop() |> Map.put(:status, 200)
+  end
+
+  # An adapter whose read never comes back, as a body in chunks of a byte does not.
+  defmodule Never do
+    def read_req_body(_state, _opts), do: Process.sleep(:infinity)
+  end
+
+  test "a read that never comes back is ended from outside, and what its process held goes with it" do
+    Process.flag(:trap_exit, true)
+    test = self()
+
+    request =
+      spawn_link(fn ->
+        {:ok, _slot} = Aveline.Chat.UploadSlots.acquire("clock-test:" <> inspect(test))
+        send(test, :reading)
+        never = %{Plug.Test.conn(:post, "/") | adapter: {Never, nil}}
+        BodyClock.run(never, BodyClock.now() + 100, fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end)
+      end)
+
+    assert_receive :reading
+    assert {_, %{} = held} = Aveline.Chat.UploadSlots.held()
+    assert held["clock-test:" <> inspect(test)] == 1
+
+    # No socket of the server's to shut here: the process is ended, at the clock and its grace.
+    assert_receive {:EXIT, ^request, :killed}, 100 + BodyClock.grace_ms() + 500
+    {_, held} = Aveline.Chat.UploadSlots.held()
+    refute Map.has_key?(held, "clock-test:" <> inspect(test))
+  end
+
+  test "a read that is done in time is left alone, and so is its process" do
+    conn = conn("abc")
+
+    assert %Plug.Conn{} =
+             BodyClock.run(conn, BodyClock.now() + 50, fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end)
+
+    Process.sleep(50 + BodyClock.grace_ms() + 100)
+    assert Process.alive?(self())
   end
 end

@@ -181,6 +181,115 @@ defmodule AvelineWeb.SlowBodyTest do
     refute Enum.any?(docs, &(&1["title"] == "Slow over all"))
   end
 
+  test "a body without its length, in chunks of a byte, is ended at the clock: the minute, truly", ctx do
+    Application.put_env(:aveline, :body_clock_ms, 2_000)
+    on_exit(fn -> Application.delete_env(:aveline, :body_clock_ms) end)
+
+    port = ctx.port
+    agent = bearer(ctx.key)
+    session = session(ctx.owner)
+    chunked = [{"transfer-encoding", "chunked"}]
+
+    # A chunk of one byte every half second: each chunk is in time by the
+    # server's count, and the piece they are read into never fills.
+    dripped = fn path, headers ->
+      socket = open(port)
+      began = System.monotonic_time(:millisecond)
+      write(socket, "POST", path, chunked ++ headers, "1\r\n{\r\n")
+
+      {:ok, drip} =
+        Task.start(fn ->
+          Stream.repeatedly(fn -> Process.sleep(500) && :gen_tcp.send(socket, "1\r\n \r\n") end)
+          |> Enum.find(&(&1 != :ok))
+        end)
+
+      got =
+        case answer(socket, 15_000) do
+          {status, headers, body} -> {status, headers["connection"], Jason.decode!(body)["error"]["code"]}
+          other -> other
+        end
+
+      Process.exit(drip, :kill)
+      {got, System.monotonic_time(:millisecond) - began}
+    end
+
+    {got, log} =
+      with_log(fn ->
+        [
+          doc: fn -> dripped.(api(ctx.ws) <> "/docs", @json ++ agent) end,
+          person_doc: fn -> dripped.(papi(ctx.ws) <> "/docs", @json ++ session) end,
+          picture: fn -> dripped.(api(ctx.ws) <> "/messages", @form ++ agent) end,
+          logo: fn -> dripped.(papi(ctx.other_ws) <> "/logo", @form ++ session(ctx.other)) end,
+          outside: fn -> dripped.("/papi/auth/start", @json) end
+        ]
+        |> Enum.map(fn {name, run} -> {name, Task.async(run)} end)
+        |> Map.new(fn {name, task} -> {name, Task.await(task, 30_000)} end)
+      end)
+
+    for {name, {answer, took}} <- got do
+      # No read comes back to be told the time: the connection is ended
+      # from outside, a little past the 2 s, with no answer.
+      assert answer == :closed, inspect(name)
+      assert took in 2_000..3_500, "#{inspect(name)}: #{took} ms"
+    end
+
+    refute log =~ "[error]"
+    wait_until(fn -> Aveline.Chat.UploadSlots.held() == {0, %{}} end)
+  end
+
+  test "the same drip over HTTP/2, where each frame comes back to the clock: the 408", ctx do
+    Application.put_env(:aveline, :body_clock_ms, 2_000)
+    on_exit(fn -> Application.delete_env(:aveline, :body_clock_ms) end)
+
+    # curl, sending a byte every half second for 8 s with no length.
+    drip = "(printf '{'; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do sleep 0.5; printf ' '; done)"
+
+    curl =
+      drip <>
+        " | curl -s -m 12 --http2-prior-knowledge -X POST -H 'content-type: application/json' -T - " <>
+        "-w ' %{http_code} %{http_version} %{time_starttransfer}' http://localhost:#{ctx.port}/papi/auth/start"
+
+    {{out, _}, log} = with_log(fn -> System.cmd("sh", ["-c", curl], stderr_to_stdout: true) end)
+
+    told = ~s({"ok":false,"error":{"code":"too_slow","message":"That took too long to arrive. Try again."}} 408 2 )
+    assert String.starts_with?(out, told), out
+    # When the answer began to come (curl goes on sending what it has).
+    {seconds, ""} = out |> String.replace_prefix(told, "") |> Float.parse()
+    assert seconds >= 2.0 and seconds < 4.0, out
+    refute log =~ "[error]"
+  end
+
+  test "a body that says it is longer than its door reads is told at once, unread", ctx do
+    agent = bearer(ctx.key)
+
+    # Only the head is sent: what it says is enough.
+    told = fn path, headers, length ->
+      socket = open(ctx.port)
+      began = System.monotonic_time(:millisecond)
+      write(socket, "POST", path, [{"content-length", length} | headers], "")
+      {status, answer_headers, body} = answer(socket)
+
+      {status, answer_headers["connection"], Jason.decode!(body)["error"]["message"],
+       System.monotonic_time(:millisecond) - began}
+    end
+
+    for {door, path, headers, length, sentence} <- [
+          {"outside a workspace", "/papi/auth/start", @json, 64_001,
+           "That is too much to send at once: 64 KB at most."},
+          {"a doc", api(ctx.ws) <> "/docs", @json ++ agent, 1_500_001, AvelineWeb.BodyLimits.sentence(:json)},
+          {"a message's images", api(ctx.ws) <> "/messages", @form ++ agent, 26_064_001,
+           AvelineWeb.BodyLimits.sentence(:message)},
+          {"a sync", api(ctx.ws) <> "/skills/sync", @json ++ agent, 8_000_001,
+           "A sync is 8 MB at most: send fewer changed skills at once."}
+        ] do
+      assert {status, "close", ^sentence, took} = told.(path, headers, length), door
+      assert status in [413, 422], door
+      assert took < 1_000, "#{door}: #{took} ms"
+    end
+
+    assert Aveline.Chat.UploadSlots.held() == {0, %{}}
+  end
+
   test "one account, with the keys it minted, holds half the node's upload slots and no more", ctx do
     port = ctx.port
     session = session(ctx.owner)

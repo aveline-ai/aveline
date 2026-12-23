@@ -40,12 +40,10 @@ defmodule AvelineWeb.Plugs.ChatBody do
   def call(conn, _opts) do
     cond do
       conn.private[:chat_files] == true ->
-        conn |> parse(parsers(), BodyLimits.field_bytes() + BodyLimits.message_file_bytes()) |> read_or_not_json()
+        conn |> parse(parsers(), most(conn, BodyLimits.message_file_bytes())) |> read_or_not_json()
 
       conn.private[:chat_files] == :logo ->
-        conn
-        |> parse(logo_parsers(), BodyLimits.field_bytes() + Aveline.Workspaces.LogoRules.max_body_bytes())
-        |> read_or_not_json()
+        conn |> parse(logo_parsers(), most(conn, Aveline.Workspaces.LogoRules.max_body_bytes())) |> read_or_not_json()
 
       form?(conn) ->
         # An upload in `body_params` is no JSON field: refused before
@@ -139,21 +137,59 @@ defmodule AvelineWeb.Plugs.ChatBody do
   defp json_only, do: @json_only
   defp skills_parsers, do: @skills_parsers
 
-  # A body that cannot be read is a 400 (its answer gives the upload slot
-  # back and removes its files, `Workshop.Web.Uploads`). Any other
-  # exception would leave the slot held until the connection closed: it is
-  # given back, and the files removed, before the exception goes on.
+  @between_parts 64_000
+
+  # The most a body at a door that takes files may be: a multipart's
+  # fields and files, and the lines between its parts (which neither
+  # length counts); JSON's own length otherwise.
+  defp most(conn, files) do
+    if multipart?(conn), do: BodyLimits.field_bytes() + files + @between_parts, else: BodyLimits.json_bytes()
+  end
+
   defp parse(conn, parsers, most) do
-    conn |> clocked(most) |> Plug.Parsers.call(parsers) |> BodyClock.stop()
+    slot? = conn.private[:chat_upload_slot] != nil
+    read(conn, parsers, most, if(slot?, do: BodyLimits.upload_floor(), else: BodyLimits.json_floor()))
+  end
+
+  @doc """
+  The connection with its body read by `parsers` (`Plug.Parsers.init/1`'s
+  answer), or refused, halted:
+
+    * a body that says it is longer than `most` is the door's 413 at
+      once, unread;
+    * the rest is read under a clock on the whole of it
+      (`AvelineWeb.BodyClock`: a minute and its declared length at
+      `floor` bytes a second), and one that is too slow, by the piece or
+      over all, is the 408 (`too_slow/1`);
+    * a body that cannot be read is a 400, one longer than it said the
+      413 (`too_large/2`).
+
+  Each answer gives the upload slot back and removes its files
+  (`AvelineWeb.Plugs.ChatUploads`). Any other exception would leave the
+  slot held until the connection closed: it is given back, and the files
+  removed, before the exception goes on.
+  """
+  @spec read(Plug.Conn.t(), tuple(), pos_integer(), pos_integer()) :: Plug.Conn.t()
+  def read(conn, parsers, most, floor) do
+    declared = BodyLimits.declared(conn)
+
+    if is_integer(declared) and declared > most,
+      do: too_long(conn),
+      else: read_until(conn, parsers, BodyClock.now() + BodyClock.whole_ms(conn, most, floor))
+  end
+
+  defp read_until(conn, parsers, until) do
+    BodyClock.run(conn, until, &Plug.Parsers.call(&1, parsers))
   rescue
     e in Plug.Parsers.RequestTooLargeError ->
       too_large(conn, e)
 
     e in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
-      if too_slow?(e), do: too_slow(conn), else: unreadable(conn)
+      if too_slow?(e) or late?(until), do: too_slow(conn), else: unreadable(conn)
 
     e ->
-      if too_slow?(e) do
+      # A read the clock's watch ended fails as a sender that hung up would.
+      if too_slow?(e) or late?(until) do
         too_slow(conn)
       else
         AvelineWeb.Plugs.ChatUploads.abandon(conn)
@@ -165,13 +201,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
-  # The clock on the whole body (`AvelineWeb.BodyClock`): a body that
-  # holds an upload slot (multipart, a sync) is held to the faster floor.
-  defp clocked(conn, most) do
-    slot? = conn.private[:chat_upload_slot] != nil
-    floor = if slot?, do: BodyLimits.upload_floor(), else: BodyLimits.json_floor()
-    BodyClock.start(conn, if(slot?, do: most, else: min(most, BodyLimits.json_bytes())), floor)
-  end
+  defp late?(until), do: BodyClock.now() >= until
 
   @doc """
   Whether `e` is the server's own error for a body that did not come in
