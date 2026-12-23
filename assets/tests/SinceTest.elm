@@ -125,6 +125,31 @@ suite =
                                 ()
                 )
                 facts
+        , test "a list's rows are its view's: one written since stays only where the view keeps it" <|
+            \_ ->
+                let
+                    -- Thread 9 was written in after the read was asked (at 0)
+                    -- and the read has not got it: it is held.
+                    since =
+                        Since.start |> Since.ask |> Since.heard [ Since.Written 9 ]
+
+                    held archived =
+                        [ { base | id = 9, archived = archived } ]
+
+                    base =
+                        thread 9
+
+                    ids keep archived =
+                        Since.rows { at = 0, keep = keep, whole = False } since (held archived) [ thread 7 ] |> List.map .id
+                in
+                Expect.all
+                    [ \_ -> ids (TL.keeps TL.Open) False |> Expect.equal [ 7, 9 ]
+                    , \_ -> ids (TL.keeps TL.Open) True |> Expect.equal [ 7 ]
+                    , \_ -> ids (TL.keeps TL.Archived) True |> Expect.equal [ 9 ]
+                    , \_ -> ids (TL.keeps TL.Archived) False |> Expect.equal []
+                    , \_ -> ids (TL.keeps TL.All) True |> Expect.equal [ 7, 9 ]
+                    ]
+                    ()
         , test "demoted: the owner's buttons stay away" <|
             \_ ->
                 let

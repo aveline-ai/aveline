@@ -24,6 +24,11 @@ changed by a pull request.
 1. **The questions first**: `aveline questions --q "the asker's
    words"`. Questions are short and say what the docs claim to answer;
    a hit names its doc. With no `--q` it lists the questions, to skim.
+   A hit of `kind: "thread"` is a question a finished thread answers:
+   read it with `aveline thread ID` (its record first, then the lines),
+   and treat it as what was true when it was archived, not as a doc
+   someone keeps current. `aveline threads --q "..." --all` searches
+   threads' titles, summaries and questions directly.
 2. **Then the docs**: `aveline docs --q "..."` (`--tag status:todo`
    filters). Start with the words the asker used, then the words the
    doc would use (a synonym, the feature's own name, the command).

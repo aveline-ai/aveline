@@ -113,7 +113,8 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 
 | door | body | answer |
 |---|---|---|
-| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
+| `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`archived`: absent, the open threads; `1`, the archived alone; `all`, both; an archived thread's row carries its `record`, "Finding threads"; `people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
+| `GET /threads?q=&archived=&prefix=` | | a search of the threads: `{threads, matched, count, in}` ("Finding threads") |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
 | `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept) |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
@@ -194,7 +195,7 @@ is the unknown answer, as one that names nothing.
 | `POST docs/:doc/move` (people) | `{from, to}` | `{doc}` ("Moving a doc", below); 409 `moved` |
 | `POST docs/:doc/questions` | `{add \| remove, why, base?, thread?}` | `{doc}` |
 | `POST docs/:doc/delete`, `/undelete` | `{why}` | `{doc}` (never the orientation: 409) |
-| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}` |
+| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}`; an agent's search is answered from threads' questions too ("Finding threads") |
 | `GET doc-links` | | `{docs, views, queries}` for the composer's picker (`queries` is `[]` until PR 6) |
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
 | `GET docs-board?view=&q=&tag=&rows=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}`; each column's first 20 docs, or as many as `rows` asks: "A board read again", below |
@@ -671,6 +672,74 @@ know and is sent as those words, a plain message (the agent hears
 prints the new kinds of line as it prints any line.
 
 **Not kept: versions.** A record is one row; an edit overwrites it.
+
+### Finding threads
+
+**The list's three views.** `GET /?archived=` (people) and `GET
+agent/threads?archived=` (agents): absent or any other word, the open
+threads; `1`, the archived ones alone; `all`, both. Each pages by
+`before` as the list always did, newest activity first. In the people's
+list an archived thread's row carries `record` (the thread page's
+shape, "The archive card"), so a list can draw its summary, questions,
+releases and date without reading each thread; an open thread's row has
+none. The agent's rows always carried it; its cards waiting for an owner
+lead the open and the `all` list, never the archived one.
+
+**The search.** `GET /threads?q=` (people; any member) and `GET
+agent/threads?q=` (agents) search each thread's **title** and its
+record's **summary** and **questions**. No message's words are searched,
+so no aside is (an aside is in no summary: "The archive card"). An agent
+searches the threads it hears, as it lists them: a builder its own.
+
+- `archived=` names the threads searched, as for the list. The page
+  always asks for `all`; an agent that names none searches the open
+  threads, as its list is of them.
+- `prefix=1` (the page, as someone types) lets the last word be the
+  start of one.
+- Postgres full text, English, as the docs' search is: words forgive
+  their forms ("pinned" finds "pin"), and its stop words ("how", "do",
+  "the") find nothing alone. A thread must hold every word; when none
+  does, any word (`matched: "any"`, else `"all"`).
+- Best first, twenty at most, one page: a thread matched in a question,
+  then in its title, then in its summary, then one whose words are
+  spread over them; within each by rank, then by activity.
+- The answer: `{threads, matched, count, in}` (`in`: `open`, `archived`
+  or `all`; the agent's also `more: null`). Each thread is its list row
+  and
+
+      matched_in: [question | title | summary],
+      title_parts, summary_parts, matched_questions: [{text, parts}]
+
+  where parts alternate plain and matched words, starting plain: text,
+  never HTML. A long summary is cut to the fragment around its match.
+- Its limits are the docs' search's: 60 a minute a caller (a minute of
+  its own, apart from the docs'; 429 `search_limited` with
+  `retry_after_s`), two at a time a node (`search_busy`), a 2 s statement
+  timeout (`search_slow`), 200 characters, no NUL byte, and some words
+  (422 `validation_failed`).
+- Nothing is stored for it: no column, no index, no migration. The
+  words are read from the workspace's threads and records as it runs
+  (titles are 80 characters, a summary 600, eight questions of 160), in
+  one statement that carries the workspace.
+
+**An agent's questions.** `GET agent/doc-questions?q=` merges the
+questions threads answer with the docs', by rank, twenty at most. Each
+entry says its `kind`: `doc` (`{question, parts, kind, slug, title}`)
+or `thread` (`{question, parts, kind, thread_id, ref, title,
+archived}`; `ref` is the thread's reference in a message, `#12`). When
+one side holds every word and the other only some, the one that holds
+every word is the answer. Without `q` the list is the docs' alone, and
+so is the people's door: the page finds threads by their own search.
+
+**Live.** A record rewritten is said to the lobby as an archive is
+(`archived`, `{thread_id}`), so a list showing archived threads reads
+again; there is no new lobby event, and an older page takes it as it
+always took an archive.
+
+**Old clients.** A page from before this asks `?archived=all` for its
+"Show archived" and is answered as before (the row's `record` is
+ignored). A CLI from before it has no `--q`; one newer than its
+instance is answered with the list and says so (`search_unknown`).
 
 ### Who wrote it (traceability)
 
@@ -1370,7 +1439,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s); the deployer's lines include a request to sync the skills, `kind: skills_sync` ("Skills") |
 | `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
 | `PUT status` | both | `{status}` |
-| `GET threads?before=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`), `{thread, record, messages, more}` |
+| `GET threads?before=&archived=&q=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`; `archived=1\|all`, and with `q` a search: "Finding threads"), `{thread, record, messages, more}` |
 | `POST threads/:id/title` | both | `{thread}` (409 `named` once a person named it) |
 | `GET files/:id` | both | the image (never an aside's) |
 | `POST forms`, `POST forms/:id/withdraw` | both | `{form_id, message}`, `{form_id, state}` |
