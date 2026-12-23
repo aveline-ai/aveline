@@ -1325,7 +1325,12 @@ consistency"). `Workspace.ThreadList` holds the rules and the rows;
   (the lobby's `archived`). The open thread's own record, when the
   thread is on the page, wins over the list's copy.
 - **The search** (`#av-threads-q`, under the head, Docs' box: 16px, so a
-  phone does not zoom). After a pause of 250 ms it asks `GET
+  phone does not zoom). It does not search on every key: once the
+  typing has rested for 500 ms (`ThreadList.pause`, Docs' own pause) it
+  asks once, for the words as they are, and never sooner than 1.1 s
+  after the search before (`ThreadList.gap`: one typed in meanwhile is
+  held and sent when the gap ends), so a phrase is one search and no way
+  of typing reaches the server's sixty a minute. It asks `GET
   threads?q=&archived=all&prefix=1`: every thread, open and archived,
   whatever view was shown, and the title says "All threads" while there
   are words. The answer takes the list's place (`#av-found`): each row
