@@ -147,7 +147,7 @@ defmodule Aveline.Chat.Wire do
   end
 
   @doc """
-  A thread a search found (docs/api.md, "Searching the threads"): its
+  A thread a search found (docs/api.md, "Finding threads"): its
   list row (`listed_json/4`, with its `record`), then where it matched
   (`matched_in`), its title and its summary as parts (`summary_parts`
   null: no summary), and its matched questions, each `{text, parts}`.

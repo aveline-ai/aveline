@@ -1,6 +1,6 @@
 defmodule Aveline.Chat.Store.ThreadSearch do
   @moduledoc """
-  Searching a workspace's threads (docs/api.md, "Searching the threads"):
+  Searching a workspace's threads (docs/api.md, "Finding threads"):
   Postgres full-text search, in English as the docs' is, over each
   thread's title and its record's summary and questions, in THIS
   workspace (every statement carries `workspace_id`). No message's words
@@ -13,11 +13,15 @@ defmodule Aveline.Chat.Store.ThreadSearch do
   them; then Postgres's cover density (a question weighing most, the
   summary least); then the newest activity.
 
-  Nothing is stored for it: a title is 80 characters at most, a summary
-  600 and eight questions 160 each, so a search parses a workspace's
-  threads as it runs (the docs search reads every doc's stored vector the
-  same way: neither uses an index), under the statement timeout a caller
-  sets (`Aveline.Docs.Search.bounded/1`).
+  The words are stored (`thread_search.words`, one row a thread, with a
+  GIN index; triggers keep it right on every write that changes a title,
+  a summary or a question: the migration `ThreadSearch`), so a search
+  parses nothing but its own words: it reads the vectors of the
+  workspace's matching threads, ranks them in rows of a few numbers, and
+  only for the twenty it answers with reads the title, the summary and
+  the questions to mark them. A question weighs A in the vector, the
+  title B, the summary C. Under the statement timeout a caller sets
+  (`Aveline.Chat.ThreadSearch.Slots.bounded/2`).
   """
 
   alias Aveline.Chat.{Scope, Store}
@@ -40,55 +44,55 @@ defmodule Aveline.Chat.Store.ThreadSearch do
   defp activity_sql(:agent), do: "coalesce(seen.at, t.last_message_at)"
   defp activity_sql(:people), do: "t.last_message_at"
 
-  # $7 the most rows.
+  # $7 the most rows. `hits` is narrow on purpose (an id and three
+  # numbers a thread), so ranking and counting every match stays in memory.
   defp search_sql(view, which) do
     """
     WITH #{@shared.qs},
     hits AS (
-      SELECT t.id, t.title, r.summary, r.questions, #{activity_sql(view)} AS activity, v.vq, v.vt, v.vs
-      FROM threads t
+      SELECT s.thread_id AS id, #{activity_sql(view)} AS activity,
+        CASE WHEN f.vq @@ qs.mq THEN 4 WHEN f.vt @@ qs.mq THEN 3 WHEN f.vs @@ qs.mq THEN 2 ELSE 0 END AS tier,
+        ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', s.words, qs.mq) AS rank
+      FROM thread_search s
+      JOIN threads t ON t.workspace_id = s.workspace_id AND t.id = s.thread_id
       #{seen_sql(view)}
-      LEFT JOIN thread_records r ON r.workspace_id = t.workspace_id AND r.thread_id = t.id
       CROSS JOIN qs
-      CROSS JOIN LATERAL (SELECT
-        to_tsvector(qs.cfg, coalesce((SELECT string_agg(x.qq, ' ') FROM jsonb_array_elements_text(r.questions) AS x(qq)), '')) AS vq,
-        to_tsvector(qs.cfg, t.title) AS vt,
-        to_tsvector(qs.cfg, coalesce(r.summary, '')) AS vs
-        OFFSET 0) v
-      WHERE t.workspace_id = $W #{which_sql(which)}
-        AND (v.vq || v.vt || v.vs) @@ qs.mq
+      CROSS JOIN LATERAL (SELECT ts_filter(s.words, '{a}') AS vq, ts_filter(s.words, '{b}') AS vt,
+        ts_filter(s.words, '{c}') AS vs OFFSET 0) f
+      WHERE s.workspace_id = $W #{which_sql(which)}
+        AND s.words @@ qs.mq
     ),
     top AS (
-      SELECT h.*,
-        CASE WHEN h.vq @@ qs.mq THEN 4 WHEN h.vt @@ qs.mq THEN 3 WHEN h.vs @@ qs.mq THEN 2 ELSE 0 END AS tier,
-        ts_rank_cd('{0.1, 0.2, 0.4, 1.0}',
-          setweight(h.vq, 'A') || setweight(h.vt, 'B') || setweight(h.vs, 'C'), qs.mq) AS rank,
-        count(*) OVER () AS matching,
-        h.vq @@ qs.aq AS in_q, h.vt @@ qs.aq AS in_t, h.vs @@ qs.aq AS in_s
-      FROM hits h CROSS JOIN qs
-      ORDER BY tier DESC, rank DESC, h.activity DESC, h.id DESC
+      SELECT h.*, count(*) OVER () AS matching
+      FROM hits h
+      ORDER BY h.tier DESC, h.rank DESC, h.activity DESC, h.id DESC
       LIMIT $7
     )
-    SELECT t.id, t.in_q, t.in_t, t.in_s,
+    SELECT top.id,
+      ts_filter(s.words, '{a}') @@ qs.aq, ts_filter(s.words, '{b}') @@ qs.aq, ts_filter(s.words, '{c}') @@ qs.aq,
       ts_headline(qs.cfg, translate(t.title, #{@shared.private}, ''), qs.aq, 'HighlightAll=true, ' || #{@shared.marks}),
-      t.summary,
-      CASE WHEN NOT t.in_s THEN NULL
-        WHEN char_length(t.summary) <= #{@whole} THEN
-          ts_headline(qs.cfg, translate(t.summary, #{@shared.private}, ''), qs.aq,
+      r.summary,
+      CASE WHEN r.summary IS NULL OR NOT ts_filter(s.words, '{c}') @@ qs.aq THEN NULL
+        WHEN char_length(r.summary) <= #{@whole} THEN
+          ts_headline(qs.cfg, translate(r.summary, #{@shared.private}, ''), qs.aq,
             'HighlightAll=true, ' || #{@shared.marks})
         ELSE
-          ts_headline(qs.cfg, translate(t.summary, #{@shared.private}, ''), qs.aq,
+          ts_headline(qs.cfg, translate(r.summary, #{@shared.private}, ''), qs.aq,
             'MaxFragments=1, MaxWords=24, MinWords=10, ' || #{@shared.marks})
       END,
       ARRAY(
         SELECT ts_headline(qs.cfg, translate(x.qq, #{@shared.private}, ''), qs.aq, 'HighlightAll=true, ' || #{@shared.marks})
-        FROM jsonb_array_elements_text(coalesce(t.questions, '[]'::jsonb)) WITH ORDINALITY AS x(qq, n)
+        FROM jsonb_array_elements_text(coalesce(r.questions, '[]'::jsonb)) WITH ORDINALITY AS x(qq, n)
         WHERE to_tsvector(qs.cfg, x.qq) @@ qs.aq
         ORDER BY (to_tsvector(qs.cfg, x.qq) @@ qs.mq) DESC, x.n
         LIMIT 3),
-      t.matching
-    FROM top t CROSS JOIN qs
-    ORDER BY t.tier DESC, t.rank DESC, t.activity DESC, t.id DESC
+      top.matching
+    FROM top
+    JOIN thread_search s ON s.workspace_id = $W AND s.thread_id = top.id
+    JOIN threads t ON t.workspace_id = s.workspace_id AND t.id = s.thread_id
+    LEFT JOIN thread_records r ON r.workspace_id = t.workspace_id AND r.thread_id = t.id
+    CROSS JOIN qs
+    ORDER BY top.tier DESC, top.rank DESC, top.activity DESC, top.id DESC
     """
   end
 
@@ -97,7 +101,7 @@ defmodule Aveline.Chat.Store.ThreadSearch do
   `%{matched: "all" | "any", count, found: [Rules.Found.t()]}`; `count`,
   every thread the search matches. `view` is `:people`, or `:agent`:
   only the threads the agent may read. `which`: the open ones, the
-  archived, or all. Run it inside `Aveline.Docs.Search.bounded/1`.
+  archived, or all. Run it inside `Aveline.Chat.ThreadSearch.Slots.bounded/2`.
   """
   @spec run(Scope.t(), :people | :agent, String.t(), :open | :archived | :all, keyword()) :: map()
   def run(%Scope{} = scope, view, q, which, opts \\ []) do
@@ -132,24 +136,30 @@ defmodule Aveline.Chat.Store.ThreadSearch do
     }
   end
 
+  # Each question's own stored vector is matched and ranked
+  # (`thread_search.questions`, in the record's order), in the threads
+  # whose words the index says hold the search; the text is read for the
+  # twenty answered with alone. Nothing is parsed but the search.
   @questions_sql """
   WITH #{@shared.qs},
   hit AS (
-    SELECT x.qq, t.id, t.title, t.archived_at IS NOT NULL AS archived, ts_rank_cd(v.v, qs.mq) AS rank,
-      coalesce(seen.at, t.last_message_at) AS activity, x.n
-    FROM threads t
+    SELECT t.id, x.n, ts_rank_cd(x.v, qs.mq) AS rank, coalesce(seen.at, t.last_message_at) AS activity
+    FROM thread_search s
+    JOIN threads t ON t.workspace_id = s.workspace_id AND t.id = s.thread_id
     #{Store.Threads.agent_seen_sql()}
-    JOIN thread_records r ON r.workspace_id = t.workspace_id AND r.thread_id = t.id
     CROSS JOIN qs
-    CROSS JOIN LATERAL jsonb_array_elements_text(r.questions) WITH ORDINALITY AS x(qq, n)
-    CROSS JOIN LATERAL (SELECT to_tsvector(qs.cfg, x.qq) AS v OFFSET 0) v
-    WHERE t.workspace_id = $W AND v.v @@ qs.mq
+    CROSS JOIN LATERAL unnest(s.questions) WITH ORDINALITY AS x(v, n)
+    WHERE s.workspace_id = $W AND s.words @@ qs.aq AND x.v @@ qs.mq
     ORDER BY rank DESC, activity DESC, t.id DESC, x.n
     LIMIT $7
   )
-  SELECT ts_headline(qs.cfg, translate(h.qq, #{@shared.private}, ''), qs.aq, 'HighlightAll=true, ' || #{@shared.marks}),
-    h.id, h.title, h.archived, h.rank::float8
-  FROM hit h CROSS JOIN qs
+  SELECT ts_headline(qs.cfg, translate(r.questions ->> (h.n - 1)::int, #{@shared.private}, ''), qs.aq,
+      'HighlightAll=true, ' || #{@shared.marks}),
+    h.id, t.title, t.archived_at IS NOT NULL, h.rank::float8
+  FROM hit h
+  JOIN threads t ON t.workspace_id = $W AND t.id = h.id
+  JOIN thread_records r ON r.workspace_id = t.workspace_id AND r.thread_id = t.id
+  CROSS JOIN qs
   ORDER BY h.rank DESC, h.activity DESC, h.id DESC, h.n
   """
 
@@ -158,7 +168,7 @@ defmodule Aveline.Chat.Store.ThreadSearch do
   word), best first, `Rules.questions/0` at most, of the threads the
   agent may read, open or archived: `%{matched, questions: [%{question,
   parts, thread_id, title, archived, rank}]}`. Run it inside
-  `Aveline.Docs.Search.bounded/1`.
+  `Aveline.Chat.ThreadSearch.Slots.bounded/2`.
   """
   @spec questions(Scope.t(), String.t(), keyword()) :: map()
   def questions(%Scope{} = scope, q, opts \\ []) do

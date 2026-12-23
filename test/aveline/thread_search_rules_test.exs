@@ -159,4 +159,52 @@ defmodule Aveline.ThreadSearchRulesTest do
     assert Enum.map(Enum.take(qs, 4), & &1.question) == ["d1", "t1", "d2", "t2"]
     assert length(Rules.merge(docs, threads, 3).questions) == 3
   end
+
+  describe "the words a search sends (the docs' rule, which the threads' search shares)" do
+    alias Aveline.Docs.SearchRules
+
+    test "plain words go as typed" do
+      assert SearchRules.words("how do I pin") == %{
+               all: "how do I pin",
+               any: "how or do or i or pin",
+               head: nil,
+               last: nil
+             }
+
+      assert SearchRules.words("\"gate notes\" -draft").all == "\"gate notes\" -draft"
+    end
+
+    test "a minus narrows a search that has a word to find" do
+      assert SearchRules.words("notes -walrus") == %{all: "notes -walrus", any: "notes", head: nil, last: nil}
+    end
+
+    test "a search of only minuses is read as its words" do
+      assert SearchRules.words("-walrus") == %{all: "walrus", any: "walrus", head: nil, last: nil}
+      assert SearchRules.words("-walrus -notes") == %{all: "walrus notes", any: "walrus or notes", head: nil, last: nil}
+      assert SearchRules.words("-wal", prefix: true) == %{all: "wal", any: "wal", head: "", last: "wal"}
+    end
+
+    test "several minuses before a word are one, and a token with no letter, digit or quote is no word" do
+      assert SearchRules.words("notes " <> String.duplicate("-", 60) <> "walrus").all == "notes -walrus"
+      assert SearchRules.words(String.duplicate("-", 60)) == %{all: "", any: "", head: nil, last: nil}
+      assert SearchRules.words(String.duplicate("- ", 40) <> "walrus").all == "walrus"
+      assert SearchRules.words("& | ! walrus ( )").all == "walrus"
+      # Never more minuses in a row than words: sixteen at most.
+      deep = SearchRules.words(Enum.map_join(1..40, " ", fn i -> "---w#{i}" end)).all
+      assert length(String.split(deep)) == SearchRules.max_words()
+      refute deep =~ "--"
+    end
+
+    test "what the database raises on a search's words, and what it raises on ours" do
+      pg = fn code, message -> %Postgrex.Error{postgres: %{code: code, message: message}} end
+      assert Aveline.Docs.Search.unreadable?(pg.(:internal_error, "tsquery stack too small"))
+      assert Aveline.Docs.Search.unreadable?(pg.(:syntax_error, "syntax error in tsquery: \"a b\""))
+      assert Aveline.Docs.Search.unreadable?(pg.(:program_limit_exceeded, "word is too long"))
+      assert Aveline.Docs.Search.unreadable?(pg.(:statement_too_complex, "stack depth limit exceeded"))
+      refute Aveline.Docs.Search.unreadable?(pg.(:internal_error, "something else"))
+      refute Aveline.Docs.Search.unreadable?(pg.(:undefined_column, "column s.nope does not exist"))
+      refute Aveline.Docs.Search.unreadable?(pg.(:query_canceled, "canceling statement due to statement timeout"))
+      refute Aveline.Docs.Search.unreadable?(%RuntimeError{message: "tsquery stack too small"})
+    end
+  end
 end

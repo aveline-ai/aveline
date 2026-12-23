@@ -34,10 +34,29 @@ defmodule Aveline.Docs.SearchRules do
   last word typed but not finished (no space after it, two characters
   or more, outside quotes), `last` is that word, matched as a prefix
   too, and `head` the words before it.
+
+  A minus before a word leaves out what holds it, and only narrows a
+  search that has a word to find: a search of nothing but `-word`s would
+  answer with everything that lacks them, so its minuses are dropped and
+  it is read as those words. Several minuses before a word are one, and
+  a token with no letter, digit or quote in it (`-`, `--`, `&`) is no
+  word at all: the database nests a level for each minus, and past fifty
+  it fails ("tsquery stack too small").
   """
   @spec words(String.t(), keyword()) :: map()
   def words(q, opts \\ []) when is_binary(q) do
-    tokens = q |> String.split(~r/\s+/u, trim: true) |> Enum.take(@max_words)
+    tokens =
+      q
+      |> String.split(~r/\s+/u, trim: true)
+      |> Enum.filter(&String.match?(&1, ~r/[\p{L}\p{N}"]/u))
+      |> Enum.map(&String.replace(&1, ~r/^-+/u, "-"))
+      |> Enum.take(@max_words)
+
+    tokens =
+      if Enum.all?(tokens, &String.starts_with?(&1, "-")),
+        do: Enum.map(tokens, &String.trim_leading(&1, "-")),
+        else: tokens
+
     all = Enum.join(tokens, " ")
 
     any =

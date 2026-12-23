@@ -221,7 +221,7 @@ defmodule Aveline.Docs.Search do
   `matched_questions` (parts) and `snippets` (`%{heading, parts}`);
   `count`, every doc the search matches, past its best #{@results} too.
   """
-  @spec run(Scope.t(), String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, :busy | :slow}
+  @spec run(Scope.t(), String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, :busy | :slow | :unreadable}
   def run(%Scope{} = scope, q, tags, opts \\ []) do
     w = SearchRules.words(q, opts)
     limit = Keyword.get(opts, :limit, @results)
@@ -322,7 +322,7 @@ defmodule Aveline.Docs.Search do
   most #{@questions}: `{:ok, %{matched, questions: [%{parts, question,
   slug, title, rank}]}}`, or `{:error, :slow}`.
   """
-  @spec questions(Scope.t(), String.t(), keyword()) :: {:ok, map()} | {:error, :busy | :slow}
+  @spec questions(Scope.t(), String.t(), keyword()) :: {:ok, map()} | {:error, :busy | :slow | :unreadable}
   def questions(%Scope{} = scope, q, opts \\ []) do
     w = SearchRules.words(q, opts)
 
@@ -376,17 +376,28 @@ defmodule Aveline.Docs.Search do
   # The search proper, bounded.
   defp timed(fun), do: bounded(fun)
 
+  @typedoc """
+  Whose slots a bounded run holds: how one is taken (`{:ok, ref}`, or
+  `:busy` when none is free after a brief wait) and given back.
+  """
+  @type slots :: %{acquire: (-> {:ok, reference()} | :busy), release: (reference() -> term())}
+
+  @doc "The docs search's slots (`Aveline.Docs.SearchSlots`): the node's, two at a time."
+  @spec docs_slots() :: slots()
+  def docs_slots, do: %{acquire: &Aveline.Docs.SearchSlots.acquire/0, release: &Aveline.Docs.SearchSlots.release/1}
+
   @doc """
   Runs `fun` as a search runs (docs/workshop.md, "Searching the docs"):
-  holding one of the node's search slots (`Aveline.Docs.SearchSlots`;
-  none free after a brief wait: `{:error, :busy}`), in one transaction
-  with the statement timeout (`timeout_ms/0`). A statement that runs out
-  of it, or a `deadline!/1` past its budget, is `{:error, :slow}`, never
-  a 500. Else `{:ok, fun's value}`.
+  holding one of `slots` (the docs search's, unless the caller has its
+  own; none free after a brief wait: `{:error, :busy}`), in one
+  transaction with the statement timeout (`timeout_ms/0`). A statement
+  that runs out of it, or a `deadline!/1` past its budget, is `{:error,
+  :slow}`; one the database cannot read as a search (`unreadable?/1`) is
+  `{:error, :unreadable}`: never a 500. Else `{:ok, fun's value}`.
   """
-  @spec bounded((-> term())) :: {:ok, term()} | {:error, :busy | :slow}
-  def bounded(fun) do
-    case Aveline.Docs.SearchSlots.acquire() do
+  @spec bounded((-> term()), slots()) :: {:ok, term()} | {:error, :busy | :slow | :unreadable}
+  def bounded(fun, slots \\ docs_slots()) do
+    case slots.acquire.() do
       :busy ->
         {:error, :busy}
 
@@ -399,22 +410,43 @@ defmodule Aveline.Docs.Search do
               fun.()
             rescue
               e in Postgrex.Error ->
-                if match?(%{postgres: %{code: :query_canceled}}, e),
-                  do: Repo.rollback(:slow),
-                  else: reraise(e, __STACKTRACE__)
+                cond do
+                  match?(%{postgres: %{code: :query_canceled}}, e) -> Repo.rollback(:slow)
+                  unreadable?(e) -> Repo.rollback(:unreadable)
+                  true -> reraise(e, __STACKTRACE__)
+                end
             end
           end)
         after
-          Aveline.Docs.SearchSlots.release(slot)
+          slots.release.(slot)
         end
     end
   end
+
+  @doc """
+  Whether a failed statement failed on the words of the search and not
+  on anything of ours: what Postgres raises when it cannot turn a text
+  into a query. `websearch_to_tsquery` never reports a syntax error, but
+  it nests one level for each `-` before a word, and past its own depth
+  that is "tsquery stack too small" (an internal error, XX000, told by
+  its message alone); the others are the classes a text search's parser
+  and its limits use (a tsquery's syntax, a value past a program limit,
+  the stack's depth). `SearchRules.words/2` already sends none of these;
+  this is the net under it.
+  """
+  @spec unreadable?(Exception.t()) :: boolean()
+  def unreadable?(%Postgrex.Error{postgres: %{code: code, message: message}}) do
+    code in [:syntax_error, :program_limit_exceeded, :statement_too_complex] or
+      (code == :internal_error and is_binary(message) and String.contains?(message, "tsquery stack too small"))
+  end
+
+  def unreadable?(_), do: false
 
   @doc "The monotonic time a bounded run of several statements must end by."
   @spec deadline() :: integer()
   def deadline, do: System.monotonic_time(:millisecond) + timeout_ms()
 
-  @doc "Inside `bounded/1`: past `deadline`, the run ends as `{:error, :slow}`."
+  @doc "Inside `bounded/2`: past `deadline`, the run ends as `{:error, :slow}`."
   @spec deadline!(integer()) :: :ok
   def deadline!(deadline) do
     if System.monotonic_time(:millisecond) > deadline, do: Repo.rollback(:slow), else: :ok

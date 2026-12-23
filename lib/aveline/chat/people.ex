@@ -328,7 +328,7 @@ defmodule Aveline.Chat.People do
          :ok <- may_search("user:" <> user_id),
          {:ok, {result, rows, records}} <-
            searched(
-             Aveline.Docs.Search.bounded(fn ->
+             Aveline.Chat.ThreadSearch.Slots.bounded(scope, fn ->
                result = Store.ThreadSearch.run(scope, :people, asked.q, asked.which, prefix: asked.prefix)
                ids = Enum.map(result.found, & &1.thread_id)
                {result, Store.Threads.listed(scope, user_id, ids, []), Archive.records(scope, ids)}
@@ -357,10 +357,11 @@ defmodule Aveline.Chat.People do
   end
 
   @doc "A bounded search's value, or why it has none, as a refusal."
-  @spec searched({:ok, term()} | {:error, :slow | :busy}) :: {:ok, term()} | {:error, Refusal.t()}
+  @spec searched({:ok, term()} | {:error, :slow | :busy | :unreadable}) :: {:ok, term()} | {:error, Refusal.t()}
   def searched({:ok, value}), do: {:ok, value}
   def searched({:error, :slow}), do: {:error, :search_slow}
   def searched({:error, :busy}), do: {:error, :search_busy}
+  def searched({:error, :unreadable}), do: {:error, {:search, :unreadable}}
 
   @doc """
   The found threads as JSON, in the search's order: each one's list row

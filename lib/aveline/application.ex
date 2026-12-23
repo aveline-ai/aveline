@@ -26,6 +26,8 @@ defmodule Aveline.Application do
         Aveline.Online,
         # How many docs searches this node runs at once.
         Aveline.Docs.SearchSlots,
+        # And how many searches of the threads, a workspace and in all.
+        Aveline.Chat.ThreadSearch.Slots,
         # How many readers' news in every workspace it counts at once.
         Aveline.Chat.News.slots(),
         # Saved queries' runs: the cache, single flight, the cap, the hard stop.
