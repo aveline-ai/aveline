@@ -270,17 +270,28 @@ type alias ArchiveBy =
 
 {-| A thread's record: when it was archived (Nothing: it is open) and by
 whom (Nothing: with the bar's plain button), its summary and the
-questions it answers, who wrote them (`writtenBy`: "person" or "agent"),
-the releases recorded from it and its count of messages.
+questions it answers, who wrote them, the releases recorded from it and
+its count of messages.
 -}
 type alias Record =
     { archivedMs : Maybe Int
     , archivedBy : Maybe ArchiveBy
     , summary : Maybe String
     , questions : List String
-    , writtenBy : Maybe String
+    , written : Maybe Written
     , releases : List String
     , messages : Int
+    }
+
+
+{-| Who wrote a record's summary and questions (`by`: "person" or
+"agent"), and when: `atMs` is what a save of them names, so that one made
+from an older record is refused.
+-}
+type alias Written =
+    { by : String
+    , name : String
+    , atMs : Maybe Int
     }
 
 
@@ -759,7 +770,18 @@ recordDecoder =
         (D.oneOf [ D.field "archived_by" (D.nullable archiveByDecoder), D.succeed Nothing ])
         (D.oneOf [ D.field "summary" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "questions" (D.list D.string), D.succeed [] ])
-        (D.oneOf [ D.at [ "written", "by" ] (D.nullable D.string), D.succeed Nothing ])
+        (D.oneOf
+            [ D.field "written"
+                (D.nullable
+                    (D.map3 Written
+                        (D.field "by" D.string)
+                        (D.oneOf [ D.field "name" D.string, D.succeed "" ])
+                        (D.oneOf [ D.field "at_ms" (D.nullable D.int), D.succeed Nothing ])
+                    )
+                )
+            , D.succeed Nothing
+            ]
+        )
         (D.oneOf [ D.field "releases" (D.list D.string), D.succeed [] ])
         (D.oneOf [ D.field "messages" D.int, D.succeed 0 ])
 
@@ -1136,13 +1158,21 @@ archiveTap config thread tap toMsg =
 
 
 {-| An archived thread's summary and questions, rewritten (its maker or
-an owner; anyone else is told 404).
+an owner; anyone else is told 404), from the record written at `at`.
 -}
-saveRecord : Config -> Int -> { summary : String, questions : List String } -> (Result Api.Error Record -> msg) -> Cmd msg
+saveRecord : Config -> Int -> { summary : String, questions : List String, at : Maybe Int } -> (Result Api.Error Record -> msg) -> Cmd msg
 saveRecord config thread edit toMsg =
     Api.post config
         (config.apiBase ++ "/threads/" ++ String.fromInt thread ++ "/record")
-        (E.object [ ( "summary", E.string edit.summary ), ( "questions", E.list E.string edit.questions ) ])
+        (E.object
+            [ ( "summary", E.string edit.summary )
+            , ( "questions", E.list E.string edit.questions )
+
+            -- When the record this was made from was written: one written
+            -- since is refused (409 `record_changed`).
+            , ( "at", edit.at |> Maybe.map E.int |> Maybe.withDefault E.null )
+            ]
+        )
         (D.field "record" recordDecoder)
         toMsg
 

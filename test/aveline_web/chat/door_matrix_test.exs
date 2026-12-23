@@ -44,7 +44,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     # The archive card: its answer and the record before the ask (the
     # thread's one live card is the side's; a second ask is a 409).
     {"POST", "/threads/:thread/archive-cards/:acard/answer", :member, %{"answer" => "keep", "at" => 0}},
-    {"POST", "/threads/:thread/record", :member, %{"summary" => "s", "questions" => []}},
+    {"POST", "/threads/:thread/record", :member, %{"summary" => "s", "questions" => [], "at" => nil}},
     {"POST", "/threads/:thread/archive-card", :member, %{}},
     {"POST", "/threads/:thread/pin", :member, %{}},
     {"POST", "/threads/:thread/unpin", :member, %{}},

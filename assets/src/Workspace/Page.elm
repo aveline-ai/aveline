@@ -1917,7 +1917,7 @@ updatePage msg model =
 
                     else
                         ( { model | recordEdit = Just { draft | busy = True, error = Nothing } }
-                        , W.saveRecord model.config o.thread.id (Archive.edited draft) (RecordSaved o.thread.id)
+                        , W.saveRecord model.config o.thread.id (Archive.saving draft o.record) (RecordSaved o.thread.id)
                         , NoOut
                         )
 
@@ -1928,7 +1928,21 @@ updatePage msg model =
             ( setRecord threadId (Just record) { model | recordEdit = Nothing }, workspaceFocus "av-arch-edit", NoOut )
 
         RecordSaved _ (Err err) ->
-            ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage err) }) model.recordEdit }, Cmd.none, NoOut )
+            if Api.errorCode err == "record_changed" then
+                -- Someone else saved first. What was typed stays; the
+                -- thread is read again, so theirs is under the fields (if
+                -- it was not heard already), and Save is then made from it.
+                let
+                    since =
+                        Since.ask model.since
+                in
+                ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Nothing }) model.recordEdit, since = since }
+                , refetch { model | since = since }
+                , NoOut
+                )
+
+            else
+                ( { model | recordEdit = Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage err) }) model.recordEdit }, Cmd.none, NoOut )
 
         OpenImage imageId ->
             if Viewer.indexOf imageId (shownImages model) == Nothing then

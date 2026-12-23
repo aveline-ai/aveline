@@ -555,10 +555,13 @@ defmodule Aveline.Chat.People do
   end
 
   @doc """
-  `POST /threads/:id/record {summary, questions}`: an archived thread's
+  `POST /threads/:id/record {summary, questions, at}`: an archived thread's
   summary and questions rewritten by whoever may archive it (its maker,
-  an owner; anyone else: not there). An empty summary is none. 409
-  `not_archived` on an open thread. Said to every open page of the
+  an owner; anyone else: not there). An empty summary is none. `at` is
+  the `written.at_ms` of the record the page drew (null: none written):
+  one written since is 409 `record_changed`, so of two people editing
+  the second to save is told and shown the other's. 409 `not_archived`
+  on an open thread. Said to every open page of the
   thread (`record`). `{record}`.
   """
   @spec record_json(Scope.t(), Member.t(), term(), term()) :: answer()
@@ -573,6 +576,7 @@ defmodule Aveline.Chat.People do
 
   defp edited(:ok), do: :ok
   defp edited({:error, :not_archived}), do: {:error, {:archive, :not_archived}}
+  defp edited({:error, :changed}), do: {:error, {:archive, :record_changed}}
 
   defp answered({:ok, form, said}), do: {:ok, form, said}
   defp answered({:error, :closed}), do: {:error, {:conflict, :answers_closed}}

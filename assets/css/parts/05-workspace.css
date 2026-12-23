@@ -599,6 +599,10 @@
 .av-arch-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
 .av-arch-form { margin-top: 4px; }
 .av-arch-save { display: flex; gap: 8px; margin-top: 10px; }
+/* Someone else saved while this was being edited: theirs, under the fields. */
+.av-arch-theirs { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--av-line); border-radius: var(--round-lg); background: var(--surface-sunken); }
+.av-arch-theirs-say { margin: 0; font-size: var(--fs-sm); font-weight: 700; color: var(--warning-fg); }
+.av-arch-theirs .av-arch-summary { margin-top: 6px; }
 @media (max-width: 600px) { .av-arch-head .av-arch-title { font-size: var(--fs-2xl); } }
 
 /* ---- The jump pill ---- */

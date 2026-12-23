@@ -1269,7 +1269,16 @@ thread, as links; how many messages), the summary as a doc's lead, the
 questions as chips. A thread archived by the bar's button has the title
 and that line alone. **Edit** is there for whoever may archive: the
 summary and the questions, one a line, in place; Save sends once, a
-refusal is said under the fields, and what was typed stays. The record
+refusal is said under the fields, and what was typed stays. **Two
+people editing:** a save names the record it replaces (`at`, its
+`written.at_ms`), and the server refuses one made from a record written
+since. So when someone else saves while the form is open, heard live or
+learnt from that refusal (the thread is then read again), theirs is
+drawn under the fields with who saved it ("olga saved this while you
+were editing. Theirs is below; Save replaces it with yours."), what was
+typed stays, and the next Save is made from theirs: it replaces what
+its writer has seen, never what they have not (`Archive.overtaken`,
+`Archive.saving`). The record
 is heard live (`record`), so an edit or an archive by someone else is on
 every open page of the thread; a read sent before it does not put the
 old one back (`Since.Recorded`).
@@ -1363,7 +1372,7 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 | `GET threads/:id?before=` | a thread (`thread`, `pinned`, `messages`, `more`, `people`, `reactions`, `doc_events`, `record`) |
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}` or multipart with `images[]`; answers `{message, thread}` |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive`, `/pin`, `/unpin`, `/agent` | |
-| `POST threads/:id/archive-card`, `POST threads/:id/archive-cards/:card/answer`, `POST threads/:id/record` | "Archive?" (answers `{message}`); a tap, `{answer: archive \| keep, at}` (answers `{message, answer}`); an archived thread's `{summary, questions}` (answers `{record}`) |
+| `POST threads/:id/archive-card`, `POST threads/:id/archive-cards/:card/answer`, `POST threads/:id/record` | "Archive?" (answers `{message}`); a tap, `{answer: archive \| keep, at}` (answers `{message, answer}`); an archived thread's `{summary, questions, at}` (answers `{record}`) |
 | `POST threads/:id/forms/:form/answer` | `{answers}`; answers `{message, answer}`: the form's own message, answered (read), and the answering one (it arrives on the thread's channel too) |
 | `POST messages/:id/answer` | `{answer: approve \| decline}`; answers `{card}` (the card's message) |
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |

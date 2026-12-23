@@ -1197,6 +1197,23 @@ async function run(browser, ownerWidth, memberWidth) {
     await member.page.waitForFunction(() => /eight on a desk/.test(document.querySelector("#av-arch-head")?.innerText || ""), null, { timeout: 8000 });
     check(true, "an edit of the summary lands live for the member");
 
+    // Two edits at once (the owner's other tab saves while this form is open):
+    // theirs is shown under the fields, what was typed stays, Save then replaces it.
+    await owner.page.click("#av-arch-edit");
+    await owner.page.fill("#av-arch-summary", "Typed in this tab.");
+    const drawn = (await owner.page.request.get(`${base}/papi/workspaces/${wa.slug}/threads/${tid}`).then((r) => r.json())).record.written.at_ms;
+    const elsewhere = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/record`, { summary: "Saved in the other tab.", questions: ["How many tiles are in a row?"], at: drawn });
+    check(elsewhere.status === 200, "another tab saves the record first");
+    const stale = await papiPost(owner, `/papi/workspaces/${wa.slug}/threads/${tid}/record`, { summary: "From the old one.", questions: [], at: drawn });
+    check(stale.status === 409 && JSON.parse(stale.body).error.code === "record_changed", "a save made from the record before it is refused (409 record_changed)");
+    await owner.page.waitForSelector("#av-arch-theirs", { timeout: 8000 });
+    check(/Saved in the other tab\./.test(await owner.page.locator("#av-arch-theirs").innerText()), "the open form shows the other's words under its fields");
+    check((await owner.page.inputValue("#av-arch-summary")) === "Typed in this tab.", "and keeps what was typed");
+    await owner.page.fill("#av-arch-summary", "Bigger tiles: five a row on a phone, eight on a desk. Live in v1.");
+    await owner.page.click("#av-arch-save");
+    await owner.page.waitForSelector("#av-arch-form", { state: "detached" });
+    check(/eight on a desk/.test(await owner.page.locator("#av-arch-head").innerText()), "Save, pressed with theirs in view, replaces it");
+
     // Opened afresh, an archived thread with a record starts at its head.
     await member.page.reload();
     await member.page.waitForSelector("#av-arch-head");

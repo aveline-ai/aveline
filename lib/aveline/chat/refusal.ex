@@ -98,7 +98,13 @@ defmodule Aveline.Chat.Refusal do
   answered yet, the thread is archived already, or is not.
   """
   @type archive_reason ::
-          {:live, pos_integer(), pos_integer()} | :closed | :changed | :checking | :thread_archived | :not_archived
+          {:live, pos_integer(), pos_integer()}
+          | :closed
+          | :changed
+          | :checking
+          | :thread_archived
+          | :not_archived
+          | :record_changed
 
   @type t ::
           Refusal.common()
@@ -228,6 +234,11 @@ defmodule Aveline.Chat.Refusal do
   def render({:archive, :not_archived}),
     do: {:conflict, "not_archived", "Only an archived thread's summary and questions are edited."}
 
+  def render({:archive, :record_changed}),
+    do:
+      {:conflict, "record_changed",
+       "Someone else saved this summary while you were editing. Theirs is shown: save again to replace it with yours."}
+
   def render({:archive_limited, n}),
     do: {:limited, "archive_limited", "#{n} archive cards an hour at most.", 3600}
 
@@ -284,7 +295,8 @@ defmodule Aveline.Chat.Refusal do
       "An archive card says ready or not ready, never both: summary and questions without not_ready, or not_ready with open alone."
 
   defp archive(:edit_shape),
-    do: "A thread's record is {summary, questions}: the summary words (empty for none), the questions a list."
+    do:
+      "A thread's record is {summary, questions, at}: the summary words (empty for none), the questions a list, at the written.at_ms you read (or null)."
 
   defp archive({:summary, l}), do: line("The summary", l)
   defp archive(:questions), do: "Questions are a list of at most #{ArchiveRules.max_questions()}."

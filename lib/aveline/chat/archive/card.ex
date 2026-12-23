@@ -31,7 +31,7 @@ defmodule Aveline.Chat.Archive.Card do
 
   defmodule Edit do
     @moduledoc "A person's change of a thread's record: the summary (nil: none) and the questions."
-    @enforce_keys [:summary, :questions]
+    @enforce_keys [:summary, :questions, :at]
     defstruct @enforce_keys
 
     @type t :: %__MODULE__{summary: String.t() | nil, questions: [String.t()]}

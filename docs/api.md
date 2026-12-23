@@ -121,7 +121,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `POST /threads/:id/archive`, `/unarchive` | | `{}`, `{thread}` (the maker or an owner) |
 | `POST /threads/:id/archive-card` | | `{message}`: "Archive?", the asker's message with the thread's archive card on it, checking ("The archive card"); `409 archive_open` (with `card_id`, `message_id`) when the thread has a live one |
 | `POST /threads/:id/archive-cards/:card_id/answer` | `{answer: archive\|keep, at}` | `{message, answer}`: the card's message and the tap's. `archive`: the maker or an owner; `keep`: they and whoever asked; anyone else the unknown answer |
-| `POST /threads/:id/record` | `{summary, questions}` | `{record}`: an archived thread's summary and questions rewritten (the maker or an owner); `409 not_archived` on an open thread |
+| `POST /threads/:id/record` | `{summary, questions, at}` | `{record}`: an archived thread's summary and questions rewritten (the maker or an owner); `409 not_archived` on an open thread, `409 record_changed` when it was written since `at` |
 | `POST /threads/:id/read` | `{message_id}` | `{}` |
 | `POST /threads/:id/pin`, `/unpin` | | `{thread_id, pinned}` |
 | `POST /threads/:id/forms/:form_id/answer` | `{answers: [{choices, other?} \| {skipped: true}]}` | `{message, answer}`: the form's message, now answered, and the answering one |
@@ -164,7 +164,7 @@ unknown page.
 Refusals keep the Workshop's codes and sentences: `422
 validation_failed`, `409 answered | withdrawn | closed | named |
 ref_taken | not_pending | not_approved | forms_open | archive_open |
-changed | checking | archived | not_archived`, `429 rate_limited
+changed | checking | archived | not_archived | record_changed`, `429 rate_limited
 | workshop_budget | upload_busy | forms_limited | archive_limited |
 images_unavailable`
 (the last: an instance keeping files in a bucket could not store the
@@ -617,9 +617,15 @@ writes no record, and closes a live card as `cancelled`. `unarchive`
 keeps the record's summary, questions and writer, and forgets who
 archived and when.
 
-**Edit** (`POST /threads/:id/record`): on an archived thread, whoever may
-archive it rewrites the summary (empty: none) and the questions; they
-become the writer. Said to the thread's open pages.
+**Edit** (`POST /threads/:id/record {summary, questions, at}`): on an
+archived thread, whoever may archive it rewrites the summary (empty:
+none) and the questions; they become the writer. Said to the thread's
+open pages. `at` is the `written.at_ms` of the record the page drew
+(null when nobody had written one), as a tap's `at` is the card's
+message: a record written since is `409 record_changed` and nothing is
+written, so of two people editing at once the second to save is told,
+and reads the first's. Every save's `written.at_ms` is later than the
+one it replaces. A body without `at` is no edit (`422`).
 
 People read the card on its message, `archive`, null on any other:
 

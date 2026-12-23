@@ -437,20 +437,44 @@ defmodule Aveline.Chat.Archive.Store do
   @doc """
   A person rewrites an archived thread's summary and questions.
   `:ok`, or `{:error, :not_archived}` (the thread's row is held while it
-  is read, so an unarchive at the same moment lands before or after).
+  is read, so an unarchive at the same moment lands before or after), or
+  `{:error, :changed}`: the record was written since the one this edit
+  was made from (`at`, the `written.at_ms` its page drew; nil: none), so
+  of two people saving at once the second is told, not the first
+  overwritten unseen. Edits of one thread run one at a time (its lock).
   """
-  @spec edit(Scope.t(), integer(), Edit.t(), {String.t(), String.t()}) :: :ok | {:error, :not_archived}
-  def edit(scope, thread_id, %Edit{summary: summary, questions: questions}, {user_id, role}) do
+  @spec edit(Scope.t(), integer(), Edit.t(), {String.t(), String.t()}) :: :ok | {:error, :not_archived | :changed}
+  def edit(scope, thread_id, %Edit{summary: summary, questions: questions, at: at}, {user_id, role}) do
     Repo.transaction(fn ->
+      lock(scope, thread_id)
       if not archived?(scope, thread_id), do: Repo.rollback(:not_archived)
+
+      written =
+        case Store.run!(
+               scope,
+               "SELECT (extract(epoch from r.written_at) * 1000)::bigint FROM thread_records r " <>
+                 "WHERE r.workspace_id = $W AND r.thread_id = $1",
+               [thread_id]
+             ).rows do
+          [[ms]] -> ms
+          [] -> nil
+        end
+
+      if written != at, do: Repo.rollback(:changed)
 
       Store.run!(
         scope,
+        # Every save has a later `written_at` than the one it replaces,
+        # to the millisecond the wire says: it is what the next save
+        # names (`at`), so two saves never share one.
         "INSERT INTO thread_records (workspace_id, thread_id, summary, questions, written_kind, written_user, " <>
-          "written_role, written_at, updated_at) VALUES ($W, $1, $2, $3, 'user', $4::text::uuid, $5, #{@now}, #{@now}) " <>
+          "written_role, written_at, updated_at) VALUES ($W, $1, $2, $3, 'user', $4::text::uuid, $5, " <>
+          "(clock_timestamp() AT TIME ZONE 'UTC'), #{@now}) " <>
           "ON CONFLICT (workspace_id, thread_id) DO UPDATE SET summary = EXCLUDED.summary, " <>
           "questions = EXCLUDED.questions, written_kind = 'user', written_user = EXCLUDED.written_user, " <>
-          "written_role = EXCLUDED.written_role, written_agent = NULL, written_at = EXCLUDED.written_at, " <>
+          "written_role = EXCLUDED.written_role, written_agent = NULL, " <>
+          "written_at = GREATEST(EXCLUDED.written_at, " <>
+          "date_trunc('milliseconds', thread_records.written_at) + interval '2 milliseconds'), " <>
           "updated_at = EXCLUDED.updated_at",
         [thread_id, summary, questions, user_id, role]
       )

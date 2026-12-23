@@ -173,17 +173,31 @@ defmodule Aveline.ArchiveRulesTest do
 
   describe "parse_edit" do
     test "a summary may be emptied; the questions are checked as an agent's" do
-      assert Rules.parse_edit(%{"summary" => " ", "questions" => []}) == {:ok, %Edit{summary: nil, questions: []}}
+      assert Rules.parse_edit(%{"summary" => " ", "questions" => [], "at" => nil}) ==
+               {:ok, %Edit{summary: nil, questions: [], at: nil}}
 
-      assert Rules.parse_edit(%{"summary" => "What it did.", "questions" => ["How?"]}) ==
-               {:ok, %Edit{summary: "What it did.", questions: ["How?"]}}
+      assert Rules.parse_edit(%{"summary" => "What it did.", "questions" => ["How?"], "at" => 1_700_000_000_000}) ==
+               {:ok, %Edit{summary: "What it did.", questions: ["How?"], at: 1_700_000_000_000}}
 
       # Its own refusal, not the agent's card's.
-      for body <- [%{"summary" => "s"}, %{"summary" => nil, "questions" => []}, %{"questions" => []}, %{}, nil, "s"] do
+      for body <- [
+            %{"summary" => "s", "at" => nil},
+            %{"summary" => nil, "questions" => [], "at" => nil},
+            %{"questions" => [], "at" => nil},
+            # Which record it was made from is said, always: a save that
+            # does not say could overwrite one it never saw.
+            %{"summary" => "s", "questions" => []},
+            %{"summary" => "s", "questions" => [], "at" => "1"},
+            %{"summary" => "s", "questions" => [], "at" => -1},
+            %{"summary" => "s", "questions" => [], "at" => 1.5},
+            %{},
+            nil,
+            "s"
+          ] do
         assert Rules.parse_edit(body) == {:error, {:invalid, :archive, :edit_shape}}, inspect(body)
       end
 
-      assert Rules.parse_edit(%{"summary" => "s", "questions" => ["a", "A"]}) ==
+      assert Rules.parse_edit(%{"summary" => "s", "questions" => ["a", "A"], "at" => nil}) ==
                {:error, {:invalid, :archive, {:question, 1, :twice}}}
     end
   end

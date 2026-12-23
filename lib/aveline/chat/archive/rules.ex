@@ -156,13 +156,17 @@ defmodule Aveline.Chat.Archive.Rules do
 
   @doc """
   A person's change of a record: `%{"summary" => text | "", "questions" =>
-  [text]}`. An empty summary is none.
+  [text], "at" => ms | nil}`. An empty summary is none. `at` is when the
+  record they are rewriting was written (its `written.at_ms` as their
+  page drew it; nil: nobody had written one): the store refuses a save
+  over a record written since.
   """
   @spec parse_edit(term()) :: {:ok, Edit.t()} | {:error, {:invalid, :archive, reason()}}
-  def parse_edit(%{"summary" => summary, "questions" => questions}) when is_binary(summary) do
+  def parse_edit(%{"summary" => summary, "questions" => questions, "at" => at})
+      when is_binary(summary) and (is_nil(at) or (is_integer(at) and at >= 0)) do
     with {:ok, summary} <- if(blank?(summary), do: {:ok, nil}, else: summary(summary)),
          {:ok, questions} <- questions(questions),
-         do: {:ok, %Edit{summary: summary, questions: questions}}
+         do: {:ok, %Edit{summary: summary, questions: questions, at: at}}
   end
 
   def parse_edit(_body), do: refuse(:edit_shape)
