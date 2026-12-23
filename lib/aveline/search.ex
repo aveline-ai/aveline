@@ -30,7 +30,7 @@ defmodule Aveline.Search do
   @type answer :: {:ok, Jason.OrderedObject.t()} | {:error, Refusal.t()}
 
   @doc """
-  `GET search?q=&in=&state=&from=&prefix=`: `{results, matched, count,
+  `GET search?q=&in=&state=&from=&prefix=&exact=`: `{results, matched, count,
   counts: {docs, threads}, read}`. `results`, twenty at most, best
   first, docs and threads together: a match in a title (or a question)
   first, then the most matches, then the newest. A thread is its list
@@ -41,7 +41,8 @@ defmodule Aveline.Search do
   what the docs search answers, with `kind: "doc"`. `matched`: `all`
   (every word), `any` (no result held every word) or `near` (none held
   any: the words were read as the nearest ones the workspace's texts
-  hold). `read` says what was searched: `q` the words (as read, when
+  hold; `exact=1` asks for the words as typed, never the nearest).
+  `read` says what was searched: `q` the words (as read, when
   `near`: stems, to ask `matches` with), `near` those words as a person
   writes them (null unless `near`), which kinds, which threads, and
   whose messages.
@@ -56,7 +57,15 @@ defmodule Aveline.Search do
       sides = fn q, prefix -> sides(scope, user_id, q, %{asked | prefix: prefix}, from, people) end
 
       with {:ok, {docs, threads}} <- sides.(asked.q, asked.prefix),
-           {:ok, {q, nearest, docs, threads}} <- or_near(scope, asked.q, docs, threads, sides, people) do
+           {:ok, {q, nearest, docs, threads}} <-
+             or_near(
+               scope,
+               asked.q,
+               docs,
+               threads,
+               sides,
+               if(params["exact"] in ["1", "true"], do: :exact, else: people)
+             ) do
         merged = Rules.merge(docs, threads, asked.kinds)
         owner? = role == :owner
 
@@ -129,6 +138,8 @@ defmodule Aveline.Search do
   # text does hold (`Rules.near/2`), and the search runs once more. What
   # that finds is the answer when it holds every word; else the first
   # answer stands.
+  defp or_near(_scope, q, docs, threads, _sides, :exact), do: {:ok, {q, nil, docs, threads}}
+
   defp or_near(scope, q, docs, threads, sides, people) do
     if every?(docs) or every?(threads) or String.match?(q, ~r/"|(^|\s)-/u) do
       {:ok, {q, nil, docs, threads}}

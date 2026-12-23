@@ -430,6 +430,11 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       assert answer["read"]["q"] == "walrus"
       assert threads(answer) == [t]
 
+      # As typed, when asked: nothing, and no other reading.
+      answer = found(owner, "walruss", "&exact=1")
+      assert answer["count"] == 0
+      assert answer["read"] == %{"q" => "walruss", "near" => nil, "in" => "all", "state" => "all", "from" => nil}
+
       # Beside a word that is right.
       answer = found(owner, "plan walrsu")
       assert answer["matched"] == "near"

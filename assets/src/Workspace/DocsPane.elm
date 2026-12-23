@@ -25,7 +25,6 @@ module Workspace.DocsPane exposing
     , pinHeard
     , pinRefused
     , pressDecoder
-    , searchPause
     , show
     , unsaved
     , update
@@ -37,11 +36,11 @@ reason for it.
 
 The column: its title is the menu of saved views (`Workspace.DocsMenus`),
 beside the one New button; under it, over the list and never scrolled
-away, the search, Filter (a menu of tags) and what is on; then the list
+away, the way to the Search Desk, Filter (a menu of tags) and what is on; then the list
 (All docs leads with the reader's own pinned docs, then the orientation,
 "Agents read this first"). Filter's Manage
 tags puts the tags by scope in its place. What filters the list is the
-model's (`viewSlug`, `filter`, `query`), never read off the address: a doc
+model's (`viewSlug`, `filter`), never read off the address: a doc
 opened from a view keeps it. The detail: a doc read like a
 README (the title, its tags, the version, who and when, a link to its
 history and the latest version's why under it); an old version, read
@@ -75,7 +74,6 @@ import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.DocsMenus as Menus exposing (Menu(..))
 import Workspace.Follow as Follow
-import Workspace.Found as Found
 import Workspace.Http as Api
 import Workspace.Icon as Icon
 import Workspace.Markdown as Markdown
@@ -127,11 +125,6 @@ type alias Item =
     , orientation : Bool
     , by : By
     , atMs : Int
-
-    -- A search's: the questions that matched, then the snippets of the
-    -- body (none on a plain list, and from a server before 0.14.2).
-    , matchedQuestions : List (List String)
-    , snippets : List Found.Snippet
     }
 
 
@@ -168,19 +161,13 @@ type alias Mention =
     { kind : String, id : Int, label : String }
 
 
-{-| A doc whose questions matched a search, with the question.
--}
-type alias Answer =
-    { slug : String, title : String, question : String }
-
-
 {-| An answer to the list: its rows, where the next page starts, the docs
-whose questions match, the docs the reader pinned, in order, and how many
+the reader pinned, in order, and how many
 there are (both a first page's alone), and the view they are the docs of,
 as it is now.
 -}
 type alias Page =
-    { docs : List Item, more : Maybe String, answers : List Answer, pins : Maybe (Pins.Read (List Item)), tally : Maybe Tally, view : Maybe V.View }
+    { docs : List Item, more : Maybe String, pins : Maybe (Pins.Read (List Item)), tally : Maybe Tally, view : Maybe V.View }
 
 
 type alias Version =
@@ -262,7 +249,6 @@ type alias Prompt =
 
 type alias Model =
     { at : DocsAt
-    , query : String
 
     -- The tags on, over the view's own.
     , filter : List String
@@ -283,9 +269,6 @@ type alias Model =
     , pins : Pins Item
     , viewPins : Pins ()
     , led : Bool
-
-    -- The docs whose questions match the search, shown above the list.
-    , answers : List Answer
     , more : Maybe String
     , loadingMore : Bool
     , tags : Load (List Tag)
@@ -317,8 +300,6 @@ type Msg
     | GotTags (Result Api.Error (List Tag))
     | GotDoc ( String, Maybe Int ) (Result Api.Error Doc)
     | GotHistory String (Result Api.Error History)
-    | Typed String
-    | Settled Int
     | Filter String
     | Unfilter String
     | ClearFilter
@@ -384,7 +365,6 @@ init ctx at =
 
         model =
             { at = DocList
-            , query = ""
             , filter = []
             , asked = 0
             , old = False
@@ -395,7 +375,6 @@ init ctx at =
             , pins = Pins.start
             , viewPins = Pins.start
             , led = False
-            , answers = []
             , more = Nothing
             , loadingMore = False
             , tags = Waiting
@@ -475,9 +454,7 @@ show ctx at model00 =
                         | viewSlug = wanted
                         , viewGone = False
                         , filter = []
-                        , query = ""
                         , list = Waiting
-                        , answers = []
                         , more = Nothing
                         , tally = Nothing
                     }
@@ -688,12 +665,7 @@ fetchList : Context -> Model -> Bool -> Cmd Msg
 fetchList ctx model more =
     let
         q =
-            [ if String.trim model.query == "" then
-                Nothing
-
-              else
-                Just ("q=" ++ percent (String.trim model.query) ++ prefix model.query)
-            , if model.filter == [] then
+            [ if model.filter == [] then
                 Nothing
 
               else
@@ -726,40 +698,14 @@ fetchList ctx model more =
                     "?" ++ q
                )
         )
-        (D.map6 Page
+        (D.map5 Page
             (D.field "docs" (D.list itemDecoder))
             (D.field "more" (D.nullable D.string))
-            (D.oneOf
-                [ D.field "answers" (D.list (D.map3 Answer (D.field "slug" D.string) (D.field "title" D.string) (D.field "question" D.string)))
-                , D.succeed []
-                ]
-            )
             (TagFilter.optional "pins" (D.list itemDecoder |> D.map (Pins.Read (Pins.now model.pins))))
             TagFilter.tallyDecoder
             (TagFilter.optional "view" V.viewDecoder)
         )
         (GotList model.asked more)
-
-
-{-| How long the search box waits after the last key before it asks, in
-ms: a search is asked once a pause in the typing, well inside the
-server's 60 searches a minute (docs/workspace.md, "Searching the docs").
--}
-searchPause : Int
-searchPause =
-    500
-
-
-{-| The box is searched as it is typed: its last word, while no space
-follows it, is matched as a prefix too.
--}
-prefix : String -> String
-prefix query =
-    if String.endsWith " " query then
-        ""
-
-    else
-        "&prefix=1"
 
 
 percent : String -> String
@@ -861,7 +807,6 @@ itemDecoder =
         (D.field "orientation" D.bool)
         (D.field "by" byDecoder)
         (D.field "at_ms" D.int)
-        |> D.andThen (\f -> D.map2 f Found.matchedQuestionsDecoder Found.snippetsDecoder)
 
 
 {-| A doc; `at`: the changes of pins known as it is asked for (`Pins.now`).
@@ -1024,13 +969,7 @@ update ctx msg model =
                                     found.pins
                                         |> Maybe.map (\pins -> Pins.came { at = pins.at, found = List.map (\i -> ( i.slug, Just i )) pins.found } model.pins)
                                         |> Maybe.withDefault model.pins
-                                , led = model.viewSlug == Nothing && model.filter == [] && String.trim model.query == ""
-                                , answers =
-                                    if more then
-                                        model.answers
-
-                                    else
-                                        found.answers
+                                , led = model.viewSlug == Nothing && model.filter == []
                                 , tally =
                                     if more then
                                         model.tally
@@ -1132,25 +1071,6 @@ update ctx msg model =
 
                     Err e ->
                         ( { model | history = Failed (Api.errorMessage e) }, Cmd.none, Nothing )
-
-        Typed words ->
-            let
-                -- How many is of the words before: not said of these.
-                next =
-                    { model | query = words, asked = model.asked + 1, tally = Nothing }
-            in
-            if String.trim words == "" then
-                ( next, fetchList ctx next False, Nothing )
-
-            else
-                ( next, Task.perform (\_ -> Settled next.asked) (Process.sleep (toFloat searchPause)), Nothing )
-
-        Settled asked ->
-            if asked == model.asked then
-                ( model, fetchList ctx model False, Nothing )
-
-            else
-                ( model, Cmd.none, Nothing )
 
         Filter tag ->
             if TagFilter.full model.filter && not (List.member tag model.filter) then
@@ -1275,7 +1195,7 @@ update ctx msg model =
             -- The one shown already: its own docs again, nothing on top,
             -- and asked again when they did not come.
             -- (Any other is its address's, `show`.)
-            if choice.current && (model.filter /= [] || model.query /= "") then
+            if choice.current && model.filter /= [] then
                 cleared ctx closed |> alongside focus
 
             else if choice.current && failed model then
@@ -1876,7 +1796,7 @@ rowOf slug model =
             case model.doc of
                 Got d ->
                     if d.version == d.latest then
-                        [ { slug = d.slug, title = d.title, tags = d.tags, version = d.version, orientation = d.orientation, by = d.by, atMs = d.atMs, matchedQuestions = [], snippets = [] } ]
+                        [ { slug = d.slug, title = d.title, tags = d.tags, version = d.version, orientation = d.orientation, by = d.by, atMs = d.atMs } ]
 
                     else
                         []
@@ -2037,19 +1957,11 @@ filtered ctx tags model =
     again ctx { model | filter = tags }
 
 
-{-| No tag and no words on. How many the words found is not said of the
-list without them.
+{-| No tag on.
 -}
 cleared : Context -> Model -> ( Model, Cmd Msg, Maybe String )
 cleared ctx model =
-    filtered ctx
-        []
-        (if String.trim model.query == "" then
-            { model | query = "" }
-
-         else
-            { model | query = "", tally = Nothing }
-        )
+    filtered ctx [] model
 
 
 {-| Whether the list did not come.
@@ -2666,24 +2578,11 @@ docsTop ctx model =
                 Failed _ ->
                     0
 
-        searching =
-            String.trim model.query /= ""
-
-        -- How many, in words. Every doc's search shows its best rows
-        -- alone; a view's pages on.
+        -- How many, in words.
         count =
             case model.tally of
                 Just tally ->
-                    TagFilter.line
-                        { narrowed = searching || model.filter /= []
-                        , best =
-                            if searching && model.viewSlug == Nothing && tally.count > rows then
-                                Just rows
-
-                            else
-                                Nothing
-                        }
-                        tally
+                    TagFilter.line { narrowed = model.filter /= [], best = Nothing } tally
 
                 Nothing ->
                     ""
@@ -2716,19 +2615,13 @@ docsTop ctx model =
     in
     Html.div [ class "av-docs-top" ]
         [ Html.div [ class "av-docs-bar" ]
-            [ Html.div [ class "av-kn-search", A.attribute "role" "search" ]
-                [ Html.label [ class "av-sr-only", A.for "av-docs-q" ] [ Html.text "Search docs" ]
-                , Icon.icon "magnifying-glass" Icon.S16
-                , Html.input
-                    [ id "av-docs-q"
-                    , class "av-kn-input"
-                    , A.type_ "search"
-                    , A.placeholder "Search docs"
-                    , A.value model.query
-                    , A.maxlength 200
-                    , E.onInput Typed
-                    ]
-                    []
+            -- Where the docs' search box was: the way to the Search Desk
+            -- (docs/client.md, "The Search Desk"), set to the docs; All is
+            -- one step from there.
+            [ Html.a [ class "av-search-door", id "av-docs-search", A.href (Route.toPath ctx.config.pageBase (Route.Search "in=docs")) ]
+                [ Icon.icon "magnifying-glass" Icon.S16
+                , Html.span [ class "av-search-door-words" ] [ Html.text "Search docs" ]
+                , Html.kbd [ class "av-desk-kbd", A.attribute "aria-hidden" "true" ] [ Html.text "/" ]
                 ]
             , Menus.filterButton
                 { on = List.length model.filter
@@ -2771,7 +2664,7 @@ docsTop ctx model =
                     Html.text ""
         , Html.p [ class "av-sr-only", A.attribute "role" "status" ]
             [ Html.text
-                (if searching || model.filter /= [] then
+                (if model.filter /= [] then
                     count
 
                  else
@@ -2913,8 +2806,7 @@ docsColumn ctx model =
                         "false"
                     )
                 ]
-                (answersRows ctx model
-                    ++ Keyed.node "div" [] (List.map (\i -> ( i.slug, row ctx model (Route.docSlug model.at) i )) (drawn model))
+                (Keyed.node "div" [] (List.map (\i -> ( i.slug, row ctx model (Route.docSlug model.at) i )) (drawn model))
                     :: noneRow model items
                 )
     , if model.more /= Nothing then
@@ -2941,15 +2833,9 @@ noneRow model items =
         none content =
             [ Html.p [ class "av-sk-none", id "av-docs-none" ] content ]
     in
-    if model.query /= "" || model.filter /= [] then
+    if model.filter /= [] then
         if items /= [] then
             []
-
-        else if model.filter == [] then
-            none
-                [ Html.text "No doc matches. "
-                , Html.button [ A.type_ "button", class "av-link-btn", id "av-docs-clear", E.onClick ClearFilter ] [ Html.text "Clear" ]
-                ]
 
         else
             none [ Html.text "No doc matches." ]
@@ -2990,9 +2876,7 @@ rowLink ctx model shown item =
         , id ("av-doc-row-" ++ item.slug)
         , A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage item.slug)))
         ]
-        (List.map questionView (List.take 1 item.matchedQuestions)
-            ++ [ Html.span [ class "av-doc-row-title" ] [ Html.text item.title ] ]
-            ++ List.map snippetView item.snippets
+        ([ Html.span [ class "av-doc-row-title" ] [ Html.text item.title ] ]
             ++ [ Html.span [ class "av-doc-row-meta" ]
                     ((if item.orientation then
                         [ Html.span [ class "av-doc-first" ] [ Html.text "Agents read this first" ] ]
@@ -3004,29 +2888,6 @@ rowLink ctx model shown item =
                         ++ [ Html.span [ class "av-doc-row-by" ] [ Html.text (Actor.writerName ctx.config item.by ++ ", " ++ WTime.ago ctx.now item.atMs) ] ]
                     )
                ]
-        )
-
-
-{-| A search's matched question, first in its row, the words marked
-(docs/client.md, "Docs").
--}
-questionView : List String -> Html msg
-questionView parts =
-    Html.span [ class "av-doc-row-q" ] (Found.parts parts)
-
-
-{-| A snippet of the body under the title: its heading, quiet, then the
-words around the match, marked.
--}
-snippetView : Found.Snippet -> Html msg
-snippetView snippet =
-    Html.span [ class "av-doc-row-snip" ]
-        (case snippet.heading of
-            Just heading ->
-                Html.span [ class "av-doc-row-head" ] [ Html.text heading ] :: Found.parts snippet.parts
-
-            Nothing ->
-                Found.parts snippet.parts
         )
 
 
@@ -3616,43 +3477,6 @@ editorView ctx model key =
                 , Html.p [ class "av-doc-error-line", id "av-doc-save-error", A.attribute "role" "alert" ] [ Html.text (Maybe.withDefault "" d.error) ]
                 ]
             ]
-
-
-{-| A search's question matches, first: the doc and the question it
-answers (docs/client.md, "Docs in the chat").
--}
-answersRows : Context -> Model -> List (Html Msg)
-answersRows ctx model =
-    if model.answers == [] || String.trim model.query == "" || searchMarked model then
-        []
-
-    else
-        [ Html.div [ class "av-docs-answers", id "av-docs-answers" ]
-            (Html.p [ class "av-doc-aside-title" ] [ Html.text "Answers" ]
-                :: List.map
-                    (\a ->
-                        Html.a [ class "av-docs-answer", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage a.slug))), A.attribute "data-slug" a.slug ]
-                            [ Html.span [ class "av-docs-answer-q" ] [ Html.text a.question ]
-                            , Html.span [ class "av-docs-answer-doc" ] [ Html.text a.title ]
-                            ]
-                    )
-                    model.answers
-            )
-        ]
-
-
-{-| Whether the list's rows carry their own matches (a server from
-0.14.2): then the rows say the matched questions, and the older block
-above them would say them twice.
--}
-searchMarked : Model -> Bool
-searchMarked model =
-    case model.list of
-        Got items ->
-            List.any (\i -> i.matchedQuestions /= [] || i.snippets /= []) items
-
-        _ ->
-            False
 
 
 {-| The questions a doc answers, under its head: "Answers", each a line.

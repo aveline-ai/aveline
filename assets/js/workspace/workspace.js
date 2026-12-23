@@ -543,11 +543,110 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     });
   });
 
+  // ---- The Search Desk's keys, and what a search marks ----
+  // `/` when nothing is being typed, and Cmd-K on a Mac or Ctrl-K
+  // elsewhere, always (in the composer and the doc editor too): the Desk
+  // (docs/client.md, "The Search Desk"). Ctrl-K is left alone on a Mac,
+  // where a text field takes it to cut to the end of the line. J beside a
+  // thread's search strip is its next result. The page decides what each
+  // does; the browser's own use of the key is stopped here, which Elm's
+  // own key events cannot do.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || !document.getElementById("workspace")) return;
+    const k = e.key.toLowerCase();
+    const chord = k === "k" && !e.altKey && !e.shiftKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+    const bare = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e.target);
+    if (chord || (bare && e.key === "/")) {
+      e.preventDefault();
+      send({ type: "key", payload: "search" });
+    } else if (bare && !e.shiftKey && k === "j" && document.getElementById("av-find-result")) {
+      e.preventDefault();
+      send({ type: "key", payload: "next" });
+    }
+  });
+
+  // The words a search found, marked where they are read: the Desk's pane
+  // and a thread opened from it. The marks are the browser's own
+  // highlights (`::highlight(av-found)`): the text and the page's elements
+  // are never changed, so what Elm drew is still what Elm drew. A browser
+  // without them shows the message's ring and no marks.
+  const finds = new Map();
+  let findFrame = 0;
+  const wordRe = /[\p{L}\p{N}]+/gu;
+  const markAll = () => {
+    findFrame = 0;
+    if (!window.Highlight || !CSS.highlights) return;
+    const ranges = [];
+    for (const [root, find] of finds) {
+      const el = document.getElementById(root);
+      if (!el || !find.words.size) continue;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      find.first = null;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (const m of node.data.matchAll(wordRe)) {
+          if (!find.words.has(m[0].toLowerCase())) continue;
+          const range = new Range();
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          ranges.push(range);
+          if (!find.first) find.first = range;
+        }
+      }
+    }
+    if (ranges.length) CSS.highlights.set("av-found", new Highlight(...ranges));
+    else CSS.highlights.delete("av-found");
+  };
+  const markSoon = () => {
+    if (!findFrame) findFrame = requestAnimationFrame(markAll);
+  };
+  // What is drawn changes under the marks (a page of older messages, a
+  // doc read): they are made again, once a frame at most.
+  new MutationObserver(() => {
+    if ([...finds.values()].some((f) => f.words.size)) markSoon();
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  // Bring what was asked for into view, once it is drawn: the message in
+  // the middle of its pane, else the first mark a little under the top.
+  const bring = (root, find, tries) => {
+    const el = document.getElementById(root);
+    const target = el && (find.message ? el.querySelector(`[data-msg-id="${find.message}"]`) : null);
+    if (!el || (find.message && !target)) {
+      if (tries > 0) setTimeout(() => finds.get(root) === find && bring(root, find, tries - 1), 50);
+      return;
+    }
+    markAll();
+    const box = el.getBoundingClientRect();
+    if (target) {
+      const r = target.getBoundingClientRect();
+      el.scrollTop += r.top - box.top - Math.max(16, (box.height - r.height) / 2);
+    } else if (find.first && find.first.startContainer.isConnected) {
+      el.scrollTop += find.first.getBoundingClientRect().top - box.top - box.height / 4;
+    } else {
+      el.scrollTop = 0;
+    }
+  };
+  app.ports.workspaceFind?.subscribe(({ root, words, message, n, row }) => {
+    const before = finds.get(root);
+    const find = { words: new Set(words.flatMap((w) => w.toLowerCase().match(wordRe) || [])), message, n, first: null };
+    if (find.words.size || message) finds.set(root, find);
+    else finds.delete(root);
+    markSoon();
+    if (row) requestAnimationFrame(() => document.getElementById(row)?.scrollIntoView({ block: "nearest" }));
+    // A new asking alone moves the pane; the same one again only marks.
+    if (!before || before.n !== n) requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => finds.get(root) === find && bring(root, find, 60))));
+  });
+
   app.ports.workspaceFocus?.subscribe((id) => {
-    requestAnimationFrame(() => {
+    const focus = (tries) => requestAnimationFrame(() => {
       const el = document.getElementById(id);
-      if (!el) return;
+      // The Search Desk's box is drawn with the Desk: asked for in the
+      // frame before it is there, it is looked for again the next few.
+      if (!el) return void (id === "av-desk-q" && tries > 0 && focus(tries - 1));
       el.focus({ preventScroll: true });
+      // The Search Desk's box: the last search is in it, selected, so the
+      // next key starts a new one and an arrow keeps it.
+      if (id === "av-desk-q" && el.value) el.select();
       // A form's step: its chip all the way into the chips row's view.
       const chip = el.closest(".av-form")?.querySelector(".av-form-chip.is-on");
       if (chip) chip.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -561,6 +660,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         if (r.bottom <= v.top || r.top >= v.bottom) el.scrollIntoView({ block: "nearest" });
       }
     });
+    focus(8);
   });
 
   // ---- The visual viewport: the keyboard ----

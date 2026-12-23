@@ -56,7 +56,7 @@ reads =
     , ( "Chat: the threads, failed", Route.Inbox, GotListing 0 gone )
     , ( "Chat: the # picker's docs", Route.Inbox, GotRefLinks (Ok [ ( "doc", "a", "A" ) ]) )
     , ( "Releases", Route.Releases, GotReleases (Ok { live = { version = Just "1", sha = Nothing, shippedAt = Nothing, buildSha = Nothing, matches = True, unrecorded = False }, releases = [], more = Nothing }) )
-    , ( "Docs: the list", Route.Docs DocList, DocsMsg (Docs.GotList 0 False (Ok { docs = [], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })) )
+    , ( "Docs: the list", Route.Docs DocList, DocsMsg (Docs.GotList 0 False (Ok { docs = [], more = Nothing, pins = Nothing, tally = Nothing, view = Nothing })) )
     , ( "Docs: a doc", Route.Docs (DocPage "a"), DocsMsg (Docs.GotDoc ( "a", Nothing ) gone) )
     , ( "Docs: the tags", Route.Docs DocList, DocsMsg (Docs.GotTags (Ok [])) )
     , ( "Docs: the views", Route.Docs DocList, DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [], total = Just 3, pins = { at = 0, found = [] } }))) )

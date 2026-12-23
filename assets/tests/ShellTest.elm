@@ -189,10 +189,10 @@ suite =
                         ()
             ]
         , describe "the top bar"
-            [ test "this build: Chat, Releases, Docs, Queries, Team and Skills, side by side, each its own entry" <|
-                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team", "skills" ]
+            [ test "this build: Chat, Releases, Docs, Queries, Team, Skills and Search, side by side, each its own entry" <|
+                \_ -> keys (tabsAt Sections.shipped Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team", "skills", "search" ]
             , test "every section shipped: My agent has no entry (it is a settings panel)" <|
-                \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team", "skills" ]
+                \_ -> keys (tabsAt Sections.all Route.Inbox) |> Expect.equal [ "inbox", "releases", "docs", "queries", "team", "skills", "search" ]
             , test "a section not shipped is not drawn" <|
                 \_ -> keys (tabsAt [ Chat ] Route.Inbox) |> Expect.equal [ "inbox" ]
             , test "an owner's bar and a member's are the same: the sections, the bell, the account; no Connect agent" <|
@@ -270,15 +270,15 @@ suite =
                         ()
             ]
         , describe "which bar is drawn (decision 17)"
-            [ test "from 1024, where a section's two panes are side by side: the top bar, all six sections in its row, no More" <|
+            [ test "from 1024, where a section's two panes are side by side: the top bar, all seven sections in its row, no More" <|
                 \_ ->
                     [ 1024, 1280, 1920 ]
                         |> List.map
                             (\w ->
                                 frame { wide | width = w }
                                     |> Expect.all
-                                        [ Query.find [ class "av-tabsbar" ] >> Query.children [] >> Query.count (Expect.equal 6)
-                                        , Query.find [ class "av-tabsbar" ] >> Query.has [ id "nav-inbox", id "nav-releases", id "nav-docs", id "nav-queries", id "nav-team", id "nav-skills" ]
+                                        [ Query.find [ class "av-tabsbar" ] >> Query.children [] >> Query.count (Expect.equal 7)
+                                        , Query.find [ class "av-tabsbar" ] >> Query.has [ id "nav-inbox", id "nav-releases", id "nav-docs", id "nav-queries", id "nav-team", id "nav-skills", id "nav-search" ]
                                         , Query.findAll [ id "nav-more" ] >> Query.count (Expect.equal 0)
                                         , Query.findAll [ id "nav-open" ] >> Query.count (Expect.equal 0)
                                         ]
@@ -292,6 +292,9 @@ suite =
                                 frame { wide | width = w }
                                     |> Expect.all
                                         [ Query.has [ id "nav-open", id "slim-name" ]
+
+                                        -- The Search Desk, a magnifier beside the bell.
+                                        , Query.find [ id "slim-search" ] >> Query.has [ tag "a", attribute (Html.Attributes.href "/w/acme/search"), attribute (Html.Attributes.attribute "aria-label" "Search") ]
                                         , Query.findAll [ class "av-topbar" ] >> Query.count (Expect.equal 0)
                                         , Query.findAll [ class "av-tabsbar" ] >> Query.count (Expect.equal 0)
                                         , Query.findAll [ id "nav-more" ] >> Query.count (Expect.equal 0)
@@ -308,7 +311,8 @@ suite =
                     Topbar.view { pageBase = "/w/acme", tabs = tabsAt Sections.all (Route.Skill "x"), onPick = always () }
                         |> Query.fromHtml
                         |> Expect.all
-                            [ Query.children [] >> Query.count (Expect.equal 6)
+                            [ Query.children [] >> Query.count (Expect.equal 7)
+                            , Query.find [ id "nav-search" ] >> Query.has [ attribute (Html.Attributes.href "/w/acme/search") ]
                             , Query.find [ id "nav-skills" ] >> Query.has [ class "is-on", attribute (Html.Attributes.href "/w/acme/skills") ]
                             , Query.findAll [ class "is-on" ] >> Query.count (Expect.equal 1)
                             ]
@@ -320,7 +324,7 @@ suite =
                 \_ ->
                     Drawer.rows { pageBase = "/w/acme", entries = Sections.visible Sections.shipped, active = Just Chat, count = always Nothing, nested = always [], onPick = always (), settingsActive = False, onSettings = (), switcher = Html.text "", account = Html.text "" }
                         |> List.map (\r -> ( r.entry.key, r.active ))
-                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ), ( "team", False ), ( "skills", False ) ]
+                        |> Expect.equal [ ( "inbox", True ), ( "releases", False ), ( "docs", False ), ( "queries", False ), ( "team", False ), ( "skills", False ), ( "search", False ) ]
             , test "on the settings, its Settings row is lit" <|
                 \_ -> frame { wide | width = 390, drawer = True, at = Route.Settings } |> Query.find [ id "nav-settings" ] |> Query.has [ class "is-on" ]
             , test "it opens with focus on the switcher; Escape closes it and gives focus back to the menu button" <|
@@ -422,7 +426,7 @@ suite =
                 \_ ->
                     let
                         pane width =
-                            TwoPane.view { side = TwoPane.RailLeft, width = width, open = False, railLabel = "Things", rail = [ Html.text "rail" ], contentAttrs = [], content = [ Html.text "content" ], over = [] }
+                            TwoPane.view { side = TwoPane.RailLeft, width = width, open = False, railLabel = "Things", rail = [ Html.text "rail" ], contentAttrs = [], content = [ Html.text "content" ], over = [], covered = False }
                                 |> Query.fromHtml
                     in
                     Expect.all
@@ -432,7 +436,7 @@ suite =
                         ()
             , test "the rail on the right is one property" <|
                 \_ ->
-                    TwoPane.view { side = TwoPane.RailRight, width = TwoPane.WithRail, open = True, railLabel = "Things", rail = [], contentAttrs = [], content = [], over = [] }
+                    TwoPane.view { side = TwoPane.RailRight, width = TwoPane.WithRail, open = True, railLabel = "Things", rail = [], contentAttrs = [], content = [], over = [], covered = False }
                         |> Query.fromHtml
                         |> Query.has [ class "is-rail-right", class "is-open" ]
             ]

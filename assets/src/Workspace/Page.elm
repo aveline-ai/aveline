@@ -97,6 +97,11 @@ import Workspace.Reading as Reading
 import Workspace.Releases as R
 import Workspace.Review as Review
 import Workspace.Route as Route
+import Workspace.Search.Address as Address
+import Workspace.Search.Api as SApi
+import Workspace.Search.Back as Back
+import Workspace.Search.Desk as Desk
+import Workspace.Search.Select as Select
 import Workspace.Sections as Sections
 import Workspace.Settings as Settings
 import Workspace.Since as Since exposing (Since)
@@ -111,6 +116,14 @@ import Workspace.Viewer as Viewer
 
 
 -- PORTS
+
+
+{-| Elm to JS: in the element `root`, mark `words` (the browser's own
+highlights: the text is not changed), and when `n` is new bring
+`message` (else the first mark) into view; `row`: a result's row to keep
+in its list's view. No words: the marks are taken away.
+-}
+port workspaceFind : Desk.Find -> Cmd msg
 
 
 {-| Elm to JS: join the workspace's lobby (`<topic>:lobby`) and a thread
@@ -249,7 +262,6 @@ type alias Model =
     -- records of the archived threads it has read, by thread id
     , listView : TL.View
     , listMenu : Maybe TL.View
-    , find : TL.Find
     , records : Dict.Dict Int W.Record
     , releasesOpen : Bool
 
@@ -401,9 +413,42 @@ type alias Model =
     , viewerFrom : Maybe String
     , docsOpen : Bool
 
+    -- The Search Desk (`Workspace.Search.Desk`), kept for the page's
+    -- life: drawn over the page while the address names it. `at`: the
+    -- address as it is; `deskCame`: where the Desk was opened from in
+    -- this visit; `pageSeen`: somebody sees the tab (`visible` is that
+    -- and the Desk not over the page). `finding`: the thread opened from
+    -- the Desk, with its strip.
+    , desk : Desk.Model
+    , at : Route.Route
+    , deskCame : Maybe String
+    , pageSeen : Bool
+    , finding : Maybe Finding
+
     -- The release picked in the Releases list (its version); none: the
     -- newest is shown on a wide screen, the list on a phone
     , releasePick : Maybe String
+    }
+
+
+{-| A thread opened from the Search Desk: the message it was opened at,
+the search (its address, to go back; the words as the server read
+them), the thread's matching messages once known, and the Desk's
+results in their order (for "next result").
+-}
+type alias Finding =
+    { thread : Int
+    , message : Maybe Int
+    , back : String
+    , q : String
+    , from : Maybe String
+    , matches : Maybe SApi.Matches
+    , results : List Select.Row
+    , shown : Maybe Int
+
+    -- Which asking of the marks brought it into view (`workspaceFind`'s
+    -- `n`): said again, the pane is marked and not moved.
+    , n : Int
     }
 
 
@@ -429,6 +474,10 @@ type Out
     | RoleChanged String
       -- the workspace's logo changed (its version; Nothing: removed)
     | LogoChanged (Maybe Int)
+      -- the address replaced (no new entry): the Search Desk's own
+    | Replace String
+      -- the browser's Back, one step: Escape in the Search Desk
+    | GoBack
 
 
 {-| A Workspace address under the host's base (`Config.pageBase`).
@@ -465,8 +514,11 @@ init config at =
 
         ( withDocs, docsCmd ) =
             docsFor at withPanel
+
+        ( withDesk, deskCmd ) =
+            deskFor at withDocs
     in
-    ( withDocs, Cmd.batch [ workspaceGuard False, cmd, panelCmd, docsCmd ] )
+    ( withDesk, Cmd.batch [ workspaceGuard False, cmd, panelCmd, docsCmd, deskCmd ] )
 
 
 {-| The Docs pane (`Route.Docs`) is up while the address names it; the
@@ -616,7 +668,6 @@ initPlain config at =
             , selected = selected
             , listView = TL.Open
             , listMenu = Nothing
-            , find = TL.idle
             , records = Dict.empty
             , releasesOpen = isReleases at
             , releasePick = pickOf at
@@ -696,6 +747,11 @@ initPlain config at =
             , viewerMap = False
             , viewerFrom = Nothing
             , docsOpen = False
+            , desk = Desk.init
+            , at = at
+            , deskCame = Nothing
+            , pageSeen = True
+            , finding = Nothing
             }
     in
     ( model
@@ -725,19 +781,184 @@ thread changes (and its channel).
 -}
 open : Route.Route -> Model -> ( Model, Cmd Msg )
 open at model =
+    case at of
+        -- The Search Desk is drawn over the page, which stays as it is
+        -- under it: the thread, its place, the words in its composer.
+        Route.Search _ ->
+            deskFor at model
+
+        _ ->
+            let
+                ( undesked, deskCmd ) =
+                    deskFor at model
+
+                ( withPanel, panelCmd ) =
+                    panelFor at undesked
+
+                ( opened, cmd ) =
+                    openPlain at withPanel
+
+                ( withDocs, docsCmd ) =
+                    docsFor at opened
+
+                -- A thread opened from the Desk keeps its strip while it is
+                -- the thread shown.
+                ( found, findCmd ) =
+                    if Maybe.map .thread withDocs.finding == selectedOf at && withDocs.finding /= Nothing then
+                        if model.desk.on || model.at == at then
+                            -- Back from the Desk drawn over it: the thread
+                            -- is where the reader left it.
+                            seek withDocs
+
+                        else
+                            -- Come to from another page: at its message again.
+                            seek { withDocs | finding = withDocs.finding |> Maybe.map (\f -> { f | shown = Nothing }) }
+
+                    else if withDocs.finding /= Nothing then
+                        ( { withDocs | finding = Nothing }, unmark )
+
+                    else
+                        ( withDocs, Cmd.none )
+            in
+            -- A file dragged over the last one is over no thread now, and a
+            -- person's card is closed.
+            ( { found | dragging = False, said = Nothing, card = Nothing, hover = PersonHover.init }, Cmd.batch [ cmd, panelCmd, docsCmd, deskCmd, findCmd ] )
+
+
+{-| The Search Desk is up while the address names it (`Route.Search`).
+Under it the page is not looked at: what comes in the thread there is
+counted, not read (`Workspace.Reading`), as behind another tab.
+-}
+deskFor : Route.Route -> Model -> ( Model, Cmd Msg )
+deskFor at model =
     let
-        ( withPanel, panelCmd ) =
-            panelFor at model
+        came =
+            Back.opened
+                { before =
+                    -- A page that began on the Desk has nothing under it.
+                    if isSearch model.at then
+                        Nothing
 
-        ( opened, cmd ) =
-            openPlain at withPanel
+                    else
+                        Just (pathTo model model.at)
+                , wasDesk = model.desk.on
+                , isDesk = isSearch at
+                }
+                model.deskCame
 
-        ( withDocs, docsCmd ) =
-            docsFor at opened
+        placed =
+            { model | at = at, deskCame = came }
     in
-    -- A file dragged over the last one is over no thread now, and a
-    -- person's card is closed.
-    ( { withDocs | dragging = False, said = Nothing, card = Nothing, hover = PersonHover.init }, Cmd.batch [ cmd, panelCmd, docsCmd ] )
+    case at of
+        Route.Search query ->
+            let
+                ( desk, cmd, out ) =
+                    Desk.arrive (deskContext model) query model.desk
+
+                ( seen, seenCmd, _ ) =
+                    looked model.pageSeen { placed | desk = desk }
+            in
+            ( seen
+            , Cmd.batch
+                [ Cmd.map DeskMsg cmd
+                , seenCmd
+                , case out of
+                    Desk.Replace q ->
+                        Task.perform (\_ -> DeskAddress q) (Task.succeed ())
+
+                    _ ->
+                        Cmd.none
+                ]
+            )
+
+        _ ->
+            if model.desk.on then
+                let
+                    ( seen, seenCmd, _ ) =
+                        looked model.pageSeen { placed | desk = Desk.leave model.desk }
+                in
+                ( seen, seenCmd )
+
+            else
+                ( placed, Cmd.none )
+
+
+isSearch : Route.Route -> Bool
+isSearch at =
+    case at of
+        Route.Search _ ->
+            True
+
+        _ ->
+            False
+
+
+deskContext : Model -> Desk.Context
+deskContext model =
+    { config = model.config, focus = workspaceFocus, find = workspaceFind }
+
+
+{-| The marks in the thread taken away.
+-}
+unmark : Cmd msg
+unmark =
+    workspaceFind { root = "av-log", words = [], message = Nothing, n = 0, row = Nothing }
+
+
+{-| The thread opened from the Desk, brought to its message: marked and
+in view once the message is here; while it is not, the page before is
+read (as "Earlier" reads it) until it is, or there is none.
+-}
+seek : Model -> ( Model, Cmd Msg )
+seek model =
+    case ( model.finding, model.current ) of
+        ( Just f, Just o ) ->
+            if o.thread.id /= f.thread then
+                ( model, Cmd.none )
+
+            else
+                let
+                    here =
+                        f.message |> Maybe.map (\m -> List.any (\x -> x.id == m) o.messages) |> Maybe.withDefault True
+
+                    words =
+                        f.matches |> Maybe.map .words |> Maybe.withDefault (f.q |> String.toLower |> String.words)
+
+                    desk =
+                        model.desk
+                in
+                if here then
+                    if f.shown == f.message && f.shown /= Nothing then
+                        -- In view already: the marks alone (older pages, or
+                        -- the words as the server has them, came).
+                        ( model, workspaceFind { root = "av-log", words = words, message = f.message, n = f.n, row = Nothing } )
+
+                    else
+                        ( { model | finding = Just { f | shown = f.message, n = desk.finds + 1 }, desk = { desk | finds = desk.finds + 1 } }
+                        , workspaceFind { root = "av-log", words = words, message = f.message, n = desk.finds + 1, row = Nothing }
+                        )
+
+                else if o.more && o.older == Nothing then
+                    let
+                        ( next, cmd, _ ) =
+                            update LoadOlder model
+                    in
+                    ( next, cmd )
+
+                else
+                    ( model, Cmd.none )
+
+        _ ->
+            ( model, Cmd.none )
+
+
+sought : ( Model, Cmd Msg, Out ) -> ( Model, Cmd Msg, Out )
+sought ( model, cmd, out ) =
+    let
+        ( next, more ) =
+            seek model
+    in
+    ( next, Cmd.batch [ cmd, more ], out )
 
 
 isReleases : Route.Route -> Bool
@@ -950,6 +1171,12 @@ type
     | GotAgain Int Int (Result Api.Error W.ThreadPage)
     | GotCard Int Int (Result Api.Error W.ThreadPage)
     | Incoming D.Value
+    | DeskMsg Desk.Msg
+    | DeskAddress String
+    | FindStep Int
+    | FindNext
+    | FindClose
+    | GotFindMatches Int (Result Api.Error SApi.Matches)
     | Tick Time.Posix
     | GotZone Time.Zone
     | DraftChanged String
@@ -1004,10 +1231,6 @@ type
     | CloseListMenu Bool
     | ListMenuKey Key
     | PickListView TL.View
-    | FindTyped String
-    | FindSettled Int
-    | FindCooled
-    | GotFound Int (Result Api.Error W.Finding)
     | InboxTab
     | Unarchive
     | Unarchived (Result Api.Error Thread)
@@ -1220,9 +1443,8 @@ updatePage msg model =
 
         PickListView picked ->
             let
-                -- A view picked ends a search: the list is the view's.
                 closed =
-                    { model | listMenu = Nothing, find = TL.cleared model.find }
+                    { model | listMenu = Nothing }
             in
             if picked == model.listView then
                 ( closed, workspaceFocus TL.buttonId, NoOut )
@@ -1238,29 +1460,6 @@ updatePage msg model =
                         , loadingMore = False
                     }
                     |> (\( next, cmd, out ) -> ( next, Cmd.batch [ cmd, workspaceFocus TL.buttonId ], out ))
-
-        FindTyped words ->
-            let
-                find =
-                    TL.typed words model.find
-            in
-            ( { model | find = find }
-            , if TL.searching find then
-                Task.perform (\_ -> FindSettled find.asked) (Process.sleep (toFloat TL.pause))
-
-              else
-                Cmd.none
-            , NoOut
-            )
-
-        FindSettled asked ->
-            sendFound (TL.settled asked model.find) model
-
-        FindCooled ->
-            sendFound (TL.cooled model.find) model
-
-        GotFound asked answer ->
-            ( { model | find = TL.landed asked (Result.mapError Api.errorMessage answer) model.find }, Cmd.none, NoOut )
 
         MoreThreads ->
             case ( model.listMore, model.loadingMore ) of
@@ -1457,6 +1656,7 @@ updatePage msg model =
                         )
                     , NoOut
                     )
+                        |> sought
 
                 _ ->
                     ( model, Cmd.none, NoOut )
@@ -1485,6 +1685,7 @@ updatePage msg model =
                     , Cmd.batch (workspaceScroll "release" :: again :: List.map workspaceUnstash (draftKeys model page.messages))
                     , NoOut
                     )
+                        |> sought
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -2536,6 +2737,110 @@ updatePage msg model =
             in
             ( next, cmd, NoOut )
 
+        DeskMsg m ->
+            let
+                ( desk, cmd, out ) =
+                    Desk.update (deskContext model) m model.desk
+
+                next =
+                    { model | desk = desk }
+
+                cmds =
+                    Cmd.map DeskMsg cmd
+            in
+            case out of
+                Desk.None ->
+                    ( next, cmds, NoOut )
+
+                Desk.Replace query ->
+                    ( next, cmds, Replace (pathTo model (Route.Search query)) )
+
+                Desk.Leave ->
+                    case Back.escape { came = model.deskCame, thread = Desk.bannerThread desk } of
+                        Back.History ->
+                            ( next, cmds, GoBack )
+
+                        Back.Thread id ->
+                            ( next, cmds, Go (pathTo model (Route.Thread id)) )
+
+                        Back.Chat ->
+                            ( next, cmds, Go (pathTo model Route.Inbox) )
+
+                Desk.OpenDoc slug ->
+                    ( next, cmds, Go (pathTo model (Route.Docs (Route.DocPage slug))) )
+
+                Desk.OpenThread id message ->
+                    let
+                        ( found, findCmd ) =
+                            findIn id message next
+                    in
+                    ( found, Cmd.batch [ cmds, findCmd ], Go (pathTo model (Route.Thread id)) )
+
+                -- A thread about the words: they are its first, unless
+                -- the composer already holds something.
+                Desk.StartThread words ->
+                    ( { next
+                        | composing = True
+                        , releasesOpen = False
+                        , draft =
+                            if String.trim model.draft == "" then
+                                words
+
+                            else
+                                model.draft
+                      }
+                    , Cmd.batch [ cmds, workspaceFocus "av-input" ]
+                    , Go (pathTo model Route.Inbox)
+                    )
+
+        DeskAddress query ->
+            ( model, Cmd.none, Replace (pathTo model (Route.Search query)) )
+
+        FindStep by ->
+            case model.finding of
+                Just f ->
+                    case f.matches of
+                        Just held ->
+                            sought ( { model | finding = Just { f | message = Select.step by held.ids f.message } }, Cmd.none, NoOut )
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        FindNext ->
+            case model.finding |> Maybe.andThen (\f -> nextResult f |> Maybe.map (Tuple.pair f)) of
+                Just ( _, row ) ->
+                    case row.pick of
+                        Address.Thread id ->
+                            let
+                                ( found, findCmd ) =
+                                    findIn id (List.head row.messages) model
+                            in
+                            ( found, findCmd, Go (pathTo model (Route.Thread id)) )
+
+                        Address.Doc slug ->
+                            ( model, Cmd.none, Go (pathTo model (Route.Docs (Route.DocPage slug))) )
+
+                Nothing ->
+                    ( model, Cmd.none, NoOut )
+
+        FindClose ->
+            ( { model | finding = Nothing }, unmark, NoOut )
+
+        GotFindMatches thread result ->
+            case ( model.finding, result ) of
+                ( Just f, Ok got ) ->
+                    if f.thread == thread then
+                        sought ( { model | finding = Just { f | matches = Just got } }, Cmd.none, NoOut )
+
+                    else
+                        ( model, Cmd.none, NoOut )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
         LoadOlder ->
             case model.current of
                 Just o ->
@@ -2872,25 +3177,6 @@ backInList model =
 
         TL.Archived ->
             ( model, Cmd.none, NoOut )
-
-
-{-| The search box after a pause or a gap (`TL.settled`, `TL.cooled`):
-when it says to, the words as they are go to the server, and the gap
-before the next begins.
--}
-sendFound : ( TL.Find, Bool ) -> Model -> ( Model, Cmd Msg, Out )
-sendFound ( find, now ) model =
-    ( { model | find = find }
-    , if now then
-        Cmd.batch
-            [ W.findThreads model.config (String.trim find.words) (GotFound find.asked)
-            , Task.perform (\_ -> FindCooled) (Process.sleep (toFloat TL.gap))
-            ]
-
-      else
-        Cmd.none
-    , NoOut
-    )
 
 
 {-| A thread archived (or its record rewritten): where archived ones
@@ -3434,10 +3720,19 @@ readingAt place what model =
     let
         { pane, scroll, mark } =
             Reading.step what model
+
+        -- A thread opened from the Search Desk is at the message found
+        -- (`seek`), so landing does not take its pane to the newest.
+        found to =
+            if to == Just "bottom" && (model.finding |> Maybe.andThen .message) /= Nothing && Maybe.map .thread model.finding == model.selected then
+                Nothing
+
+            else
+                to
     in
     ( rowRead (mark || (model.below > 0 && pane.below == 0 && not pane.unseen)) pane
     , Cmd.batch
-        [ place scroll |> Maybe.map workspaceScroll |> Maybe.withDefault Cmd.none
+        [ place scroll |> found |> Maybe.map workspaceScroll |> Maybe.withDefault Cmd.none
         , if mark then
             markNewest pane
 
@@ -3822,6 +4117,29 @@ stashedForm key kept model =
 incoming : D.Value -> Model -> ( Model, Cmd Msg, Out )
 incoming value model =
     case D.decodeValue (D.map2 Tuple.pair (D.field "type" D.string) (D.field "payload" D.value)) value of
+        -- The page's keys (`workspace.js`): "search" is `/` (when nothing
+        -- is being typed) and Cmd or Ctrl-K (always): the Search Desk, its
+        -- box focused, the last search still in it. "next" is J beside a
+        -- thread's search strip: the next result.
+        Ok ( "key", payload ) ->
+            case D.decodeValue D.string payload of
+                Ok "search" ->
+                    if model.desk.on then
+                        ( model, workspaceFocus "av-desk-q", NoOut )
+
+                    else
+                        ( model, Cmd.none, Go (pathTo model (Route.Search "")) )
+
+                Ok "next" ->
+                    if model.desk.on || viewerShown model then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        update FindNext model
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
         -- A paste the page made into pictures it takes (`workspace_camera.js`:
         -- a Mac's TIFF, Photos' HEIC, an <img> in copied HTML, redrawn as
         -- PNG): attached as a picked file is.
@@ -4637,10 +4955,14 @@ typingWords names =
 {-| Whether anybody sees the page now.
 -}
 looked : Bool -> Model -> ( Model, Cmd Msg, Out )
-looked visible model =
+looked seen model =
     let
+        -- Under the Search Desk the page is not looked at.
+        visible =
+            seen && not model.desk.on
+
         ( next, read ) =
-            reading (Reading.Looked visible) model
+            reading (Reading.Looked visible) { model | pageSeen = seen }
 
         ( told, docs, out ) =
             Maybe.map (Docs.looked (docsContext next)) next.docs |> docsTold next
@@ -5242,8 +5564,61 @@ view model =
             else
                 []
         , content = contentView model
-        , over = [ whoView model, cardOver model, viewerView model, saidView model.said ]
+        , covered = model.desk.on
+        , over = [ deskView model, whoView model, cardOver model, viewerView model, saidView model.said ]
         }
+
+
+{-| The Search Desk, over the page. A thread in its pane is drawn as the
+thread page draws it (the same rows), to be read and not acted on.
+-}
+deskView : Model -> Html Msg
+deskView model =
+    Desk.view
+        { config = model.config
+        , zone = model.zone
+        , now = model.now
+        , people = model.people
+        , threads = model.threads
+        , toMsg = DeskMsg
+        , thread =
+            \page message ->
+                let
+                    quiet =
+                        { model
+                            | arrived = Set.empty
+                            , reacting = Nothing
+                            , finding = Just { thread = page.thread.id, message = message, back = "", q = "", from = Nothing, matches = Nothing, results = [], shown = Nothing, n = 0 }
+                        }
+                in
+                rowsWith model.zone model.now model.me page.messages page.docEvents
+                    |> List.indexedMap (\i r -> ( rowKey i r, rowView quiet r ))
+        , head =
+            \author ->
+                case author of
+                    Person p ->
+                        personAv Person.S18 model p
+
+                    Agent _ ->
+                        Html.span [ class "av-av is-agent is-18", A.attribute "aria-hidden" "true" ] [ Icon.icon "sparkles" Icon.S12 ]
+        , authorName =
+            \author ->
+                case author of
+                    Person p ->
+                        p.name
+
+                    Agent a ->
+                        Actor.sentence (Actor.agentName model.config a)
+        , backTo =
+            \thread ->
+                case thread of
+                    Just id ->
+                        pathTo model (Route.Thread id)
+
+                    Nothing ->
+                        pathTo model Route.Inbox
+        }
+        model.desk
 
 
 {-| The card of the person pressed, else of the one under the mouse
@@ -5489,19 +5864,13 @@ railView model =
             _ ->
                 [ TwoPane.head
                     [ Html.div [ class "av-named" ]
-                        [ TL.title { view = model.listView, finding = TL.searching model.find, open = model.listMenu /= Nothing, press = OpenListMenu } ]
+                        [ TL.title { view = model.listView, open = model.listMenu /= Nothing, press = OpenListMenu } ]
                     , Html.button
                         [ A.type_ "button", class "av-btn-primary av-new", id "av-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
                         [ Icon.icon "plus" Icon.S16, Html.span [ class "av-new-label" ] [ Html.text "New thread" ] ]
                     ]
-                , TL.searchBox { find = model.find, typed = FindTyped }
-                , Html.div [ class "av-inbox", id "av-inbox" ]
-                    [ if TL.searching model.find then
-                        foundBody model
-
-                      else
-                        inboxBody model
-                    ]
+                , searchDoor "av-threads-search" "Search threads and messages" (pathTo model (Route.Search "in=threads"))
+                , Html.div [ class "av-inbox", id "av-inbox" ] [ inboxBody model ]
                 ]
                     ++ (case model.listMenu of
                             Just _ ->
@@ -5510,45 +5879,6 @@ railView model =
                             Nothing ->
                                 []
                        )
-
-
-{-| A search's rows, in place of the list's: the last answer stays while
-the next comes; none yet, the list's skeleton.
--}
-foundBody : Model -> Html Msg
-foundBody model =
-    case model.find.shown of
-        TL.Nothing_ ->
-            Html.div [ class "av-list-body" ] (List.repeat 4 (Html.div [ class "av-skel" ] []))
-
-        TL.Refused why ->
-            Html.div [ class "av-empty av-list-empty", id "av-found-refused" ] [ Html.p [ class "av-kn-refused" ] [ Html.text why ] ]
-
-        TL.Got finding ->
-            if finding.threads == [] then
-                Html.div [ class "av-empty av-list-empty", id "av-found-none" ]
-                    [ Html.p [] [ Html.text "No threads match, open or archived." ]
-                    , Html.p [ class "av-found-hint" ] [ Html.text "A search reads titles, summaries and the questions a thread answers." ]
-                    ]
-
-            else
-                Keyed.node "ul"
-                    [ class "av-list-body av-found", id "av-found", classList [ ( "is-settling", model.find.waiting ) ] ]
-                    (List.map (\f -> ( String.fromInt f.thread.id, Html.li [] [ TL.foundRow (listContext model) (ago model.zone model.now) f ] )) finding.threads
-                        ++ (case TL.more finding of
-                                Just words ->
-                                    [ ( "more", Html.li [ class "av-found-more" ] [ Html.text words ] ) ]
-
-                                Nothing ->
-                                    []
-                           )
-                        ++ (if finding.matched == "any" then
-                                [ ( "any", Html.li [ class "av-found-more" ] [ Html.text "No thread has every word: these have some." ] ) ]
-
-                            else
-                                []
-                           )
-                    )
 
 
 inboxBody : Model -> Html Msg
@@ -5683,6 +6013,20 @@ openItem model thread =
                 ]
             ]
         , Pin.toggle { place = Pin.Row, id = "av-pin-" ++ String.fromInt thread.id, name = Just thread.title, on = thread.pinned, press = TogglePin thread.id (not thread.pinned) }
+        ]
+
+
+{-| Where the threads' search box was: the way to the Search Desk, set
+to the threads and their messages (All is one step from there).
+-}
+searchDoor : String -> String -> String -> Html msg
+searchDoor door words href =
+    Html.div [ class "av-docs-top av-threads-top" ]
+        [ Html.a [ class "av-search-door", id door, A.href href ]
+            [ Icon.icon "magnifying-glass" Icon.S16
+            , Html.span [ class "av-search-door-words" ] [ Html.text words ]
+            , Html.kbd [ class "av-desk-kbd", A.attribute "aria-hidden" "true" ] [ Html.text "/" ]
+            ]
         ]
 
 
@@ -6063,6 +6407,7 @@ contentView model =
 
         _ ->
             [ headView model
+            , findView model
             , logView model
             , footView model
             ]
@@ -6325,6 +6670,163 @@ headView model =
             Nothing ->
                 Html.span [ class "av-icon-btn is-blank" ] []
         ]
+
+
+{-| A thread opened from the Search Desk starts as this: the message to
+find, and the thread's matches once the server says them.
+-}
+findIn : Int -> Maybe Int -> Model -> ( Model, Cmd Msg )
+findIn thread message model =
+    let
+        desk =
+            model.desk
+
+        read =
+            desk.answer |> Maybe.map (.answer >> .read)
+
+        q =
+            read |> Maybe.map .q |> Maybe.withDefault desk.address.q
+
+        from =
+            read |> Maybe.andThen .from |> Maybe.map .written
+
+        held =
+            desk.matches
+                |> Maybe.andThen
+                    (\m ->
+                        if m.thread == thread then
+                            Just m.matches
+
+                        else
+                            Nothing
+                    )
+    in
+    ( { model
+        | finding =
+            Just
+                { thread = thread
+                , message = message
+                , back = Address.toQuery desk.address
+                , q = q
+                , from = from
+                , matches = held
+                , results = desk.answer |> Maybe.map (.answer >> .hits >> SApi.rows) |> Maybe.withDefault []
+                , shown = Nothing
+                , n = 0
+                }
+      }
+    , if held == Nothing then
+        SApi.matches model.config thread { q = q, from = from } (GotFindMatches thread)
+
+      else
+        Cmd.none
+    )
+
+
+{-| The Desk's result after this thread, if any.
+-}
+nextResult : Finding -> Maybe Select.Row
+nextResult f =
+    let
+        after left =
+            case left of
+                row :: rest ->
+                    if row.pick == Address.Thread f.thread then
+                        List.head rest
+
+                    else
+                        after rest
+
+                [] ->
+                    Nothing
+    in
+    after f.results
+
+
+{-| The strip under a thread's head while it was opened from the Search
+Desk: back to the search, the words, where this message is among the
+thread's matches (with the one before and the one after), and the next
+result.
+-}
+findView : Model -> Html Msg
+findView model =
+    case model.finding of
+        Just f ->
+            if Just f.thread /= model.selected then
+                Html.text ""
+
+            else
+                let
+                    place =
+                        f.matches |> Maybe.andThen (\m -> Select.place m.ids f.message |> Maybe.map (Tuple.pair m))
+
+                    result =
+                        f.results
+                            |> List.indexedMap Tuple.pair
+                            |> List.filter (\( _, r ) -> r.pick == Address.Thread f.thread)
+                            |> List.head
+                            |> Maybe.map (\( i, _ ) -> ( i + 1, List.length f.results ))
+
+                    stepper by label icon =
+                        Html.button
+                            [ A.type_ "button"
+                            , class "av-find-step"
+                            , id
+                                (if by < 0 then
+                                    "av-find-prev"
+
+                                 else
+                                    "av-find-next"
+                                )
+                            , A.attribute "aria-label" label
+                            , E.onClick (FindStep by)
+                            ]
+                            [ Icon.icon icon Icon.S16 ]
+                in
+                Html.div [ class "av-find", id "av-find", A.attribute "role" "search", A.attribute "aria-label" "The search this thread was opened from" ]
+                    [ Html.div [ class "av-find-in" ]
+                        [ Html.a [ class "av-find-link", id "av-find-back", A.href (pathTo model (Route.Search f.back)) ]
+                            [ Icon.icon "chevron-left" Icon.S12, Html.text "Search" ]
+                        , Html.span [ class "av-find-q" ] [ Icon.icon "magnifying-glass" Icon.S12, Html.span [ class "av-find-words" ] [ Html.text f.q ] ]
+                        , case place of
+                            Just ( _, ( i, n ) ) ->
+                                Html.span [ class "av-find-place", id "av-find-place" ]
+                                    [ Html.span [ class "av-find-n" ] [ Html.text (String.fromInt i ++ " of " ++ String.fromInt n) ]
+                                    , Html.span [ class "av-find-quiet" ] [ Html.text " in this thread" ]
+                                    ]
+
+                            Nothing ->
+                                Html.text ""
+                        , if place == Nothing then
+                            Html.text ""
+
+                          else
+                            Html.span [ class "av-find-steps" ]
+                                [ stepper -1 "The match before" "chevron-up"
+                                , stepper 1 "The match after" "chevron-down"
+                                ]
+                        , Html.span [ class "av-find-grow" ] []
+                        , case ( result, nextResult f ) of
+                            ( Just ( i, n ), next ) ->
+                                Html.span [ class "av-find-result" ]
+                                    [ Html.span [ class "av-find-quiet" ] [ Html.text ("Result " ++ String.fromInt i ++ " of " ++ String.fromInt n) ]
+                                    , if next == Nothing then
+                                        Html.text ""
+
+                                      else
+                                        Html.button [ A.type_ "button", class "av-find-link", id "av-find-result", E.onClick FindNext ]
+                                            [ Html.text "next result", Html.kbd [ class "av-desk-kbd" ] [ Html.text "J" ] ]
+                                    ]
+
+                            _ ->
+                                Html.text ""
+                        , Html.button [ A.type_ "button", class "av-find-x", id "av-find-close", A.attribute "aria-label" "Close the search strip", E.onClick FindClose ]
+                            [ Icon.icon "x-mark" Icon.S16 ]
+                        ]
+                    ]
+
+        Nothing ->
+            Html.text ""
 
 
 logView : Model -> Html Msg
@@ -6594,7 +7096,13 @@ messageView model m =
     Html.div [ class "av-msg-row", msgId m, classList [ ( "is-picked", model.reacting == Just m.id ), ( "has-chart", hasChart m ) ] ]
         [ Html.div
             [ class "av-msg"
-            , classList [ ( "is-new", Set.member m.id model.arrived ), ( "is-aside", m.aside ), ( "has-form", m.form /= Nothing ), ( "has-chart", hasChart m ) ]
+            , classList
+                [ ( "is-new", Set.member m.id model.arrived )
+                , ( "is-aside", m.aside )
+                , ( "has-form", m.form /= Nothing )
+                , ( "has-chart", hasChart m )
+                , ( "is-found", (model.finding |> Maybe.andThen .message) == Just m.id )
+                ]
             , id ("av-m-" ++ String.fromInt m.id)
             ]
             ((if m.aside then

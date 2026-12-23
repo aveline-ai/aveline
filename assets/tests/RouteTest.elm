@@ -107,7 +107,7 @@ suite =
                 \_ ->
                     Sections.entries
                         |> List.map (\e -> Route.title (Just "Oskol") (Workspace "oskol" e.route))
-                        |> Expect.equal [ "Oskol · Chat", "Oskol · Releases", "Oskol · Docs", "Oskol · Queries", "Oskol · Team", "Oskol · Skills" ]
+                        |> Expect.equal [ "Oskol · Chat", "Oskol · Releases", "Oskol · Docs", "Oskol · Queries", "Oskol · Team", "Oskol · Skills", "Oskol · Search" ]
             , test "it reads only the name and the section: a thread opened, a message landed and a thread renamed change neither" <|
                 \_ ->
                     [ W.Inbox, W.Thread 1, W.Thread 2 ]

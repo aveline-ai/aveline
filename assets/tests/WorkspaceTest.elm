@@ -1128,7 +1128,7 @@ suite =
                     Expect.all
                         [ \h -> h |> Query.has [ id "av-inbox" ]
                         , \h -> h |> Query.has [ id "av-threads-view" ]
-                        , \h -> h |> Query.has [ id "av-threads-q" ]
+                        , \h -> h |> Query.has [ id "av-threads-search" ]
                         , \h -> h |> Query.has [ class "av-pane-empty" ]
                         , \h -> h |> Query.hasNot [ class "is-releases" ]
                         , \h -> h |> Query.has [ id "av-new" ]

@@ -91,14 +91,14 @@ start at =
 
 item : Docs.Item
 item =
-    { slug = "deploys", title = "Deploys", tags = [ "area:api" ], version = 1, orientation = False, by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0, matchedQuestions = [], snippets = [] }
+    { slug = "deploys", title = "Deploys", tags = [ "area:api" ], version = 1, orientation = False, by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0 }
 
 
 {-| The list's answer to its last ask.
 -}
 answer : List Docs.Item -> Maybe Tally -> Docs.Model -> Docs.Model
 answer items tally model =
-    step (GotList model.asked False (Ok { docs = items, more = Nothing, answers = [], pins = Nothing, tally = tally, view = Nothing })) model
+    step (GotList model.asked False (Ok { docs = items, more = Nothing, pins = Nothing, tally = tally, view = Nothing })) model
 
 
 counts : Int -> Int -> Maybe Tally
@@ -150,13 +150,13 @@ truth =
             \_ ->
                 let
                     narrowed =
-                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6) |> step (Filter "decision") |> step (Typed "x")
+                        start (DocView "api" Nothing) |> answer [ item ] (counts 6 6) |> step (Filter "decision")
                 in
                 Expect.all
                     [ \_ -> narrowed |> visit (DocPage "deploys") |> .filter |> Expect.equal [ "decision" ]
                     , \_ -> narrowed |> visit (DocView "api" (Just True)) |> .filter |> Expect.equal [ "decision" ]
-                    , \_ -> narrowed |> visit (DocView "runs" Nothing) |> (\m -> ( m.filter, m.query )) |> Expect.equal ( [], "" )
-                    , \_ -> narrowed |> visit DocList |> (\m -> ( m.filter, m.query )) |> Expect.equal ( [], "" )
+                    , \_ -> narrowed |> visit (DocView "runs" Nothing) |> .filter |> Expect.equal []
+                    , \_ -> narrowed |> visit DocList |> .filter |> Expect.equal []
                     ]
                     ()
         , test "a view that is gone says so, with All docs to go to" <|
@@ -226,7 +226,7 @@ oneFilter =
             \_ ->
                 let
                     told =
-                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, answers = [], pins = Nothing, tally = counts 2 2, view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
+                        step (GotList on.asked False (Ok { docs = [ item ], more = Nothing, pins = Nothing, tally = counts 2 2, view = Just { api | name = "The API", tags = [ "area:web" ], count = Nothing } })) on
                 in
                 Expect.all
                     [ named "The API"
@@ -253,7 +253,7 @@ tags =
                     , \_ -> on |> rail |> Query.find [ id "av-on-decision" ] |> Event.simulate Event.click |> Event.expect (Unfilter "decision")
                     , \_ -> on |> step (Unfilter "decision") |> .filter |> Expect.equal [ "status:open" ]
                     , \_ -> on |> step (Filter "status:done") |> .filter |> Expect.equal [ "decision", "status:open", "status:done" ]
-                    , \_ -> on |> step (Typed "x") |> step ClearFilter |> (\m -> ( m.filter, m.query )) |> Expect.equal ( [], "" )
+                    , \_ -> on |> step ClearFilter |> .filter |> Expect.equal []
                     ]
                     ()
         , test "the tags and the days of the view they are on top of stay in sight, with nothing to take them off" <|
@@ -303,7 +303,7 @@ tags =
                     , step (Filter "area:api") >> rail >> Query.find [ class "av-on-any" ] >> Query.has [ class "is-own" ]
                     ]
                     moving
-        , test "a number is never said of words it was not counted for" <|
+        , test "the number is the tags' own: counted with them on, gone with them" <|
             \_ ->
                 let
                     on =
@@ -314,10 +314,8 @@ tags =
                 in
                 Expect.all
                     [ said >> Query.has [ text "60 of 121 docs" ]
-                    , step (Typed "c") >> said >> Query.has [ text "" ]
-                    , step (Typed "c") >> rail >> Query.hasNot [ text "Best 50 of 60 docs" ]
-                    , step (Typed "cache") >> answer (List.repeat 20 item) (Just { count = 36, total = 121 }) >> said >> Query.has [ text "Best 20 of 36 docs" ]
-                    , step (Typed "cache") >> answer [ item ] (Just { count = 1, total = 121 }) >> step ClearFilter >> rail >> Query.hasNot [ text "1 of 121 docs" ]
+                    , rail >> Query.hasNot [ text "Best 50 of 60 docs" ]
+                    , answer [ item ] (Just { count = 1, total = 121 }) >> step ClearFilter >> rail >> Query.hasNot [ text "1 of 121 docs" ]
                     ]
                     on
         , test "while a change is asked the rows stay, marked busy; an older answer is dropped" <|
@@ -328,7 +326,7 @@ tags =
                 in
                 Expect.all
                     [ rail >> Query.find [ id "av-docs-rows" ] >> Query.has [ aria "busy" "true", text "Deploys" ]
-                    , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
+                    , \m -> m |> step (GotList (m.asked - 1) False (Ok { docs = [], more = Nothing, pins = Nothing, tally = Nothing, view = Nothing })) |> rail |> Query.find [ id "av-docs-rows" ] |> Query.has [ text "Deploys" ]
                     , answer [] (counts 0 30) >> rail >> Query.find [ id "av-docs-none" ] >> Query.has [ text "No doc matches." ]
                     ]
                     asked
@@ -373,10 +371,9 @@ filterMenu =
                     , step (FindTag "area:api") >> step (MenuKey Press) >> .filter >> Expect.equal []
                     ]
                     open
-        , test "the ticks of a scope stack, by a press or a key, with a search on too" <|
+        , test "the ticks of a scope stack, by a press or a key" <|
             \_ ->
                 start DocList
-                    |> step (Typed "cache")
                     |> step (OpenFilter False)
                     |> step (Filter "status:open")
                     |> step (FindTag "done")

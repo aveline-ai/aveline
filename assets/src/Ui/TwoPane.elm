@@ -56,6 +56,10 @@ type alias Config msg =
     , contentAttrs : List (Html.Attribute msg)
     , content : List (Html msg)
 
+    -- something of `over` covers the whole frame (the Search Desk): the
+    -- rail and the content stay as they are under it, out of reach
+    , covered : Bool
+
     -- what floats over the frame (the viewer, who reacted)
     , over : List (Html msg)
     }
@@ -69,6 +73,7 @@ view config =
             [ ( "is-open", config.open )
             , ( "is-whole", config.width == Whole )
             , ( "is-rail-right", config.side == RailRight )
+            , ( "is-covered", config.covered )
             ]
         , id "workspace"
         ]

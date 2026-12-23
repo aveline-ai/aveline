@@ -117,7 +117,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `GET /threads?q=&archived=&prefix=` | | a search of the threads: `{threads, matched, count, in}` ("Finding threads") |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
 | `GET /threads/:id?before=&around=&after=` | | `{role, me, thread, shortcuts, messages, doc_events, more, newer, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept; `around`, `after`, `newer`: "Searching everything", a thread opened at a message) |
-| `GET /search?q=&in=&state=&from=&prefix=` | | docs, threads and messages in one search: `{results, matched, count, counts, read}` ("Searching everything") |
+| `GET /search?q=&in=&state=&from=&prefix=&exact=` | | docs, threads and messages in one search: `{results, matched, count, counts, read}` ("Searching everything") |
 | `GET /threads/:id/matches?q=&from=` | | a thread's messages a search matches, oldest first: `{thread_id, ids, matched, words}` ("Searching everything") |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
 | `POST /threads/:id/title` | `{title}` | `{thread}` (the thread's maker or an owner) |
@@ -951,7 +951,8 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
   one missing, two swapped; one wrong in a word of five or more), two
   slips in a word of eight or more. If that search holds every word it
   is the answer, `matched: "near"`, and `read.near` says the words as
-  read. No extension is used: the vocabulary is read from the stored
+  read; `exact=1` asks for the words as typed and skips this. No
+  extension is used: the vocabulary is read from the stored
   vectors of this workspace (the people's search only; an agent's
   search is not corrected).
 

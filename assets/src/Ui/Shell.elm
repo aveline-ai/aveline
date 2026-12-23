@@ -238,6 +238,17 @@ narrow config frame content =
                 [ burger, Menu.dot frame.elsewhere ]
             , Logo.view Logo.Small frame.place
             , Html.span [ class "av-slim-name", id "slim-name" ] [ Html.text frame.place.name ]
+
+            -- The Search Desk, one tap away (the top bar's Search tab on a
+            -- wide screen).
+            , Html.a
+                [ href (frame.pageBase ++ "/search")
+                , id "slim-search"
+                , class "av-bar-btn av-slim-search"
+                , classList [ ( "is-active", frame.active == Just Sections.Search ) ]
+                , attribute "aria-label" "Search"
+                ]
+                [ Html.span [ class "av-ico av-ico-magnifying-glass is-20", attribute "aria-hidden" "true" ] [] ]
             , bellSlot config
             ]
         , if frame.drawer then

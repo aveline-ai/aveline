@@ -36,6 +36,7 @@ type Section
     | Queries
     | Team
     | Skills
+    | Search
     | MyAgent
 
 
@@ -62,6 +63,7 @@ entries =
     , { section = Queries, key = "queries", label = "Queries", route = Route.Docs Route.QueryList, icon = "chart-bar" }
     , { section = Team, key = "team", label = "Team", route = Route.Team, icon = "users" }
     , { section = Skills, key = "skills", label = "Skills", route = Route.Skills, icon = "sparkles" }
+    , { section = Search, key = "search", label = "Search", route = Route.Search "", icon = "magnifying-glass" }
     ]
 
 
@@ -71,14 +73,14 @@ them).
 -}
 shipped : List Section
 shipped =
-    [ Chat, Releases, Docs, Queries, Team, Skills, MyAgent ]
+    [ Chat, Releases, Docs, Queries, Team, Skills, Search, MyAgent ]
 
 
 {-| Every section there is (the tests draw the page with all of them).
 -}
 all : List Section
 all =
-    [ Chat, Releases, Docs, Queries, Team, Skills, MyAgent ]
+    [ Chat, Releases, Docs, Queries, Team, Skills, Search, MyAgent ]
 
 
 isShown : List Section -> Section -> Bool
@@ -128,6 +130,9 @@ activeFor route =
 
         Route.Skill _ ->
             Just Skills
+
+        Route.Search _ ->
+            Just Search
 
         Route.Docs at ->
             if isQuery at then
@@ -191,6 +196,9 @@ allows shown route =
 
         Route.Skill _ ->
             isShown shown Skills
+
+        Route.Search _ ->
+            isShown shown Search
 
         Route.Docs at ->
             isShown shown Docs && (not (isQuery at) || isShown shown Queries)
