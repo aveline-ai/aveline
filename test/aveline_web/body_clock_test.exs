@@ -130,12 +130,18 @@ defmodule AvelineWeb.BodyClockTest do
   end
 
   test "a read that is done in time is left alone, and so is its process" do
-    conn = conn("abc")
+    test = self()
 
-    assert %Plug.Conn{} =
-             BodyClock.run(conn, BodyClock.now() + 50, fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end)
+    {reader, ref} =
+      spawn_monitor(fn ->
+        read = fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end
+        send(test, {:read, BodyClock.run(conn("abc"), BodyClock.now() + 50, read)})
+        Process.sleep(:infinity)
+      end)
 
-    Process.sleep(50 + BodyClock.grace_ms() + 100)
-    assert Process.alive?(self())
+    assert_receive {:read, %Plug.Conn{}}
+    # Nothing ends it when the clock and its grace have passed.
+    refute_receive {:DOWN, ^ref, _, _, _}, 50 + BodyClock.grace_ms() + 100
+    Process.exit(reader, :kill)
   end
 end
