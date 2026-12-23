@@ -307,6 +307,29 @@ async function run(browser, width) {
   await owner.page.reload();
   await owner.page.waitForSelector("button.av-search-line-btn");
   check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 14 times"), "read again, the searches are still the thread's");
+  // The fold is the last thing in the thread, the thread at its end and at rest
+  // (read again, nothing gliding): opened,
+  // its list would be below the pane, so it is brought into view.
+  // (The window is made short, so this short thread is taller than its pane.)
+  const tall = owner.page.viewportSize();
+  await owner.page.setViewportSize({ width: tall.width, height: 360 });
+  const lastThing = await owner.page.evaluate(() => {
+    const log = document.querySelector("#av-log"), btn = document.querySelector("button.av-search-line-btn");
+    log.scrollTop = log.scrollHeight;
+    return log.scrollHeight > log.clientHeight + 40 && [...log.querySelectorAll(".av-msg")].every((m) => m.getBoundingClientRect().top < btn.getBoundingClientRect().top);
+  });
+  check(lastThing, "the fold is the last thing in a thread taller than its pane");
+  await owner.page.click("button.av-search-line-btn");
+  await owner.page.waitForSelector(".av-search-steps");
+  const shown = await owner.page
+    .waitForFunction(() => {
+      const log = document.querySelector("#av-log").getBoundingClientRect(), list = document.querySelector(".av-search-steps").getBoundingClientRect();
+      // All of it, or (taller than the pane) from its top.
+      return list.top >= log.top - 1 && (list.bottom <= log.bottom + 1 || list.top <= log.top + 1);
+    }, null, { timeout: 5000 })
+    .then(() => true, () => false);
+  check(shown, "a fold opened at the end of the thread is brought into view, not left below the pane");
+  await owner.page.setViewportSize(tall);
 
   // A tag with a position, a view, the view as a board.
   await papi(owner, "POST", `/papi/workspaces/${wa.slug}/doc-tags`, { slug: "status:draft", description: "Being written", position: 2 });

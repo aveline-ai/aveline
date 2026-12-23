@@ -103,18 +103,21 @@ runs searches =
         |> List.reverse
 
 
-{-| A thread's searches after it was read again: what the read found,
-and after them those held that are newer than any it found: heard on the
-channel while the read was on its way (a search's id only grows), so the
-read's answer, written before them, does not take them away.
+{-| A thread's quiet lines (searches, a doc's changes) after it was read
+again: what the read found, and after them those held that the read could
+not have found: newer than any it found (an id only grows) and standing
+after its newest message (`last`), so heard on the channel while the read
+was on its way. The read's answer, written before them, does not take
+them away; one held from before the read's page (the thread moved on past
+it, or it was dropped) does not stay on top of the newest page.
 -}
-readAgain : List Search -> List Search -> List Search
-readAgain found held =
+readAgain : Int -> List { a | id : Int, afterId : Int } -> List { a | id : Int, afterId : Int } -> List { a | id : Int, afterId : Int }
+readAgain last found held =
     let
         newest =
             List.map .id found |> List.maximum |> Maybe.withDefault 0
     in
-    found ++ List.filter (\s -> s.id > newest) held
+    found ++ List.filter (\s -> s.id > newest && s.afterId >= last) held
 
 
 {-| Where a search looked, as the line says it.

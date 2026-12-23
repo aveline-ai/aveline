@@ -1320,7 +1320,9 @@ see".
   ("in docs"; on a phone the row wraps) and how many. The list is 280px
   tall at most (about ten rows) and scrolls in itself, so a thread's
   hundred searches are never taller than the screen; at its ends the
-  wheel and the finger go on to the thread. Which folds are open
+  wheel and the finger go on to the thread. A fold opened as the last
+  thing in the thread is brought into view by its nearest edge
+  (`workspaceScroll "into:<id>"`); one in view moves nothing. Which folds are open
   is the open thread's (`Open.unfolded`, by the fold's first search), so
   a search arriving live grows an open fold in place.
 - **Nothing found** is said ("nothing found", never a zero) and dimmed
@@ -1329,7 +1331,10 @@ see".
   it into the one before; a reader at the bottom stays at the bottom. A
   read of the thread that was on its way while a search was heard does
   not take it away (`SearchLines.readAgain`: those held that are newer
-  than any the read found are kept).
+  than any the read found, and stand after the read's newest message,
+  are kept; one held from before the read's page is not, so a thread
+  that moved on while the socket was cut has no old line on top of its
+  newest page). A doc's quiet lines are kept by the same rule.
   "Earlier" brings the older pages' searches with their messages.
 - **A screen reader** hears one sentence a line when it is reached (the
   button's `aria-label`, or the line's own words; the icons are hidden

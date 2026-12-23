@@ -79,6 +79,27 @@ live n q found =
         ]
 
 
+liveDoc : Int -> E.Value
+liveDoc n =
+    E.object
+        [ ( "type", E.string "doc_event" )
+        , ( "payload"
+          , E.object
+                [ ( "id", E.int n )
+                , ( "thread_id", E.int 7 )
+                , ( "after_id", E.int 1 )
+                , ( "doc", E.object [ ( "slug", E.string "pricing" ), ( "title", E.string "Pricing" ) ] )
+                , ( "change", E.string "updated" )
+                , ( "why", E.string "Again." )
+                , ( "by", E.object [ ( "kind", E.string "deployer" ), ( "name", E.string "The agent" ) ] )
+                , ( "changes", E.int 1 )
+                , ( "at_ms", E.int 2000 )
+                , ( "updated_ms", E.int 3000 )
+                ]
+          )
+        ]
+
+
 wire : Int -> Int -> String -> Int -> E.Value
 wire n threadId q found =
     E.object
@@ -368,11 +389,48 @@ suite =
 
                         -- A read that has it too shows it once.
                         , \_ -> heard |> step (page [ search 2 1 "crop" 5, search 3 1 "44px" 0 ]) |> ids
-                        , \_ -> SearchLines.readAgain [ search 2 1 "a" 1, search 3 1 "b" 1 ] [ search 2 1 "a" 1, search 3 1 "b" 1 ] |> List.map .id |> Expect.equal [ 2, 3 ]
+                        , \_ -> SearchLines.readAgain 1 [ search 2 1 "a" 1, search 3 1 "b" 1 ] [ search 2 1 "a" 1, search 3 1 "b" 1 ] |> List.map .id |> Expect.equal [ 2, 3 ]
 
                         -- One the thread dropped (older than what the read found) is gone; a newer one stays.
-                        , \_ -> SearchLines.readAgain [ search 5 1 "c" 1 ] [ search 2 1 "a" 1, search 5 1 "c" 1, search 7 1 "d" 1 ] |> List.map .id |> Expect.equal [ 5, 7 ]
-                        , \_ -> SearchLines.readAgain [] [ search 7 1 "d" 1 ] |> List.map .id |> Expect.equal [ 7 ]
+                        , \_ -> SearchLines.readAgain 1 [ search 5 1 "c" 1 ] [ search 2 1 "a" 1, search 5 1 "c" 1, search 7 1 "d" 1 ] |> List.map .id |> Expect.equal [ 5, 7 ]
+                        , \_ -> SearchLines.readAgain 1 [] [ search 7 1 "d" 1 ] |> List.map .id |> Expect.equal [ 7 ]
+                        ]
+                        ()
+            , test "a read whose page holds no line drops the lines held from before its page" <|
+                \_ ->
+                    let
+                        -- Two lines after message 1; the socket was cut, 60
+                        -- messages were said, and the read gives the newest 50.
+                        said =
+                            List.map (\n -> message n "More.") (List.range 12 61)
+
+                        page found events =
+                            GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = said, more = True, people = [], reactionKinds = [], docEvents = events, searchEvents = found, record = Nothing })
+
+                        held =
+                            opened [ message 1 "Looking." ] [ docEvent 4 1 4000 ] [ search 2 1 "crop" 5, search 3 1 "44px" 0 ]
+                    in
+                    Expect.all
+                        [ \_ -> held |> html |> Query.findAll [ class "av-search-line" ] |> Query.count (Expect.equal 1)
+                        , \_ -> held |> step (page [] []) |> html |> Query.findAll [ class "av-search-line" ] |> Query.count (Expect.equal 0)
+
+                        -- The quiet doc lines the same.
+                        , \_ -> held |> html |> Query.findAll [ class "av-doc-line" ] |> Query.count (Expect.equal 1)
+                        , \_ -> held |> step (page [] []) |> html |> Query.findAll [ class "av-doc-line" ] |> Query.count (Expect.equal 0)
+
+                        -- One heard since, after the read's newest message, is kept.
+                        , \_ -> SearchLines.readAgain 61 [] [ search 2 1 "a" 1, search 9 61 "b" 1 ] |> List.map .id |> Expect.equal [ 9 ]
+                        , \_ -> SearchLines.readAgain 61 [] [ docEvent 4 1 4000, docEvent 9 61 9000 ] |> List.map .id |> Expect.equal [ 9 ]
+
+                        -- A doc's change heard while the read was on its way stays; one the read has is shown once, as read.
+                        , \_ ->
+                            opened [ message 1 "Looking." ] [] []
+                                |> step (Incoming (liveDoc 5))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = [ message 1 "Looking." ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
+                                |> html
+                                |> Query.findAll [ class "av-doc-line" ]
+                                |> Query.count (Expect.equal 1)
+                        , \_ -> SearchLines.readAgain 1 [ docEvent 4 1 4000 ] [ docEvent 4 1 4000, docEvent 5 1 5000 ] |> List.map .id |> Expect.equal [ 4, 5 ]
                         ]
                         ()
             , test "a search of another thread is not this thread's line" <|

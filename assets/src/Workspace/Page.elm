@@ -1382,14 +1382,15 @@ updatePage msg model =
                                             withOlder page.docEvents o.docEvents
 
                                         else
-                                            page.docEvents
+                                            -- One heard since the read was sent is kept.
+                                            SearchLines.readAgain (List.map .id page.messages |> List.maximum |> Maybe.withDefault 0) page.docEvents o.docEvents
                                     , searches =
                                         if older then
                                             withOlder page.searchEvents o.searches
 
                                         else
                                             -- One heard since the read was sent is kept.
-                                            SearchLines.readAgain page.searchEvents o.searches
+                                            SearchLines.readAgain (List.map .id page.messages |> List.maximum |> Maybe.withDefault 0) page.searchEvents o.searches
                                     , unfolded = o.unfolded
 
                                     -- One heard since the read was sent is newer.
@@ -2571,7 +2572,13 @@ updatePage msg model =
                                 }
                             )
               }
-            , Cmd.none
+            , -- Opened as the last thing in the thread, the list would be
+              -- below the pane: it is brought into view (its nearest edge).
+              if Maybe.map (\o -> Set.member first o.unfolded) model.current == Just False then
+                workspaceScroll ("into:av-search-steps-" ++ String.fromInt first)
+
+              else
+                Cmd.none
             , NoOut
             )
 
