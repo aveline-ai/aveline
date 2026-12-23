@@ -80,7 +80,9 @@ defmodule AvelineWeb.BodyClockTest do
   end
 
   test "the time a body gets: a minute, and its declared length at the floor" do
-    assert BodyLimits.clock_ms(nil, 1_500_000, 2_000) == 60_000
+    # No declared length: the door's most at the floor, as one that said the most.
+    assert BodyLimits.clock_ms(nil, 1_500_000, 2_000) == 810_000
+    assert BodyLimits.clock_ms(nil, 64_000, 2_000) == 92_000
     assert BodyLimits.clock_ms(0, 1_500_000, 2_000) == 60_000
     # The longest doc, at 2 KB a second: 13.5 minutes; from 3 KB a second it is 500 s, within it.
     assert BodyLimits.clock_ms(1_500_000, 1_500_000, BodyLimits.json_floor()) == 810_000
@@ -93,8 +95,8 @@ defmodule AvelineWeb.BodyClockTest do
 
     declared = fn headers -> conn("", 0, headers) |> BodyClock.whole_ms(64_000, 2_000) end
     assert declared.([{"content-length", "10000"}]) == 65_000
-    assert declared.([{"transfer-encoding", "chunked"}]) == 60_000
-    assert declared.([{"content-length", "junk"}]) == 60_000
+    assert declared.([{"transfer-encoding", "chunked"}]) == 92_000
+    assert declared.([{"content-length", "junk"}]) == 92_000
   end
 
   test "an answer is never sent with the clock on" do
@@ -116,15 +118,19 @@ defmodule AvelineWeb.BodyClockTest do
         {:ok, _slot} = Aveline.Chat.UploadSlots.acquire("clock-test:" <> inspect(test))
         send(test, :reading)
         never = %{Plug.Test.conn(:post, "/") | adapter: {Never, nil}}
-        BodyClock.run(never, BodyClock.now() + 100, fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end)
+        # (The grace before a kill is 15 s; 200 ms here.)
+        BodyClock.run(never, BodyClock.now() + 100, fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end, 200)
       end)
 
     assert_receive :reading
     assert {_, %{} = held} = Aveline.Chat.UploadSlots.held()
     assert held["clock-test:" <> inspect(test)] == 1
 
-    # No socket of the server's to shut here: the process is ended, at the clock and its grace.
-    assert_receive {:EXIT, ^request, :killed}, 100 + BodyClock.grace_ms() + 500
+    # No socket of the server's to shut here: the process is ended, after
+    # the clock and the grace the clock's own answer is given.
+    refute_receive {:EXIT, ^request, _}, 250
+    assert_receive {:EXIT, ^request, :killed}, 600
+    assert BodyClock.far_grace_ms() == 15_000
     {_, held} = Aveline.Chat.UploadSlots.held()
     refute Map.has_key?(held, "clock-test:" <> inspect(test))
   end
@@ -135,13 +141,49 @@ defmodule AvelineWeb.BodyClockTest do
     {reader, ref} =
       spawn_monitor(fn ->
         read = fn conn -> conn |> Plug.Conn.read_body() |> elem(2) end
-        send(test, {:read, BodyClock.run(conn("abc"), BodyClock.now() + 50, read)})
+        send(test, {:read, BodyClock.run(conn("abc"), BodyClock.now() + 50, read, 200)})
         Process.sleep(:infinity)
       end)
 
     assert_receive {:read, %Plug.Conn{}}
     # Nothing ends it when the clock and its grace have passed.
-    refute_receive {:DOWN, ^ref, _, _, _}, 50 + BodyClock.grace_ms() + 100
+    refute_receive {:DOWN, ^ref, _, _, _}, 50 + 200 + 100
     Process.exit(reader, :kill)
+  end
+
+  # A connection shaped as the server's own (HTTP/1 on a plain socket), on a real socket of the test's.
+  defp on_a_socket do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    {:ok, server} = :gen_tcp.accept(listener)
+    adapter = {Bandit.Adapter, %{transport: %Bandit.HTTP1.Socket{socket: %{socket: server}}}}
+    {%{Plug.Test.conn(:post, "/") | adapter: adapter}, server, client}
+  end
+
+  test "a read that comes back after the watch has cut the connection: its answer says close" do
+    {conn, server, client} = on_a_socket()
+    # Back 100 ms after the cut, with all it wanted.
+    slow = fn conn -> Process.sleep(50 + BodyClock.grace_ms() + 100) && conn end
+    read = BodyClock.run(conn, BodyClock.now() + 50, slow)
+    assert Plug.Conn.get_resp_header(read, "connection") == ["close"]
+
+    # The reading side is shut (and the socket goes with its next read): the writing side was not.
+    assert :gen_tcp.send(server, "still here") == :ok
+    assert :gen_tcp.recv(client, 0, 1_000) == {:ok, "still here"}
+    assert :gen_tcp.recv(server, 0, 1_000) == {:error, :closed}
+  end
+
+  test "a read that comes back before the cut: nothing is said, and the watch never cuts" do
+    {conn, server, client} = on_a_socket()
+    # Past the clock, within the grace.
+    slow = fn conn -> Process.sleep(100) && conn end
+    read = BodyClock.run(conn, BodyClock.now() + 50, slow)
+    assert Plug.Conn.get_resp_header(read, "connection") == []
+
+    # lint-ok: nothing is to happen: the watch, told the read is done, has gone.
+    Process.sleep(BodyClock.grace_ms() + 100)
+    assert :gen_tcp.send(client, "more") == :ok
+    assert :gen_tcp.recv(server, 0, 1_000) == {:ok, "more"}
   end
 end

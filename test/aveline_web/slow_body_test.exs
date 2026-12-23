@@ -181,9 +181,30 @@ defmodule AvelineWeb.SlowBodyTest do
     refute Enum.any?(docs, &(&1["title"] == "Slow over all"))
   end
 
-  test "a body without its length, in chunks of a byte, is ended at the clock: the minute, truly", ctx do
-    Application.put_env(:aveline, :body_clock_ms, 2_000)
-    on_exit(fn -> Application.delete_env(:aveline, :body_clock_ms) end)
+  # The whole clock made short (a body with no length has its door's most at the floor, minutes of it).
+  defp whole_clock(ms) do
+    Application.put_env(:aveline, :body_clock_most_ms, ms)
+    on_exit(fn -> Application.delete_env(:aveline, :body_clock_most_ms) end)
+  end
+
+  # Every answer the endpoint goes to send, as `{:sent, status, path}` to the test.
+  defp answers_sent do
+    test = self()
+    name = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      name,
+      [:phoenix, :endpoint, :stop],
+      fn _event, _measures, %{conn: conn}, _ -> send(test, {:sent, conn.status, conn.request_path}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(name) end)
+  end
+
+  test "a body without its length, in chunks of a byte, is ended at the clock", ctx do
+    whole_clock(2_000)
+    answers_sent()
 
     port = ctx.port
     agent = bearer(ctx.key)
@@ -235,11 +256,111 @@ defmodule AvelineWeb.SlowBodyTest do
 
     refute log =~ "[error]"
     wait_until(fn -> Aveline.Chat.UploadSlots.held() == {0, %{}} end)
+
+    # Each request reached its refusal: the watch shut the connection's
+    # reading side and the request went on to the 408 it could no longer
+    # deliver. (A watch that cannot find the server's socket kills the
+    # request instead, and no 408 is on its way: after an upgrade of
+    # Bandit or Thousand Island, that is what this says. docs/deploy.md.)
+    for path <- [
+          api(ctx.ws) <> "/docs",
+          papi(ctx.ws) <> "/docs",
+          api(ctx.ws) <> "/messages",
+          papi(ctx.other_ws) <> "/logo",
+          "/papi/auth/start"
+        ] do
+      assert_receive {:sent, 408, ^path}, 1_000, "#{path} did not reach its refusal"
+    end
+  end
+
+  test "a body that ends just as the watch cuts in: every answer is either on a good connection or says close", ctx do
+    whole_clock(1_000)
+    port = ctx.port
+    docs = api(ctx.ws) <> "/docs"
+    agent = bearer(ctx.key)
+    cut = 1_000 + AvelineWeb.BodyClock.grace_ms()
+
+    # A doc with no length, then a chunk of one space every 100 ms (so
+    # that the read in hand never times out), its end sent `late` ms
+    # either side of the cut.
+    one = fn late ->
+      body = doc("Swept #{late}", 10)
+      socket = open(port)
+      began = System.monotonic_time(:millisecond)
+
+      write(
+        socket,
+        "POST",
+        docs,
+        [{"transfer-encoding", "chunked"} | @json ++ agent],
+        "#{Integer.to_string(byte_size(body), 16)}\r\n#{body}\r\n"
+      )
+
+      for _ <- 1..div(cut + late - 50, 100) do
+        Process.sleep(100)
+        :gen_tcp.send(socket, "1\r\n \r\n")
+      end
+
+      Process.sleep(max(began + cut + late - System.monotonic_time(:millisecond), 0))
+      :gen_tcp.send(socket, "0\r\n\r\n")
+
+      case answer(socket, 5_000) do
+        {status, headers, _} = first ->
+          if headers["connection"] == "close" do
+            {late, status, :says_close}
+          else
+            # Kept: then it must carry another request.
+            write(socket, "GET", "/papi/me", [], "")
+
+            {late, status,
+             if(match?({200, _, _}, answer(socket, 3_000)), do: :kept_and_good, else: {:kept_and_dead, first})}
+          end
+
+        :closed ->
+          {late, nil, :closed}
+      end
+    end
+
+    # Every millisecond from 30 before the cut to 150 after (the server's
+    # clock starts a little after the client's), a third of them at a time.
+    got =
+      for offset <- 0..2,
+          answer <-
+            (-30 + offset)..150//3 |> Enum.map(&Task.async(fn -> one.(&1) end)) |> Enum.map(&Task.await(&1, 20_000)),
+          do: answer
+
+    for {late, _status, what} <- got do
+      assert what in [:says_close, :kept_and_good, :closed], "#{late} ms from the cut: #{inspect(what)}"
+    end
+
+    # The sweep crossed the cut: some were read whole, and some were not.
+    assert Enum.any?(got, &match?({_, 200, _}, &1))
+    assert Enum.any?(got, fn {_, status, _} -> status != 200 end)
+  end
+
+  test "over HTTP/2, a body with its length that is too slow over all: the clock's own 408, not a killed stream", ctx do
+    whole_clock(3_000)
+    path = Path.join(System.tmp_dir!(), "slow-body-#{System.unique_integer([:positive])}.json")
+    File.write!(path, doc("Slow over HTTP/2", 20_000))
+    on_exit(fn -> File.rm(path) end)
+
+    # 20 KB at 2 KB a second: its first piece (16 KB) comes back to the
+    # clock at about 8 s, long after the 3 s; the watch waits for that.
+    curl =
+      "curl -s -m 30 --http2-prior-knowledge --limit-rate 2k -X POST -H 'content-type: application/json' " <>
+        "-H 'authorization: Bearer #{ctx.key}' --data-binary @#{path} " <>
+        "-w ' %{http_code} %{http_version}' http://localhost:#{ctx.port}#{api(ctx.ws)}/docs"
+
+    {{out, _}, log} = with_log(fn -> System.cmd("sh", ["-c", curl], stderr_to_stdout: true) end)
+
+    assert out ==
+             ~s({"ok":false,"error":{"code":"too_slow","message":"That took too long to arrive. Try again."}} 408 2)
+
+    refute log =~ "[error]"
   end
 
   test "the same drip over HTTP/2, where each frame comes back to the clock: the 408", ctx do
-    Application.put_env(:aveline, :body_clock_ms, 2_000)
-    on_exit(fn -> Application.delete_env(:aveline, :body_clock_ms) end)
+    whole_clock(2_000)
 
     # curl, sending a byte every half second for 8 s with no length.
     drip = "(printf '{'; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do sleep 0.5; printf ' '; done)"

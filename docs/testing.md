@@ -96,9 +96,13 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   slot given back; and one account with two uploads held and a key it
   minted refused a third, while another account's upload is answered.
   A body with no length in chunks of a byte, at five doors: each ended
-  at the clock, no slot left held, nothing logged; the same drip over
-  HTTP/2 (curl): the 408; a head that declares more than its door reads:
-  refused at once.
+  at the clock, no slot left held, nothing logged, and each request
+  reached its 408 (so the watch found the server's socket: the check a
+  Bandit or Thousand Island upgrade must pass); a body that ends as the
+  watch cuts in, swept a millisecond at a time: every answer on a good
+  connection or saying close; over HTTP/2 (curl) the same drip, and a
+  body with its length too slow over all: the 408; a head that declares
+  more than its door reads: refused at once.
   `test/aveline_web/body_clock_test.exs`: the clock itself, on an
   adapter of the test's, and a read that never comes back: its process
   ended at the clock, and the upload slot it held given back.

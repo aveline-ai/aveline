@@ -169,11 +169,14 @@ defmodule AvelineWeb.Plugs.ChatBody do
   slot held until the connection closed: it is given back, and the files
   removed, before the exception goes on.
   """
+  @with_a_body ~w(POST PUT PATCH DELETE)
+
   @spec read(Plug.Conn.t(), tuple(), pos_integer(), pos_integer()) :: Plug.Conn.t()
   def read(conn, parsers, most, floor) do
     declared = BodyLimits.declared(conn)
 
-    if is_integer(declared) and declared > most,
+    # (A method that carries no body is not read, whatever length it says.)
+    if conn.method in @with_a_body and is_integer(declared) and declared > most,
       do: too_long(conn),
       else: read_until(conn, parsers, BodyClock.now() + BodyClock.whole_ms(conn, most, floor))
   end

@@ -22,79 +22,117 @@ defmodule AvelineWeb.BodyClock do
   is not done by then, the watch ends it from outside:
 
     * on HTTP/1 over a plain socket (how a proxy in front reaches the
-      server) it shuts the reading side of the connection. The read in
-      hand ends as if the sender had hung up, and the socket closes with
-      it, so there is no answer: a sender this slow sees the connection
-      end. The request goes on to its refusal all the same (the caller
-      sees the clock has passed), so the upload slot is given back and
-      the files removed as after any answer, and nothing is logged as an
-      error;
-    * anywhere else (TLS ended by the server itself) it kills the
-      request's process: no answer either. The upload slot is held by a
-      monitor on that process (`Aveline.Chat.UploadSlots`), and its
-      files by one of Plug's, so both go with it.
-
-  Over HTTP/2 the watch is not reached: each frame of the body comes back
-  to the clock, and the answer is the 408.
+      server) it shuts the reading side of the connection, `grace_ms/0`
+      past the clock. The read in hand ends as if the sender had hung
+      up, and the socket closes with it, so there is no answer: a sender
+      this slow sees the connection end. The request goes on to its
+      refusal all the same (the caller sees the clock has passed), so
+      the upload slot is given back and the files removed as after any
+      answer, and nothing is logged as an error. A read that came back
+      whole just as the watch cut the connection stands, and its answer
+      says `connection: close`: the request asks the watch whether it
+      cut, and the watch, once asked, does not;
+    * anywhere else (HTTP/2, TLS ended by the server itself) it has no
+      socket to shut and would have to kill the request's process, which
+      answers nothing. There a read comes back to the clock in the end
+      (over HTTP/2 a piece is as long as the sender makes it), so the
+      watch waits `far_grace_ms/0` for the clock's own 408 before it
+      does. The upload slot is held by a monitor on that process
+      (`Aveline.Chat.UploadSlots`), and its files by one of Plug's, so
+      both go with it.
 
   Only reading is passed on; an answer is never sent through it (the
   parsers do not send, and `stop/1` comes before anything else does).
   """
 
   @grace_ms 250
+  @far_grace_ms 15_000
 
-  @doc "How long past the clock the watch waits before it ends a read from outside."
+  @doc "How long past the clock the watch waits before it shuts a connection's reading side."
   @spec grace_ms() :: pos_integer()
   def grace_ms, do: @grace_ms
+
+  @doc "How long past the clock it waits before it kills a request it has no socket to shut."
+  @spec far_grace_ms() :: pos_integer()
+  def far_grace_ms, do: @far_grace_ms
 
   @doc """
   `read` (a function of the connection that reads its body and gives the
   connection back) under the clock and the watch, until `until`.
   """
-  @spec run(Plug.Conn.t(), integer(), (Plug.Conn.t() -> Plug.Conn.t())) :: Plug.Conn.t()
-  def run(conn, until, read) do
-    watch = watch(conn, until)
+  @spec run(Plug.Conn.t(), integer(), (Plug.Conn.t() -> Plug.Conn.t()), pos_integer()) :: Plug.Conn.t()
+  def run(conn, until, read, far_grace_ms \\ @far_grace_ms) do
+    watch = watch(conn, until, far_grace_ms)
 
-    try do
-      conn |> start(until) |> read.() |> stop()
-    after
-      send(watch, :done)
+    read =
+      try do
+        conn |> start(until) |> read.() |> stop()
+      catch
+        kind, reason ->
+          _ = done(watch)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+
+    # The read came back as the watch cut it off: what was read stands,
+    # and the connection, whose reading side is shut, carries no more.
+    case done(watch) do
+      :left -> read
+      :cut -> Plug.Conn.put_resp_header(read, "connection", "close")
     end
   end
 
-  defp watch(conn, until) do
+  # Tells the watch the read is over, and hears whether it had cut the
+  # connection by then: asked and answered, so that it cannot cut it
+  # after saying it has not.
+  defp done(watch) do
+    ref = Process.monitor(watch)
+    send(watch, {:done, self(), ref})
+
+    receive do
+      {^ref, answer} ->
+        Process.demonitor(ref, [:flush])
+        answer
+
+      {:DOWN, ^ref, _, _, _} ->
+        :cut
+    end
+  end
+
+  defp watch(conn, until, far_grace_ms) do
     request = self()
     reading = reading_side(conn)
 
     spawn(fn ->
-      ref = Process.monitor(request)
+      down = Process.monitor(request)
 
       receive do
-        :done -> :ok
-        {:DOWN, ^ref, _, _, _} -> :ok
+        {:done, ^request, ref} -> send(request, {ref, :left})
+        {:DOWN, ^down, _, _, _} -> :ok
       after
-        max(until - now(), 0) + @grace_ms -> cut(reading, request)
+        max(until - now(), 0) + if(reading, do: @grace_ms, else: far_grace_ms) -> cut(reading, request, down)
       end
     end)
   end
 
-  # The server's own socket, where it is one this process may shut.
+  # The server's own socket, where it is one this process may shut. (These
+  # are Bandit's and Thousand Island's own structs: should they change,
+  # every cut becomes a kill, and test/aveline_web/slow_body_test.exs
+  # says so, "reached its refusal".)
   defp reading_side(%Plug.Conn{adapter: {Bandit.Adapter, %{transport: %Bandit.HTTP1.Socket{socket: %{socket: port}}}}})
        when is_port(port),
        do: port
 
   defp reading_side(_conn), do: nil
 
-  defp cut(nil, request), do: Process.exit(request, :kill)
+  defp cut(nil, request, _down), do: Process.exit(request, :kill)
 
-  defp cut(port, request) do
+  defp cut(port, request, down) do
     _ = :gen_tcp.shutdown(port, :read)
-    ref = Process.monitor(request)
 
-    # Should the read not end for that either, the process does.
+    # The read in hand ends for that. Should it not, the process does.
     receive do
-      :done -> :ok
-      {:DOWN, ^ref, _, _, _} -> :ok
+      {:done, ^request, ref} -> send(request, {ref, :cut})
+      {:DOWN, ^down, _, _, _} -> :ok
     after
       2_000 -> Process.exit(request, :kill)
     end
@@ -130,9 +168,10 @@ defmodule AvelineWeb.BodyClock do
   @doc "How long the whole of this request's body may take."
   @spec whole_ms(Plug.Conn.t(), pos_integer(), pos_integer()) :: pos_integer()
   def whole_ms(conn, most, floor) do
-    # The minute, which a test shortens.
+    # The minute, which a test shortens; and the whole, which a test may too.
     minute = Application.get_env(:aveline, :body_clock_ms, AvelineWeb.BodyLimits.minute_ms())
-    AvelineWeb.BodyLimits.clock_ms(AvelineWeb.BodyLimits.declared(conn), most, floor, minute)
+    whole = AvelineWeb.BodyLimits.clock_ms(AvelineWeb.BodyLimits.declared(conn), most, floor, minute)
+    min(whole, Application.get_env(:aveline, :body_clock_most_ms, whole))
   end
 
   @doc "Monotonic milliseconds, as `start/2` counts them."

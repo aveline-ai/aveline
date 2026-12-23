@@ -2,10 +2,11 @@ defmodule AvelineWeb.Plugs.ChatUploads do
   @moduledoc """
   Before a chat upload's body is read (after the door, before
   `AvelineWeb.Plugs.ChatBody`; lifted from the Workshop's
-  `Workshop.Web.Uploads`): a multipart request spends one of the member's
-  minute of uploads (429 past it) and takes one of the node's upload
-  slots (`Aveline.Chat.UploadSlots`: two per account, four per node; 429
-  when none is free). The slot is given back when the answer is sent,
+  `Workshop.Web.Uploads`): a multipart request takes one of the node's
+  upload slots and then spends one of the member's minute of uploads
+  (429 past it; one refused for want of a slot spends none). The slots
+  are `Aveline.Chat.UploadSlots`: two per account, four per node; 429
+  when none is free. The slot is given back when the answer is sent,
   whatever it is, and by the slot's monitor if the request dies first.
   Anything that is not multipart passes untouched.
 
@@ -46,10 +47,22 @@ defmodule AvelineWeb.Plugs.ChatUploads do
       Enum.any?(get_req_header(conn, "content-type"), &String.starts_with?(&1, "multipart/"))
   end
 
+  # The slot first, then the minute: an upload refused because the slots
+  # were taken spends none of the member's minute (the page sends it
+  # again by itself, docs/client.md).
   defp gate(conn) do
-    case People.upload_admit(Conn.member(conn)) do
-      {:ok, user_id} -> hold(conn, user_id)
-      {:error, reason} -> Reply.refuse(conn, Aveline.Chat.Refusal.render(reason))
+    member = Conn.member(conn)
+
+    with {:ok, ref} <- UploadSlots.acquire(member.user_id),
+         {:admit, _ref, {:ok, _user_id}} <- {:admit, ref, People.upload_admit(member)} do
+      held(conn, ref)
+    else
+      {:busy, _} ->
+        Reply.refuse(conn, Aveline.Chat.Refusal.render(:upload_busy))
+
+      {:admit, ref, {:error, reason}} ->
+        UploadSlots.release(ref)
+        Reply.refuse(conn, Aveline.Chat.Refusal.render(reason))
     end
   end
 
@@ -63,18 +76,19 @@ defmodule AvelineWeb.Plugs.ChatUploads do
 
   defp hold(conn, holder) do
     case UploadSlots.acquire(holder) do
-      {:ok, ref} ->
-        conn
-        |> put_private(:chat_upload_slot, ref)
-        |> register_before_send(fn conn ->
-          drop_uploads(conn)
-          UploadSlots.release(ref)
-          conn
-        end)
-
-      {:busy, _} ->
-        Reply.refuse(conn, Aveline.Chat.Refusal.render(:upload_busy))
+      {:ok, ref} -> held(conn, ref)
+      {:busy, _} -> Reply.refuse(conn, Aveline.Chat.Refusal.render(:upload_busy))
     end
+  end
+
+  defp held(conn, ref) do
+    conn
+    |> put_private(:chat_upload_slot, ref)
+    |> register_before_send(fn conn ->
+      drop_uploads(conn)
+      UploadSlots.release(ref)
+      conn
+    end)
   end
 
   @doc """

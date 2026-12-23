@@ -126,12 +126,14 @@ defmodule AvelineWeb.BodyLimits do
   @doc """
   How long the whole of a body may take, in milliseconds: a minute, and
   the time its `declared` length takes at `floor` bytes a second. A
-  length past `most` (what its door reads) counts as `most`; one that
-  says no length (`nil`) gets the minute.
+  length past `most` (what its door reads) counts as `most`, and so does
+  a body that says no length (`nil`): a sender can say the most anyway,
+  and a proxy that passes an honest upload on without its length must
+  not cost a slow phone its picture.
   """
   @spec clock_ms(non_neg_integer() | nil, pos_integer(), pos_integer(), pos_integer()) :: pos_integer()
   def clock_ms(declared, most, floor, minute \\ @clock_ms)
-  def clock_ms(nil, _most, _floor, minute), do: minute
+  def clock_ms(nil, most, floor, minute), do: clock_ms(most, most, floor, minute)
   def clock_ms(declared, most, floor, minute), do: minute + div(min(declared, most) * 1_000, floor)
 
   @doc "The minute every body is given."

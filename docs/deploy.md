@@ -335,9 +335,9 @@ hold bodies back, they arrive fast and none of this is reached.
 What a slow sender can cost, at the worst:
 
 - **signed out**: a body under `/papi` outside a workspace that says it
-  is over 64 KB is refused before any of it is read; one within that has
-  92 seconds at most, and one that says no length a minute, so a
-  connection that only drips holds 64 KB for a minute and a half;
+  is over 64 KB is refused before any of it is read; one within that,
+  or one that says no length, has 92 seconds at most, so a connection
+  that only drips holds 64 KB for a minute and a half;
 - **uploads**: at most four are read at once on a machine, two for one
   account, and a key counts as the account that minted it, in whatever
   workspace: one person with every key they minted holds two, half.
@@ -349,6 +349,15 @@ What a slow sender can cost, at the worst:
   agents upload side by side, two each;
 - **JSON behind a door**: 1.5 MB for 13.5 minutes at most, from someone
   the door let in.
+
+**Upgrading Bandit or Thousand Island.** The clock ends a read that
+never comes back by shutting the reading side of the server's own
+socket, which it finds inside those libraries' structs
+(`AvelineWeb.BodyClock`). If they move, it falls back to killing the
+request 15 seconds later, and a dripped body is held that much longer.
+`mix test test/aveline_web/slow_body_test.exs` says so ("did not reach
+its refusal"): run it, as the whole suite does, on any upgrade of
+either.
 
 ## Logs
 

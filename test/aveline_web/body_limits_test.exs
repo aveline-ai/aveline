@@ -288,9 +288,50 @@ defmodule AvelineWeb.BodyLimitsTest do
       refute at.status == 413
     end
 
+    test "a length said on a request that carries no body refuses nothing", ctx do
+      for path <- ["/papi/me", papi(ctx.ws) <> "/docs"] do
+        asked =
+          signed_in(ctx.owner)
+          |> put_req_header("content-length", "99999999")
+          |> Phoenix.ConnTest.dispatch(@endpoint, :get, path, nil)
+
+        assert asked.status == 200, path
+      end
+    end
+
     test "a workspace's doors still read 1.5 MB: the short length is the endpoint's alone", ctx do
       path = papi(ctx.ws) <> "/docs"
       assert signed_in(ctx.owner) |> raw(path, padded(doc("Long, inside"), @outside + 1)) |> Map.fetch!(:status) != 413
+    end
+  end
+
+  describe "an upload refused because the slots were taken" do
+    test "spends none of the member's uploads for the minute", ctx do
+      # Both of the owner's slots held: every upload is told to wait, more of them than a minute allows.
+      {:ok, one} = Aveline.Chat.UploadSlots.acquire(ctx.owner.id)
+      {:ok, two} = Aveline.Chat.UploadSlots.acquire(ctx.owner.id)
+      upload = "--b\r\ncontent-disposition: form-data; name=\"note\"\r\n\r\nx\r\n--b--\r\n"
+      send = fn -> signed_in(ctx.owner) |> raw(papi(ctx.ws) <> "/logo", upload, "multipart/form-data; boundary=b") end
+
+      for _ <- 1..(Aveline.Chat.People.uploads_per_minute() + 5) do
+        assert %{"error" => %{"code" => "upload_busy"}} = Jason.decode!(send.().resp_body)
+      end
+
+      Aveline.Chat.UploadSlots.release(one)
+      Aveline.Chat.UploadSlots.release(two)
+      wait_for(fn -> Aveline.Chat.UploadSlots.held() == {0, %{}} end)
+
+      # The minute is untouched: the next is read, and refused for what it is.
+      refute Jason.decode!(send.().resp_body)["error"]["code"] in ["upload_busy", "rate_limited"]
+      assert none_held()
+    end
+  end
+
+  defp wait_for(check, tries \\ 100) do
+    cond do
+      check.() -> :ok
+      tries == 0 -> flunk("it did not come to pass")
+      true -> Process.sleep(10) && wait_for(check, tries - 1)
     end
   end
 end
