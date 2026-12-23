@@ -5,7 +5,9 @@ defmodule AvelineWeb.BodyLimitsTest do
   the API's own 413 with the most it reads, the same bytes at every door,
   with the upload's slot given back and its files gone, and `connection:
   close` (the rest of the body is still coming). JSON within the length
-  that is too dense to decode is another thing: read whole, a 400.
+  that is too dense to decode is another thing: read whole, a 400, and
+  closed as well (test/aveline_web/body_end_test.exs has why, and what a
+  real connection does after each).
   """
   use AvelineWeb.ChatCase, async: false
 
@@ -39,8 +41,6 @@ defmodule AvelineWeb.BodyLimitsTest do
     assert Plug.Conn.get_resp_header(conn, "connection") == ["close"]
     bytes(conn)
   end
-
-  defp stays_open?(conn), do: Plug.Conn.get_resp_header(conn, "connection") == []
 
   @not_a_request {400, ~s({"ok":false,"error":{"code":"bad_request","message":"That is not a request."}})}
 
@@ -194,6 +194,7 @@ defmodule AvelineWeb.BodyLimitsTest do
       unsaid =
         signed_in(ctx.owner)
         |> put_req_header("content-type", "multipart/form-data; boundary=b")
+        |> put_req_header("transfer-encoding", "chunked")
         |> Phoenix.ConnTest.dispatch(
           @endpoint,
           :post,
@@ -219,7 +220,7 @@ defmodule AvelineWeb.BodyLimitsTest do
   end
 
   describe "JSON within the length, too dense to decode in the memory a request may take" do
-    test "is read whole and is not a request, at every kind of door; the connection stays", ctx do
+    test "is read whole and is not a request, at every kind of door", ctx do
       for {door, conn, path} <- [
             {"a JSON door", signed_in(ctx.owner), papi(ctx.ws) <> "/docs"},
             {"the agent's", as_agent(ctx.key), api(ctx.ws) <> "/docs"},
@@ -227,9 +228,7 @@ defmodule AvelineWeb.BodyLimitsTest do
             {"the logo's", signed_in(ctx.owner), papi(ctx.ws) <> "/logo"},
             {"outside a workspace", signed_in(ctx.owner), "/papi/workspaces"}
           ] do
-        answer = raw(conn, path, dense())
-        assert bytes(answer) == @not_a_request, door
-        assert stays_open?(answer), door
+        assert raw(conn, path, dense()) |> closing() == @not_a_request, door
       end
 
       assert %{"docs" => docs} = person_get(ctx.ws, ctx.owner, "/docs") |> ok!()

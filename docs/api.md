@@ -174,15 +174,26 @@ ours, not the web library's defaults, which change):
 | the same: anything sent beside the file | 1,000,000 bytes, as above | `413 too_large` "That is too much to send with a logo: send the image alone." (a body that does not say its length, sent in chunks: the logo's sentence) |
 | a sync of the skills | 8,000,000 bytes | `422 sync_too_big` ("Skills") |
 
-Nothing is read past the length, an upload's slot is given back and its
-files are removed. Each of these answers carries `connection: close`
-(HTTP/1): the rest of the body is still on its way, so the connection
-carries no further request, and a client opens another.
+Nothing is kept past the length, an upload's slot is given back and its
+files are removed.
 
 JSON within the length can still take more memory to decode than a
 request may (millions of small values; nothing a door accepts looks like
-it): it is read whole and is `400 bad_request` "That is not a request.",
-the connection kept; a sync says its own (`sync_too_big`, "Skills"). 1.5 MB of JSON holds the longest doc there can be,
+it): it is read whole and is `400 bad_request` "That is not a request.";
+a sync says its own (`sync_too_big`, "Skills").
+
+**A refusal and the connection** (`AvelineWeb.Plugs.BodyEnd`, HTTP/1).
+Any answer of 400 and over to a request whose body was not read to its
+end (one of the refusals above, a door that turned the caller away, a
+`415`, a `429`, a body that is not what its type says) carries
+`connection: close`, and the server closes the connection after it: a
+client opens another for its next request. Before answering, the server
+reads the rest of the body and throws it away, up to 32 MB and 5
+seconds, whichever comes first, so that a client still sending has
+finished when the answer comes and reads it. A body past that, or slower,
+is cut there: such a client may see the connection fail in place of the
+answer. A refusal of a body that was read (a `422` from a rule) keeps the
+connection. 1.5 MB of JSON holds the longest doc there can be,
 however a client writes it: 100,000 characters, each at most twelve bytes
 when escaped (`\uXXXX\uXXXX`), is 1,200,000, with its title, summary,
 why and questions about 1,245,000. (One request that replaces a whole doc

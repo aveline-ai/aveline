@@ -76,6 +76,12 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   and one byte more, a doc of 100,000 escaped characters, a multipart's
   fields and its files, a logo, the endpoint's own parser), and the 413
   each longer one is told, byte for byte, with `connection: close`.
+  `test/aveline_web/body_end_test.exs`: on a real connection (the
+  server's own HTTP/1, on a port of the test's), every way a request with
+  a body is refused, and the request after it on the same connection:
+  answered, or the refusal said close and the server did; a body several
+  times the length still told its sentence; one past what is read away,
+  and one that stops coming.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's

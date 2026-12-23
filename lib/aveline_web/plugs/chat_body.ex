@@ -21,8 +21,8 @@ defmodule AvelineWeb.Plugs.ChatBody do
   one is a 415 before anything decodes it. A body that cannot be read is a
   400; one longer than its door reads is a 413 `too_large` with the most
   it reads (`AvelineWeb.BodyLimits`, where every length here is, and
-  why), unread past that, the connection closed after it (`too_large/2`).
-  All in the API's envelope.
+  why). After either the connection is closed
+  (`AvelineWeb.Plugs.BodyEnd`). All in the API's envelope.
   """
 
   @behaviour Plug
@@ -30,6 +30,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
   import Plug.Conn
 
   alias AvelineWeb.BodyLimits
+  alias AvelineWeb.Plugs.BodyEnd
 
   @impl true
   def init(opts), do: opts
@@ -129,7 +130,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
       too_large(conn, e)
 
     _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
-      refuse(conn, 400, "bad_request", "That is not a request.")
+      unreadable(conn)
 
     e ->
       AvelineWeb.Plugs.ChatUploads.abandon(conn)
@@ -149,15 +150,18 @@ defmodule AvelineWeb.Plugs.ChatBody do
       decode may take (millions of small values): read whole, and not a
       request (a sync: its own refusal, `AvelineWeb.Plugs.SyncJson`);
     * a body longer than its door reads: the door's sentence
-      (`AvelineWeb.BodyLimits`; a logo's and a sync's own), with
-      `connection: close`, because the rest of the body is still on its
-      way and the connection cannot carry another request.
+      (`AvelineWeb.BodyLimits`; a logo's and a sync's own), the rest of
+      the body still on its way.
+
+  Either way the parser raised, and what the connection knew of its own
+  reading went with it: `AvelineWeb.Plugs.BodyEnd` is told which, and
+  the answer closes the connection.
   """
   @spec too_large(Plug.Conn.t(), Plug.Parsers.RequestTooLargeError.t()) :: Plug.Conn.t()
   def too_large(conn, %Plug.Parsers.RequestTooLargeError{} = e) do
     if String.contains?(Exception.message(e), "max_parse_heap_size"),
-      do: too_dense(conn),
-      else: conn |> closing() |> too_long()
+      do: conn |> BodyEnd.read() |> too_dense(),
+      else: conn |> BodyEnd.partly_read() |> too_long()
   end
 
   defp too_dense(%Plug.Conn{private: %{chat_files: :skills}} = conn),
@@ -193,11 +197,16 @@ defmodule AvelineWeb.Plugs.ChatBody do
 
   defp too_long(conn, kind), do: refuse(conn, 413, "too_large", BodyLimits.sentence(kind))
 
-  # HTTP/1 alone has the header (HTTP/2 ends the stream, not the connection).
-  defp closing(conn) do
-    if get_http_protocol(conn) in [:"HTTP/1.0", :"HTTP/1.1"],
-      do: put_resp_header(conn, "connection", "close"),
-      else: conn
+  @doc """
+  The answer to a body that is not what its type says (JSON that is not
+  JSON, bytes that are not UTF-8, a multipart that is not one): 400,
+  halted. JSON was read to its end to find that out; a multipart's parser
+  stops where it breaks.
+  """
+  @spec unreadable(Plug.Conn.t()) :: Plug.Conn.t()
+  def unreadable(conn) do
+    conn = if multipart?(conn), do: BodyEnd.partly_read(conn), else: BodyEnd.read(conn)
+    refuse(conn, 400, "bad_request", "That is not a request.")
   end
 
   defp multipart?(conn),

@@ -26,6 +26,8 @@ defmodule AvelineWeb.Endpoint do
   @spec session_options() :: keyword()
   def session_options, do: @session_options
 
+  # A refusal's unread body: read away, or the connection closed.
+  plug AvelineWeb.Plugs.BodyEnd
   plug AvelineWeb.Plugs.ForceSSL
 
   # The one socket: the session cookie names who it is (connect info).
