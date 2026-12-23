@@ -1,4 +1,4 @@
-module Workspace.SearchLines exposing (Run, Search, all, count, decoder, join, named, noun, one, runs, sentence, where_, words)
+module Workspace.SearchLines exposing (Run, Search, all, count, decoder, join, named, noun, one, readAgain, runs, sentence, where_, words)
 
 {-| An agent's searches in a thread (docs/client.md, "An agent's
 searches"): each a quiet line where it happened ("The agent searched
@@ -101,6 +101,20 @@ runs searches =
         []
         searches
         |> List.reverse
+
+
+{-| A thread's searches after it was read again: what the read found,
+and after them those held that are newer than any it found: heard on the
+channel while the read was on its way (a search's id only grows), so the
+read's answer, written before them, does not take them away.
+-}
+readAgain : List Search -> List Search -> List Search
+readAgain found held =
+    let
+        newest =
+            List.map .id found |> List.maximum |> Maybe.withDefault 0
+    in
+    found ++ List.filter (\s -> s.id > newest) held
 
 
 {-| Where a search looked, as the line says it.

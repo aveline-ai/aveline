@@ -1388,7 +1388,8 @@ updatePage msg model =
                                             withOlder page.searchEvents o.searches
 
                                         else
-                                            page.searchEvents
+                                            -- One heard since the read was sent is kept.
+                                            SearchLines.readAgain page.searchEvents o.searches
                                     , unfolded = o.unfolded
 
                                     -- One heard since the read was sent is newer.

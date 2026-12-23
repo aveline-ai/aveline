@@ -1326,7 +1326,10 @@ see".
 - **Nothing found** is said ("nothing found", never a zero) and dimmed
   (`is-none`).
 - **Live**: `search_event` on the thread's topic adds the line, or folds
-  it into the one before; a reader at the bottom stays at the bottom.
+  it into the one before; a reader at the bottom stays at the bottom. A
+  read of the thread that was on its way while a search was heard does
+  not take it away (`SearchLines.readAgain`: those held that are newer
+  than any the read found are kept).
   "Earlier" brings the older pages' searches with their messages.
 - **A screen reader** hears one sentence a line when it is reached (the
   button's `aria-label`, or the line's own words; the icons are hidden

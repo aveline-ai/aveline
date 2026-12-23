@@ -350,6 +350,31 @@ suite =
                             , Query.find [ class "av-search-steps" ] >> Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "aria-label" "The deployer's searches") ]
                             , Query.findAll [ tag "a" ] >> Query.count (Expect.equal 0)
                             ]
+            , test "a read that was on its way while a search was heard does not take the search away" <|
+                \_ ->
+                    let
+                        page found =
+                            GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = [ message 1 "Looking." ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = found, record = Nothing })
+
+                        ids m =
+                            m |> html |> Query.findAll [ class "av-search-line" ] |> Query.count (Expect.equal 1)
+
+                        heard =
+                            opened [ message 1 "Looking." ] [] [ search 2 1 "crop" 5 ] |> step (Incoming (live 3 "44px" 0))
+                    in
+                    Expect.all
+                        [ -- The read was written before the second search: it is kept, folded with the first.
+                          \_ -> heard |> step (page [ search 2 1 "crop" 5 ]) |> html |> Query.find [ tag "button", class "av-search-line-btn" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-label" "The deployer searched 2 times: crop, 44px") ]
+
+                        -- A read that has it too shows it once.
+                        , \_ -> heard |> step (page [ search 2 1 "crop" 5, search 3 1 "44px" 0 ]) |> ids
+                        , \_ -> SearchLines.readAgain [ search 2 1 "a" 1, search 3 1 "b" 1 ] [ search 2 1 "a" 1, search 3 1 "b" 1 ] |> List.map .id |> Expect.equal [ 2, 3 ]
+
+                        -- One the thread dropped (older than what the read found) is gone; a newer one stays.
+                        , \_ -> SearchLines.readAgain [ search 5 1 "c" 1 ] [ search 2 1 "a" 1, search 5 1 "c" 1, search 7 1 "d" 1 ] |> List.map .id |> Expect.equal [ 5, 7 ]
+                        , \_ -> SearchLines.readAgain [] [ search 7 1 "d" 1 ] |> List.map .id |> Expect.equal [ 7 ]
+                        ]
+                        ()
             , test "a search of another thread is not this thread's line" <|
                 \_ ->
                     opened [ message 1 "Looking." ] [] []
