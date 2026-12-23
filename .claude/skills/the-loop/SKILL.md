@@ -32,7 +32,8 @@ to read or print: "Never post secrets".
 3. A line whose `kind` is not `text` has its own section: `handover`
    ("The deployer and a handover"), `skills_sync` ("Skills"),
    `form_answers` ("Questions in the chat"), `answer` ("Approval is one
-   check, by card id").
+   check, by card id"), `archive_request` and `archive_answer` ("The
+   archive card"; the `archiving-threads` skill).
 
 ## 3. Each request, in order
 
@@ -54,6 +55,8 @@ to read or print: "Never post secrets".
    - the deployer follows the `shipping` skill.
 7. After a release is recorded, say it is live in each thread that
    asked, clear the status, and start `wait` again ("The loop").
+8. When a thread has nothing left open, offer its archive card (the
+   `archiving-threads` skill). A person's tap archives it.
 
 When something looks wrong: "When anything looks wrong, stop" lists the
 cases and what to do. Exit 8 is a refusal for this agent's kind, not a

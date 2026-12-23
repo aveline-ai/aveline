@@ -530,6 +530,8 @@ message =
     , answersTo = Nothing
     , grid = Nothing
     , review = Nothing
+    , archive = Nothing
+    , archiveTap = Nothing
     }
 
 
@@ -542,7 +544,7 @@ page =
         ( landed, _, _ ) =
             Page.init Config.defaults (Route.Thread 7)
                 |> Tuple.first
-                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
     in
     landed
 

@@ -115,10 +115,13 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 |---|---|---|
 | `GET /` (`?archived=1\|all&before=`) | | the overview: `{role, me, shortcuts, threads, more, people, skills, workspace}` (`people`: everyone here now, as `GET /members` says them; `skills`: how many skills the workspace holds, "Skills" below) |
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
-| `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned}` |
+| `GET /threads/:id?before=` | | `{role, me, thread, shortcuts, messages, doc_events, more, people, reactions, pinned, record}` (`record`: "The archive card"; null when nothing was kept) |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
 | `POST /threads/:id/title` | `{title}` | `{thread}` (the thread's maker or an owner) |
 | `POST /threads/:id/archive`, `/unarchive` | | `{}`, `{thread}` (the maker or an owner) |
+| `POST /threads/:id/archive-card` | | `{message}`: "Archive?", the asker's message with the thread's archive card on it, checking ("The archive card"); `409 archive_open` (with `card_id`, `message_id`) when the thread has a live one |
+| `POST /threads/:id/archive-cards/:card_id/answer` | `{answer: archive\|keep, at}` | `{message, answer}`: the card's message and the tap's. `archive`: the maker or an owner; `keep`: they and whoever asked; anyone else the unknown answer |
+| `POST /threads/:id/record` | `{summary, questions}` | `{record}`: an archived thread's summary and questions rewritten (the maker or an owner); `409 not_archived` on an open thread |
 | `POST /threads/:id/read` | `{message_id}` | `{}` |
 | `POST /threads/:id/pin`, `/unpin` | | `{thread_id, pinned}` |
 | `POST /threads/:id/forms/:form_id/answer` | `{answers: [{choices, other?} \| {skipped: true}]}` | `{message, answer}`: the form's message, now answered, and the answering one |
@@ -160,8 +163,10 @@ unknown page.
 
 Refusals keep the Workshop's codes and sentences: `422
 validation_failed`, `409 answered | withdrawn | closed | named |
-ref_taken | not_pending | not_approved | forms_open`, `429 rate_limited
-| workshop_budget | upload_busy | forms_limited | images_unavailable`
+ref_taken | not_pending | not_approved | forms_open | archive_open |
+changed | checking | archived | not_archived`, `429 rate_limited
+| workshop_budget | upload_busy | forms_limited | archive_limited |
+images_unavailable`
 (the last: an instance keeping files in a bucket could not store the
 images just now, docs/deploy.md "File storage"; with `retry_after_s`
 and `retry-after`), `403 deployer_only | builder_only |
@@ -553,6 +558,104 @@ was: the agents' wire adds a field only to the lines that have it (as
 `form` is only on a form's lines), where people's wire always carries
 the key. A review has the authority of a message from that person and
 no more; it is never an approval (docs/agents.md).
+
+### The archive card
+
+A thread is closed with a record of what it did: a **summary** (plain
+text, one line, 600 characters at most) and the **questions** it answers
+(8 at most, one line of 160 characters each, each once), who wrote them
+and when, who archived and when. The agent writes them, a person reads
+them on a card and taps. `Aveline.Chat.Archive.Rules` (pure) decides
+every step; `Aveline.Chat.Archive.Store` writes it.
+
+**The card is its own thing, never an approval.** It is a row of
+`archive_cards` that stands on a *text* message; it has no
+`approval_state`, no ref, and no row an approval door reads
+(`messages.kind = 'approval'` is what those read, and the table's check
+ties a state to that kind alone). `GET agent/approvals/:id` on its
+message is the unknown answer, `POST /messages/:id/answer` too. A tap on
+it archives this thread or keeps it open, and nothing else.
+
+Its states: `checking` (a person asked; no agent has answered),
+`ready`, `not_ready` (the agent's answer), and closed for good:
+`archived`, `kept` (Not yet, Keep open), `cancelled` (Cancel while
+checking; also a live card when the thread is archived by the bar's
+button), `withdrawn` (the agent's). **One live card a thread** (a
+partial unique index): a second "Archive?" is `409 archive_open` with
+the `card_id` and `message_id` of the one there, and the agent's next
+answer rewrites that one.
+
+| who | may |
+|---|---|
+| any member | ask ("Archive?", `POST /threads/:id/archive-card`): their message, those words, with the card on it, `checking`. Counts as a post of theirs (the minute, the hour, the day's budget). Not on an archived thread (`409 archived`) |
+| an agent that may write in the thread (the deployer anywhere, a builder in a thread it owns) | answer a live card, or post one unasked: `POST agent/archive-cards {thread_id, summary, questions?}` (ready) or `{thread_id, not_ready: true, open: [1 to 5 lines of 160]}`; `POST agent/archive-cards/withdraw {thread_id}`. Thirty an hour an agent (`429 archive_limited`). **Never archive**: no agent door does |
+| the thread's maker, every owner (`Aveline.Chat.Rules.may_manage?/3`, whoever may archive with the bar's button) | tap `archive`: Archive (ready), Archive anyway (not ready), Archive without a summary (checking for ten minutes with no answer; before that `409 checking`) |
+| they, and whoever asked | tap `keep`: Not yet, Keep open, Cancel |
+| anyone else | reads the card without those buttons; their tap is the unknown answer |
+
+Each answer of the agent's is a new message of its own (a plain copy of
+what the card says, so a client that knows no card still reads it) and
+the card moves onto it; the message it stood on keeps its words and
+loses the card (`card` says so to open pages). So a tap names the
+message the card stood on when the page drew it, **`at`**: a card the
+agent changed since is `409 changed`, and nobody archives on words they
+did not see. A second tap, or another person's after the first, is `409
+closed`. Taps and answers of one thread run one at a time (an advisory
+lock on the thread, then the card's row).
+
+**An archive by the card** closes the card, archives the thread and
+keeps the record (`thread_records`, one row a thread) in one
+transaction: with the card's summary and questions when it was ready;
+with who archived and when alone when it was not (Archive anyway,
+Archive without a summary), which leaves a summary the thread already
+had from an earlier archive as it was. The thread leaves the open list
+as any archive does. The tap is a text message of the person's (the
+button's words), drawn as the card's stamp and not as a line.
+
+**The bar's button** (`POST /threads/:id/archive`) is as it was: it
+writes no record, and closes a live card as `cancelled`. `unarchive`
+keeps the record's summary, questions and writer, and forgets who
+archived and when.
+
+**Edit** (`POST /threads/:id/record`): on an archived thread, whoever may
+archive it rewrites the summary (empty: none) and the questions; they
+become the writer. Said to the thread's open pages.
+
+People read the card on its message, `archive`, null on any other:
+
+    {id, state, at, asked_by: {id, name} | null, asked_ms, summary, questions, open,
+     releases: [version], answered_by: {name, role} | null, closed_ms, thread_archived}
+
+(`releases`: the versions recorded from this thread; `at`: the message
+id to tap with) and the tap's message says `archive_tap: <card id>`.
+The thread's page says `record`, null when there is no row and the
+thread is open:
+
+    {archived_ms, archived_by: {name, role} | null, summary, questions,
+     written: {by: person | agent, name, role, at_ms} | null, releases, messages}
+
+(`messages` leaves asides out) and a thread pushes `record` `{thread_id,
+record}` when it changes. A thread archived by the bar's button has a
+record with its date and counts and nothing else.
+
+**The agent** hears a person's ask as an inbox line of kind
+`archive_request` (not `text`), its own card as `archive_card`, and a
+person's tap as `archive_answer`, each with `archive`: `{card_id,
+state}`, `{card_id, state, summary, questions, open}`, `{card_id,
+outcome: archived | kept | cancelled}`. `GET agent/threads/:id` says
+`record`, and each thread of `GET agent/threads` its own. An aside is in
+no summary by construction: no agent door returns one, so the agent that
+writes the summary never read it; and a person's edit is theirs to word.
+
+**Old clients.** A page from before the card ignores `archive`,
+`archive_tap` and the `record` event, and draws each of these messages
+as its words ("Archive?", "Ready to archive. ...", "Archive"). Its chip
+list is the server's: "Archive?" arrives with an action it does not
+know and is sent as those words, a plain message (the agent hears
+`text`, and may answer with a card all the same). A CLI from before it
+prints the new kinds of line as it prints any line.
+
+**Not kept: versions.** A record is one row; an edit overwrites it.
 
 ### Who wrote it (traceability)
 
@@ -1145,7 +1248,8 @@ expired token is the unknown answer, byte for byte.
 One socket, named by the session cookie (`AvelineWeb.UserSocket`), topics
 `w:<workspace uuid>:lobby` and `w:<workspace uuid>:t:<thread id>`
 (`AvelineWeb.WorkspaceChannel`), the Workshop's events: a thread pushes
-`message`, `card`, `status`, `thread`, `reactions`, `typing`; the lobby
+`message`, `card`, `status`, `thread`, `reactions`, `typing`, `record`
+("The archive card"); the lobby
 `activity` (among its kinds: `logo`; `photo` `{user_id, photo: version | null}`, someone here has another photo or none; `members`, someone joined, left, was removed, or changed role or name, and not who; `agents`, agents' entries may be new, said too when somebody goes, whose agent's key goes with them; `doc` `{slug, version, deleted}`, a
 doc written, by any door; `docs`, a tag or a view written, and not which;
 and `skills` when a sync lands or is asked for), and to the reader's own lobby `read`, `pinned`, `doc_pinned`
@@ -1251,10 +1355,11 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s); the deployer's lines include a request to sync the skills, `kind: skills_sync` ("Skills") |
 | `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
 | `PUT status` | both | `{status}` |
-| `GET threads?before=`, `GET threads/:id?before=` | both | `{threads, more}`, `{thread, messages, more}` |
+| `GET threads?before=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`), `{thread, record, messages, more}` |
 | `POST threads/:id/title` | both | `{thread}` (409 `named` once a person named it) |
 | `GET files/:id` | both | the image (never an aside's) |
 | `POST forms`, `POST forms/:id/withdraw` | both | `{form_id, message}`, `{form_id, state}` |
+| `POST archive-cards`, `POST archive-cards/withdraw` | both (a builder: its own threads) | `{card_id, state, message}`, `{card_id, state}`: what the thread's archive card says ("The archive card"); never an archive |
 | `GET releases` | both | `{live, releases, more}` |
 | `POST approvals` | deployer | `{message}`: a card (`thread_id, title, body, ref`, images) |
 | `GET approvals/:id` | deployer | `{approval}`: the card's facts, the only approval check |
@@ -1268,7 +1373,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 No key, a key of another shape, a wrong, revoked or rotated key, and
 another workspace's key all get the unknown answer, byte for byte. A
 builder at a deployer's door is `403 deployer_only`. **No agent door
-answers a card.**
+answers a card, and none archives a thread.**
 
 **Live.** A workspace has no running build the instance can see (it
 never deploys), so a release page's `live` is the newest entry: its

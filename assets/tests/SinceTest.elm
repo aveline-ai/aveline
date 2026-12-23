@@ -29,12 +29,12 @@ listing role threads =
 
 card : Int -> String -> W.Message
 card id body =
-    { id = id, threadId = 7, kind = "text", author = W.Agent { id = Nothing, name = "Agent" }, body = body, replies = [], card = Nothing, images = [], at = 1, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+    { id = id, threadId = 7, kind = "text", author = W.Agent { id = Nothing, name = "Agent" }, body = body, replies = [], card = Nothing, images = [], at = 1, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
 
 opened : String -> W.Thread -> List W.Message -> W.ThreadPage
 opened role t messages =
-    { role = role, me = "sam", thread = t, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [] }
+    { role = role, me = "sam", thread = t, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }
 
 
 step : Msg -> Model -> Model

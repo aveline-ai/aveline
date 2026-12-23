@@ -33,7 +33,7 @@ thread agent =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
 
 handover : Message
@@ -64,6 +64,7 @@ opened agent messages =
                         , people = []
                         , reactionKinds = []
                         , docEvents = []
+                        , record = Nothing
                         }
                     )
                 )
@@ -178,6 +179,7 @@ suite =
                                         , people = []
                                         , reactionKinds = []
                                         , docEvents = []
+                                        , record = Nothing
                                         }
                                     )
                                 )

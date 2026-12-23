@@ -35,7 +35,7 @@ defmodule AvelineWeb.WorkspaceChannel do
   @spec typing_per_minute() :: pos_integer()
   def typing_per_minute, do: 40
 
-  intercept ["message", "card", "status", "thread", "activity", "reactions", "typing", "online"]
+  intercept ["message", "card", "status", "thread", "record", "activity", "reactions", "typing", "online"]
 
   @impl true
   def join("w:" <> rest, _params, socket) do

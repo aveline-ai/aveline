@@ -199,6 +199,10 @@ defmodule Aveline.Chat.Store.Messages do
     forms = Aveline.Chat.Forms.Store.of_messages(scope, ids)
     grids = Aveline.Chat.Grids.Store.of_messages(scope, ids)
     reviews = Aveline.Chat.Reviews.Store.of_messages(scope, ids)
+    archive_cards = Aveline.Chat.Archive.Store.of_messages(scope, ids)
+    archive_on = Map.new(archive_cards, &{&1.message_id, &1})
+    archive_asked = for c <- archive_cards, c.request_message_id, into: %{}, do: {c.request_message_id, c}
+    archive_taps = for c <- archive_cards, c.answer_message_id, into: %{}, do: {c.answer_message_id, c}
     asked = Map.new(forms, &{&1.message_id, &1})
     answered = for f <- forms, f.answer_message_id, into: %{}, do: {f.answer_message_id, f}
     linked = Map.new(raw, fn m -> {m.id, links_in(m)} end)
@@ -219,6 +223,11 @@ defmodule Aveline.Chat.Store.Messages do
       |> Map.put(:grid, Map.get(grids, m.id))
       |> Map.put(:review, Map.get(reviews, m.id))
       |> Map.put(:answers_form, Map.get(answered, m.id))
+      # The archive card drawn on this message, the one this person's
+      # message asked for, and the one this person's message answered.
+      |> Map.put(:archive, Map.get(archive_on, m.id))
+      |> Map.put(:archive_asked, Map.get(archive_asked, m.id))
+      |> Map.put(:archive_tap, Map.get(archive_taps, m.id))
     end)
   end
 

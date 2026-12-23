@@ -323,7 +323,17 @@ names or in the viewer, P picks nothing, no way to send until a note is
 written and then nothing moves, Send notes, the agent's line with
 nothing picked and words that say neither picked nor not, a pick sent
 by another client refused in words, and an ask that is neither refused
-at the agent's door), unread and the bell, pin and archive, a phone's keyboard in the open
+at the agent's door), the archive card (the chip second over the
+composer, the card checking at once and for the member without a
+button, the agent's line of its own kind, a second ask told of the card
+there, the agent's answer live on the same card, the member's tap and a
+tap from before the agent's change both refused, the owner's tap, the
+archived thread's head with its summary and questions, the agent's line
+for the tap and the record it reads, no approval by the card's message,
+an edit live to the member, the thread opened afresh at its head, out
+of the open list, unarchive keeping the record; then not ready and
+Archive anyway; then a card made ten minutes old in the lane's database
+and Archive without a summary), unread and the bell, pin and archive, a phone's keyboard in the open
 thread (the visual viewport made shorter than the layout one, since a
 real keyboard cannot be emulated: the frame ends on it, the document has
 nothing to scroll, the composer sits on it, a scrolled document is put

@@ -138,7 +138,7 @@ suite =
             \_ ->
                 let
                     message =
-                        { id = 9, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "2 questions from the agent", replies = [], card = Nothing, images = [], at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Just six, answersTo = Nothing, grid = Nothing, review = Nothing }
+                        { id = 9, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "2 questions from the agent", replies = [], card = Nothing, images = [], at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Just six, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
                     thread =
                         { id = 7, title = "here", lastMessageMs = 9000, lastMessageId = 9, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
@@ -147,7 +147,7 @@ suite =
                         Page.init Config.defaults (Route.Thread 7) |> Tuple.first
 
                     ( landed, _, _ ) =
-                        Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [] })) cold
+                        Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) cold
                 in
                 Expect.all
                     [ \_ -> Page.draftKeys cold [ message ] |> Expect.equal []

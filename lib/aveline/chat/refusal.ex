@@ -1,7 +1,7 @@
 defmodule Aveline.Chat.Refusal do
   @moduledoc """
   Pure: data in, data out. Every refusal of the chat's doors (threads,
-  messages, images, reads, reactions, pins, the bell, cards, forms, grids,
+  messages, images, reads, reactions, pins, the bell, cards, forms, the archive card, grids,
   a grid's reviews, releases and the agents' chat doors), as data, and the one place each
   is said: `render/1` maps a reason to the envelope's error (status, code,
   the person's sentence; docs/api.md). The rules, the doors and the
@@ -13,6 +13,7 @@ defmodule Aveline.Chat.Refusal do
   when what arrived is not a string at all.
   """
 
+  alias Aveline.Chat.Archive.Rules, as: ArchiveRules
   alias Aveline.Chat.Grids.Rules, as: GridRules
   alias Aveline.Chat.Json
   alias Aveline.Line
@@ -90,6 +91,15 @@ defmodule Aveline.Chat.Refusal do
   @typedoc "A card refusal past the unknown answer (`Aveline.Cards.Rules.refusal/0` but `:not_found` and `:deployer_only`)."
   @type card_reason :: :answered | :withdrawn | :not_pending | :not_approved | :spent | :ref_taken
 
+  @typedoc """
+  An archive card's refusal past its body's shape: the thread has a live
+  card already (its id and the message it stands on), the card is closed,
+  it changed since the page that tapped it was drawn, no agent has
+  answered yet, the thread is archived already, or is not.
+  """
+  @type archive_reason ::
+          {:live, pos_integer(), pos_integer()} | :closed | :changed | :checking | :thread_archived | :not_archived
+
   @type t ::
           Refusal.common()
           | {:invalid, :text, :empty | :too_long}
@@ -112,6 +122,9 @@ defmodule Aveline.Chat.Refusal do
           | {:conflict, :named | :answers_closed | :form_closed | :draft_sent}
           | {:conflict, {:forms_open, pos_integer()}}
           | {:forms_limited, pos_integer()}
+          | {:invalid, :archive, Aveline.Chat.Archive.Rules.reason()}
+          | {:archive, archive_reason()}
+          | {:archive_limited, pos_integer()}
           | :upload_busy
           | :images_unavailable
           | {:agent_limited, pos_integer(), pos_integer()}
@@ -195,6 +208,29 @@ defmodule Aveline.Chat.Refusal do
     do: {:conflict, "forms_open", "This thread has #{n} open forms: wait for an answer, or withdraw one."}
 
   def render({:forms_limited, n}), do: {:limited, "forms_limited", "#{n} forms an hour at most.", 3600}
+  def render({:invalid, :archive, reason}), do: invalid(archive(reason))
+
+  def render({:archive, {:live, card_id, message_id}}),
+    do:
+      {:conflict, "archive_open", "This thread has an archive card already.",
+       [{"card_id", card_id}, {"message_id", message_id}]}
+
+  def render({:archive, :closed}), do: {:conflict, "closed", "That archive card is closed already."}
+
+  def render({:archive, :changed}),
+    do: {:conflict, "changed", "The agent changed this card a moment ago: read it again."}
+
+  def render({:archive, :checking}),
+    do: {:conflict, "checking", "The agent has not answered yet: wait for it, or cancel."}
+
+  def render({:archive, :thread_archived}), do: {:conflict, "archived", "This thread is archived already."}
+
+  def render({:archive, :not_archived}),
+    do: {:conflict, "not_archived", "Only an archived thread's summary and questions are edited."}
+
+  def render({:archive_limited, n}),
+    do: {:limited, "archive_limited", "#{n} archive cards an hour at most.", 3600}
+
   def render(:upload_busy), do: {:limited, "upload_busy", "One upload at a time. Try again in a moment.", 2}
 
   def render(:images_unavailable),
@@ -237,6 +273,19 @@ defmodule Aveline.Chat.Refusal do
   defp answers({n, :unknown_choice}), do: "Question #{n}: choose its options."
   defp answers({n, :one}), do: "Question #{n} takes one answer."
   defp answers({n, :other, l}), do: line("Question #{n}'s own answer", l)
+
+  # ---------- The archive card ----------
+
+  defp archive(:shape),
+    do: "An archive card is {summary, questions?} when the thread is ready, or {not_ready: true, open} when it is not."
+
+  defp archive({:summary, l}), do: line("The summary", l)
+  defp archive(:questions), do: "Questions are a list of at most #{ArchiveRules.max_questions()}."
+  defp archive({:question, n, :twice}), do: "Each question once: question #{n} is there twice."
+  defp archive({:question, n, l}), do: line("Question #{n}", l)
+  defp archive(:open), do: "Name 1 to #{ArchiveRules.max_open()} things still open."
+  defp archive({:open, n, l}), do: line("Open thing #{n}", l)
+  defp archive(:answer), do: "Archive or keep."
 
   # ---------- Grids ----------
 

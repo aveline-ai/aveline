@@ -29,6 +29,7 @@ type Fact
     | Owner Int
     | Words Int
     | Photo String
+    | Recorded Int
 
 
 {-| `lists` and `threads`: the number of the newest read landed, of the list
@@ -213,6 +214,9 @@ key fact =
 
         Words id ->
             ( "words", String.fromInt id )
+
+        Recorded id ->
+            ( "recorded", String.fromInt id )
 
         Photo id ->
             ( "photo", id )

@@ -105,7 +105,7 @@ suite =
                     opened pinned =
                         base
                             |> step (GotListing 0 (Ok { role = "owner", me = "a", shortcuts = [], threads = [ thread 1 3000 pinned False ], more = Nothing, people = [] }))
-                            |> step (GotThread 0 (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                            |> step (GotThread 0 (Ok { role = "owner", me = "a", thread = thread 1 3000 pinned False, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
 
                     head model =
                         Page.view model |> Query.fromHtml |> Query.find [ id "av-head-pin" ]

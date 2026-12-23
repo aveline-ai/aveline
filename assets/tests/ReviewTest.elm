@@ -177,7 +177,7 @@ key reviewing tray pressed onTag =
 
 message : Int -> W.Message
 message n =
-    { id = n, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Mocks", replies = [], card = Nothing, images = List.map (.imageId >> image) grid.cells, at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Just grid, review = Nothing }
+    { id = n, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Mocks", replies = [], card = Nothing, images = List.map (.imageId >> image) grid.cells, at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Just grid, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
 
 {-| The page with a thread open that holds the grid on message 40, read
@@ -192,7 +192,7 @@ page me =
         ( landed, _, _ ) =
             Page.init Config.defaults (Route.Thread 7)
                 |> Tuple.first
-                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = me, thread = thread, shortcuts = [], messages = [ message 40 ], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = me, thread = thread, shortcuts = [], messages = [ message 40 ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
     in
     landed
 
@@ -956,7 +956,7 @@ suite =
                             page "u-ann" |> after [ fresh 40 "aaaaaaaaaaaaaaaa", Page.ReviewMsg 40 (Review.Pick 11) ]
 
                         posted =
-                            { id = 41, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Review", replies = [], card = Nothing, images = [], at = 2000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+                            { id = 41, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Review", replies = [], card = Nothing, images = [], at = 2000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
                     in
                     Expect.all
                         [ \_ -> idOf started |> Expect.equal (Just "aaaaaaaaaaaaaaaa")

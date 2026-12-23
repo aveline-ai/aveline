@@ -30,6 +30,7 @@ read from it at build or run time.
 | `assets/src/Page/Invite.elm` | an invite link's page, `/invite/<token>` (below) |
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
+| `assets/src/Workspace/Archive.elm` | the archive card and an archived thread's head (pure but for its views; "The archive card") |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
 | `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Pins.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus, the reader's pins; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
@@ -1208,6 +1209,81 @@ somewhere), then the dock's; while the tray is open, the tray's alone. While a p
 keyboard is up the viewer is the visual viewport's height (`--av-vh`),
 so the dock sits on the keyboard.
 
+## The archive card (`Workspace.Archive`)
+
+A thread is closed with a record, its summary and the questions it
+answers (docs/api.md, "The archive card"). The page's half is one
+module, `Workspace.Archive`: what a card is now (`phase`), who is drawn
+which button (`buttons`), the card (`cardView`), the archived thread's
+head (`headView`) and its edit (`Draft`, `edited`), and where the pane
+opens (`opensAt`). `Page` holds the requests and the model.
+
+**The chip.** "Archive?" is the second shortcut over the composer, for
+owners and members, from the server's list with the action `archive`
+(a page from before the action sends the chip's words as a message).
+It is not drawn on an archived thread or on a thread not yet begun
+(`Page.shortcutsHere`). Pressed, it asks the server once (`archiveAsking`
+holds a second press) and the card is in the thread at once, checking.
+Pressed while the thread has a live card on this page, it asks nothing:
+the focus goes to the card that is there, which scrolls it into view;
+the server says the same of a card this page does not hold (409
+`archive_open`, said at the foot).
+
+**The card** is drawn where its message is (`ArchiveRow`), in the
+approval card's frame with its own eyebrow, ARCHIVE, and never with a
+ship card's words. A person's ask is their bubble, "Archive?", and the
+card under it; the agent's answer is the card alone (its message's
+words are the card's plain copy, for clients that know no card); the
+tap's message is no row at all: the card's stamp says it.
+
+| state | what is drawn |
+|---|---|
+| checking | "Checking whether this thread is ready to archive", who asked, two skeleton lines; Cancel |
+| checking, ten minutes on (`Archive.staleMs`, by the page's clock, which ticks every 30 s) | "No agent has answered for 10 minutes; this fills in when one does."; Archive without a summary, Cancel |
+| ready | "Archive this thread?", the summary, each question a chip, the releases as links; **Archive** (the wide button), Not yet |
+| not ready | "Not ready to archive yet", what is open, a warning mark on each; **Keep open** (the wide button), Archive anyway |
+| archived | where the summary now is ("at the top of this thread"), and the stamp: who archived, a person, and when |
+| kept, cancelled, withdrawn | what it said, and a quiet stamp: "Kept open by", "Cancelled by", "Closed: the thread was archived", "Withdrawn" |
+| a state this client does not know | no card: the message's words |
+
+The wide button is the safe one where the agent says the thread is not
+ready. Archive's buttons are drawn for whoever may archive the thread
+(its maker, an owner: `Archive.mayArchive`, the bar's button's rule);
+the keeping ones for them and for whoever asked; everyone else reads the
+card with a line in their place, "The thread's maker and the owners can
+archive it." The server decides again (`Aveline.Chat.Archive.Rules`).
+A tap sends the message the card stood on as it was drawn (`at`); while
+it is on its way the buttons wait where they are. A refusal (closed
+already, changed by the agent, still checking) is said at the foot and
+the thread is read again, so the card is as it is.
+
+**After the tap** the reader stays in the thread: the card closes, the
+thread's bar says "Archived today · name" and offers Unarchive, the
+chip goes, and the head is at the top. (The bar's own Archive button
+goes to the list, as it always did.)
+
+**The head** (`#av-arch-head`) is the first thing in an archived
+thread's log, drawn as a doc's head is: the title large, one quiet line
+(Archived when, by whom, a person; the releases recorded from the
+thread, as links; how many messages), the summary as a doc's lead, the
+questions as chips. A thread archived by the bar's button has the title
+and that line alone. **Edit** is there for whoever may archive: the
+summary and the questions, one a line, in place; Save sends once, a
+refusal is said under the fields, and what was typed stays. The record
+is heard live (`record`), so an edit or an archive by someone else is on
+every open page of the thread; a read sent before it does not put the
+old one back (`Since.Recorded`).
+
+**Where it opens.** An archived thread that has a summary or questions
+opens at its head, the top, the first time it lands on a page
+(`workspaceScroll "top"`); every other thread, and every later read of
+that one, goes where it always went ("What is read"). The thread is
+read as it opens, as any thread is.
+
+Nothing moves when a card changes state but the card itself: its
+buttons give way to a stamp of one line. At 390 and 320 wide a long
+button ("Archive without a summary") takes a row of its own.
+
 ## Skills (`Workspace.Skills`)
 
 `<pageBase>/skills` and `<pageBase>/skills/<name>`, a section on the
@@ -1284,9 +1360,10 @@ with `x-csrf-token`. What the client reads of v2's additions is noted:
 | request | |
 |---|---|
 | `GET <apiBase>?before=`, `GET <apiBase>?archived=all&before=` | the list (`role`, `me`, `shortcuts`, `threads`, `more`, `people`; also `workspace`, which the shell does not need: it has the name and role from `<meta name="me">`) |
-| `GET threads/:id?before=` | a thread (`thread`, `pinned`, `messages`, `more`, `people`, `reactions`, `doc_events`) |
+| `GET threads/:id?before=` | a thread (`thread`, `pinned`, `messages`, `more`, `people`, `reactions`, `doc_events`, `record`) |
 | `POST threads`, `POST threads/:id/messages` | a message: JSON `{text, client_ref}` or multipart with `images[]`; answers `{message, thread}` |
 | `POST threads/:id/read`, `/title`, `/archive`, `/unarchive`, `/pin`, `/unpin`, `/agent` | |
+| `POST threads/:id/archive-card`, `POST threads/:id/archive-cards/:card/answer`, `POST threads/:id/record` | "Archive?" (answers `{message}`); a tap, `{answer: archive \| keep, at}` (answers `{message, answer}`); an archived thread's `{summary, questions}` (answers `{record}`) |
 | `POST threads/:id/forms/:form/answer` | `{answers}`; answers `{message, answer}`: the form's own message, answered (read), and the answering one (it arrives on the thread's channel too) |
 | `POST messages/:id/answer` | `{answer: approve \| decline}`; answers `{card}` (the card's message) |
 | `POST messages/:id/react` | `{reaction}`; answers `{message_id, reactions}` |

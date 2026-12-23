@@ -128,12 +128,12 @@ page g =
             { id = 7, title = "here", lastMessageMs = 9000, lastMessageId = 40, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Nothing, starterAgent = Nothing, messages = 0, releases = 0, participants = [], pinned = False }
 
         message =
-            { id = 40, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Built", replies = [], card = Nothing, images = List.map (.imageId >> image) g.cells, at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Just g, review = Nothing }
+            { id = 40, threadId = 7, kind = "text", author = W.Agent W.deployer, body = "Built", replies = [], card = Nothing, images = List.map (.imageId >> image) g.cells, at = 1000, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Just g, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
         ( landed, _, _ ) =
             Page.init Config.defaults (Route.Thread 7)
                 |> Tuple.first
-                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [] }))
+                |> Page.update (Page.GotThread 0 (Ok { role = "member", me = "u-ann", thread = thread, shortcuts = [], messages = [ message ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
     in
     landed
 

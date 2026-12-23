@@ -305,7 +305,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // away), so the page hears "joined" every time.
       thread = joinOnce(
         `${topic}:t:${threadId}`,
-        ["message", "card", "status", "thread", "reactions", "typing", "doc_event"],
+        ["message", "card", "status", "thread", "reactions", "typing", "doc_event", "record"],
         () => send({ type: "joined", payload: { thread: threadId } }),
       );
     }
@@ -441,6 +441,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         } else if (what === "bottom") {
           now.scrollTop = now.scrollHeight;
           lastAt = true;
+        } else if (what === "top") {
+          // An archived thread opens on its record, its head, as a doc does
+          // (`Workspace.Archive.opensAt`); the page is told where that is.
+          now.scrollTop = 0;
+          lastAt = nearBottom(now);
+          send({ type: "scrolled", payload: { at_bottom: lastAt } });
         } else if (what === "return") {
           // Looked at again, or read again after a drop: what came meanwhile
           // is under where the pane was left. All of it on the screen with the last of what was seen:

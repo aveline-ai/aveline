@@ -14,6 +14,9 @@ defmodule Aveline.Chat.People do
       POST   /threads/:id/unarchive
       POST   /threads/:id/read       {message_id}
       POST   /threads/:id/forms/:form_id/answer {answers}
+      POST   /threads/:id/archive-card            "Archive?": a checking card
+      POST   /threads/:id/archive-cards/:card_id/answer {answer: archive|keep, at}
+      POST   /threads/:id/record     {summary, questions}, an archived thread's
       POST   /threads/:id/grids/:message_id/review {items, comment}
       POST   /messages/:id/answer    {answer: approve|decline}, an owner only
       POST   /messages/:id/react     {reaction}
@@ -43,6 +46,9 @@ defmodule Aveline.Chat.People do
   import Aveline.Chat.Json, only: [object: 1, ok: 1]
 
   alias Aveline.Cards.Commands, as: CardCommands
+  alias Aveline.Chat.Archive.Card, as: ArchiveCard
+  alias Aveline.Chat.Archive.Rules, as: ArchiveRules
+  alias Aveline.Chat.Archive.Store, as: Archive
   alias Aveline.Chat.Bell.Page, as: BellPage
   alias Aveline.Chat.Bell.Rules, as: BellRules
   alias Aveline.Chat.Forms.Rules, as: FormRules
@@ -273,7 +279,10 @@ defmodule Aveline.Chat.People do
          {"more", more?},
          {"people", people_json(scope)},
          {"reactions", Wire.reaction_kinds_json()},
-         {"pinned", Store.Threads.pinned?(scope, user_id, thread.id)}
+         {"pinned", Store.Threads.pinned?(scope, user_id, thread.id)},
+         # The thread's record (docs/api.md, "The archive card"): null
+         # while it was never archived and holds no summary.
+         {"record", Wire.record_json(Archive.record(scope, thread.id))}
        ])}
     end
   end
@@ -292,11 +301,12 @@ defmodule Aveline.Chat.People do
     Enum.map(Aveline.Workspaces.Members.list(scope), &MemberDoors.member_json/1)
   end
 
-  @doc "The composer's chips for a role: `[{label, action}]`, `action` `send` or `attach`."
+  @doc "The composer's chips for a role: `[{label, action}]`, `action` `send`, `attach` or `archive`."
   @spec shortcuts_json(Aveline.Workspaces.Rules.role()) :: [Jason.OrderedObject.t()]
   def shortcuts_json(role) do
     Enum.map(Rules.shortcuts(role), fn
       {:send, words} -> object([{"label", words}, {"action", "send"}])
+      {:archive, label} -> object([{"label", label}, {"action", "archive"}])
       {:attach, label} -> object([{"label", label}, {"action", "attach"}])
     end)
   end
@@ -389,6 +399,180 @@ defmodule Aveline.Chat.People do
       end
     end
   end
+
+  # ---------- The archive card ----------
+
+  # A person's text message, as a chip or a button sends its words.
+  defp said_draft(thread_id, user_id, words) do
+    %{
+      thread_id: thread_id,
+      user_id: user_id,
+      kind: "text",
+      body: words,
+      replies: [],
+      card: nil,
+      answer_of: nil,
+      uploads: [],
+      tags: []
+    }
+  end
+
+  defp say(scope, thread_id, user_id, words),
+    do: Store.Messages.post_budgeted(scope, said_draft(thread_id, user_id, words), &Rules.budget(&1, 0))
+
+  # A card's own message, as it is now, to every open page of the thread.
+  defp announce_card(_scope, _thread_id, nil), do: :ok
+
+  defp announce_card(scope, thread_id, message_id) do
+    case Store.Messages.message(scope, message_id) do
+      nil -> :ok
+      message -> Store.Broadcasts.announce(scope, {:thread, thread_id, "card", Wire.message_json(message, nil)})
+    end
+  end
+
+  @doc "A thread's record as it is now, to every open page of the thread (`record`: `{thread_id, record}`)."
+  @spec announce_record(Scope.t(), integer()) :: :ok
+  def announce_record(scope, thread_id) do
+    Store.Broadcasts.announce(
+      scope,
+      {:thread, thread_id, "record",
+       object([{"thread_id", thread_id}, {"record", Wire.record_json(Archive.record(scope, thread_id))}])}
+    )
+  end
+
+  @doc """
+  `POST /threads/:id/archive-card`: "Archive?", from any member: their
+  message (those words) with a card on it, checking, which the agent
+  hears as a line of kind `archive_request` and answers. One live card a
+  thread: 409 `archive_open` names the one there (`card_id`,
+  `message_id`). 409 `archived` on an archived thread. `{message}`.
+
+  The card is never an approval: nothing here writes or reads a card's
+  `approval_state`.
+  """
+  @spec archive_ask_json(Scope.t(), Member.t(), term()) :: answer()
+  def archive_ask_json(scope, %Member{user_id: user_id}, raw_thread) do
+    with {:ok, thread} <- find_thread(scope, raw_thread),
+         :ok <- acts(user_id),
+         :ok <- still_open(thread),
+         {:ok, _card, said} <-
+           asked_archive(
+             Archive.request(scope, thread.id, user_id, fn ->
+               say(scope, thread.id, user_id, ArchiveRules.request_words())
+             end)
+           ) do
+      said = Store.Messages.message(scope, said.id) || said
+      Store.Reads.mark_read(scope, user_id, thread.id, said.id)
+      announce_message(scope, thread, said, nil)
+      Store.Broadcasts.announce(scope, :inbox)
+      {:ok, ok([{"message", Wire.message_json(said, nil)}])}
+    end
+  end
+
+  defp still_open(%{archived: true}), do: {:error, {:archive, :thread_archived}}
+  defp still_open(_thread), do: :ok
+
+  defp asked_archive({:ok, card, said}), do: {:ok, card, said}
+  defp asked_archive({:error, {:live, card}}), do: {:error, {:archive, {:live, card.id, card.message_id}}}
+  defp asked_archive({:error, :archived}), do: {:error, {:archive, :thread_archived}}
+  defp asked_archive({:error, {:over_budget, _} = over}), do: {:error, over}
+
+  @doc """
+  `POST /threads/:id/archive-cards/:card_id/answer {answer, at}`: a
+  person's tap on the thread's archive card. `archive` (Archive, Archive
+  anyway, or Archive without a summary once no agent has answered for ten
+  minutes) is for whoever may archive the thread (its maker and every
+  owner); `keep` (Not yet, Keep open, Cancel) is theirs and the asker's;
+  anyone else is told it is not there. `at` is the message the card stood
+  on when the page drew it: a card the agent changed since is 409
+  `changed`, so nobody archives on words they did not see. A closed card
+  is 409 `closed` (a second tap, or another person's first).
+
+  An archive closes the card, archives the thread and keeps its record in
+  one transaction. The tap is a person's text message (the button's
+  words), which the agent hears as a line of kind `archive_answer`.
+  `{message, answer}`: the card's message and the tap's.
+  """
+  @spec archive_answer_json(Scope.t(), Member.t(), term(), term(), term(), integer()) :: answer()
+  def archive_answer_json(scope, %Member{user_id: user_id, role: role}, raw_thread, raw_card, body, now_ms) do
+    with {:ok, thread} <- find_thread(scope, raw_thread),
+         {:ok, card_id} <- Commands.parse_id(raw_card),
+         {:ok, card} <- found(Archive.get(scope, card_id)),
+         true <- card.thread_id == thread.id || {:error, :not_found},
+         :ok <- acts(user_id),
+         {:ok, action} <- ArchiveRules.parse_answer(body),
+         caller = {:person, user_id, Rules.may_manage?(user_id, role, thread.created_by)},
+         # Asked once before anything is written (a stranger to the card
+         # learns nothing more), and again on the row the write holds.
+         {:ok, _effect} <- archive_decided(ArchiveRules.decide(ArchiveCard.from_row(card), action, caller, now_ms)) do
+      at = body["at"]
+
+      decide = fn held ->
+        with {:ok, effect} <-
+               archive_decided(ArchiveRules.decide(ArchiveCard.from_row(held), action, caller, now_ms)),
+             true <- held.message_id == at || {:error, {:archive, :changed}},
+             do: {:ok, effect, ArchiveRules.tap_words(ArchiveCard.state(held.state), action)}
+      end
+
+      case Archive.answer(scope, card.id, {user_id, role_name(role)}, decide, &say(scope, thread.id, user_id, &1)) do
+        {:ok, closed, said, effect} ->
+          said = Store.Messages.message(scope, said.id) || said
+          Store.Reads.mark_read(scope, user_id, thread.id, said.id)
+          announce_message(scope, thread, said, nil)
+          announce_card(scope, thread.id, closed.message_id)
+          with {:archive, _} <- effect, do: announce_archived(scope, thread)
+          Store.Broadcasts.announce(scope, :inbox)
+          on = Store.Messages.message(scope, closed.message_id)
+
+          {:ok,
+           ok([
+             {"message", on && Wire.message_json(on, nil)},
+             {"answer", Wire.message_json(said, nil)}
+           ])}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  defp archive_decided({:ok, effect}), do: {:ok, effect}
+  defp archive_decided({:error, :not_found}), do: {:error, :not_found}
+  defp archive_decided({:error, reason}) when reason in [:closed, :checking], do: {:error, {:archive, reason}}
+
+  # What an archive says, by the bar's button or by a card's tap: out of
+  # every list, the status gone, and the record to the open pages.
+  defp announce_archived(scope, thread) do
+    Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "archived"}])})
+
+    if Facts.thread(thread).status? do
+      cleared = object([{"thread_id", thread.id}, {"status", nil}, {"kind", "status"}])
+      Store.Broadcasts.announce(scope, {:thread, thread.id, "status", cleared})
+      Store.Broadcasts.announce(scope, {:lobby, cleared})
+    end
+
+    announce_record(scope, thread.id)
+  end
+
+  @doc """
+  `POST /threads/:id/record {summary, questions}`: an archived thread's
+  summary and questions rewritten by whoever may archive it (its maker,
+  an owner; anyone else: not there). An empty summary is none. 409
+  `not_archived` on an open thread. Said to every open page of the
+  thread (`record`). `{record}`.
+  """
+  @spec record_json(Scope.t(), Member.t(), term(), term()) :: answer()
+  def record_json(scope, %Member{user_id: user_id, role: role} = me, raw_thread, body) do
+    with {:ok, thread} <- manage(scope, me, raw_thread),
+         {:ok, edit} <- ArchiveRules.parse_edit(body),
+         :ok <- edited(Archive.edit(scope, thread.id, edit, {user_id, role_name(role)})) do
+      announce_record(scope, thread.id)
+      {:ok, ok([{"record", Wire.record_json(Archive.record(scope, thread.id))}])}
+    end
+  end
+
+  defp edited(:ok), do: :ok
+  defp edited({:error, :not_archived}), do: {:error, {:archive, :not_archived}}
 
   defp answered({:ok, form, said}), do: {:ok, form, said}
   defp answered({:error, :closed}), do: {:error, {:conflict, :answers_closed}}
@@ -628,17 +812,16 @@ defmodule Aveline.Chat.People do
   def archive_json(scope, me, raw_id) do
     with {:ok, thread} <- manage(scope, me, raw_id) do
       Store.Threads.archive_thread(scope, thread.id)
-      Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "archived"}])})
 
       # An archived thread is no work in hand: its status goes, said as the
       # agent's `idle` is.
-      if Facts.thread(thread).status? do
-        Store.Threads.set_status(scope, thread.id, nil)
-        cleared = object([{"thread_id", thread.id}, {"status", nil}, {"kind", "status"}])
-        Store.Broadcasts.announce(scope, {:thread, thread.id, "status", cleared})
-        Store.Broadcasts.announce(scope, {:lobby, cleared})
-      end
+      if Facts.thread(thread).status?, do: Store.Threads.set_status(scope, thread.id, nil)
 
+      # Its archive card, if one waits, closes with it (nobody's tap; no
+      # record is written: this button keeps none).
+      with %{} = card <- Archive.close_live(scope, thread.id), do: announce_card(scope, thread.id, card.message_id)
+
+      announce_archived(scope, thread)
       {:ok, ok([])}
     end
   end
@@ -648,7 +831,11 @@ defmodule Aveline.Chat.People do
   def unarchive_json(scope, me, raw_id, now_ms) do
     with {:ok, thread} <- manage(scope, me, raw_id) do
       Store.Threads.unarchive_thread(scope, thread.id)
+      # Its record stays (the summary and the questions); who archived it
+      # goes, as it is not archived.
+      Archive.unarchived(scope, thread.id)
       Store.Broadcasts.announce(scope, {:lobby, object([{"thread_id", thread.id}, {"kind", "unarchived"}])})
+      announce_record(scope, thread.id)
       {:ok, ok([{"thread", Wire.thread_json(%{thread | archived: false}, 0, now_ms)}])}
     end
   end

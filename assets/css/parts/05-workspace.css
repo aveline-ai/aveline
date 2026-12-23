@@ -548,6 +548,58 @@
 .av-card.is-withdrawn { background: var(--surface-sunken); box-shadow: none; }
 .av-card.is-withdrawn .av-card-title, .av-card.is-withdrawn .av-card-body { color: var(--av-muted); }
 .av-card.is-withdrawn .av-card-images { opacity: 0.55; }
+/* ---- The archive card (docs/client.md, "The archive card") ----
+   The ship card's frame with its own words and buttons: checking, ready,
+   not ready, then closed. Never an approval, and it does not look like
+   one that was answered: its stamp is quiet, not green. */
+.av-acard:focus { outline: none; }
+.av-acard:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-acard-skel { height: 12px; margin-top: 10px; border-radius: var(--round-sm); background: var(--skeleton); }
+.av-acard-skel.is-short { width: 60%; }
+.av-acard-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.av-acard-chip {
+  display: inline-flex; align-items: center; min-height: 26px; box-sizing: border-box; padding: 3px 10px; max-width: 100%;
+  border-radius: var(--round-pill); border: 1px solid var(--av-line); background: var(--av-field);
+  font-size: var(--fs-xs); font-weight: 600; line-height: 1.3; color: var(--fg-secondary); overflow-wrap: anywhere;
+}
+.av-acard-meta { margin: 10px 0 0; font-size: var(--fs-xs); color: var(--av-muted); }
+.av-acard-ver { color: var(--link); font-weight: 700; text-decoration: none; }
+.av-acard-ver:hover { text-decoration: underline; }
+.av-acard-ver:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
+.av-acard-open {
+  list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px;
+  font-size: var(--fs-md); line-height: 1.4; color: var(--fg-secondary);
+}
+.av-acard-open li { display: flex; gap: 8px; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
+.av-acard-open .av-ico { flex: none; margin-top: 2px; color: var(--warning-fg); }
+.av-acard-see { margin: 0; font-size: var(--fs-sm); color: var(--av-muted); }
+.av-acard-stamp { background: var(--surface-sunken); color: var(--fg-secondary); }
+/* Two buttons and, for whoever may not archive, the line that says who
+   can: the line takes its own row, and on a narrow phone so does a
+   button whose words are long ("Archive without a summary"). */
+.av-acard .av-card-foot { flex-wrap: wrap; }
+.av-acard-who { flex-basis: 100%; }
+.av-acard .av-hold { min-width: 0; }
+.av-acard .av-ship, .av-acard .av-hold { white-space: nowrap; }
+.av-acard .av-ship { flex: 1 1 auto; }
+.av-acard.is-closed { box-shadow: none; }
+/* ---- An archived thread's head: its record, as a doc's head ---- */
+.av-arch-head {
+  max-width: var(--av-measure); margin: 8px auto 20px; padding-bottom: 16px; border-bottom: 1px solid var(--av-line);
+  box-sizing: border-box;
+}
+.av-arch-head .av-arch-title { border-bottom: 0; padding-bottom: 0; margin-bottom: 6px; }
+.av-arch-meta { line-height: 1.6; }
+.av-arch-meta .av-writer { vertical-align: baseline; }
+.av-arch-head .av-arch-summary { margin: 10px 0 0; color: var(--fg-secondary); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.av-arch-edit {
+  font: inherit; font-weight: 700; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer;
+}
+.av-arch-edit:hover { text-decoration: underline; }
+.av-arch-edit:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--round-sm); }
+.av-arch-form { margin-top: 4px; }
+.av-arch-save { display: flex; gap: 8px; margin-top: 10px; }
+@media (max-width: 600px) { .av-arch-head .av-arch-title { font-size: var(--fs-2xl); } }
 
 /* ---- The jump pill ---- */
 .av-jump {

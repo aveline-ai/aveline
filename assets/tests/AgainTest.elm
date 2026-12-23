@@ -29,12 +29,12 @@ thread id =
 
 said : Int -> String -> W.Message
 said id body =
-    { id = id, threadId = 7, kind = "text", author = W.Person { id = "kim", name = "kim", role = Just "member" }, body = body, replies = [], card = Nothing, images = [], at = 1000 * id, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+    { id = id, threadId = 7, kind = "text", author = W.Person { id = "kim", name = "kim", role = Just "member" }, body = body, replies = [], card = Nothing, images = [], at = 1000 * id, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
 
 read : Int -> Bool -> List W.Message -> W.ThreadPage
 read id more messages =
-    { role = "owner", me = "sam", thread = thread id, shortcuts = [], messages = messages, more = more, people = [], reactionKinds = [], docEvents = [] }
+    { role = "owner", me = "sam", thread = thread id, shortcuts = [], messages = messages, more = more, people = [], reactionKinds = [], docEvents = [], record = Nothing }
 
 
 old : List Int -> List W.Message

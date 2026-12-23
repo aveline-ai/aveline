@@ -46,7 +46,7 @@ kim =
 
 message : Int -> Author -> String -> Message
 message n author body =
-    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing }
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = 1000 * n, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
 
 thread : W.Thread
@@ -63,7 +63,7 @@ opened messages =
         ( model, _ ) =
             Page.init Config.defaults (Route.Thread 7)
     in
-    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds, docEvents = [] })) model
+    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds, docEvents = [], record = Nothing })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -309,7 +309,7 @@ suite =
                         ( model, _ ) =
                             Page.init Config.defaults (Route.Thread 7)
                     in
-                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [], docEvents = [] })) model
+                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.findAll [ class "av-react-add" ]
