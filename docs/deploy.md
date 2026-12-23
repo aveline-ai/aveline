@@ -298,11 +298,19 @@ new migration while the old code still serves.
 `test/aveline/frozen_migration_test.exs` fails on any edit of a frozen
 migration. An upgrade is then step 5 again: `bin/deploy`.
 
-An index built `CONCURRENTLY` in a migration (the threads' search's)
-waits for every transaction already open when it starts, so a deploy
-can sit there while one long transaction ends; and a build that is
+An index built `CONCURRENTLY` in a migration (the threads' search's
+and the messages') waits for every transaction already open when it
+starts, so a deploy can sit there while one long transaction ends; and
+a build that is
 interrupted leaves an invalid index, which the next deploy's run of
 that migration drops and builds again.
+
+The messages' search (`message_search`) is three migrations: the table
+and its triggers, a backfill of the messages that exist (batches of a
+thousand, outside a transaction, safe to run again), then the index.
+Between the first and the last a search is right and unindexed; a
+message written during the deploy, by either release, is stored by the
+trigger.
 
 **Postgres 15 or newer.** The workspace logo's migration
 (`20261217000001_workspace_logos.exs`) uses `ON DELETE SET NULL

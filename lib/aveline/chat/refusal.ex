@@ -134,6 +134,7 @@ defmodule Aveline.Chat.Refusal do
           | {:archive_limited, pos_integer()}
           | {:search, :empty | :too_long | :not_text | :nul | :unreadable}
           | {:search_limited, pos_integer()}
+          | {:search_limited, pos_integer(), pos_integer()}
           | :search_slow
           | :search_busy
           | :upload_busy
@@ -254,6 +255,7 @@ defmodule Aveline.Chat.Refusal do
   def render({:search, :empty}), do: invalid("Say what to search for: q.")
   def render({:search, why}), do: Aveline.Docs.Refusal.render({:invalid, :search, why})
   def render({:search_limited, _} = r), do: Aveline.Docs.Refusal.render(r)
+  def render({:search_limited, _, _} = r), do: Aveline.Docs.Refusal.render(r)
   def render(:search_slow), do: Aveline.Docs.Refusal.render(:threads_slow)
   def render(:search_busy), do: Aveline.Docs.Refusal.render(:search_busy)
 

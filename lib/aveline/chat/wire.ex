@@ -167,6 +167,43 @@ defmodule Aveline.Chat.Wire do
     )
   end
 
+  @doc """
+  A message a search found in a thread (docs/api.md, "Searching
+  everything"): `{id, kind, author, at_ms, aside, text, parts}` for
+  people (`author` as a message's is); `{id, agent, name, at_ms, text,
+  parts}` for an agent. `parts` are the words around the match, plain,
+  marked, plain, ...; `text`, the same words plain. Never HTML.
+  """
+  @spec found_message_json(map(), [String.t()], :people | :agent) :: Jason.OrderedObject.t()
+  def found_message_json(message, parts, :people) do
+    object([
+      {"id", message.id},
+      {"kind", message.kind},
+      {"author", author_json(message)},
+      {"at_ms", message.inserted_ms},
+      {"aside", Map.get(message, :aside, false)},
+      {"text", Aveline.Docs.SearchRules.plain(parts)},
+      {"parts", parts}
+    ])
+  end
+
+  def found_message_json(message, parts, :agent) do
+    {agent, name} =
+      case message.author do
+        :agent -> {true, agent_name(message)}
+        %{name: name} -> {false, name}
+      end
+
+    object([
+      {"id", message.id},
+      {"agent", agent},
+      {"name", name},
+      {"at_ms", message.inserted_ms},
+      {"text", Aveline.Docs.SearchRules.plain(parts)},
+      {"parts", parts}
+    ])
+  end
+
   # A list that says each thread's record passes `record: {record | nil}`
   # (the agent's list); one that does not has no such field.
   defp record_field({record}), do: [{"record", record_json(record)}]

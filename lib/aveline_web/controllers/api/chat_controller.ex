@@ -63,7 +63,24 @@ defmodule AvelineWeb.Api.ChatController do
 
   @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def show(conn, %{"id" => id} = params),
-    do: said(conn, People.thread_json(Conn.scope(conn), Conn.member(conn), id, opt_string(params["before"]), now_ms()))
+    do:
+      said(
+        conn,
+        People.thread_json(Conn.scope(conn), Conn.member(conn), id, opt_string(params["before"]), now_ms(), %{
+          around: opt_string(params["around"]),
+          after: opt_string(params["after"])
+        })
+      )
+
+  @doc "The one search over docs, threads and messages (`Aveline.Search`)."
+  @spec search_all(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def search_all(conn, params),
+    do: said(conn, Aveline.Search.search_json(Conn.scope(conn), Conn.member(conn), params, now_ms()))
+
+  @doc "A thread's messages a search matches, in order (`Aveline.Search`)."
+  @spec matches(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def matches(conn, %{"id" => id} = params),
+    do: said(conn, Aveline.Search.matches_json(Conn.scope(conn), Conn.member(conn), id, params))
 
   @spec releases(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def releases(conn, params),

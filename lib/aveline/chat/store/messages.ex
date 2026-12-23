@@ -67,6 +67,68 @@ defmodule Aveline.Chat.Store.Messages do
     hydrate(scope, Enum.reverse(rows))
   end
 
+  @doc """
+  The page of a thread around message `id`: the `half` messages up to
+  and with it and the `half` after it, oldest first, with whether older
+  and newer ones are left: `%{messages, older, newer}`, or nil when the
+  thread has no such message.
+  """
+  @spec around(scope(), integer(), integer(), pos_integer()) :: map() | nil
+  def around(scope, thread_id, id, half) do
+    upto =
+      query!(
+        scope,
+        "SELECT #{@message_cols} FROM messages m WHERE m.workspace_id = $W AND m.thread_id = $1 " <>
+          "AND m.id <= $2 ORDER BY m.id DESC LIMIT $3",
+        [thread_id, id, half + 1]
+      ).rows
+
+    case upto do
+      [[^id | _] | _] ->
+        later = after_rows(scope, thread_id, id, half + 1)
+
+        %{
+          messages: hydrate(scope, Enum.reverse(Enum.take(upto, half)) ++ Enum.take(later, half)),
+          older: length(upto) > half,
+          newer: length(later) > half
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "A thread's messages after `id`, oldest first, at most `limit`, and whether newer ones are left: `{messages, newer}`."
+  @spec later(scope(), integer(), integer(), pos_integer()) :: {[map()], boolean()}
+  def later(scope, thread_id, id, limit) do
+    rows = after_rows(scope, thread_id, id, limit + 1)
+    {hydrate(scope, Enum.take(rows, limit)), length(rows) > limit}
+  end
+
+  defp after_rows(scope, thread_id, id, limit) do
+    query!(
+      scope,
+      "SELECT #{@message_cols} FROM messages m WHERE m.workspace_id = $W AND m.thread_id = $1 " <>
+        "AND m.id > $2 ORDER BY m.id LIMIT $3",
+      [thread_id, id, limit]
+    ).rows
+  end
+
+  @doc "The messages of the workspace with these ids, hydrated, by id: `%{id => message}`."
+  @spec by_ids(scope(), [integer()]) :: %{integer() => map()}
+  def by_ids(_scope, []), do: %{}
+
+  def by_ids(scope, ids) do
+    rows =
+      query!(
+        scope,
+        "SELECT #{@message_cols} FROM messages m WHERE m.workspace_id = $W AND m.id = ANY($1::bigint[]) ORDER BY m.id",
+        [ids]
+      ).rows
+
+    scope |> hydrate(rows) |> Map.new(&{&1.id, &1})
+  end
+
   @doc "A message of the workspace, or nil."
   @spec message(scope(), integer()) :: map() | nil
   def message(scope, id) when is_integer(id) do

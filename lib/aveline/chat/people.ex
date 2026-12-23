@@ -265,29 +265,27 @@ defmodule Aveline.Chat.People do
   defp found(row), do: {:ok, row}
 
   @doc """
-  `GET /threads/:id?before=`: `{role, me, thread, shortcuts, messages,
-  doc_events, more, people, reactions, pinned}`, the newest page (or the
-  page before message `before`), oldest first, with the quiet doc lines
-  its span covers.
-  """
-  @spec thread_json(Scope.t(), Member.t(), term(), String.t() | nil, integer()) :: answer()
-  def thread_json(scope, %Member{user_id: user_id, role: role}, raw_id, before, now_ms) do
-    with {:ok, thread} <- find_thread(scope, raw_id) do
-      before = Commands.parse_before(before)
-      page = Store.Messages.messages(scope, thread.id, before, page_size() + 1)
-      more? = length(page) > page_size()
-      page = if more?, do: Enum.drop(page, 1), else: page
+  `GET /threads/:id?before=&around=&after=`: `{role, me, thread,
+  shortcuts, messages, doc_events, more, newer, people, reactions,
+  pinned}`, the newest page (or the page before message `before`),
+  oldest first, with the quiet doc lines its span covers. `more`: older
+  messages are left; `newer`: newer ones are.
 
+  `around=ID` is the page around a message of the thread (one a search
+  found): the #{25} up to and with it and the #{25} after it; a thread
+  with no such message is not there (404). From such a page a reader
+  goes on with `before=` (its first message) and `after=ID`: the page
+  after message `ID`, oldest first. `around` wins over `after`, `after`
+  over `before`.
+  """
+  @spec thread_json(Scope.t(), Member.t(), term(), String.t() | nil, integer(), map()) :: answer()
+  def thread_json(scope, %Member{user_id: user_id, role: role}, raw_id, before, now_ms, at \\ %{}) do
+    with {:ok, thread} <- find_thread(scope, raw_id),
+         {:ok, {page, more?, newer?, from, to}} <- thread_page(scope, thread.id, Commands.parse_before(before), at) do
       # The quiet doc lines the page's span covers: those after its first
       # message (from the thread's start when it has no older page) and
       # before the next page's first (to the end on the newest page).
-      events =
-        Aveline.Docs.Links.events(
-          scope,
-          thread.id,
-          if(more? and page != [], do: hd(page).id, else: 0),
-          if(before > 0, do: before, else: nil)
-        )
+      events = Aveline.Docs.Links.events(scope, thread.id, from, to)
 
       {:ok,
        ok([
@@ -298,6 +296,7 @@ defmodule Aveline.Chat.People do
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
          {"doc_events", Enum.map(events, &Wire.doc_event_json/1)},
          {"more", more?},
+         {"newer", newer?},
          {"people", people_json(scope)},
          {"reactions", Wire.reaction_kinds_json()},
          {"pinned", Store.Threads.pinned?(scope, user_id, thread.id)},
@@ -308,6 +307,42 @@ defmodule Aveline.Chat.People do
        ])}
     end
   end
+
+  # A thread's page: its messages, whether older and newer ones are
+  # left, and the span of its doc lines: from the message they come
+  # after (0: the thread's start) to the one they stop before (nil: the
+  # page reaches the newest).
+  defp thread_page(scope, thread_id, before, at) do
+    around = Commands.parse_before(at[:around])
+    later = Commands.parse_before(at[:after])
+    from = fn page, older? -> if older? and page != [], do: hd(page).id, else: 0 end
+    to = fn page, newer? -> if newer? and page != [], do: List.last(page).id + 1 end
+
+    cond do
+      around > 0 ->
+        case Store.Messages.around(scope, thread_id, around, around_half()) do
+          nil ->
+            {:error, :not_found}
+
+          %{messages: page, older: older?, newer: newer?} ->
+            {:ok, {page, older?, newer?, from.(page, older?), to.(page, newer?)}}
+        end
+
+      later > 0 ->
+        {page, newer?} = Store.Messages.later(scope, thread_id, later, page_size())
+        {:ok, {page, true, newer?, if(page == [], do: later + 1, else: hd(page).id), to.(page, newer?)}}
+
+      true ->
+        page = Store.Messages.messages(scope, thread_id, before, page_size() + 1)
+        more? = length(page) > page_size()
+        page = if more?, do: Enum.drop(page, 1), else: page
+        {:ok, {page, more?, before > 0, from.(page, more?), if(before > 0, do: before)}}
+    end
+  end
+
+  @doc "How many messages `around=` answers with on each side of the one asked for."
+  @spec around_half() :: pos_integer()
+  def around_half, do: 25
 
   @doc "Whether the reader may move this thread between agents: its starter, or an owner."
   @spec may_move?(String.t(), Aveline.Workspaces.Rules.role(), map()) :: boolean()

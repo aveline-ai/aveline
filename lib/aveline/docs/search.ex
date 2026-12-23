@@ -49,12 +49,18 @@ defmodule Aveline.Docs.Search do
 
   # Both queries from the words: $1 the configuration, $2 all, $3 last,
   # $4 head, $5 any, $6 whether the mode is every word.
+  # An unfinished last word that is a whole word the configuration drops
+  # ("down", "the") narrows nothing: after other words it asks no more
+  # than they do, so "is production down" is found as it is typed.
   @qs """
   qs AS (
-    SELECT c.cfg, CASE WHEN $6::boolean THEN a.allq ELSE a.anyq END AS mq, a.anyq AS aq
+    SELECT c.cfg, CASE WHEN $6::boolean THEN a.allq ELSE a.anyq END AS mq, a.anyq AS aq,
+      tsvector_to_array(to_tsvector(c.cfg, $5::text)) AS lx
     FROM (SELECT $1::text::regconfig AS cfg) c,
     LATERAL (SELECT
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $2::text)
+           WHEN numnode(websearch_to_tsquery(c.cfg, $3::text)) = 0 AND numnode(websearch_to_tsquery(c.cfg, $4::text)) > 0
+             THEN websearch_to_tsquery(c.cfg, $4::text)
            ELSE websearch_to_tsquery(c.cfg, $4::text) &&
                 (websearch_to_tsquery(c.cfg, $3::text) || to_tsquery('simple', $3::text || ':*')) END AS allq,
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $5::text)
@@ -110,18 +116,23 @@ defmodule Aveline.Docs.Search do
     WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL AND __TAGS__
       AND (v.vd || v.vq || v.vx) @@ qs.mq
   ),
-  top AS (
+  ranked AS (
     SELECT h.*,
       CASE WHEN h.vq @@ qs.mq THEN 4 WHEN f.vt @@ qs.mq THEN 3 WHEN f.vs @@ qs.mq THEN 2
            WHEN f.vb @@ qs.mq THEN 1 ELSE 0 END AS tier,
       ts_rank_cd('{0.1, 0.2, 0.4, 1.0}',
         setweight(h.vq, 'A') || setweight(f.vt, 'B') || setweight(f.vs, 'C') || setweight(f.vb, 'D'), qs.mq) AS rank,
-      count(*) OVER () AS matching,
+      (SELECT coalesce(sum(cardinality(u.positions)), 0) FROM unnest(h.vd || h.vq || h.vx) u
+        WHERE u.lexeme = ANY(qs.lx) OR ($3::text IS NOT NULL AND starts_with(u.lexeme, $3::text)))::int AS occ,
       h.vq @@ qs.aq AS in_q, f.vt @@ qs.aq AS in_t, f.vs @@ qs.aq AS in_s, f.vb @@ qs.aq AS in_b
     FROM hits h CROSS JOIN qs
     CROSS JOIN LATERAL (SELECT ts_filter(h.vd, '{a}') AS vt, ts_filter(h.vd, '{b}') || h.vx AS vs,
       ts_filter(h.vd, '{c}') AS vb OFFSET 0) f
-    ORDER BY tier DESC, rank DESC, h.inserted_at DESC, h.id DESC
+  ),
+  top AS (
+    SELECT r.*, count(*) OVER () AS matching
+    FROM ranked r
+    ORDER BY __ORDER_R__
     LIMIT $7
   )
   SELECT t.slug, t.title, t.summary, t.tags, t.version, t.orientation, t.why,
@@ -168,10 +179,16 @@ defmodule Aveline.Docs.Search do
         ORDER BY rank DESC, p.n
         LIMIT 2
       ) s), '[]'::jsonb) ELSE '[]'::jsonb END,
-    t.matching
+    t.tier, t.occ, t.matching
   FROM top t CROSS JOIN qs
-  ORDER BY t.tier DESC, t.rank DESC, t.inserted_at DESC, t.id DESC
+  ORDER BY __ORDER_T__
   """
+
+  # The docs search's own order, and the one docs take among threads
+  # (`Aveline.Search.Rules.merge/4`): a match in a question or the title
+  # first, then the most matches, then the newest. Fixed fragments.
+  defp order(:own, x), do: "#{x}.tier DESC, #{x}.rank DESC, #{x}.inserted_at DESC, #{x}.id DESC"
+  defp order(:together, x), do: "(#{x}.tier >= 3) DESC, #{x}.occ DESC, #{x}.inserted_at DESC, #{x}.id DESC"
 
   # Title (weight A), summary (B) and body (C): under the default
   # "english", the stored, generated `search` column of exactly that shape
@@ -220,6 +237,10 @@ defmodule Aveline.Docs.Search do
   answer them (`Aveline.Docs.TagFilter`). A result is the doc's list fields and `matched_in`,
   `matched_questions` (parts) and `snippets` (`%{heading, parts}`);
   `count`, every doc the search matches, past its best #{@results} too.
+  A result also says `titled` (every word in a question or the title)
+  and `matches` (how many times its words stand in the doc): with
+  `order: :together` the docs come in the order they take among threads
+  (`Aveline.Search.Rules.merge/4`), not the docs search's own.
   """
   @spec run(Scope.t(), String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, :busy | :slow | :unreadable}
   def run(%Scope{} = scope, q, tags, opts \\ []) do
@@ -227,7 +248,14 @@ defmodule Aveline.Docs.Search do
     limit = Keyword.get(opts, :limit, @results)
     lang = @lang
     {carry, tag_params} = TagFilter.sql([tags], 8)
-    sql = String.replace(search_sql(lang), "__TAGS__", carry)
+    by = if opts[:order] == :together, do: :together, else: :own
+
+    sql =
+      search_sql(lang)
+      |> String.replace("__TAGS__", carry)
+      |> String.replace("__ORDER_R__", order(by, "r"))
+      |> String.replace("__ORDER_T__", order(by, "t"))
+
     params = fn all? -> [lang, w.all, w.last, w.head, w.any, all?, limit | tag_params] end
 
     timed(fn ->
@@ -266,6 +294,8 @@ defmodule Aveline.Docs.Search do
          in_b,
          questions,
          snippets,
+         tier,
+         occ,
          _count
        ]) do
     %{
@@ -280,7 +310,9 @@ defmodule Aveline.Docs.Search do
       at_ms: at_ms,
       matched_in: for({f, true} <- [{"question", in_q}, {"title", in_t}, {"summary", in_s}, {"body", in_b}], do: f),
       matched_questions: Enum.map(questions, &SearchRules.parts(&1, 400)),
-      snippets: snippets_of(snippets)
+      snippets: snippets_of(snippets),
+      titled: tier >= 3,
+      matches: occ
     }
   end
 

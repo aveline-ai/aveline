@@ -280,7 +280,7 @@ defmodule AvelineWeb.Workshop.ThreadSearchTest do
       assert answer["count"] == Rules.results() + 3
     end
 
-    test "no message's words are searched, so no aside is" do
+    test "the list's own search reads no message's words; the agent's reads them, never an aside's" do
       owner = named("owner", "Alexa")
       member = named("member", "Kimmy")
       t = thread(token(), "quiet-title")
@@ -290,8 +290,11 @@ defmodule AvelineWeb.Workshop.ThreadSearchTest do
       for word <- ["walrus", "narwhal", "secret"] do
         assert found(owner, word) |> ids() == [], word
         assert found(member, word) |> ids() == [], word
-        assert agent_search(word) |> ok!() |> ids() == [], word
       end
+
+      # Messages are the one search's (`MessageSearchTest`) and the agent's.
+      assert agent_search("walrus") |> ok!() |> ids() == [t]
+      for word <- ["narwhal", "secret"], do: assert(agent_search(word) |> ok!() |> ids() == [], word)
 
       assert found(member, "quiet") |> ids() == [t]
     end
