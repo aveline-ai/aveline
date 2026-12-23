@@ -54,6 +54,10 @@ defmodule AvelineWeb.Api.ChatController do
         )
       )
 
+  @spec search(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def search(conn, params),
+    do: said(conn, People.search_json(Conn.scope(conn), Conn.member(conn), params, now_ms()))
+
   @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def show(conn, %{"id" => id} = params),
     do: said(conn, People.thread_json(Conn.scope(conn), Conn.member(conn), id, opt_string(params["before"]), now_ms()))

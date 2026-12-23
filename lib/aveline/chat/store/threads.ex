@@ -100,6 +100,12 @@ defmodule Aveline.Chat.Store.Threads do
              OR NOT EXISTS (SELECT 1 FROM messages a WHERE a.workspace_id = t.workspace_id AND a.thread_id = t.id))
   """
 
+  @doc false
+  # For the threads' search (`Aveline.Chat.Store.ThreadSearch`): the join
+  # that leaves the agent only the threads it may read.
+  @spec agent_seen_sql() :: String.t()
+  def agent_seen_sql, do: @agent_seen
+
   defp view(nil), do: :agent
   defp view(_reader), do: :people
 
@@ -250,6 +256,26 @@ defmodule Aveline.Chat.Store.Threads do
       "SELECT #{listed_cols(view)} #{listed_from(view, opts)} #{which}" <>
         keyset <> " ORDER BY #{order} LIMIT $#{length(params) + 1}",
       params ++ [limit]
+    ).rows
+    |> listed_maps()
+  end
+
+  @doc """
+  These threads as a list shows them (`threads/5`'s rows), in no order:
+  for a reader, or (nil) the agent, which is given only those it may read.
+  """
+  @spec listed(scope(), String.t() | nil, [integer()], keyword()) :: [map()]
+  def listed(_scope, _reader, [], _opts), do: []
+
+  def listed(scope, reader, ids, opts) do
+    view = view(reader)
+    params = if reader, do: [reader], else: []
+
+    query!(
+      scope,
+      "SELECT #{listed_cols(view)} #{listed_from(view, opts)} " <>
+        "WHERE t.workspace_id = $W AND t.id = ANY($#{length(params) + 1})",
+      params ++ [ids]
     ).rows
     |> listed_maps()
   end

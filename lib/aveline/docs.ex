@@ -259,26 +259,25 @@ defmodule Aveline.Docs do
   end
 
   defp question_search(scope, who, q, params) do
-    with {:ok, %{matched: matched, questions: qs}} <-
-           searched(Search.questions(scope, q, prefix: Commands.prefix?(params))) do
-      {:ok,
-       ok(
-         note(who) ++
-           [
-             {"questions",
-              Enum.map(qs, fn x ->
-                object([
-                  {"question", x.question},
-                  {"parts", x.parts},
-                  {"slug", x.slug},
-                  {"title", x.title}
-                ])
-              end)},
-             {"matched", matched}
-           ]
-       )}
+    prefix = [prefix: Commands.prefix?(params)]
+
+    with {:ok, docs} <- searched(Search.questions(scope, q, prefix)),
+         {:ok, %{matched: matched, questions: qs}} <- with_threads(scope, who, q, prefix, docs) do
+      {:ok, ok(note(who) ++ [{"questions", Enum.map(qs, &Json.question/1)}, {"matched", matched}])}
     end
   end
+
+  # An agent is answered from the questions threads answer too (a
+  # thread's record: docs/agents.md, "The archive card"), among the docs'
+  # by how well each matches (`ThreadSearch.Rules.merge/3`); only threads
+  # it may read. A person's Docs page asks for the docs' alone.
+  defp with_threads(scope, {:agent, _}, q, prefix, docs) do
+    with {:ok, threads} <- searched(Search.bounded(fn -> ChatStore.ThreadSearch.questions(scope, q, prefix) end)) do
+      {:ok, Aveline.Chat.ThreadSearch.Rules.merge(docs, threads)}
+    end
+  end
+
+  defp with_threads(_scope, {:person, _, _}, _q, _prefix, docs), do: {:ok, docs}
 
   # The list without a search: newest first, the orientation pinned
   # first on the first page of an unfiltered list.

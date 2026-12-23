@@ -146,6 +146,27 @@ defmodule Aveline.Chat.Wire do
     )
   end
 
+  @doc """
+  A thread a search found (docs/api.md, "Searching the threads"): its
+  list row (`listed_json/4`, with its `record`), then where it matched
+  (`matched_in`), its title and its summary as parts (`summary_parts`
+  null: no summary), and its matched questions, each `{text, parts}`.
+  Parts are plain, marked, plain, ...: never HTML.
+  """
+  @spec found_json(Jason.OrderedObject.t(), Aveline.Chat.ThreadSearch.Rules.Found.t()) :: Jason.OrderedObject.t()
+  def found_json(%Jason.OrderedObject{values: values}, found) do
+    object(
+      values ++
+        [
+          {"matched_in", found.matched_in},
+          {"title_parts", found.title},
+          {"summary_parts", found.summary},
+          {"matched_questions",
+           Enum.map(found.questions, &object([{"text", Aveline.Docs.SearchRules.plain(&1)}, {"parts", &1}]))}
+        ]
+    )
+  end
+
   # A list that says each thread's record passes `record: {record | nil}`
   # (the agent's list); one that does not has no such field.
   defp record_field({record}), do: [{"record", record_json(record)}]

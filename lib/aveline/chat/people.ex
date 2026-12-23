@@ -56,6 +56,7 @@ defmodule Aveline.Chat.People do
   alias Aveline.Chat.Reviews.Review
   alias Aveline.Chat.Reviews.Rules, as: ReviewRules
   alias Aveline.Chat.Reviews.Store, as: Reviews
+  alias Aveline.Chat.ThreadSearch.Rules, as: SearchRules
   alias Aveline.Chat.{Commands, Facts, Limiter, Member, Refusal, Rules, Scope, Store, Uploads, Wire}
   alias Aveline.Workspaces.MemberDoors
 
@@ -162,7 +163,7 @@ defmodule Aveline.Chat.People do
        {"role", role_name(role)},
        {"me", user_id},
        {"shortcuts", shortcuts_json(role)},
-       {"threads", listed(shown, now_ms, owner?)},
+       {"threads", listed(scope, shown, now_ms, owner?)},
        {"more", more_json(next)},
        {"people", people_json(scope)},
        skills_count(scope),
@@ -190,7 +191,7 @@ defmodule Aveline.Chat.People do
        {"me", user_id},
        {"shortcuts", shortcuts_json(role)},
        {"archived", true},
-       {"threads", listed(page, now_ms, owner?)},
+       {"threads", listed(scope, page, now_ms, owner?)},
        {"more", more_json(next_cursor(more?, page))},
        {"people", people_json(scope)},
        skills_count(scope),
@@ -222,7 +223,7 @@ defmodule Aveline.Chat.People do
        {"me", user_id},
        {"shortcuts", shortcuts_json(role)},
        {"archived", "all"},
-       {"threads", listed(shown, now_ms, owner?)},
+       {"threads", listed(scope, shown, now_ms, owner?)},
        {"more", more_json(next)},
        {"people", people_json(scope)},
        skills_count(scope),
@@ -295,7 +296,83 @@ defmodule Aveline.Chat.People do
   # How many skills the workspace holds (docs/api.md, "Skills").
   defp skills_count(scope), do: {"skills", Aveline.Skills.Store.count(scope)}
 
-  defp listed(rows, now_ms, owner?), do: Enum.map(rows, &Wire.listed_json(&1, now_ms, owner?))
+  # A page's rows. An archived thread's row says its `record` (what its
+  # row shows: the summary, the questions, the releases, when); an open
+  # one's has no such field.
+  defp listed(scope, rows, now_ms, owner?) do
+    records = Archive.records(scope, for(%{thread: %{archived: true, id: id}} <- rows, do: id))
+
+    Enum.map(rows, fn row ->
+      record = if row.thread.archived, do: {Map.get(records, row.thread.id)}
+      Wire.listed_json(row, now_ms, owner?, record: record)
+    end)
+  end
+
+  @doc """
+  `GET /threads?q=&archived=&prefix=`: the threads a search finds, best
+  first, twenty at most, in one page: `{threads, matched, count, in}`.
+  Each is its list row with its `record` (null: none) and what matched
+  (`Wire.found_json/2`). `archived` as the list reads it (none: the open
+  ones; `1`; `all`); `in` says which was searched. Over a thread's title
+  and its record's summary and questions, never a message's words. The
+  docs search's bounds: sixty a minute a person (429 `search_limited`),
+  200 characters, the statement timeout (429 `search_slow`), the node's
+  search slots (429 `search_busy`).
+  """
+  @spec search_json(Scope.t(), Member.t(), map(), integer()) :: answer()
+  def search_json(scope, %Member{user_id: user_id, role: role}, params, now_ms) do
+    owner? = role == :owner
+
+    with {:ok, asked} <- SearchRules.parse(params),
+         :ok <- if(asked.q, do: :ok, else: {:error, {:search, :empty}}),
+         :ok <- may_search("user:" <> user_id),
+         {:ok, {result, rows, records}} <-
+           searched(
+             Aveline.Docs.Search.bounded(fn ->
+               result = Store.ThreadSearch.run(scope, :people, asked.q, asked.which, prefix: asked.prefix)
+               ids = Enum.map(result.found, & &1.thread_id)
+               {result, Store.Threads.listed(scope, user_id, ids, []), Archive.records(scope, ids)}
+             end)
+           ) do
+      {:ok,
+       ok([
+         {"threads",
+          found_rows(result.found, rows, fn row ->
+            Wire.listed_json(row, now_ms, owner?, record: {Map.get(records, row.thread.id)})
+          end)},
+         {"matched", result.matched},
+         {"count", result.count},
+         {"in", Atom.to_string(asked.which)}
+       ])}
+    end
+  end
+
+  @doc "A caller's minute of thread searches (`key`: `user:ID` or `agent:ID`), or the refusal."
+  @spec may_search(String.t()) :: :ok | {:error, Refusal.t()}
+  def may_search(key) do
+    case Limiter.allow([{"thread_search:" <> key <> ":minute", SearchRules.per_minute(), 60}]) do
+      :ok -> :ok
+      {:refused, _key, retry_after_s} -> {:error, {:search_limited, max(retry_after_s, 1)}}
+    end
+  end
+
+  @doc "A bounded search's value, or why it has none, as a refusal."
+  @spec searched({:ok, term()} | {:error, :slow | :busy}) :: {:ok, term()} | {:error, Refusal.t()}
+  def searched({:ok, value}), do: {:ok, value}
+  def searched({:error, :slow}), do: {:error, :search_slow}
+  def searched({:error, :busy}), do: {:error, :search_busy}
+
+  @doc """
+  The found threads as JSON, in the search's order: each one's list row
+  (`row_json`) with what matched. A thread found but not listed (gone
+  between the two reads) is left out.
+  """
+  @spec found_rows([SearchRules.Found.t()], [map()], (map() -> Jason.OrderedObject.t())) :: [Jason.OrderedObject.t()]
+  def found_rows(found, rows, row_json) do
+    by_id = Map.new(rows, &{&1.thread.id, &1})
+
+    for f <- found, row = Map.get(by_id, f.thread_id), do: Wire.found_json(row_json.(row), f)
+  end
 
   defp people_json(scope) do
     Enum.map(Aveline.Workspaces.Members.list(scope), &MemberDoors.member_json/1)

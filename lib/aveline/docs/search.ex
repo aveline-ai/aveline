@@ -47,22 +47,6 @@ defmodule Aveline.Docs.Search do
   @private "chr(57344) || chr(57345) || chr(57346)"
   @marks "'StartSel=' || chr(57344) || ', StopSel=' || chr(57345)"
 
-  @doc "Each caller's searches a minute (people and agents alike)."
-  @spec per_minute() :: pos_integer()
-  def per_minute, do: Aveline.Docs.SearchRules.per_minute()
-
-  @doc """
-  A search's statement timeout, and a view's or board's whole budget, in
-  ms: #{@timeout_ms}, or lower by `config :workshop, search_timeout_ms:`.
-  """
-  @spec timeout_ms() :: pos_integer()
-  def timeout_ms, do: @timeout_ms
-
-  @spec results() :: pos_integer()
-  def results, do: @results
-
-  # ---------- The search ----------
-
   # Both queries from the words: $1 the configuration, $2 all, $3 last,
   # $4 head, $5 any, $6 whether the mode is every word.
   @qs """
@@ -78,6 +62,38 @@ defmodule Aveline.Docs.Search do
     WHERE numnode(CASE WHEN $6::boolean THEN a.allq ELSE a.anyq END) > 0
   )
   """
+
+  @doc "Each caller's searches a minute (people and agents alike)."
+  @spec per_minute() :: pos_integer()
+  def per_minute, do: Aveline.Docs.SearchRules.per_minute()
+
+  @doc """
+  What another search of this instance (the threads') shares with this
+  one, as fixed SQL: `qs`, the `qs AS (...)` of a `WITH` that turns the
+  words into the two queries (its parameters: $1 the configuration, $2
+  all, $3 last, $4 head, $5 any, $6 whether every word; `qs.cfg`,
+  `qs.mq`, `qs.aq`); `marks`, the `ts_headline` options that mark a
+  word; `private`, the characters taken out of a text before it is
+  marked; and the configuration, `lang`.
+  """
+  @spec shared() :: %{qs: String.t(), marks: String.t(), private: String.t(), lang: String.t()}
+  def shared, do: %{qs: @qs, marks: @marks, private: @private, lang: @lang}
+
+  @doc "The parameters `shared/0`'s `qs` reads, from a search's words (`SearchRules.words/2`)."
+  @spec shared_params(map(), boolean()) :: [term()]
+  def shared_params(w, all?), do: [@lang, w.all, w.last, w.head, w.any, all?]
+
+  @doc """
+  A search's statement timeout, and a view's or board's whole budget, in
+  ms: #{@timeout_ms}, or lower by `config :workshop, search_timeout_ms:`.
+  """
+  @spec timeout_ms() :: pos_integer()
+  def timeout_ms, do: @timeout_ms
+
+  @spec results() :: pos_integer()
+  def results, do: @results
+
+  # ---------- The search ----------
 
   @search """
   WITH #{@qs},
@@ -296,7 +312,7 @@ defmodule Aveline.Docs.Search do
     LIMIT $7
   )
   SELECT ts_headline(qs.cfg, translate(h.qq, #{@private}, ''), qs.aq, 'HighlightAll=true, ' || #{@marks}),
-    h.slug, h.title
+    h.slug, h.title, h.rank::float8
   FROM hit h CROSS JOIN qs
   ORDER BY h.rank DESC, h.inserted_at DESC, h.id DESC, h.n
   """
@@ -304,7 +320,7 @@ defmodule Aveline.Docs.Search do
   @doc """
   The questions matching `q` (every word, else any word), best first, at
   most #{@questions}: `{:ok, %{matched, questions: [%{parts, question,
-  slug, title}]}}`, or `{:error, :slow}`.
+  slug, title, rank}]}}`, or `{:error, :slow}`.
   """
   @spec questions(Scope.t(), String.t(), keyword()) :: {:ok, map()} | {:error, :busy | :slow}
   def questions(%Scope{} = scope, q, opts \\ []) do
@@ -315,9 +331,9 @@ defmodule Aveline.Docs.Search do
     end
 
     shape = fn rows ->
-      Enum.map(rows, fn [text, slug, title] ->
+      Enum.map(rows, fn [text, slug, title, rank] ->
         p = SearchRules.parts(text, 400)
-        %{question: SearchRules.plain(p), parts: p, slug: slug, title: title}
+        %{question: SearchRules.plain(p), parts: p, slug: slug, title: title, rank: rank}
       end)
     end
 
