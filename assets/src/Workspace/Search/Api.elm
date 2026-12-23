@@ -1,4 +1,4 @@
-module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundThread, Hit(..), Matches, Read, agentSearch, agentSearchDecoder, answerDecoder, doc, matches, pickOf, rows, search, searchUrl, words)
+module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundThread, Hit(..), Matches, Read, agentSearch, agentSearchDecoder, answerDecoder, doc, marked, matches, more, pickOf, rows, search, searchUrl, words)
 
 {-| The Search Desk's doors (docs/api.md, "Searching everything"): the
 search of everything, a thread's matching messages, a doc to read, and
@@ -21,11 +21,14 @@ type Hit
 
 
 {-| A thread found: its list row with what matched, how many of its
-messages match and the best two.
+messages match, whether those hold only some of the words (`some`: the
+thread holds the words between its messages, or the search fell back to
+any word), and the best two.
 -}
 type alias FoundThread =
     { found : W.FoundThread
     , messageCount : Int
+    , some : Bool
     , messages : List FoundMessage
     }
 
@@ -50,12 +53,15 @@ type alias FoundDoc =
 
 
 {-| What the server read the search as: the words (`near`: the nearest
-ones it searched for instead, when the words as typed found nothing)
-and whose messages (`known`: the name is somebody's here).
+ones it searched for instead, when the words as typed found nothing;
+`maybe`: another reading that holds every word, offered when the words
+as typed found only some) and whose messages (`known`: the name is
+somebody's here).
 -}
 type alias Read =
     { q : String
     , near : Maybe String
+    , maybe : Maybe String
     , from : Maybe { written : String, known : Bool }
     }
 
@@ -67,6 +73,9 @@ type alias Answer =
     , docs : Int
     , threads : Int
     , read : Read
+
+    -- Where the results after these begin; `Nothing`: these are the last.
+    , next : Maybe Int
     }
 
 
@@ -134,6 +143,52 @@ words =
             []
 
 
+{-| A text as parts (plain, marked, plain, ...), each whole word that is
+one of `found` (lowercase) marked: a doc's title, which the server does
+not mark, by the words it marked in the doc.
+-}
+marked : List String -> String -> List String
+marked found text =
+    let
+        close run acc =
+            if run == "" then
+                acc
+
+            else if List.member (String.toLower run) found then
+                -- A marked part sits at an odd place.
+                case acc of
+                    plain :: rest ->
+                        "" :: run :: plain :: rest
+
+                    [] ->
+                        [ "", run, "" ]
+
+            else
+                put run acc
+
+        put chars acc =
+            case acc of
+                plain :: rest ->
+                    (plain ++ chars) :: rest
+
+                [] ->
+                    [ chars ]
+
+        ( last, parts ) =
+            String.foldl
+                (\c ( run, acc ) ->
+                    if Char.isAlphaNum c then
+                        ( run ++ String.fromChar c, acc )
+
+                    else
+                        ( "", put (String.fromChar c) (close run acc) )
+                )
+                ( "", [ "" ] )
+                text
+    in
+    List.reverse (close last parts)
+
+
 {-| The search's address at the server: the words and the filters. The
 last word is searched as its beginning too (`prefix`), as it is typed.
 -}
@@ -166,9 +221,16 @@ search config address toMsg =
     Api.get config (searchUrl config.apiBase address) answerDecoder toMsg
 
 
+{-| The results after the first `offset` of the same search.
+-}
+more : Config -> Address -> Int -> (Result Api.Error Answer -> msg) -> Cmd msg
+more config address offset toMsg =
+    Api.get config (searchUrl config.apiBase address ++ "&offset=" ++ String.fromInt offset) answerDecoder toMsg
+
+
 answerDecoder : Decoder Answer
 answerDecoder =
-    D.map6 Answer
+    D.map7 Answer
         (D.field "results" (D.list hitDecoder))
         (D.oneOf [ D.field "matched" D.string, D.succeed "all" ])
         (D.oneOf [ D.field "count" D.int, D.succeed 0 ])
@@ -176,9 +238,10 @@ answerDecoder =
         (D.oneOf [ D.at [ "counts", "threads" ] D.int, D.succeed 0 ])
         (D.oneOf
             [ D.field "read"
-                (D.map3 Read
+                (D.map4 Read
                     (D.oneOf [ D.field "q" D.string, D.succeed "" ])
                     (D.oneOf [ D.field "near" (D.nullable D.string), D.succeed Nothing ])
+                    (D.oneOf [ D.field "maybe" (D.nullable D.string), D.succeed Nothing ])
                     (D.oneOf
                         [ D.field "from"
                             (D.nullable
@@ -191,9 +254,10 @@ answerDecoder =
                         ]
                     )
                 )
-            , D.succeed { q = "", near = Nothing, from = Nothing }
+            , D.succeed { q = "", near = Nothing, maybe = Nothing, from = Nothing }
             ]
         )
+        (D.oneOf [ D.field "next" (D.nullable D.int), D.succeed Nothing ])
 
 
 hitDecoder : Decoder Hit
@@ -212,9 +276,10 @@ hitDecoder =
                         |> D.map DocHit
 
                 else
-                    D.map3 FoundThread
+                    D.map4 FoundThread
                         W.foundThreadDecoder
                         (D.oneOf [ D.field "message_count" D.int, D.succeed 0 ])
+                        (D.oneOf [ D.field "message_matched" (D.map ((==) "any") D.string), D.succeed False ])
                         (D.oneOf
                             [ D.field "found_messages"
                                 (D.list
@@ -234,16 +299,23 @@ hitDecoder =
 
 
 {-| A thread's matching messages (`GET threads/:id/matches`), for the
-words as the server read them.
+words as the server read them; `prefix`, as the search was asked (the
+last word its beginning too), never after a `near` answer.
 -}
-matches : Config -> Int -> { q : String, from : Maybe String } -> (Result Api.Error Matches -> msg) -> Cmd msg
-matches config thread { q, from } toMsg =
+matches : Config -> Int -> { q : String, from : Maybe String, prefix : Bool } -> (Result Api.Error Matches -> msg) -> Cmd msg
+matches config thread { q, from, prefix } toMsg =
     Api.get config
         (config.apiBase
             ++ "/threads/"
             ++ String.fromInt thread
             ++ "/matches?q="
             ++ Url.percentEncode q
+            ++ (if prefix then
+                    "&prefix=1"
+
+                else
+                    ""
+               )
             ++ (case from of
                     Just f ->
                         "&from=" ++ Url.percentEncode f

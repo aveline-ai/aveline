@@ -422,7 +422,7 @@ async function main() {
     check(gone.status() === unknown.status && (await gone.text()) === unknown.body, "the removed logo's address names nothing, even for the owner");
 
     // ---- Which bar (decision 17). 1024 is the narrowest the top bar is
-    // drawn: all six sections in its row, with room for the longest
+    // drawn: all seven sections in its row (the six and Search), with room for the longest
     // account name (rowHolds), starting at the split line. Under it, at
     // 1023, 900 and 768, the phone's slim bar: no row, and the menu
     // button's drawer holds the six sections, Settings and the account.

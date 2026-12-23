@@ -15,7 +15,7 @@ import Json.Encode as E
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
-import Test.Html.Selector exposing (attribute, class, id, tag, text)
+import Test.Html.Selector as Selector exposing (attribute, class, id, tag, text)
 import Time
 import Url
 import Workspace.Api as W
@@ -64,6 +64,7 @@ threadHit n found =
     ThreadHit
         { found = { thread = thread n ("thread-" ++ String.fromInt n), record = Nothing, matchedIn = [ "message" ], title = [ "thread-" ++ String.fromInt n ], summary = Nothing, questions = [] }
         , messageCount = List.length found + 3
+        , some = False
         , messages = List.map (\m -> { id = m, author = W.Agent { id = Nothing, name = "Agent" }, at = 1, aside = False, parts = [ "the ", "crop", " box" ] }) found
         }
 
@@ -75,7 +76,7 @@ docHit slug =
 
 answer : List Hit -> Api.Answer
 answer found =
-    { hits = found, matched = "all", count = List.length found, docs = 1, threads = 2, read = { q = "crop", near = Nothing, from = Nothing } }
+    { hits = found, matched = "all", count = List.length found, docs = 1, threads = 2, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing }, next = Nothing }
 
 
 three : Api.Answer
@@ -367,7 +368,7 @@ suite =
                         |> Expect.equal
                             (Ok
                                 ( ( [ Doc "pictures", Thread 7 ], "near", ( 2, 1, 1 ) )
-                                , { q = "crpo", near = Just "crop", from = Just { written = "zed", known = False } }
+                                , { q = "crpo", near = Just "crop", maybe = Nothing, from = Just { written = "zed", known = False } }
                                 , [ { pick = Doc "pictures", messages = [] }, { pick = Thread 7, messages = [ 71 ] } ]
                                 )
                             )
@@ -440,7 +441,7 @@ suite =
                         , \_ -> view shown |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 3)
                         , \_ -> view shown |> Query.find [ id "av-desk-r-t7" ] |> Query.has [ class "is-sel", attribute (Html.Attributes.attribute "aria-selected" "true") ]
                         , \_ -> view shown |> Query.find [ id "av-desk-q" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-activedescendant" "av-desk-r-t7") ]
-                        , \_ -> view shown |> Query.find [ id "av-desk-count" ] |> Query.has [ text "3 results, 9 messages among them. Titles first, then the most matches, then the newest." ]
+                        , \_ -> view shown |> Query.find [ id "av-desk-count" ] |> Query.has [ text "3 results, 9 messages among them. The words in order first, then titles, then the most matches, then the newest." ]
                         ]
                         ()
             , test "no flicker: the rows shown stay while the next search is typed and asked" <|
@@ -651,13 +652,13 @@ suite =
                                 |> arrive ""
                                 |> step (Typed "crpo")
                                 |> (\m -> step (Settled m.typed) m)
-                                |> step (Got 1 (Ok { three | matched = "near", read = { q = "crop", near = Just "crop", from = Nothing } }))
+                                |> step (Got 1 (Ok { three | matched = "near", read = { q = "crop", near = Just "crop", maybe = Nothing, from = Nothing } }))
 
                         exact =
                             near |> step Exactly
                     in
                     Expect.all
-                        [ \_ -> view near |> Query.find [ id "av-desk-near" ] |> Query.has [ text "Nothing has “crpo”. These are for ", text "crop", text "Search “crpo” exactly" ]
+                        [ \_ -> view near |> Query.find [ id "av-desk-near" ] |> Query.has [ text "Showing results for ", text "crop", text "Search for crpo instead" ]
                         , \_ -> view near |> Query.find [ id "av-desk-exact" ] |> Event.simulate Event.click |> Event.expect Exactly
                         , \_ -> exact.address.exact |> Expect.equal True
                         , \_ -> exact.asked |> Maybe.map .seq |> Expect.equal (Just 2)
@@ -668,6 +669,68 @@ suite =
                         , \_ -> exact |> step (Typed "crpoo") |> .address |> .exact |> Expect.equal False
                         ]
                         ()
+            , test "a doc's title is marked by the words the server marked in the doc" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Api.marked [ "crop", "cropped" ] "Pictures: upload and crop" |> Expect.equal [ "Pictures: upload and ", "crop", "" ]
+                        , \_ -> Api.marked [ "crop" ] "Crop, then re-crop the crops" |> Expect.equal [ "", "Crop", ", then re-", "crop", " the crops" ]
+                        , \_ -> Api.marked [ "crop" ] "Runbook" |> Expect.equal [ "Runbook" ]
+                        , \_ -> Api.marked [] "" |> Expect.equal [ "" ]
+                        ]
+                        ()
+            , test "another reading that holds every word is offered, and searching it keeps the forms typed" <|
+                \_ ->
+                    let
+                        offered =
+                            Desk.init
+                                |> arrive ""
+                                |> step (Typed "logo uplaod from:mara")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Got 1 (Ok { three | matched = "any", read = { q = "logo uplaod", near = Nothing, maybe = Just "logo upload", from = Nothing } }))
+                    in
+                    Expect.all
+                        [ \_ -> view offered |> Query.find [ id "av-desk-maybe" ] |> Query.has [ text "Did you mean ", text "logo upload" ]
+                        , \_ -> view offered |> Query.find [ id "av-desk-suggest" ] |> Event.simulate Event.click |> Event.expect (Suggest "logo upload")
+                        , \_ -> offered |> step (Suggest "logo upload") |> .address |> .q |> Expect.equal "logo upload from:mara"
+                        , \_ -> offered |> step (Suggest "logo upload") |> .asked |> Maybe.map .seq |> Expect.equal (Just 2)
+                        , \_ -> view asked |> Query.hasNot [ id "av-desk-maybe" ]
+                        ]
+                        ()
+            , test "past the first twenty: More asks from where these end and adds what comes, once" <|
+                \_ ->
+                    let
+                        first =
+                            asked |> step (Got 1 (Ok { three | count = 5, next = Just 3 }))
+
+                        key =
+                            first.answer |> Maybe.map .key |> Maybe.withDefault ""
+
+                        page =
+                            { three | hits = [ docHit "pictures", docHit "runbook" ], count = 5, next = Nothing }
+
+                        more =
+                            first |> step More |> step (GotMore key 3 (Ok page))
+                    in
+                    Expect.all
+                        [ \_ -> view first |> Query.find [ id "av-desk-more" ] |> Query.has [ text "More results (2)" ]
+                        , \_ -> view first |> Query.find [ id "av-desk-more" ] |> Event.simulate Event.click |> Event.expect More
+                        , \_ -> first |> step More |> .moreAsked |> Expect.equal True
+                        , \_ -> first |> step More |> view |> Query.find [ id "av-desk-more" ] |> Query.has [ Selector.disabled True ]
+
+                        -- A result already shown is not shown twice; the selection stays.
+                        , \_ -> more |> view |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 4)
+                        , \_ -> more.address.pick |> Expect.equal first.address.pick
+                        , \_ -> more |> view |> Query.hasNot [ id "av-desk-more" ]
+
+                        -- An answer for another search, or for another place, is dropped.
+                        , \_ -> first |> step More |> step (GotMore "other" 3 (Ok page)) |> view |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 3)
+                        , \_ -> first |> step More |> step (GotMore key 9 (Ok page)) |> view |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 3)
+
+                        -- Typing on ends the wait.
+                        , \_ -> first |> step More |> step (Typed "cropp") |> (\m -> step (Settled m.typed) m) |> .moreAsked |> Expect.equal False
+                        , \_ -> view asked |> Query.hasNot [ id "av-desk-more" ]
+                        ]
+                        ()
             , test "some of the words only, a name nobody has, nothing at all: each is said" <|
                 \_ ->
                     let
@@ -675,13 +738,13 @@ suite =
                             asked |> step (Got 1 (Ok a)) |> view
                     in
                     Expect.all
-                        [ \_ -> got { three | matched = "any", read = { q = "crop zebra", near = Nothing, from = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has both words. These have one of them." ]
-                        , \_ -> got { three | matched = "any", read = { q = "a b c", near = Nothing, from = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has every word. These have some of them." ]
-                        , \_ -> got { three | read = { q = "crop", near = Nothing, from = Just { written = "zed", known = False } } } |> Query.find [ id "av-desk-nobody" ] |> Query.has [ text "Nobody here is called “zed”." ]
+                        [ \_ -> got { three | matched = "any", read = { q = "crop zebra", near = Nothing, maybe = Nothing, from = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has both words. These have one of them." ]
+                        , \_ -> got { three | matched = "any", read = { q = "a b c", near = Nothing, maybe = Nothing, from = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has every word. These have some of them." ]
+                        , \_ -> got { three | read = { q = "crop", near = Nothing, maybe = Nothing, from = Just { written = "zed", known = False } } } |> Query.find [ id "av-desk-nobody" ] |> Query.has [ text "Nobody here is called “zed”." ]
                         , \_ -> got three |> Query.hasNot [ class "av-desk-note" ]
                         , \_ -> got (answer []) |> Query.find [ id "av-desk-none" ] |> Query.has [ text "Nothing has “crop”", text "Start a thread about “crop”", text "Write a doc" ]
                         , \_ -> asked |> step (Got 1 (Ok (answer []))) |> out Start |> Expect.equal (StartThread "crop")
-                        , \_ -> got { three | count = 31 } |> Query.find [ id "av-desk-count" ] |> Query.has [ text "The best 3 of 31 results, 9 messages among them. Titles first, then the most matches, then the newest." ]
+                        , \_ -> got { three | count = 31 } |> Query.find [ id "av-desk-count" ] |> Query.has [ text "The best 3 of 31 results, 9 messages among them. The words in order first, then titles, then the most matches, then the newest." ]
                         ]
                         ()
             , test "the first search of all has no rows to keep: a skeleton; before any words, how to search" <|

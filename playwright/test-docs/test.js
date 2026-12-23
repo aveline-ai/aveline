@@ -234,11 +234,19 @@ async function run(browser, width) {
 
   // A search by another form of a word: the question first, marked.
   await owner.page.goto(`${base}/w/${wa.slug}/docs`);
-  await owner.page.waitForSelector("#av-docs-q");
-  await owner.page.fill("#av-docs-q", "tiles");
-  await owner.page.waitForSelector(`#av-doc-row-${slug} .av-doc-row-q`);
-  check((await owner.page.locator(`#av-doc-row-${slug} .av-doc-row-q mark`).count()) >= 1, "a search for \"tiles\" finds the question about a tile, marked");
+  // Docs has no search box: its Search button opens the Search Desk set to
+  // docs (test-search is the Desk's own smoke).
+  await owner.page.waitForSelector("#av-docs-search");
+  check((await owner.page.locator("#av-docs-q").count()) === 0, "Docs has no search box");
+  await owner.page.click("#av-docs-search");
+  await owner.page.waitForSelector("#av-desk-q");
+  check((await owner.page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true", "its Search button opens the Search Desk, set to docs");
+  await owner.page.fill("#av-desk-q", "tiles");
+  await owner.page.waitForSelector(`#av-desk-r-d-${slug}`);
+  check((await owner.page.locator(`#av-desk-r-d-${slug} mark`).count()) >= 1, "a search for \"tiles\" finds the question about a tile, marked");
   await shoot(owner.page, `${tag}-05-search`);
+  await owner.page.keyboard.press("Escape");
+  await owner.page.waitForSelector("#av-desk", { state: "detached" });
 
   // The doc in the chat: a chip in a message, and the agent's quiet line.
   await owner.page.goto(`${base}/w/${wa.slug}/t/${threadId}`);
@@ -513,16 +521,10 @@ async function filters(browser, width) {
   check(await page.locator("#av-on").evaluate((e) => [e, ...e.querySelectorAll("*")].every((x) => x.scrollWidth <= x.clientWidth + 1 || getComputedStyle(x).overflowX !== "auto")), "and nothing there scrolls sideways");
   await shoot(page, `${tag}-13-filter-on-scrolled`);
 
-  // A search keeps the tag; Clear takes both off. How many is not said of
-  // words that are not asked yet.
-  await page.fill("#av-docs-q", "t");
-  check((await count()) === "", "a letter typed: no number until its answer");
-  await page.fill("#av-docs-q", "tiles");
-  await page.waitForSelector("#av-docs-rows mark");
-  check((await chips()) === "decision" && (await count()) === "Best 20 of 36 docs", `a search inside the filter (${await count()})`);
+  // Clear takes the tag off.
   await page.click("#av-on-clear");
   await page.locator("#av-on").waitFor({ state: "detached" });
-  check((await page.inputValue("#av-docs-q")) === "" && (await focused()) === "av-filter", "Clear takes the tag and the words off");
+  check((await focused()) === "av-filter", "Clear takes the tag off");
   await page.waitForSelector("#av-docs-more");
 
   // The views, by the keyboard; a doc opened from one keeps it.
@@ -1468,13 +1470,6 @@ async function pins(browser, width) {
   await leads(page, ["d28", "d3", "orientation"]);
   check((await page.evaluate(() => window.firsts.join())) === "av-doc-row-d28", "after a reload the pinned lead from the first paint, an edited one in its place");
   await shoot(page, `pins-${width}-01-list`);
-
-  // A search: its own order, the pin still shown.
-  await page.fill("#av-docs-q", "doc 3");
-  await until("the search's rows", async () => (await rows(page)).length < 10);
-  check((await page.getAttribute("#av-doc-pin-d3", "aria-pressed")) === "true", "a search's rows show which are pinned");
-  await page.fill("#av-docs-q", "");
-  await leads(page, ["d28", "d3", "orientation"]);
 
   // A view, by key: Right to its pin, Space; the menu stays, on that row.
   await page.focus("#av-views-button");

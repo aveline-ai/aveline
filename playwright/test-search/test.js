@@ -272,6 +272,7 @@ async function main() {
     // Once the thread has landed (it goes to its newest), up from its end.
     await page.waitForTimeout(600);
     await page.evaluate((top) => (document.getElementById("av-log").scrollTop = top), before.top);
+    // lint-ok: an absence: nothing takes the pane back to its newest once it has landed.
     await page.waitForTimeout(200);
     check((await page.evaluate(() => document.getElementById("av-log").scrollTop)) === before.top, "the thread is scrolled up again");
     await page.focus("#av-input");
@@ -316,7 +317,7 @@ async function main() {
     await page.keyboard.type("walruss");
     await page.waitForSelector("#av-desk-near");
     const near = (await page.locator("#av-desk-near").innerText()).replace(/\s+/g, " ");
-    check(/Nothing has “walruss”\. These are for walrus\./.test(near), `a word nothing has: what it was read as is said (${near})`);
+    check(/Showing results for walrus\. Search for walruss instead/.test(near), `a word nothing has: what it was read as is said, with the way to the words as typed (${near})`);
     check((await desk(page)).rows.includes(`av-desk-r-t${long}`), "and its results shown");
     await page.click("#av-desk-exact");
     await page.waitForSelector("#av-desk-none");
@@ -327,6 +328,15 @@ async function main() {
     await page.fill("#av-desk-q", "crop zeppelin");
     await page.waitForSelector("#av-desk-any");
     check(/Nothing has both words/.test(await page.locator("#av-desk-any").innerText()), "no result with both words: said, and those with one shown");
+
+    // One word mistyped beside one that finds something: the words as
+    // typed stand, and the other reading is one press away.
+    await page.fill("#av-desk-q", "tide walrsu");
+    await page.waitForSelector("#av-desk-suggest");
+    check((await desk(page)).rows.join() === `av-desk-r-t${long}` && (await page.locator("#av-desk-near").count()) === 0, "one word mistyped: what the other finds is shown, not another reading");
+    await page.click("#av-desk-suggest");
+    await until("the other reading searched", async () => (await desk(page)).q === "tide walrus" && (await page.locator("#av-desk-suggest").count()) === 0);
+    check(true, "Did you mean: pressed, it is the search");
 
     // Not reached: the last rows stay, dimmed, with Try again.
     await page.route(/\/papi\/workspaces\/[^/]+\/search\?/, (route) => route.abort());
@@ -406,6 +416,7 @@ async function main() {
     check(new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`, "opened cold from a link, Escape goes to the search's thread");
     await page.goto(`${base}/w/${w.slug}/search?q=crop&in=threads&agent_search=42`);
     await page.waitForSelector(".av-desk-hit");
+    // lint-ok: an absence: the doubled door has answered unknown, and no banner comes.
     await page.waitForTimeout(300);
     check((await page.locator("#av-desk-banner").count()) === 0 && (await desk(page)).rows.length === 2, "an id that names nothing: the plain search, no banner");
 

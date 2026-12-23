@@ -25,6 +25,7 @@ defmodule AvelineWeb.TitleTest do
     {["docs", "queries", "signups"], "Oskol · Queries"},
     {["docs", "queries", "signups", "edit"], "Oskol · Queries"},
     {["docs", "queries", "signups", "history"], "Oskol · Queries"},
+    {["search"], "Oskol · Search"},
     {["team"], "Oskol · Team"},
     {["team", "0b6c-9f"], "Oskol · Team"},
     {["skills"], "Oskol · Skills"},
@@ -41,7 +42,7 @@ defmodule AvelineWeb.TitleTest do
 
   test "every section has an address in the table" do
     sections = for {rest, _} <- @addresses, {:ok, section} = Title.section(rest), uniq: true, do: section
-    assert Enum.sort(sections) == Enum.sort([:chat, :releases, :docs, :queries, :team, :skills, :settings])
+    assert Enum.sort(sections) == Enum.sort([:chat, :search, :releases, :docs, :queries, :team, :skills, :settings])
   end
 
   test "an address no section owns says only Aveline (the app says whether it is a page)" do
@@ -53,6 +54,7 @@ defmodule AvelineWeb.TitleTest do
           ["releases", "v1"],
           ["team", "a", "b"],
           ["skills", "a", "b"],
+          ["search", "x"],
           ["settings", "x"],
           ["agent", "x"],
           ["knowledge"]

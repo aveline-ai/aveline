@@ -109,6 +109,9 @@ type alias Model =
 
     -- under 1024px: the pane is up (the second step)
     , reading : Bool
+
+    -- The results after the ones shown are asked for.
+    , moreAsked : Bool
     }
 
 
@@ -122,6 +125,9 @@ type Msg
     | SetState String
     | SetFrom String
     | Exactly
+    | Suggest String
+    | More
+    | GotMore String Int (Result Http.Error Api.Answer)
     | Key Press
     | Escape
     | Picked Pick (Maybe Int)
@@ -171,6 +177,7 @@ init =
     , banner = NoBanner
     , recent = []
     , reading = False
+    , moreAsked = False
     }
 
 
@@ -363,7 +370,7 @@ ask ctx model =
         seq =
             model.seq + 1
     in
-    ( { model | seq = seq, asked = Just { seq = seq, key = Address.searchKey model.address }, trouble = Fine }
+    ( { model | seq = seq, asked = Just { seq = seq, key = Address.searchKey model.address }, trouble = Fine, moreAsked = False }
     , Cmd.batch
         [ Api.search ctx.config model.address (Got seq)
         , Task.perform (\_ -> Late seq) (Process.sleep 1500)
@@ -473,7 +480,7 @@ load ctx model =
                         [ paneCmd
                         , Api.matches ctx.config
                             thread
-                            { q = answer.read.q, from = answer.read.from |> Maybe.map .written }
+                            { q = answer.read.q, from = answer.read.from |> Maybe.map .written, prefix = answer.matched /= "near" }
                             (GotMatches thread key)
                         ]
                     )
@@ -689,6 +696,45 @@ update ctx msg model =
 
         Exactly ->
             changed ctx { address | exact = True } model
+
+        Suggest words ->
+            -- The other reading, with the forms typed among the words kept.
+            changed ctx { address | q = String.join " " (words :: List.filter isForm (String.words address.q)), exact = False } model
+
+        More ->
+            case ( model.answer, fresh model, model.moreAsked ) of
+                ( Just { key, answer }, True, False ) ->
+                    case answer.next of
+                        Just offset ->
+                            ( { model | moreAsked = True }, Api.more ctx.config address offset (GotMore key offset), None )
+
+                        Nothing ->
+                            ( model, Cmd.none, None )
+
+                _ ->
+                    ( model, Cmd.none, None )
+
+        GotMore key offset result ->
+            case ( model.answer, result ) of
+                ( Just held, Ok got ) ->
+                    if held.key == key && held.answer.next == Just offset then
+                        let
+                            answer =
+                                held.answer
+
+                            have =
+                                List.map Api.pickOf answer.hits
+
+                            added =
+                                List.filter (\hit -> not (List.member (Api.pickOf hit) have)) got.hits
+                        in
+                        ( { model | moreAsked = False, answer = Just { held | answer = { answer | hits = answer.hits ++ added, next = got.next } } }, Cmd.none, None )
+
+                    else
+                        ( { model | moreAsked = False }, Cmd.none, None )
+
+                _ ->
+                    ( { model | moreAsked = False }, Cmd.none, None )
 
         Key press ->
             if not (fresh model) then
@@ -993,6 +1039,22 @@ topView v model =
         a =
             model.address
 
+        -- How many of each kind the search shown found (the last answer's,
+        -- while the next is on its way).
+        count kinds =
+            case ( model.answer, kinds ) of
+                ( Nothing, _ ) ->
+                    Html.text ""
+
+                ( Just { answer }, All ) ->
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt (answer.docs + answer.threads)) ]
+
+                ( Just { answer }, Threads ) ->
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.threads) ]
+
+                ( Just { answer }, Docs ) ->
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.docs) ]
+
         chip kinds label =
             Html.button
                 [ A.type_ "button"
@@ -1008,7 +1070,7 @@ topView v model =
                     )
                 , E.onClick (SetKinds kinds)
                 ]
-                [ Html.text label ]
+                [ Html.text label, count kinds ]
 
         option value label now =
             Html.option [ A.value value, A.selected (value == now) ] [ Html.text label ]
@@ -1180,11 +1242,11 @@ noticeView model =
                             (case ( answer.matched, answer.read.near ) of
                                 ( "near", Just near ) ->
                                     [ Html.p [ class "av-desk-note", id "av-desk-near" ]
-                                        [ Html.text ("Nothing has “" ++ written ++ "”. These are for ")
+                                        [ Html.text "Showing results for "
                                         , Html.b [] [ Html.text near ]
                                         , Html.text ". "
                                         , Html.button [ A.type_ "button", class "av-desk-link", id "av-desk-exact", E.onClick Exactly ]
-                                            [ Html.text ("Search “" ++ written ++ "” exactly") ]
+                                            [ Html.text ("Search for " ++ written ++ " instead") ]
                                         ]
                                     ]
 
@@ -1207,6 +1269,18 @@ noticeView model =
                                 _ ->
                                     []
                             )
+                                ++ (case answer.read.maybe of
+                                        Just words ->
+                                            [ Html.p [ class "av-desk-note", id "av-desk-maybe" ]
+                                                [ Html.text "Did you mean "
+                                                , Html.button [ A.type_ "button", class "av-desk-link", id "av-desk-suggest", E.onClick (Suggest words) ] [ Html.text words ]
+                                                , Html.text "?"
+                                                ]
+                                            ]
+
+                                        Nothing ->
+                                            []
+                                   )
                                 ++ (case answer.read.from of
                                         Just from ->
                                             if from.known then
@@ -1278,6 +1352,26 @@ listView v model =
                     , Keyed.node "div"
                         [ class "av-desk-rows", A.attribute "role" "listbox", A.attribute "aria-label" "Results" ]
                         (List.map (\hit -> ( rowId (Api.pickOf hit), hitView v model hit )) answer.hits)
+                    , case answer.next of
+                        Just _ ->
+                            Html.button
+                                [ A.type_ "button"
+                                , class "av-desk-act av-desk-more-results"
+                                , id "av-desk-more"
+                                , A.disabled (model.moreAsked || not (fresh model))
+                                , E.onClick (v.toMsg More)
+                                ]
+                                [ Html.text
+                                    (if model.moreAsked then
+                                        "Reading more"
+
+                                     else
+                                        "More results (" ++ String.fromInt (answer.count - List.length answer.hits) ++ ")"
+                                    )
+                                ]
+
+                        Nothing ->
+                            Html.text ""
                     ]
 
 
@@ -1322,7 +1416,7 @@ countWords answer =
             else
                 ""
            )
-        ++ ". Titles first, then the most matches, then the newest."
+        ++ ". The words in order first, then titles, then the most matches, then the newest."
 
 
 hitView : View msg -> Model -> Hit -> Html msg
@@ -1366,7 +1460,7 @@ hitView v model hit =
                         , Html.span [ class "av-desk-hit-meta" ]
                             [ Html.text
                                 (if thread.archived then
-                                    "Archived"
+                                    "Archived · " ++ WTime.ago v.now thread.lastMessageMs
 
                                  else
                                     WTime.ago v.now thread.lastMessageMs
@@ -1411,7 +1505,19 @@ hitView v model hit =
                                         )
                                         t.messages
                                         ++ (if more > 0 then
-                                                [ Html.span [ class "av-desk-more" ] [ Html.text ("+" ++ String.fromInt more ++ " more in this thread") ] ]
+                                                [ Html.span [ class "av-desk-more" ]
+                                                    [ Html.text
+                                                        ("+"
+                                                            ++ String.fromInt more
+                                                            ++ (if t.some then
+                                                                    " more with some of the words"
+
+                                                                else
+                                                                    " more in this thread"
+                                                               )
+                                                        )
+                                                    ]
+                                                ]
 
                                             else
                                                 []
@@ -1427,7 +1533,7 @@ hitView v model hit =
                 [ Html.span [ class "av-desk-kind" ] [ Icon.icon "document-text" Icon.S16 ]
                 , Html.div [ class "av-desk-hit-main" ]
                     ([ Html.div [ class "av-desk-hit-top" ]
-                        [ Html.span [ class "av-desk-hit-title" ] [ Html.text d.title ]
+                        [ Html.span [ class "av-desk-hit-title" ] (Found.parts (Api.marked (Api.words (d.questions ++ List.map .parts d.snippets)) d.title))
                         , Html.span [ class "av-desk-hit-meta" ] [ Html.span [ class "av-desk-kindword" ] [ Html.text "Doc" ] ]
                         ]
                      ]
@@ -1683,3 +1789,14 @@ tipsView v model =
                 ++ row "v20" "what a release shipped"
             )
         ]
+
+
+{-| A form typed among the words (`from:mara`, `in:docs`, `is:open`).
+-}
+isForm : String -> Bool
+isForm word =
+    let
+        low =
+            String.toLower word
+    in
+    List.any (\form -> String.startsWith form low) [ "from:", "in:", "is:" ]

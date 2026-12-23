@@ -393,8 +393,9 @@ lines, 320 and 844x390.
 real server, at 1280 and 390: a doc made in the page and edited with a
 why and a question, then edited by the deployer through its key with a
 thread (the quiet line in the chat); History's three versions with their
-writers (PERSON and the role then, AGENT and for whom); a search by
-another form of a word finding the question first, marked; a `#doc:`
+writers (PERSON and the role then, AGENT and for whom); Docs' Search
+button opening the Search Desk set to docs, which finds the question by
+another form of a word, marked; a `#doc:`
 chip in a message; tags with positions and a view drawn as a board; a
 second workspace seeing none of it. Then the queries: a connection added
 and tested in Settings, to a scratch database `<lane database>_q` it
@@ -523,6 +524,25 @@ waits out the server's first 75 seconds if run right after it starts.
 `bin/smokes-for` picks it when `lib/aveline/online`, the channels,
 `assets/js/workspace/`, `Workspace.Online`, `Workspace.Reading`, `Workspace.Page` or
 `Ui.Person` change.
+
+`test-search` (the seventh) is the Search Desk against the real server
+(docs/client.md, "The Search Desk"): `/` and Cmd or Ctrl-K, in the
+composer and the doc editor too; a phrase typed is one search; docs and
+threads in one list, the pane on the message that matched, ringed and
+marked; rows that never blink away while more is typed; the arrows, and
+left and right given back to the caret while typing; a key pressed while
+an answer is held back waits and lands on the rows that arrive; a
+reload reads the same Desk from the address; Enter opens the thread at
+its message with the strip, its arrows and J; Escape is back on the
+thread, at its place, the words in its composer untouched, and the Desk
+left one history entry; a message seventy back (the thread reads
+earlier pages until it has it); near with "Search for ... instead",
+any word, "Did you mean", the search not reached and Try again; the
+two Search buttons where the boxes were, and that the views' menu and
+the tag filter stay; an agent's search's banner, its door doubled in
+the page (`page.route`: the door is another pull request's), and an id
+that names nothing; the Search tab; then a phone's two steps at 390 and
+320, nothing wider than the screen, 16px inputs.
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

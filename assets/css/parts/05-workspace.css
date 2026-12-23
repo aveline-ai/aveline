@@ -908,9 +908,6 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-archived-tag.is-open { color: var(--success-fg); border-color: color-mix(in oklab, var(--success-fg) 45%, transparent); }
 .av-list-bar > .av-named { margin-left: 8px; }
 .av-threads-top { padding-bottom: 4px; }
-.av-found.is-settling { opacity: 0.6; }
-.av-found-more { padding: 10px 16px 14px 19px; font-size: var(--fs-xs); color: var(--av-muted); }
-.av-found-hint { font-size: var(--fs-sm); color: var(--av-hint); }
 
 .av-archived-tag {
   flex: none; font-size: var(--fs-xs); font-weight: 600; line-height: 18px; padding: 0 6px; border-radius: var(--round-sm, 4px);
@@ -1405,13 +1402,8 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .av-doc-row:hover .av-doc-row-title { text-decoration: underline; text-underline-offset: 2px; }
-/* A search's row (docs/client.md, "Docs"): the matched question first,
-   then the title, then up to two snippets under it, each two lines at
-   most; the matched words marked, quietly. */
-.av-doc-row-q {
-  font-size: var(--fs-sm); font-weight: 600; line-height: 1.4; color: var(--fg-secondary); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
-}
+/* A row's line under its title (a thread's summary; in the Search Desk a
+   doc's snippet), two lines at most; a search's words marked, quietly. */
 .av-doc-row-snip {
   font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-muted); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
@@ -1922,11 +1914,6 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-doc-mentions .av-ref { max-width: 100%; }
 .av-doc-questions { width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical; font: inherit; font-size: var(--fs-sm); }
 .av-doc-questions-label { display: block; margin: 8px 0 4px; }
-.av-docs-answers { padding: 8px 0 10px; border-bottom: 1px solid var(--av-line); }
-.av-docs-answer { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; text-decoration: none; color: inherit; }
-.av-docs-answer:hover .av-docs-answer-q { text-decoration: underline; }
-.av-docs-answer-q { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); }
-.av-docs-answer-doc { font-size: var(--fs-xs); color: var(--av-muted); }
 
 /* ---- Questions in the chat (docs/client.md, "Questions in the chat").
    An agent's form: never a card (no SHIP, no ref); the eyebrow names it.

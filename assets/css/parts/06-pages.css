@@ -103,7 +103,7 @@
 .av-desk.is-reading .av-desk-col { display: none; }
 .av-desk.is-reading .av-desk-pane { display: flex; }
 @media (min-width: 1024px) {
-  .av-desk { grid-template-columns: 460px minmax(0, 1fr); }
+  .av-desk { grid-template-columns: 480px minmax(0, 1fr); }
   .av-desk-col, .av-desk.is-reading .av-desk-col { display: flex; border-right: 1px solid var(--av-line); }
   .av-desk-pane { display: flex; }
   .av-desk-unread { display: none; }
@@ -120,13 +120,27 @@
   border: 1px solid var(--av-line); background: none; font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--fg-secondary); white-space: nowrap; cursor: pointer;
 }
 .av-desk-chip:hover { background: var(--surface-hover); }
+.av-desk-chip-n { margin-left: 6px; font-weight: 500; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 .av-desk-chip.is-on { background: var(--surface-press); border-color: var(--border-strong); color: var(--fg-strong); }
 .av-desk-menu {
   flex: 0 1 auto; min-width: 0; max-width: 100%; height: 32px; box-sizing: border-box; padding: 0 6px; border: 1px solid transparent; border-radius: var(--round-pill);
   background: none; font: inherit; font-size: var(--fs-sm); font-weight: 500; color: var(--fg-muted); cursor: pointer;
 }
 .av-desk-menu:hover { background: var(--surface-hover); color: var(--fg-strong); }
-@media (max-width: 1023.98px) { .av-desk-menu { font-size: 16px; height: 36px; } .av-desk-chip { height: 36px; } }
+/* Narrow: the kinds on one line, the two menus sharing the line under it
+   (16px, so a phone does not zoom on them). */
+@media (max-width: 1023.98px) {
+  .av-desk-menu { font-size: 16px; height: 36px; order: 2; flex: 1 1 0; }
+  .av-desk-chip { height: 36px; }
+  .av-desk-filters::after { content: ""; flex-basis: 100%; order: 1; }
+  .av-desk-filters > select:first-of-type { margin-left: 0; }
+}
+/* Wide: one line, whatever the names are. */
+@media (min-width: 1024px) {
+  .av-desk-filters { flex-wrap: nowrap; gap: 4px; }
+  .av-desk-chip { padding: 0 9px; }
+  #av-desk-from { max-width: 104px; text-overflow: ellipsis; }
+}
 .av-desk-banner { flex: none; display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid var(--av-line); background: color-mix(in oklab, var(--av-agent) 9%, transparent); }
 .av-desk-banner .av-av { flex: none; margin-top: 1px; }
 .av-desk-banner-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-secondary); }
@@ -180,6 +194,8 @@
 .av-desk-none p { margin: 0 0 8px; max-width: 420px; font-size: var(--fs-sm); line-height: 1.5; color: var(--av-muted); }
 .av-desk-act { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 40px; box-sizing: border-box; padding: 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--round-md); background: none; font: inherit; font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); text-decoration: none; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .av-desk-act:hover { background: var(--surface-hover); }
+.av-desk-more-results { align-self: center; margin: 12px auto 4px; cursor: pointer; }
+.av-desk-more-results:disabled { opacity: 0.6; cursor: default; }
 .av-desk-act .av-ico { flex: none; color: var(--fg-muted); }
 /* The pane: its head on the frame's one line, what is read, the keys. */
 .av-desk-head { gap: 12px; }

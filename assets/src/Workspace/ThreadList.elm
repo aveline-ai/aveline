@@ -30,7 +30,6 @@ import Html.Events as E
 import Time
 import Workspace.Api as W exposing (Record, Thread)
 import Workspace.DocsMenus as Menus
-import Workspace.Found as Found
 import Workspace.Icon as Icon
 import Workspace.TagFilter exposing (Key(..))
 import Workspace.Time as WTime

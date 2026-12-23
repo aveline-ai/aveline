@@ -6716,7 +6716,7 @@ findIn thread message model =
                 }
       }
     , if held == Nothing then
-        SApi.matches model.config thread { q = q, from = from } (GotFindMatches thread)
+        SApi.matches model.config thread { q = q, from = from, prefix = Maybe.map (.answer >> .matched) desk.answer /= Just "near" } (GotFindMatches thread)
 
       else
         Cmd.none

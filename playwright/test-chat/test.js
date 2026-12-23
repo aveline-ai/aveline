@@ -1266,29 +1266,21 @@ async function run(browser, ownerWidth, memberWidth) {
       await mp.waitForFunction((id) => /\+2/.test(document.querySelector(`a.is-record[href$='/t/${id}'] .av-trow-n`)?.innerText || ""), tid, { timeout: 8000 });
       check(true, "the row follows live: the first question and +2");
 
-      // The search, as Docs' is: over titles, summaries and questions, open and archived.
-      const px = await mp.evaluate(() => parseFloat(getComputedStyle(document.getElementById("av-threads-q")).fontSize));
-      check(px >= 16, `the search box is 16px or more, so a phone does not zoom on focus (${px})`);
-      // Typed a key at a time: one search, once the typing rests, not one a key.
-      const asked = [];
-      const heard = (r) => /\/threads\?(.*&)?q=/.test(r.url()) && asked.push(r.url());
-      mp.on("request", heard);
-      await mp.locator("#av-threads-q").pressSequentially("why tiles grow", { delay: 60 });
-      const hit = mp.locator(`#av-found a.is-found[href$='/t/${tid}']`);
+      // The list has no search box: its Search button opens the Search Desk
+      // set to threads, which finds the archived thread by its question
+      // (test-search is the Desk's own smoke); Escape is the list as it was.
+      check((await mp.locator("#av-threads-q").count()) === 0, "the thread list has no search box");
+      await mp.click("#av-threads-search");
+      await mp.waitForSelector("#av-desk-q");
+      check((await mp.getAttribute("#av-desk-in-threads", "aria-pressed")) === "true", "its Search button opens the Search Desk, set to threads");
+      await mp.fill("#av-desk-q", "why tiles grow");
+      const hit = mp.locator(`#av-desk-r-t${tid}`);
       await hit.waitFor({ timeout: 8000 });
-      mp.off("request", heard);
-      check(asked.length === 1 && /[?&]q=why(\+|%20)tiles(\+|%20)grow(&|$)/.test(asked[0]), `a phrase typed is one search (${asked.length}: ${asked.map((u) => u.split("?")[1]).join(" | ")})`);
-      check((await mp.locator("#av-threads-view").innerText()).trim() === "All threads", "a search is over all threads, and the title says so");
-      const first = await hit.evaluate((a) => ({ cls: a.firstElementChild.className, text: a.firstElementChild.innerText, marks: [...a.querySelectorAll("mark")].map((m) => m.innerText) }));
-      check(/av-doc-row-q/.test(first.cls) && /Why did the tiles grow\?/.test(first.text), `the matched question comes first in its row (${first.text})`);
-      check(first.marks.length >= 2 && first.marks.every((m) => /tile|grow/i.test(m)), `its words are marked (${first.marks.join(", ")})`);
-      check(/Archived/.test(await hit.locator(".av-archived-tag").innerText()), "the row says the thread is archived");
-      await mp.fill("#av-threads-q", "Step");
-      await mp.waitForSelector("#av-found-none", { timeout: 8000 });
-      check(true, "a message's words are not searched (only titles, summaries and questions)");
-      await mp.fill("#av-threads-q", "");
+      check(/Why did the tiles grow\?/.test(await hit.innerText()) && (await hit.locator("mark").count()) >= 2, "the archived thread is found by its question, the words marked");
+      await mp.keyboard.press("Escape");
+      await mp.waitForSelector("#av-desk", { state: "detached" });
       await row.waitFor();
-      check((await mp.locator("#av-found").count()) === 0 && (await mp.locator("#av-threads-view").innerText()).trim() === "Archived", "emptied, the list is the view's again");
+      check((await mp.locator("#av-threads-view").innerText()).trim() === "Archived", "Escape: the list is the view's, as it was left");
       await shoot(mp, `${tag}-17-archived-list`);
 
       // The agent finds it the same way, and is answered from its questions.
