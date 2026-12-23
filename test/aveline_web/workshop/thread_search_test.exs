@@ -817,10 +817,20 @@ defmodule AvelineWeb.Workshop.ThreadSearchTest do
       assert agent_search("-walrus") |> ok!() |> ids() == [with_it]
       # With a word to find, a minus still narrows.
       assert found(owner, "notes -walrus") |> ids() == [without]
+      # A negated phrase alone is the phrase; with a word to find it still leaves out.
+      assert found(owner, ~s(-"walrus notes")) |> ids() == [with_it]
+      assert found(owner, ~s(notes -"walrus notes")) |> ids() == [without]
+      assert found(owner, ~s(""-walrus)) |> ids() == [with_it]
+      assert found(owner, ~s("") <> String.duplicate("-", 60) <> "walrus") |> ids() == [with_it]
+      assert found(owner, "notes --walrus") |> ids() == [without]
+      assert found(owner, "notes - walrus") |> ids() == [with_it]
 
       agent_post("/docs", %{"title" => "Walrus", "body" => "Words.", "why" => "A start."}) |> ok!()
       agent_post("/docs", %{"title" => "Ocelot", "body" => "Words.", "why" => "A start."}) |> ok!()
       assert (agent_get("/docs?q=-walrus") |> ok!())["docs"] |> Enum.map(& &1["slug"]) == ["walrus"]
+
+      assert (agent_get("/docs?q=" <> URI.encode_www_form(~s(-"walrus"))) |> ok!())["docs"] |> Enum.map(& &1["slug"]) ==
+               ["walrus"]
 
       assert (agent_get("/docs?q=" <> URI.encode_www_form("words -walrus")) |> ok!())["docs"] |> Enum.map(& &1["slug"]) ==
                ["ocelot"]

@@ -184,6 +184,20 @@ defmodule Aveline.ThreadSearchRulesTest do
       assert SearchRules.words("-wal", prefix: true) == %{all: "wal", any: "wal", head: "", last: "wal"}
     end
 
+    test "a search whose every term is negated is its words, phrases included; empty quotes before a term are nothing" do
+      assert SearchRules.words("-\"a phrase\"").all == "\"a phrase\""
+      assert SearchRules.words("-\"a phrase\" -walrus").all == "\"a phrase\" walrus"
+      assert SearchRules.words("-\"a - phrase\"").all == "\"a phrase\""
+      # A phrase to find, a word left out: the minus stays; and a minus inside a phrase is not a term's.
+      assert SearchRules.words("\"a phrase\" -walrus").all == "\"a phrase\" -walrus"
+      assert SearchRules.words("-\"a -phrase\" walrus").all == "-\"a -phrase\" walrus"
+      assert SearchRules.words("\"\"-walrus").all == "walrus"
+      assert SearchRules.words("-\"\"walrus").all == "walrus"
+      assert SearchRules.words("\"\"" <> String.duplicate("-", 60) <> "walrus").all == "walrus"
+      assert SearchRules.words("notes \"\"" <> String.duplicate("-", 60) <> "walrus").all == "notes -walrus"
+      assert SearchRules.words("\"\" \"\"").all == ""
+    end
+
     test "several minuses before a word are one, and a token with no letter, digit or quote is no word" do
       assert SearchRules.words("notes " <> String.duplicate("-", 60) <> "walrus").all == "notes -walrus"
       assert SearchRules.words(String.duplicate("-", 60)) == %{all: "", any: "", head: nil, last: nil}

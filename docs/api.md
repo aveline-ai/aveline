@@ -709,8 +709,12 @@ doors do not.
   word leaves out the threads that hold it, and only narrows a search
   that has a word to find: a search of nothing but `-word`s is read as
   those words (it would otherwise list every thread without them), and
-  a run of minuses is one. The docs' search reads its words the same
-  way (`Aveline.Docs.SearchRules.words/2`).
+  so is one of nothing but negated phrases (`-"a phrase"`). A run of
+  minuses is one, so `zebra --quokka` leaves quokka out. A minus alone
+  between words is dropped: `zebra - quokka` needs both (it used to
+  mean zebra without quokka; write `zebra -quokka` for that). The docs'
+  search reads its words the same way
+  (`Aveline.Docs.SearchRules.words/2`).
 - Best first, twenty at most, one page: a thread matched in a question,
   then in its title, then in its summary, then one whose words are
   spread over them; within each by rank, then by activity.
@@ -759,9 +763,12 @@ doors do not.
 - **A text the database cannot read as a search** is a 422 ("That
   search cannot be read: use plain words."), never a 500, here and at
   the docs' search and `doc-questions` (`Aveline.Docs.Search.bounded/2`).
-  Fifty minuses in a row were one such ("tsquery stack too small");
-  the words' rule above now sends none, and the 422 is the net under
-  it.
+  Fifty minuses in a row were one such ("tsquery stack too small").
+  The words' rule above takes out the runs of minuses, the tokens with
+  no word in them and the empty quotes before a term, which are the
+  ways found to nest that deep; it does not parse a search as Postgres
+  does, so a text it lets through that Postgres cannot read is still
+  possible, and is this 422.
 
 **An agent's questions.** `GET agent/doc-questions?q=` merges the
 questions threads answer with the docs', by rank, twenty at most. Each
@@ -769,7 +776,9 @@ entry says its `kind`: `doc` (`{question, parts, kind, slug, title}`)
 or `thread` (`{question, parts, kind, thread_id, ref, title,
 archived}`; `ref` is the thread's reference in a message, `#12`). When
 one side holds every word and the other only some, the one that holds
-every word is the answer. Without `q` the list is the docs' alone, and
+every word is the answer. It runs the docs' search in a docs slot and
+then the threads' in a thread-search slot of the workspace, so either
+being full is 429 `search_busy`. Without `q` the list is the docs' alone, and
 so is the people's door: the page finds threads by their own search.
 
 **Live.** A record rewritten is said to the lobby as an archive is

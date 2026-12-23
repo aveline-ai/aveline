@@ -35,13 +35,15 @@ defmodule Aveline.Docs.SearchRules do
   or more, outside quotes), `last` is that word, matched as a prefix
   too, and `head` the words before it.
 
-  A minus before a word leaves out what holds it, and only narrows a
-  search that has a word to find: a search of nothing but `-word`s would
-  answer with everything that lacks them, so its minuses are dropped and
-  it is read as those words. Several minuses before a word are one, and
-  a token with no letter, digit or quote in it (`-`, `--`, `&`) is no
-  word at all: the database nests a level for each minus, and past fifty
-  it fails ("tsquery stack too small").
+  A minus before a word or a quoted phrase leaves out what holds it,
+  and only narrows a search that has something to find: a search whose
+  every term is negated (`-word`, `-"a phrase"`) would answer with
+  everything that lacks them, so its minuses are dropped and it is read
+  as those words and phrases. A run of minuses is one, a token with no
+  letter, digit or quote in it (`-`, `--`, `&`) is no word at all, and
+  an empty pair of quotes before a term is nothing: the database nests
+  a level for each minus, and past fifty it fails ("tsquery stack too
+  small").
   """
   @spec words(String.t(), keyword()) :: map()
   def words(q, opts \\ []) when is_binary(q) do
@@ -49,13 +51,14 @@ defmodule Aveline.Docs.SearchRules do
       q
       |> String.split(~r/\s+/u, trim: true)
       |> Enum.filter(&String.match?(&1, ~r/[\p{L}\p{N}"]/u))
-      |> Enum.map(&String.replace(&1, ~r/^-+/u, "-"))
+      |> Enum.map(&String.replace(&1, ~r/-{2,}/u, "-"))
+      |> terms()
       |> Enum.take(@max_words)
 
     tokens =
-      if Enum.all?(tokens, &String.starts_with?(&1, "-")),
-        do: Enum.map(tokens, &String.trim_leading(&1, "-")),
-        else: tokens
+      if Enum.all?(tokens, fn {token, starts?} -> not starts? or String.starts_with?(token, "-") end),
+        do: Enum.map(tokens, fn {token, starts?} -> if starts?, do: String.trim_leading(token, "-"), else: token end),
+        else: Enum.map(tokens, &elem(&1, 0))
 
     all = Enum.join(tokens, " ")
 
@@ -86,6 +89,22 @@ defmodule Aveline.Docs.SearchRules do
         last: String.downcase(last)
       },
       else: %{all: all, any: any, head: nil, last: nil}
+  end
+
+  # Each token with whether a term starts at it: a word, or a quoted
+  # phrase's first token (the tokens inside a phrase start none). Empty
+  # pairs of quotes before a term are dropped; a token of nothing else is.
+  defp terms(tokens) do
+    {kept, _in_quote} =
+      Enum.reduce(tokens, {[], false}, fn token, {acc, in_quote} ->
+        token = if in_quote, do: token, else: String.replace(token, ~r/^(-?)(?:"")+/u, "\\1")
+        quotes = token |> String.graphemes() |> Enum.count(&(&1 == "\""))
+        closes = if rem(quotes, 2) == 1, do: not in_quote, else: in_quote
+
+        if token in ["", "-"], do: {acc, in_quote}, else: {[{token, not in_quote} | acc], closes}
+      end)
+
+    Enum.reverse(kept)
   end
 
   @doc """
