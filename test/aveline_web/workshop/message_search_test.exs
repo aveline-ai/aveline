@@ -611,6 +611,20 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       assert person_get(owner, "/threads?q=walrus").status == 429
       assert search(owner, "walrus").status == 200
     end
+
+    test "the refusal says its own number, for the search and for a thread's matches" do
+      owner = account("owner")
+      t = thread(token(), "walrus-notes")
+      per = Aveline.Search.Rules.per_minute()
+      for _ <- 1..per, do: assert(search(owner, "walrus").status == 200)
+
+      for conn <- [search(owner, "walrus"), person_get(owner, "/threads/#{t}/matches?q=walrus")] do
+        assert conn.status == 429
+        error = Jason.decode!(conn.resp_body)["error"]
+        assert error["code"] == "search_limited"
+        assert error["message"] == "#{per} searches a minute: wait a moment and search again."
+      end
+    end
   end
 
   describe "asides" do

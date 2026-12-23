@@ -216,8 +216,11 @@ defmodule Aveline.SearchRulesTest do
 
     test "a word of two glued: camelCase, a number and its unit, a number's digit groups" do
       assert Rules.alternates("visualViewport") == [{~s("visual Viewport"), ["visual", "viewport"]}]
-      assert alts("25mb limit") == [~s("25 mb" limit), "25mblimit"]
-      assert alts("50000") == [~s("50 000")]
+      # A digit glued to letters is itself: parted, the lone digit would be a word.
+      assert alts("25mb limit") == ["25mblimit"]
+      assert alts("2fa") == [] and alts("3am") == [] and alts("10x") == [] and alts("4k") == []
+      # A number's groups are the phrase alone, no word of their own.
+      assert Rules.alternates("50000") == [{~s("50 000"), []}]
       assert alts("1234567") == [~s("1 234 567")]
       assert alts("50,000") == ["50000"]
       # A version, a plain word and a short number are themselves.
