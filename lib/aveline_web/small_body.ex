@@ -15,38 +15,41 @@ defmodule AvelineWeb.SmallBody do
   @doc """
   The body, or why not: past `max` bytes, too slow (`whole_ms` gone), cut
   off, or sent without its length. A piece that takes longer than `piece_ms` ends the request (the
-  server's 408).
+  server's 408). Either way with the connection as it is after what was
+  read: the answer must go on that one, which knows how much of the body
+  is still to come (`AvelineWeb.Plugs.BodyEnd`).
   """
   @spec read(Plug.Conn.t(), pos_integer(), opts()) ::
-          {:ok, binary(), Plug.Conn.t()} | {:error, :too_big | :too_slow | :cut_off | :no_length}
+          {:ok, binary(), Plug.Conn.t()}
+          | {:error, :too_big | :too_slow | :cut_off | :no_length, Plug.Conn.t()}
   def read(conn, max, opts \\ []) do
     piece_ms = Keyword.get(opts, :piece_ms, 15_000)
     until = now() + Keyword.get(opts, :whole_ms, 60_000)
 
     if Plug.Conn.get_req_header(conn, "transfer-encoding") == [],
       do: pieces(conn, max, piece_ms, until, []),
-      else: {:error, :no_length}
+      else: {:error, :no_length, conn}
   end
 
   defp pieces(conn, max, piece_ms, until, read) do
     case until - now() do
       left when left <= 0 ->
-        {:error, :too_slow}
+        {:error, :too_slow, conn}
 
       left ->
         case Plug.Conn.read_body(conn, length: @piece, read_length: @piece, read_timeout: min(piece_ms, left)) do
-          {:error, _} -> {:error, :cut_off}
+          {:error, _} -> {:error, :cut_off, conn}
           {state, piece, conn} -> piece(state, conn, max, piece_ms, until, [read, piece])
         end
     end
   rescue
     # Whoever was sending has gone: nothing here failed.
-    Bandit.TransportError -> {:error, :cut_off}
+    Bandit.TransportError -> {:error, :cut_off, conn}
   end
 
   defp piece(state, conn, max, piece_ms, until, read) do
     cond do
-      IO.iodata_length(read) > max -> {:error, :too_big}
+      IO.iodata_length(read) > max -> {:error, :too_big, conn}
       state == :ok -> {:ok, IO.iodata_to_binary(read), conn}
       true -> pieces(conn, max, piece_ms, until, read)
     end

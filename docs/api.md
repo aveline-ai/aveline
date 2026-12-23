@@ -190,10 +190,13 @@ end (one of the refusals above, a door that turned the caller away, a
 client opens another for its next request. Before answering, the server
 reads the rest of the body and throws it away, up to 32 MB and 5
 seconds, whichever comes first, so that a client still sending has
-finished when the answer comes and reads it. A body past that, or slower,
-is cut there: such a client may see the connection fail in place of the
-answer. A refusal of a body that was read (a `422` from a rule) keeps the
-connection. 1.5 MB of JSON holds the longest doc there can be,
+finished when the answer comes and reads it. A body past that is cut
+there, and so is one that stops coming or comes slower than 64 KB a
+second (16 KB in a quarter of a second): such a client may see the
+connection fail in place of the answer. A body sent without its length
+(`transfer-encoding: chunked`) is not read away at all: the answer goes
+at once, and closes. A refusal of a body that was read (a `422` from a
+rule) keeps the connection. 1.5 MB of JSON holds the longest doc there can be,
 however a client writes it: 100,000 characters, each at most twelve bytes
 when escaped (`\uXXXX\uXXXX`), is 1,200,000, with its title, summary,
 why and questions about 1,245,000. (One request that replaces a whole doc

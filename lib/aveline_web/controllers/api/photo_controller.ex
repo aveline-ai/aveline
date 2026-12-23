@@ -24,6 +24,8 @@ defmodule AvelineWeb.Api.PhotoController do
         answer(conn, Photos.set_json(reader, bytes, Aveline.Settings.files(), DateTime.utc_now()))
       else
         {:error, reason} -> refuse(conn, Refusal.render(reason))
+        # Refused part of the way through the body: on the connection as it is now.
+        {:error, reason, conn} -> refuse(conn, Refusal.render(reason))
       end
     end)
   end
@@ -60,8 +62,8 @@ defmodule AvelineWeb.Api.PhotoController do
          {:ok, bytes, conn} <- AvelineWeb.SmallBody.read(conn, Rules.max_bytes()) do
       {:ok, bytes, conn}
     else
-      {:error, :cut_off} -> {:error, {:invalid, :photo, :missing}}
-      {:error, reason} -> {:error, {:invalid, :photo, reason}}
+      {:error, :cut_off, conn} -> {:error, {:invalid, :photo, :missing}, conn}
+      {:error, reason, conn} -> {:error, {:invalid, :photo, reason}, conn}
       _another_type -> {:error, {:invalid, :photo, :not_a_jpeg}}
     end
   end

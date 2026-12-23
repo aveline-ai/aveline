@@ -17,6 +17,9 @@ defmodule AvelineWeb.SmallBodyTest do
     end
   end
 
+  # Why not, given with the connection to answer on.
+  defp reason({:error, reason, %Plug.Conn{}}), do: reason
+
   defp conn(pieces, headers \\ []),
     do: %{Plug.Test.conn(:post, "/") | adapter: {Pieces, {self(), pieces}}, req_headers: headers}
 
@@ -35,12 +38,12 @@ defmodule AvelineWeb.SmallBodyTest do
     assert_received {:asked, opts}
     assert opts[:read_timeout] in 1..60_000
 
-    assert SmallBody.read(conn(["a"]), 3, whole_ms: 0) == {:error, :too_slow}
+    assert SmallBody.read(conn(["a"]), 3, whole_ms: 0) |> reason() == :too_slow
     refute_received {:asked, _}
   end
 
   test "one byte past the most, and no further" do
-    assert SmallBody.read(conn(["ab", "cd", "ef", "gh"]), 3) == {:error, :too_big}
+    assert SmallBody.read(conn(["ab", "cd", "ef", "gh"]), 3) |> reason() == :too_big
     assert_received {:asked, _}
     assert_received {:asked, _}
     refute_received {:asked, _}
@@ -48,12 +51,12 @@ defmodule AvelineWeb.SmallBodyTest do
 
   test "cut off; and one that does not say its length, whose every byte could take its time" do
     for how <- [:cut, :gone] do
-      assert SmallBody.read(conn(["a", how]), 3) == {:error, :cut_off}
+      assert SmallBody.read(conn(["a", how]), 3) |> reason() == :cut_off
       assert_received {:asked, _}
       assert_received {:asked, _}
     end
 
-    assert SmallBody.read(conn(["a"], [{"transfer-encoding", "chunked"}]), 3) == {:error, :no_length}
+    assert SmallBody.read(conn(["a"], [{"transfer-encoding", "chunked"}]), 3) |> reason() == :no_length
     refute_received {:asked, _}
   end
 end

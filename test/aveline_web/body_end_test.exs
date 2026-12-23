@@ -260,18 +260,168 @@ defmodule AvelineWeb.BodyEndTest do
     end
   end
 
-  test "a body that stops coming is waited for no longer than the most, then closed", ctx do
+  test "a body promised and not sent is not waited for: the answer within a second, then closed", ctx do
+    docs = api(ctx.ws) <> "/docs"
+
+    for sent <- [0, 1_000] do
+      socket = open(ctx.port)
+      write(socket, "POST", docs, [{"content-type", @json}, {"content-length", 2_000_000}], String.duplicate("a", sent))
+      began = System.monotonic_time(:millisecond)
+      assert {404, headers, _} = first = answer(socket)
+      took = System.monotonic_time(:millisecond) - began
+      assert took < 1_000, "#{took} ms with #{sent} bytes sent"
+      assert headers["connection"] == "close"
+      assert afterwards(socket, first) == :closed
+    end
+  end
+
+  # Sends `piece` every `every` ms until the socket will take no more, or the test ends.
+  defp drip(socket, piece, every) do
+    start_supervised!(
+      {Task,
+       fn ->
+         Stream.repeatedly(fn ->
+           Process.sleep(every)
+           :gen_tcp.send(socket, piece)
+         end)
+         |> Enum.find(&(&1 != :ok))
+       end},
+      id: make_ref()
+    )
+  end
+
+  test "a body that drips, a byte at a time, is given up on at once", ctx do
     docs = api(ctx.ws) <> "/docs"
     socket = open(ctx.port)
-    # 2 MB promised, 1,000 bytes sent.
-    write(socket, "POST", docs, [{"content-type", @json}, {"content-length", 2_000_000}], String.duplicate("a", 1_000))
+    # 2 MB promised; 100,000 bytes at once, then a byte every 50 ms.
+    write(
+      socket,
+      "POST",
+      docs,
+      [{"content-type", @json}, {"content-length", 2_000_000}],
+      String.duplicate("a", 100_000)
+    )
+
+    drip(socket, "a", 50)
     began = System.monotonic_time(:millisecond)
-    assert {404, headers, _} = first = answer(socket, BodyEnd.most_ms() + 3_000)
+    assert {404, headers, _} = answer(socket)
     took = System.monotonic_time(:millisecond) - began
-    assert took >= BodyEnd.most_ms() - 500 and took < BodyEnd.most_ms() + 2_000, "#{took} ms"
+    assert took < 1_000, "#{took} ms"
     assert headers["connection"] == "close"
-    assert afterwards(socket, first) == :closed
   end
+
+  test "a body that keeps coming and never ends holds the answer no longer than the most", ctx do
+    docs = api(ctx.ws) <> "/docs"
+    socket = open(ctx.port)
+    # 30 MB promised, at 1 MB a second: fast enough never to be given up on, and not done in time.
+    piece = String.duplicate("a", 50_000)
+    write(socket, "POST", docs, [{"content-type", @json}, {"content-length", 30_000_000}], piece)
+    drip(socket, piece, 50)
+    began = System.monotonic_time(:millisecond)
+    assert {404, headers, _} = answer(socket, BodyEnd.most_ms() + 4_000)
+    took = System.monotonic_time(:millisecond) - began
+    assert took >= BodyEnd.most_ms() - 500 and took < BodyEnd.most_ms() + 1_000, "#{took} ms"
+    assert headers["connection"] == "close"
+  end
+
+  test "a body without its length is not read: the answer at once, however it drips", ctx do
+    socket = open(ctx.port)
+
+    write(
+      socket,
+      "POST",
+      "/api/nothing/here",
+      [{"content-type", @json}, {"transfer-encoding", "chunked"}],
+      "1\r\na\r\n"
+    )
+
+    drip(socket, "1\r\na\r\n", 200)
+    began = System.monotonic_time(:millisecond)
+    assert {404, headers, _} = answer(socket)
+    took = System.monotonic_time(:millisecond) - began
+    assert took < 1_000, "#{took} ms"
+    assert headers["connection"] == "close"
+  end
+
+  # ---------- a signed-in reader, and every address that takes a body ----------
+
+  # A session's cookie and its CSRF token, as a browser would hold them.
+  defp session(user) do
+    me = user |> signed_in() |> get("/papi/me")
+    [cookie] = Plug.Conn.get_resp_header(me, "set-cookie")
+    [{"cookie", cookie |> String.split(";") |> hd()}, {"x-csrf-token", Jason.decode!(me.resp_body)["csrf"]}]
+  end
+
+  # How long a request with its body all sent waits for its answer, and the answer.
+  defp timed(port, method, path, headers, body) do
+    socket = open(port)
+    began = System.monotonic_time(:millisecond)
+    write(socket, method, path, [{"content-length", byte_size(body)} | headers], body)
+    got = answer(socket)
+    took = System.monotonic_time(:millisecond) - began
+    :gen_tcp.close(socket)
+    {got, took}
+  end
+
+  test "a photo too big is told at once, and closed (its body is read by hand, in pieces)", ctx do
+    session = session(ctx.owner)
+
+    for bytes <- [250_000, 2_000_000] do
+      photo = [{"content-type", "image/jpeg"} | session]
+      body = :binary.copy(<<0xFF>>, bytes)
+      assert {{422, headers, answer}, took} = timed(ctx.port, "POST", "/papi/me/photo", photo, body)
+      assert code(answer) == "validation_failed"
+      assert headers["connection"] == "close"
+      # Its end is known, so nothing is waited for (not even the quiet a lost count waits out).
+      assert took < BodyEnd.quiet_ms() - 50, "#{bytes} bytes: #{took} ms"
+    end
+
+    # One that is read whole and is no photo: refused, the connection kept.
+    socket = open(ctx.port)
+    send_post(socket, "/papi/me/photo", "image/jpeg", "not a photo", session)
+    assert {422, _, _} = first = answer(socket)
+    assert afterwards(socket, first) == :kept
+  end
+
+  # Quiet about what the doors log of bodies that are nothing they read.
+  @tag capture_log: true
+  test "no address that takes a body keeps a caller waiting, whoever they are and whatever they send", ctx do
+    routes =
+      for route <- Phoenix.Router.routes(AvelineWeb.Router),
+          route.verb in [:post, :put, :patch, :delete],
+          # These end the session the walk is made with.
+          route.path not in ["/papi/auth/logout", "/papi/auth/logout-everywhere", "/papi/workspaces/:slug/leave"],
+          uniq: true do
+        path = route.path |> String.replace(":slug", ctx.ws.slug) |> String.replace(~r/:[a-z_]+/, "1")
+        {route.verb |> Atom.to_string() |> String.upcase(), path}
+      end
+
+    assert length(routes) > 100
+
+    callers = [{"nobody", []}, {"a session", session(ctx.owner)}, {"an agent", bearer(ctx.key)}]
+
+    bodies = [
+      {"small JSON", @json, "{}"},
+      {"JSON past every length", @json, long_json(9_000_000)},
+      {"a form past every length", @form, form([part("text", String.duplicate("a", 1_100_000))])},
+      {"bytes of no kind", "application/octet-stream", :binary.copy(<<0>>, 2_000_000)},
+      {"a picture past any length", "image/jpeg", :binary.copy(<<0xFF>>, 2_000_000)}
+    ]
+
+    slow =
+      for {method, path} <- routes, {who, headers} <- callers, {what, type, body} <- bodies do
+        Aveline.Chat.Limiter.reset()
+        {got, took} = timed(ctx.port, method, path, [{"content-type", type} | headers], body)
+        # Answered, or (a body cut off) closed: never left waiting.
+        if took >= 1_000 or got == :waited,
+          do: "#{method} #{path}, #{who}, #{what}: #{inspect(elem_or(got))} in #{took} ms"
+      end
+
+    assert Enum.reject(slow, &is_nil/1) == []
+  end
+
+  defp elem_or({status, _, _}), do: status
+  defp elem_or(other), do: other
 
   test "an answer that is no refusal is left alone", ctx do
     socket = open(ctx.port)
