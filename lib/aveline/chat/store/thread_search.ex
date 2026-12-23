@@ -45,11 +45,13 @@ defmodule Aveline.Chat.Store.ThreadSearch do
   defp activity_sql(:people), do: "t.last_message_at"
 
   # $7 the most rows. `hits` is narrow on purpose (an id and three
-  # numbers a thread), so ranking and counting every match stays in memory.
+  # numbers a thread) and MATERIALIZED, so ranking and counting every
+  # match stays in memory: inlined, the planner carried each thread's
+  # vectors up through the count's window (27 MB on disk for 7,000 matches).
   defp search_sql(view, which) do
     """
     WITH #{@shared.qs},
-    hits AS (
+    hits AS MATERIALIZED (
       SELECT s.thread_id AS id, #{activity_sql(view)} AS activity,
         CASE WHEN f.vq @@ qs.mq THEN 4 WHEN f.vt @@ qs.mq THEN 3 WHEN f.vs @@ qs.mq THEN 2 ELSE 0 END AS tier,
         ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', s.words, qs.mq) AS rank

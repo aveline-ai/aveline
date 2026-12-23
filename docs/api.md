@@ -750,12 +750,12 @@ doors do not.
 
   | threads in the workspace | a rare word | a word in a third of them | words in four of five | no thread has them (both passes) |
   |---|---|---|---|---|
-  | 5,000 | 2 ms | 25 ms | 55 ms | 1 ms |
-  | 21,000 | 4 ms | 105 ms | 270 ms | 1 ms |
+  | 5,000 | 1 ms | 25 ms | 47 ms | 1 ms |
+  | 21,000 | 3 ms | 85 ms | 209 ms | 1 ms |
 
   (before the words were stored: 650 ms at 5,000, and past the two
   seconds at 21,000). The agent's `doc-questions` over the same
-  threads: 1 ms to 97 ms.
+  threads: 1 ms to 102 ms.
 - **A text the database cannot read as a search** is a 422 ("That
   search cannot be read: use plain words."), never a 500, here and at
   the docs' search and `doc-questions` (`Aveline.Docs.Search.bounded/2`).
