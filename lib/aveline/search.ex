@@ -7,8 +7,8 @@ defmodule Aveline.Search do
   `Aveline.Chat.Store.MessageSearch`, `Aveline.Chat.Store.ThreadSearch`
   and `Aveline.Docs.Search`.
 
-      GET search?q=&in=&state=&from=&prefix=      people: docs and threads together
-      GET threads/:id/matches?q=&from=            people: a thread's matching messages, in order
+      GET search?q=&in=&state=&from=&prefix=&exact=&offset=   people: docs and threads together
+      GET threads/:id/matches?q=&from=&prefix=    people: a thread's matching messages, in order
 
   The agent's `GET agent/threads?q=` finds threads by their messages the
   same way (`threads/5`), never by an aside.
@@ -30,35 +30,39 @@ defmodule Aveline.Search do
   @type answer :: {:ok, Jason.OrderedObject.t()} | {:error, Refusal.t()}
 
   @doc """
-  `GET search?q=&in=&state=&from=&prefix=`: `{results, matched, count,
-  counts: {docs, threads}, read}`. `results`, twenty at most, best
-  first, docs and threads together: a match in a title (or a question)
-  first, then the most matches, then the newest. A thread is its list
+  `GET search?q=&in=&state=&from=&prefix=&exact=&offset=`: `{results,
+  matched, count, counts: {docs, threads}, offset, next, read}`.
+  `results`, twenty at most from `offset`, best first, docs and threads
+  together (`Rules.merge/5`: the words in order as typed, a title or a
+  question, every word in one place, the most matches, the newest);
+  `next`, the offset of the page after, or null. A thread is its list
   row with what matched (`Wire.found_json/2`), `kind: "thread"`,
-  `message_count` (how many of its messages match) and `found_messages`, its
-  best two (`{id, author, at_ms, aside, text, parts}`: the words around
-  the match, `parts` plain, marked, plain, ...; never HTML). A doc is
-  what the docs search answers, with `kind: "doc"`. `matched`: `all`
-  (every word), `any` (no result held every word) or `near` (none held
-  any: the words were read as the nearest ones the workspace's texts
-  hold). `read` says what was searched: `q` the words (as read, when
-  `near`: stems, to ask `matches` with), `near` those words as a person
-  writes them (null unless `near`), which kinds, which threads, and
-  whose messages.
+  `message_count` (how many of its messages match), `message_matched`
+  (`all`: each holds every word; `any`: only some) and
+  `found_messages`, its best two (`{id, author, at_ms, aside, text,
+  parts}`: the words around the match, `parts` plain, marked, plain,
+  ...; never HTML). A doc is what the docs search answers, with `kind:
+  "doc"`. `matched`: `all` (every word), `any` (no result held every
+  word) or `near` (the words as typed found nothing: they were read as
+  the nearest ones the workspace's texts hold; `exact=1` asks for the
+  words as typed, never the nearest). `read` says what was searched:
+  `q` the words (as read, when `near`: stems, to ask `matches` with),
+  `near` those words as a person writes them (null unless `near`),
+  `maybe` another reading that holds every word when the words as
+  typed found only some (offered, never taken), which kinds, which
+  threads, and whose messages.
   """
   @spec search_json(Scope.t(), Member.t(), map(), integer()) :: answer()
   def search_json(scope, %Member{user_id: user_id, role: role}, params, now_ms) do
     with {:ok, asked} <- Rules.parse(params),
          :ok <- if(asked.q, do: :ok, else: {:error, {:search, :empty}}),
          :ok <- may_search(user_id) do
-      people = Store.role_holders(scope)
-      from = Rules.whose(asked.from, people)
+      {from, people} = whose(scope, asked.from, Store.role_holders(scope))
       sides = fn q, prefix -> sides(scope, user_id, q, %{asked | prefix: prefix}, from, people) end
+      owner? = role == :owner
 
-      with {:ok, {docs, threads}} <- sides.(asked.q, asked.prefix),
-           {:ok, {q, nearest, docs, threads}} <- or_near(scope, asked.q, docs, threads, sides, people) do
-        merged = Rules.merge(docs, threads, asked.kinds)
-        owner? = role == :owner
+      render = fn docs, threads ->
+        merged = Rules.merge(docs, threads, asked.kinds, Rules.results(), asked.offset)
 
         results =
           Enum.map(merged.found, fn
@@ -66,15 +70,59 @@ defmodule Aveline.Search do
             {:thread, thread} -> thread_json(thread, :people, &Wire.listed_json(&1, now_ms, owner?, record: &2))
           end)
 
+        {merged, results}
+      end
+
+      with {:ok, {docs, threads}} <- sides.(asked.q, asked.prefix),
+           {:ok, read} <-
+             or_near(
+               scope,
+               asked.q,
+               docs,
+               threads,
+               sides,
+               if(params["exact"] in ["1", "true"], do: :exact, else: people)
+             ) do
+        {q, nearest, maybe, {merged, results}} =
+          case read do
+            :typed ->
+              {asked.q, nil, nil, render.(docs, threads)}
+
+            {:near, q, nearest, d, t} ->
+              {q, nearest, nil, render.(d, t)}
+
+            {:maybe, nearest, d, t} ->
+              {asked.q, nil, near_words(nearest, elem(render.(d, t), 1)), render.(docs, threads)}
+          end
+
         {:ok,
          ok([
            {"results", results},
            {"matched", if(nearest, do: "near", else: merged.matched)},
            {"count", merged.count},
            {"counts", object([{"docs", merged.counts.docs}, {"threads", merged.counts.threads}])},
-           {"read", read_json(q, nearest && near_words(nearest, results), asked, from, people)}
+           {"offset", asked.offset},
+           {"next",
+            if(merged.count > asked.offset + length(results) and results != [], do: asked.offset + length(results))},
+           {"read", read_json(q, nearest && near_words(nearest, results), maybe, asked, from, people)}
          ])}
       end
+    end
+  end
+
+  # Whose messages, and the people a name is looked for among: those who
+  # hold a role here, and, for a name none of them has, someone who
+  # wrote here and has since left.
+  defp whose(scope, written, people) do
+    case Rules.whose(written, people) do
+      :nobody ->
+        case Store.once_wrote(scope, written) do
+          nil -> {:nobody, people}
+          {id, _username} = gone -> {{:user, id}, [gone | people]}
+        end
+
+      from ->
+        {from, people}
     end
   end
 
@@ -102,6 +150,7 @@ defmodule Aveline.Search do
                    threads(scope, :people, user_id, q,
                      which: asked.which,
                      prefix: asked.prefix,
+                     limit: asked.offset + Rules.results(),
                      from: from,
                      named: if(from == nil, do: Rules.named(q, people))
                    )
@@ -113,25 +162,51 @@ defmodule Aveline.Search do
              do: {:ok, none},
              else:
                scope
-               |> Aveline.Docs.Search.run(q, [], prefix: asked.prefix, order: :together)
+               |> Aveline.Docs.Search.run(q, [],
+                 prefix: asked.prefix,
+                 order: :together,
+                 limit: asked.offset + Rules.results()
+               )
                |> People.searched()
                |> case do
-                 {:ok, d} -> {:ok, %{matched: d.matched, count: d.count, found: d.results}}
-                 error -> error
+                 {:ok, d} ->
+                   # A doc found by every word holds them in one place.
+                   found = d.results |> in_order(q, asked.prefix) |> Enum.map(&Map.put(&1, :whole, d.matched == "all"))
+                   {:ok, %{matched: d.matched, count: d.count, found: found}}
+
+                 error ->
+                   error
                end
            ) do
       {:ok, {docs, threads}}
     end
   end
 
-  # A search of plain words no text holds all of: each word no text
-  # here holds (and that is no one's name) is read as the nearest one a
-  # text does hold (`Rules.near/2`), and the search runs once more. What
-  # that finds is the answer when it holds every word; else the first
-  # answer stands.
+  # All that is known of a doc's order of words is its title.
+  defp in_order(docs, q, prefix) do
+    case Rules.in_order(q, prefix) do
+      nil ->
+        docs
+
+      words ->
+        Enum.map(docs, &Map.put(&1, :in_order, String.contains?(Rules.plain(&1.title), words)))
+    end
+  end
+
+  # A search of plain words no text holds all of. Each word no text
+  # here holds (and that is no one's name) has a nearest one a text
+  # does hold (`Rules.near/2`), and the search is run once more with
+  # those. What the words as typed found is never given up for it
+  # (`trail logo` is not read as `train logo` while `logo` finds
+  # something): `:typed`, or `{:maybe, ...}` when the other reading
+  # holds every word, for the answer to offer. Only when the words as
+  # typed found nothing at all is the other reading the answer:
+  # `{:near, q, nearest, docs, threads}`.
+  defp or_near(_scope, _q, _docs, _threads, _sides, :exact), do: {:ok, :typed}
+
   defp or_near(scope, q, docs, threads, sides, people) do
     if every?(docs) or every?(threads) or String.match?(q, ~r/"|(^|\s)-/u) do
-      {:ok, {q, nil, docs, threads}}
+      {:ok, :typed}
     else
       names = MapSet.new(people, fn {_id, username} -> String.downcase(username) end)
 
@@ -148,14 +223,26 @@ defmodule Aveline.Search do
 
         if Enum.any?(nearest, fn {_word, near} -> near end) do
           read = Enum.map_join(nearest, " ", fn {word, near} -> near || word end)
+          # Nothing as typed: no result, or none but by a person's name
+          # (every other word is one no text holds).
+          nothing? =
+            (docs.count == 0 and threads.count == 0) or
+              Enum.all?(Enum.zip(stems, nearest), fn {{_word, stem}, {_w, near}} -> stem == "" or near != nil end)
 
           with {:ok, {near_docs, near_threads}} <- sides.(read, false) do
-            if every?(near_docs) or every?(near_threads),
-              do: {:ok, {read, nearest, near_docs, near_threads}},
-              else: {:ok, {q, nil, docs, threads}}
+            cond do
+              nothing? and (near_docs.count > 0 or near_threads.count > 0) ->
+                {:ok, {:near, read, nearest, near_docs, near_threads}}
+
+              not nothing? and (every?(near_docs) or every?(near_threads)) ->
+                {:ok, {:maybe, nearest, near_docs, near_threads}}
+
+              true ->
+                {:ok, :typed}
+            end
           end
         else
-          {:ok, {q, nil, docs, threads}}
+          {:ok, :typed}
         end
       end
     end
@@ -198,10 +285,12 @@ defmodule Aveline.Search do
       which: Keyword.get(opts, :which, :all),
       from: opts[:from],
       named: opts[:named],
-      version: Rules.version(q)
+      version: Rules.version(q),
+      alts: Rules.alternates(q),
+      in_order: Rules.in_order(q, Keyword.get(opts, :prefix, false))
     }
 
-    result = Store.MessageSearch.run(scope, view, asked)
+    result = Store.MessageSearch.run(scope, view, asked, Keyword.get(opts, :limit, Rules.results()))
     ids = Enum.map(result.found, & &1.thread_id)
     marked = Store.ThreadSearch.marked(scope, ids, w, result.all?)
     rows = Map.new(Store.Threads.listed(scope, reader, ids, Keyword.get(opts, :row, [])), &{&1.thread.id, &1})
@@ -239,6 +328,7 @@ defmodule Aveline.Search do
         values ++
         [
           {"message_count", thread.messages},
+          {"message_matched", thread.message_matched},
           {"found_messages", Enum.map(thread.best, &Wire.found_message_json(&1.message, &1.parts, reader))}
         ]
     )
@@ -249,10 +339,11 @@ defmodule Aveline.Search do
     object([{"kind", "doc"} | values])
   end
 
-  defp read_json(q, near, asked, from, people) do
+  defp read_json(q, near, maybe, asked, from, people) do
     object([
       {"q", q},
       {"near", near},
+      {"maybe", maybe},
       {"in", Atom.to_string(asked.kinds)},
       {"state", Atom.to_string(asked.which)},
       {"from",
@@ -275,7 +366,7 @@ defmodule Aveline.Search do
   defp name(people, id), do: Enum.find_value(people, fn {i, username} -> if i == id, do: username end)
 
   @doc """
-  `GET threads/:id/matches?q=&from=`: `{thread_id, ids,
+  `GET threads/:id/matches?q=&from=&prefix=`: `{thread_id, ids,
   matched, words}`: the ids of the thread's messages the search
   matches, oldest first (500 at most), for a page that steps through
   them, and the words marked in them, lowercase, for it to mark. `q`
@@ -296,11 +387,13 @@ defmodule Aveline.Search do
       from = Rules.whose(asked.from, people)
 
       search = %{
-        w: SearchRules.words(asked.q),
+        w: SearchRules.words(asked.q, prefix: asked.prefix),
         which: :all,
         from: if(from == :nobody, do: nil, else: from),
         named: if(from == nil, do: Rules.named(asked.q, people)),
-        version: nil
+        version: nil,
+        alts: Rules.alternates(asked.q),
+        in_order: nil
       }
 
       with {:ok, found} <-

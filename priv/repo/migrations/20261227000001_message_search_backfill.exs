@@ -11,7 +11,8 @@ defmodule Aveline.Repo.Migrations.MessageSearchBackfill do
 
   The triggers are already there, so a message posted while this runs
   has its row from them: `ON CONFLICT DO NOTHING` leaves that row alone.
-  An archive card's message is left out, as the trigger leaves it out.
+  The message of an archive card with a summary is left out, as the
+  trigger leaves it out.
   Run twice, or again after a failure half way, it writes only what is
   missing. It ends with `ANALYZE message_search`.
 
@@ -46,7 +47,8 @@ defmodule Aveline.Repo.Migrations.MessageSearchBackfill do
             message_search_words(message_search_text(b.approval_title, b.body, g.variants || g.pages))
           FROM batch b
           LEFT JOIN grids g ON g.workspace_id = b.workspace_id AND g.message_id = b.id
-          WHERE NOT EXISTS (SELECT 1 FROM archive_cards ac WHERE ac.workspace_id = b.workspace_id AND ac.message_id = b.id)
+          WHERE NOT EXISTS (SELECT 1 FROM archive_cards ac
+            WHERE ac.workspace_id = b.workspace_id AND ac.message_id = b.id AND ac.summary IS NOT NULL)
           ON CONFLICT (workspace_id, message_id) DO NOTHING
         )
         SELECT max(id) FROM batch

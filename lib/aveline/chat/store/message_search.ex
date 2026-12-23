@@ -22,10 +22,23 @@ defmodule Aveline.Chat.Store.MessageSearch do
   when none does, those that hold any. When no thread holds every word,
   any word.
 
-  **Order**: a thread whose title or questions hold every word first,
-  then the most matches (how many times the words stand in its messages
-  and its own words), then the newest activity. A found thread says how
-  many of its messages match and shows its best two.
+  **Order**: a thread that holds the words in order as they were typed
+  (in its title or in one message: "is production down" before a
+  message that says the product docs went down) first, then one whose
+  title or questions hold every word, then one that holds every word in
+  one place (one message, or its own words) before one whose messages
+  hold them only between them (a long chatty thread does not drown the
+  one message that says it), then the most matches (how many times the
+  words stand in its messages and its own words), then the newest
+  activity. A found thread says how many of its messages match, whether
+  those hold every word or only some, and shows its best two.
+
+  **The same words written another way** (`Rules.alternates/1`): `time
+  zone` also finds `timezone`, `25mb` finds `25 MB`, `50000` finds
+  `50,000`; and the stored words hold a camelCase word's parts
+  (`visualViewport` is found by `viewport`), a number with its unit
+  both ways and a number without its commas (the migration
+  `MessageSearch`, `message_search_more/1`).
 
   The words are loosened as the stored vectors are
   (`Aveline.Search.Rules.loose/1`), so `search.ex` finds
@@ -45,36 +58,54 @@ defmodule Aveline.Chat.Store.MessageSearch do
   A search of the threads: `w` the words (`SearchRules.words/2`),
   `which` threads, `from` whose messages (`Rules.whose/2`'s answer, never
   `:nobody`), `named` a person among the words with the words left
-  (`Rules.named/2`), `version` a release the one word names.
+  (`Rules.named/2`), `version` a release a word names; and, when the
+  caller has them, `alts` (`Rules.alternates/1`) and `in_order`
+  (`Rules.in_order/2`).
   """
   @type asked :: %{
           w: map(),
           which: :open | :archived | :all,
           from: nil | {:user, String.t()} | {:agent, :any | :deployer},
           named: nil | {String.t(), String.t()},
-          version: String.t() | nil
+          version: String.t() | nil,
+          alts: [{String.t(), [String.t()]}],
+          in_order: String.t() | nil
         }
 
   # The queries. $1 the configuration, $2 all, $3 last, $4 head, $5 any,
   # $6 whether every word (the docs search's six), $7 and $8 `all` and
   # `head` loosened, $9 a named person, $10 the words left without the
   # name (loosened), $11 from a person, $12 from an agent (`any`,
-  # `deployer`), $13 a release's version. `mq` reads a thread's own
+  # `deployer`), $13 a release's version; after a statement's own two,
+  # $16 the search written other ways (whole searches, loosened), $17
+  # the words those add (any of them, for the marks), $18 the words in
+  # order as typed. `mq` reads a thread's own
   # words, `lq` a message's, `rq` a named person's messages, `aq` (any
   # word) marks and ranks; `lx`, the stems counted as matches, `last_lx`
   # those of the unfinished last word.
   @qs """
   qs AS (
-    SELECT c.cfg, a.aq, a.lx, a.last_lx, $13::text AS version,
-      CASE WHEN $6::boolean THEN a.allq ELSE a.aq END AS mq,
-      CASE WHEN $6::boolean THEN a.looseq ELSE a.aq END AS lq,
+    SELECT c.cfg, a.lx, a.last_lx, $13::text AS version, $18::text AS in_order,
+      CASE WHEN b.more IS NULL THEN a.aq ELSE a.aq || b.more END AS aq,
+      CASE WHEN NOT $6::boolean THEN (CASE WHEN b.more IS NULL THEN a.aq ELSE a.aq || b.more END)
+           WHEN b.altq IS NULL THEN a.allq ELSE a.allq || b.altq END AS mq,
+      CASE WHEN NOT $6::boolean THEN (CASE WHEN b.more IS NULL THEN a.aq ELSE a.aq || b.more END)
+           WHEN b.altq IS NULL THEN a.looseq ELSE a.looseq || b.altq END AS lq,
       CASE WHEN $6::boolean AND numnode(a.restq) > 0 THEN a.restq END AS rq
     FROM (SELECT $1::text::regconfig AS cfg) c,
     LATERAL (SELECT
+      (SELECT string_agg(websearch_to_tsquery(c.cfg, x.q)::text, ' | ')
+         FROM unnest($16::text[]) AS x(q) WHERE numnode(websearch_to_tsquery(c.cfg, x.q)) > 0)::tsquery AS altq,
+      nullif(websearch_to_tsquery(c.cfg, coalesce($17::text, ''))::text, '')::tsquery AS more) b,
+    LATERAL (SELECT
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $2::text)
+           WHEN numnode(websearch_to_tsquery(c.cfg, $3::text)) = 0 AND numnode(websearch_to_tsquery(c.cfg, $4::text)) > 0
+             THEN websearch_to_tsquery(c.cfg, $4::text)
            ELSE websearch_to_tsquery(c.cfg, $4::text) &&
                 (websearch_to_tsquery(c.cfg, $3::text) || to_tsquery('simple', $3::text || ':*')) END AS allq,
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $7::text)
+           WHEN numnode(websearch_to_tsquery(c.cfg, $3::text)) = 0 AND numnode(websearch_to_tsquery(c.cfg, $8::text)) > 0
+             THEN websearch_to_tsquery(c.cfg, $8::text)
            ELSE websearch_to_tsquery(c.cfg, $8::text) &&
                 (websearch_to_tsquery(c.cfg, $3::text) || to_tsquery('simple', $3::text || ':*')) END AS looseq,
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $5::text)
@@ -113,6 +144,10 @@ defmodule Aveline.Chat.Store.MessageSearch do
     """
   end
 
+  # A text as `Rules.in_order/2` writes a search: lowercase, each run of
+  # anything but letters and digits one space, a space at each end.
+  defp plain_sql(text), do: "' ' || regexp_replace(lower(#{text}), '[^[:alnum:]]+', ' ', 'g') || ' '"
+
   defp read_sql(:people), do: ""
   defp read_sql(:deployer), do: "AND NOT ms.aside"
   defp read_sql(:builder), do: "AND NOT ms.aside AND m.kind <> 'answer'"
@@ -139,7 +174,9 @@ defmodule Aveline.Chat.Store.MessageSearch do
     """
     WITH #{@qs},
     msgs AS MATERIALIZED (
-      SELECT ms.thread_id, ms.words, #{occ_sql("ms.words")} AS occ, #{@full} AS whole
+      SELECT ms.thread_id, ms.words, #{occ_sql("ms.words")} AS occ, #{@full} AS whole,
+        CASE WHEN qs.in_order IS NOT NULL AND #{@full} THEN position(qs.in_order in
+          #{plain_sql("coalesce(m.approval_title || ' ', '') || coalesce(m.body, '')")}) > 0 ELSE false END AS in_order
       FROM message_search ms
       JOIN messages m ON m.workspace_id = ms.workspace_id AND m.id = ms.message_id
       CROSS JOIN qs
@@ -147,7 +184,7 @@ defmodule Aveline.Chat.Store.MessageSearch do
     ),
     per AS (
       SELECT thread_id, count(*) FILTER (WHERE whole) AS n_full, coalesce(sum(occ) FILTER (WHERE whole), 0) AS occ_full,
-        count(*) AS n_some, sum(occ) AS occ_some
+        count(*) AS n_some, sum(occ) AS occ_some, bool_or(in_order) AS in_order
       FROM msgs GROUP BY thread_id
     ),
     spread AS MATERIALIZED (
@@ -173,7 +210,11 @@ defmodule Aveline.Chat.Store.MessageSearch do
         CASE WHEN coalesce(per.n_full, 0) > 0 THEN per.occ_full ELSE coalesce(per.occ_some, 0) END
           + CASE WHEN $11::text IS NULL AND $12::text IS NULL THEN #{occ_sql("s.words")} ELSE 0 END
           + own.shipped::int AS occ,
-        own.shipped
+        own.shipped,
+        $6::boolean AND (coalesce(per.n_full, 0) > 0 OR own.hit) AS whole,
+        $6::boolean AND coalesce(per.n_full, 0) > 0 AS full,
+        coalesce(per.in_order, false) OR (qs.in_order IS NOT NULL AND $11::text IS NULL AND $12::text IS NULL
+          AND position(qs.in_order in #{plain_sql("t.title")}) > 0) AS in_order
       FROM threads t
       #{seen_sql(view)}
       CROSS JOIN qs
@@ -190,9 +231,9 @@ defmodule Aveline.Chat.Store.MessageSearch do
         AND (own.hit OR own.shipped OR coalesce(per.n_full, 0) > 0 OR spread.thread_id IS NOT NULL)
     )
     SELECT h.id, h.titled, h.occ, h.n, (extract(epoch from h.activity) * 1000)::bigint, h.shipped,
-      count(*) OVER ()
+      h.whole, h.in_order, h.full, count(*) OVER ()
     FROM hits h
-    ORDER BY h.titled DESC, h.occ DESC, h.activity DESC, h.id DESC
+    ORDER BY h.in_order DESC, h.titled DESC, h.whole DESC, h.occ DESC, h.activity DESC, h.id DESC
     LIMIT $14
     """
   end
@@ -281,6 +322,18 @@ defmodule Aveline.Chat.Store.MessageSearch do
       [asked.version]
   end
 
+  # The three every statement takes after its own two.
+  defp more(asked) do
+    alts = Map.get(asked, :alts, [])
+    words = alts |> Enum.flat_map(fn {_q, words} -> words end) |> Enum.uniq()
+
+    [
+      Enum.map(alts, fn {q, _words} -> q end),
+      if(words != [], do: Enum.join(words, " or ")),
+      Map.get(asked, :in_order)
+    ]
+  end
+
   defp any?(%{w: w}), do: w.any != "" or w.last != nil
 
   # Plain words: no phrase, nothing left out.
@@ -294,17 +347,22 @@ defmodule Aveline.Chat.Store.MessageSearch do
   search matches; `messages`, how many of the thread's messages match;
   `best`, its best two, each the words around its first match as parts
   (plain, marked, plain, ...); `shipped`, that the release the search
-  names shipped it. Run it inside `Slots.bounded/2`.
+  names shipped it; `whole`, that one message or the thread's own words
+  hold every word; `message_matched`, `"all"` when the messages counted
+  each hold every word, `"any"` when they hold only some (the thread
+  was found by words spread between them, or by any word); `in_order`,
+  that the words stand in order as typed in its title or a message.
+  Run it inside `Slots.bounded/2`.
   """
   @spec run(Scope.t(), view(), asked(), pos_integer()) :: map()
   def run(%Scope{} = scope, view, asked, limit \\ Rules.results()) do
     sql = threads_sql(view, asked.which)
 
     {matched, all?, rows} =
-      case Store.run!(scope, sql, params(asked, true) ++ [limit, plain?(asked)]).rows do
+      case Store.run!(scope, sql, params(asked, true) ++ [limit, plain?(asked)] ++ more(asked)).rows do
         [] ->
           if any?(asked),
-            do: {"any", false, Store.run!(scope, sql, params(asked, false) ++ [limit, false]).rows},
+            do: {"any", false, Store.run!(scope, sql, params(asked, false) ++ [limit, false] ++ more(asked)).rows},
             else: {"all", true, []}
 
         rows ->
@@ -318,7 +376,7 @@ defmodule Aveline.Chat.Store.MessageSearch do
         %{}
       else
         scope
-        |> Store.run!(best_sql(view), params(asked, all?) ++ [ids, Rules.shown_messages()])
+        |> Store.run!(best_sql(view), params(asked, all?) ++ [ids, Rules.shown_messages()] ++ more(asked))
         |> Map.fetch!(:rows)
         |> Enum.group_by(&hd/1, fn [_thread, id, text, marked] ->
           %{id: id, parts: text |> Rules.restore(marked) |> Rules.snippet()}
@@ -330,7 +388,7 @@ defmodule Aveline.Chat.Store.MessageSearch do
       all?: all?,
       count: if(rows == [], do: 0, else: rows |> hd() |> List.last()),
       found:
-        Enum.map(rows, fn [id, titled, occ, n, at_ms, shipped, _count] ->
+        Enum.map(rows, fn [id, titled, occ, n, at_ms, shipped, whole, in_order, full, _count] ->
           %{
             thread_id: id,
             titled: titled,
@@ -338,6 +396,9 @@ defmodule Aveline.Chat.Store.MessageSearch do
             messages: n,
             at_ms: at_ms,
             shipped: shipped,
+            whole: whole,
+            in_order: in_order,
+            message_matched: if(full, do: "all", else: "any"),
             best: Map.get(best, id, [])
           }
         end)
@@ -355,7 +416,10 @@ defmodule Aveline.Chat.Store.MessageSearch do
   @spec in_thread(Scope.t(), view(), integer(), asked()) :: map()
   def in_thread(%Scope{} = scope, view, thread_id, asked) do
     sql = thread_sql(view)
-    run = fn all? -> Store.run!(scope, sql, params(asked, all?) ++ [thread_id, Rules.max_matches()]).rows end
+
+    run = fn all? ->
+      Store.run!(scope, sql, params(asked, all?) ++ [thread_id, Rules.max_matches()] ++ more(asked)).rows
+    end
 
     {matched, rows} =
       case run.(true) do

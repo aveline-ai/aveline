@@ -44,7 +44,7 @@ defmodule Aveline.MessageSearchMigrationTest do
     assert triggers == [
              ["AFTER INSERT OR UPDATE OF body, approval_title, aside, thread_id", "messages"],
              ["AFTER INSERT OR UPDATE OF variants, pages", "grids"],
-             ["AFTER INSERT OR UPDATE OF message_id", "archive_cards"]
+             ["AFTER INSERT OR UPDATE OF message_id, summary", "archive_cards"]
            ]
   end
 

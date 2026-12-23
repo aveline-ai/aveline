@@ -49,6 +49,9 @@ defmodule Aveline.Docs.Search do
 
   # Both queries from the words: $1 the configuration, $2 all, $3 last,
   # $4 head, $5 any, $6 whether the mode is every word.
+  # An unfinished last word that is a whole word the configuration drops
+  # ("down", "the") narrows nothing: after other words it asks no more
+  # than they do, so "is production down" is found as it is typed.
   @qs """
   qs AS (
     SELECT c.cfg, CASE WHEN $6::boolean THEN a.allq ELSE a.anyq END AS mq, a.anyq AS aq,
@@ -56,6 +59,8 @@ defmodule Aveline.Docs.Search do
     FROM (SELECT $1::text::regconfig AS cfg) c,
     LATERAL (SELECT
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $2::text)
+           WHEN numnode(websearch_to_tsquery(c.cfg, $3::text)) = 0 AND numnode(websearch_to_tsquery(c.cfg, $4::text)) > 0
+             THEN websearch_to_tsquery(c.cfg, $4::text)
            ELSE websearch_to_tsquery(c.cfg, $4::text) &&
                 (websearch_to_tsquery(c.cfg, $3::text) || to_tsquery('simple', $3::text || ':*')) END AS allq,
       CASE WHEN $3::text IS NULL THEN websearch_to_tsquery(c.cfg, $5::text)
