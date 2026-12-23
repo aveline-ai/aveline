@@ -62,13 +62,19 @@ defmodule AvelineWeb.Plugs.ChatBody do
   end
 
   @parsers Plug.Parsers.init(
-             parsers: [:urlencoded, {:multipart, length: @multipart_length}, :json],
+             parsers: [:urlencoded, {:multipart, length: @multipart_length, file_length: @multipart_length}, :json],
              pass: ["*/*"],
              json_decoder: Jason
            )
 
   @logo_parsers Plug.Parsers.init(
-                  parsers: [:urlencoded, {:multipart, length: Aveline.Workspaces.LogoRules.max_body_bytes()}, :json],
+                  parsers: [
+                    :urlencoded,
+                    {:multipart,
+                     length: Aveline.Workspaces.LogoRules.max_body_bytes(),
+                     file_length: Aveline.Workspaces.LogoRules.max_body_bytes()},
+                    :json
+                  ],
                   pass: ["*/*"],
                   json_decoder: Jason
                 )
