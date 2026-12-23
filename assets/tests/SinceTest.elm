@@ -15,6 +15,7 @@ import Workspace.Config as Config
 import Workspace.Page as Page exposing (Model, Msg(..))
 import Workspace.Route as Route
 import Workspace.Since as Since
+import Workspace.ThreadList as TL
 
 
 thread : Int -> W.Thread
@@ -24,7 +25,7 @@ thread id =
 
 listing : String -> List W.Thread -> W.Listing
 listing role threads =
-    { role = role, me = "sam", shortcuts = [], threads = threads, more = Nothing, people = [] }
+    { role = role, me = "sam", shortcuts = [], records = [], threads = threads, more = Nothing, people = [] }
 
 
 card : Int -> String -> W.Message
@@ -193,7 +194,7 @@ suite =
                     , \_ -> asks (GotThread (at cold) (Ok (opened "member" (thread 7) []))) cold |> Expect.equal 1
                     ]
                     ()
-        , describe "Show archived pressed, its list on its way, and a thread archived or brought back" <|
+        , describe "All threads picked, its list on its way, and a thread archived or brought back" <|
             List.map
                 (\( kind, was ) ->
                     test kind <|
@@ -203,7 +204,7 @@ suite =
                                     thread 8
 
                                 asked =
-                                    step ToggleArchived page
+                                    step (PickListView TL.All) page
 
                                 landed =
                                     asked
@@ -213,7 +214,7 @@ suite =
                                 second =
                                     { landed | loadingMore = True }
                                         |> activity kind 9 []
-                                        |> step (GotMoreThreads (at asked) True (Ok (listing "member" [ { old | id = 9, archived = was } ])))
+                                        |> step (GotMoreThreads (at asked) TL.All (Ok (listing "member" [ { old | id = 9, archived = was } ])))
                             in
                             second.threads |> List.map (\t -> ( t.id, t.archived )) |> Expect.equal [ ( 7, False ), ( 8, not was ), ( 9, not was ) ]
                 )
@@ -280,7 +281,7 @@ suite =
                         List.foldl run start all |> settle seed
                 in
                 ( end.page.role, end.page.threads |> List.map short |> List.sort )
-                    |> Expect.equal ( end.role, end.threads |> List.filter (\t -> end.page.showArchived || not t.archived) |> List.map short |> List.sort )
+                    |> Expect.equal ( end.role, end.threads |> List.filter (\t -> TL.keeps end.page.listView t.archived) |> List.map short |> List.sort )
         ]
 
 
@@ -314,8 +315,8 @@ type alias World =
     , threads : List W.Thread
     , words : List (Model -> Model)
     , down : Bool
-    , asked : List ( Bool, Int )
-    , found : List ( Bool, Int, W.Listing )
+    , asked : List ( TL.View, Int )
+    , found : List ( TL.View, Int, W.Listing )
     }
 
 
@@ -327,7 +328,7 @@ type Step
     | Line Int
     | Down
     | Up
-    | Toggle
+    | Pick TL.View
     | Ask
     | Serve Int
     | Hear
@@ -336,7 +337,7 @@ type Step
 
 start : World
 start =
-    { page = Page.init Config.defaults Route.Inbox |> Tuple.first |> hear "lobby" [], down = False, role = "member", threads = List.map thread [ 1, 2, 3 ], words = [], asked = [ ( False, 0 ) ], found = [] }
+    { page = Page.init Config.defaults Route.Inbox |> Tuple.first |> hear "lobby" [], down = False, role = "member", threads = List.map thread [ 1, 2, 3 ], words = [], asked = [ ( TL.Open, 0 ) ], found = [] }
 
 
 take : Int -> List a -> Maybe ( a, List a )
@@ -361,7 +362,7 @@ moved change w =
         | page = next
         , asked =
             if at next /= at w.page && not (List.member (at next) (Dict.values next.since.changed)) then
-                w.asked ++ [ ( next.showArchived, at next ) ]
+                w.asked ++ [ ( next.listView, at next ) ]
 
             else
                 w.asked
@@ -446,15 +447,15 @@ run it w =
             else
                 w
 
-        Toggle ->
-            moved (step ToggleArchived) w
+        Pick view ->
+            moved (step (PickListView view)) w
 
         Ask ->
             moved (\next -> { next | since = Since.ask next.since }) w
 
         Serve n ->
             with (take n w.asked) <|
-                \( ( all, number ), asked ) -> { w | asked = asked, found = w.found ++ [ ( all, number, listing w.role (List.filter (\t -> all || not t.archived) w.threads) ) ] }
+                \( ( view, number ), asked ) -> { w | asked = asked, found = w.found ++ [ ( view, number, listing w.role (List.filter (\t -> TL.keeps view t.archived) w.threads) ) ] }
 
         Hear ->
             with (take 0 w.words) <|
@@ -462,14 +463,18 @@ run it w =
 
         Land n ->
             with (take n w.found) <|
-                \( ( all, number, found ), rest ) ->
+                \( ( view, number, found ), rest ) ->
                     moved
                         (step
-                            (if all then
-                                GotAll number (Ok found)
+                            (case view of
+                                TL.All ->
+                                    GotAll number (Ok found)
 
-                             else
-                                GotListing number (Ok found)
+                                TL.Archived ->
+                                    GotArchived number (Ok found)
+
+                                TL.Open ->
+                                    GotListing number (Ok found)
                             )
                         )
                         { w | found = rest }
@@ -507,7 +512,7 @@ steps =
             , Fuzz.map Line id
             , Fuzz.constant Down
             , Fuzz.constant Up
-            , Fuzz.constant Toggle
+            , Fuzz.map Pick (Fuzz.oneOfValues TL.views)
             , Fuzz.constant Ask
             , Fuzz.map Serve some
             , Fuzz.constant Hear

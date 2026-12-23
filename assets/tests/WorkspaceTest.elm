@@ -23,6 +23,7 @@ import Workspace.Page as Page exposing (Msg(..), Row(..))
 import Workspace.Releases as R
 import Workspace.Route as Route
 import Workspace.Text as Text exposing (Run(..))
+import Workspace.ThreadList as TL
 import Workspace.Viewer as Viewer
 
 
@@ -903,61 +904,61 @@ suite =
                         page
             ]
         , describe "archived threads"
-            [ test "Show archived is off by default; on, the open and the archived threads show together, the archived dimmed and tagged" <|
+            [ test "the list shows the open threads by default; All threads, the open and the archived together, an archived one as its record's row" <|
                 \_ ->
                     let
                         off =
                             listed [ thread ]
 
                         on =
-                            step ToggleArchived off
+                            step (PickListView TL.All) off
 
-                        toggle m =
-                            m |> Page.view |> Query.fromHtml |> Query.find [ id "av-archived" ]
+                        button m =
+                            m |> Page.view |> Query.fromHtml |> Query.find [ id "av-threads-view" ]
 
                         both =
-                            step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 9, title = "Old", archived = True }, thread ], more = Nothing, people = [] })) on
+                            step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ { thread | id = 9, title = "Old", archived = True }, thread ], more = Nothing, people = [] })) on
 
                         items m =
                             m |> Page.view |> Query.fromHtml |> Query.findAll [ class "av-item" ]
                     in
                     Expect.all
-                        [ \_ -> toggle off |> Query.has [ Test.Html.Selector.attribute (Html.Attributes.attribute "aria-pressed" "false"), text "Show archived" ]
-                        , \_ -> toggle on |> Query.has [ Test.Html.Selector.attribute (Html.Attributes.attribute "aria-pressed" "true"), text "Show archived" ]
-                        , \_ -> off |> Page.view |> Query.fromHtml |> Query.hasNot [ class "is-archived" ]
+                        [ \_ -> button off |> Query.has [ text "Open threads" ]
+                        , \_ -> button on |> Query.has [ text "All threads" ]
+                        , \_ -> off |> Page.view |> Query.fromHtml |> Query.hasNot [ id "av-archived" ]
+                        , \_ -> off |> Page.view |> Query.fromHtml |> Query.hasNot [ class "is-record" ]
                         , \_ -> Expect.equal [] on.threads
                         , \_ -> items both |> Query.count (Expect.equal 2)
-                        , \_ -> items both |> Query.index 0 |> Query.has [ class "is-archived", text "Old", text "Archived" ]
-                        , \_ -> items both |> Query.index 1 |> Query.hasNot [ class "is-archived" ]
-                        , \_ -> items both |> Query.index 1 |> Query.findAll [ class "av-archived-tag" ] |> Query.count (Expect.equal 0)
+                        , \_ -> items both |> Query.index 0 |> Query.has [ class "is-record", text "Old", text "archived" ]
+                        , \_ -> items both |> Query.index 1 |> Query.hasNot [ class "is-record" ]
                         , \_ ->
-                            -- The open list alone, asked before the toggle, is not shown.
-                            step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) on
+                            -- The open list alone, asked before the view was picked, is not shown.
+                            step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread ], more = Nothing, people = [] })) on
                                 |> .threads
                                 |> Expect.equal []
                         , \_ ->
-                            step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [], more = Nothing, people = [] })) on
+                            step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [], more = Nothing, people = [] })) on
                                 |> Page.view
                                 |> Query.fromHtml
                                 |> Query.find [ class "av-list-empty" ]
                                 |> Query.has [ text "No threads yet, open or archived." ]
-                        , \_ -> step ToggleArchived on |> .showArchived |> Expect.equal False
+                        , \_ -> step (PickListView TL.Open) on |> .listView |> Expect.equal TL.Open
                         ]
                         ()
-            , test "with archived shown, a thread archived stays, dimmed; hidden, it leaves; unarchived it brightens" <|
+            , test "with all shown, a thread archived stays, as an archived row; unarchived it is an open row again" <|
                 \_ ->
                     let
                         shown =
                             listed []
-                                |> step ToggleArchived
-                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread, { thread | id = 8 } ], more = Nothing, people = [] }))
+                                |> step (PickListView TL.All)
+                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread, { thread | id = 8 } ], more = Nothing, people = [] }))
 
                         archived =
                             step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "archived" ) ])) shown
                     in
                     Expect.all
                         [ \_ -> archived.threads |> List.map (\t -> ( t.id, t.archived )) |> Expect.equal [ ( 7, True ), ( 8, False ) ]
-                        , \_ -> archived |> Page.view |> Query.fromHtml |> Query.findAll [ class "is-archived" ] |> Query.count (Expect.equal 1)
+                        , \_ -> archived |> Page.view |> Query.fromHtml |> Query.findAll [ class "is-record" ] |> Query.count (Expect.equal 1)
                         , \_ ->
                             step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "unarchived" ) ])) archived
                                 |> .threads
@@ -977,14 +978,14 @@ suite =
 
                         on =
                             model
-                                |> step ToggleArchived
-                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
+                                |> step (PickListView TL.All)
+                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread ], more = Nothing, people = [] }))
                                 |> land
                                 |> step Archive
 
                         off =
                             model
-                                |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] }))
+                                |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread ], more = Nothing, people = [] }))
                                 |> land
                                 |> step Archive
                     in
@@ -996,8 +997,8 @@ suite =
             , test "a new message in an archived thread moves its row by activity, and it stays archived" <|
                 \_ ->
                     listed []
-                        |> step ToggleArchived
-                        |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 8, lastMessageMs = 5000 }, { thread | lastMessageMs = 1000, archived = True } ], more = Nothing, people = [] }))
+                        |> step (PickListView TL.All)
+                        |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ { thread | id = 8, lastMessageMs = 5000 }, { thread | lastMessageMs = 1000, archived = True } ], more = Nothing, people = [] }))
                         |> step (incoming "activity" (E.object [ ( "thread_id", E.int 7 ), ( "kind", E.string "text" ), ( "at_ms", E.int 9000 ), ( "message_id", E.int 40 ) ]))
                         |> .threads
                         |> List.map (\t -> ( t.id, t.archived ))
@@ -1006,17 +1007,17 @@ suite =
                 \_ ->
                     let
                         more =
-                            { role = "owner", me = "sam", shortcuts = [], threads = [ { thread | id = 12, title = "Open one" } ], more = Nothing, people = [] }
+                            { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ { thread | id = 12, title = "Open one" } ], more = Nothing, people = [] }
 
                         asked =
                             listedMore [ thread ] (Just "1_7") |> step MoreThreads
 
                         toggled =
-                            asked |> step ToggleArchived |> step MoreThreads
+                            asked |> step (PickListView TL.All) |> step MoreThreads
                     in
                     Expect.all
-                        [ \_ -> step (GotMoreThreads 0 False (Ok more)) toggled |> .threads |> Expect.equal []
-                        , \_ -> step (GotMoreThreads 0 False (Ok more)) asked |> .threads |> List.map .id |> Expect.equal [ 7, 12 ]
+                        [ \_ -> step (GotMoreThreads 0 TL.Open (Ok more)) toggled |> .threads |> Expect.equal []
+                        , \_ -> step (GotMoreThreads 0 TL.Open (Ok more)) asked |> .threads |> List.map .id |> Expect.equal [ 7, 12 ]
                         ]
                         ()
             , test "an archived thread reads as any other, with Unarchive where Archive sits" <|
@@ -1049,8 +1050,8 @@ suite =
 
                         opened_ =
                             model
-                                |> step ToggleArchived
-                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ old ], more = Nothing, people = [] }))
+                                |> step (PickListView TL.All)
+                                |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ old ], more = Nothing, people = [] }))
                                 |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
 
                         back =
@@ -1059,7 +1060,7 @@ suite =
                     Expect.all
                         [ \m -> m.threads |> List.map .archived |> Expect.equal [ False ]
                         , \m -> m |> Page.view |> Query.fromHtml |> Query.has [ id "av-archive" ]
-                        , \m -> m |> Page.view |> Query.fromHtml |> Query.hasNot [ class "is-archived" ]
+                        , \m -> m |> Page.view |> Query.fromHtml |> Query.hasNot [ class "is-record" ]
                         ]
                         back
             , test "a thread archived elsewhere leaves the open list live" <|
@@ -1079,7 +1080,8 @@ suite =
                     in
                     Expect.all
                         [ \h -> h |> Query.has [ id "av-inbox" ]
-                        , \h -> h |> Query.has [ id "av-archived" ]
+                        , \h -> h |> Query.has [ id "av-threads-view" ]
+                        , \h -> h |> Query.has [ id "av-threads-q" ]
                         , \h -> h |> Query.has [ class "av-pane-empty" ]
                         , \h -> h |> Query.hasNot [ class "is-releases" ]
                         , \h -> h |> Query.has [ id "av-new" ]
@@ -1103,7 +1105,7 @@ suite =
                 \_ ->
                     let
                         ( back, _ ) =
-                            releasesOpen (live Nothing False) [] |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread ], more = Nothing, people = [] })) |> Page.open Route.Inbox
+                            releasesOpen (live Nothing False) [] |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread ], more = Nothing, people = [] })) |> Page.open Route.Inbox
 
                         html =
                             back |> Page.view |> Query.fromHtml
@@ -1314,7 +1316,7 @@ listedMore threads more =
         ( model, _ ) =
             Page.init config Route.Inbox
     in
-    step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = threads, more = more, people = [] })) model
+    step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = threads, more = more, people = [] })) model
 
 
 sha553 : String

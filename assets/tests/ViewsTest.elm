@@ -86,7 +86,7 @@ start route =
     Page.init config (Route.Docs route)
         |> Tuple.first
         |> step (Tick (Time.millisToPosix 1795000000000))
-        |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+        |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], records = [], threads = [], more = Nothing, people = [] }))
         |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ workBoard ], total = Just 16, pins = { at = 0, found = [] } }))))
 
 
@@ -577,7 +577,7 @@ form =
                 Page.init config (Route.Docs ViewNew)
                     |> Tuple.first
                     |> step (Tick (Time.millisToPosix 1795000000000))
-                    |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+                    |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], records = [], threads = [], more = Nothing, people = [] }))
                     |> step (DocsMsg (Docs.ViewsMsg (V.Name "My board")))
                     |> step (DocsMsg (Docs.ViewsMsg (V.GotViews (Ok { views = [ workBoard ], total = Just 16, pins = { at = 0, found = [] } }))))
                     |> step (DocsMsg (Docs.GotTags (Ok [ { slug = "status:todo", description = "Not started.", color = "grey", position = Just 1, count = 0 } ])))

@@ -50,7 +50,7 @@ searched items answers =
     Page.init Config.defaults (Route.Docs DocList)
         |> Tuple.first
         |> step (Tick (Time.millisToPosix now))
-        |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+        |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], records = [], threads = [], more = Nothing, people = [] }))
         |> step (DocsMsg (Docs.Typed "approves deploy"))
         |> step (DocsMsg (Docs.GotList 1 False (Ok { docs = items, more = Nothing, answers = answers, pins = Nothing, tally = Nothing, view = Nothing })))
         |> Page.view
@@ -189,7 +189,7 @@ pause =
                         Page.init Config.defaults (Route.Docs DocList)
                             |> Tuple.first
                             |> step (Tick (Time.millisToPosix now))
-                            |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], threads = [], more = Nothing, people = [] }))
+                            |> step (GotListing 0 (Ok { role = "member", me = "u-bo", shortcuts = [], records = [], threads = [], more = Nothing, people = [] }))
                             |> step (DocsMsg (Docs.Typed "a"))
                             |> step (DocsMsg (Docs.Typed "ap"))
                             |> step (DocsMsg (Docs.Typed "app"))

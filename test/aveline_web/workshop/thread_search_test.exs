@@ -103,6 +103,23 @@ defmodule AvelineWeb.Workshop.ThreadSearchTest do
       assert Enum.find(all["threads"], &(&1["id"] == kept))["record"]["summary"] =~ "Profile pictures"
     end
 
+    test "a record rewritten is said to the lobby as an archive is, so a list of archived threads reads again" do
+      owner = account("owner")
+      t = archived(owner, "kept-one", "A summary.", [])
+      Phoenix.PubSub.subscribe(Aveline.PubSub, lobby_topic())
+
+      person_post(owner, "/threads/#{t}/record", %{
+        "summary" => "A better summary.",
+        "questions" => [],
+        "at" => (person_get(owner, "/threads/#{t}") |> ok!())["record"]["written"]["at_ms"]
+      })
+      |> ok!()
+
+      assert_receive %Phoenix.Socket.Broadcast{event: "activity", payload: %{"thread_id" => ^t, "kind" => "archived"}}
+      row = (person_get(owner, "?archived=1") |> ok!())["threads"] |> Enum.find(&(&1["id"] == t))
+      assert row["record"]["summary"] == "A better summary."
+    end
+
     test "the archived view pages as the list does, each page's rows with their records" do
       owner = account("owner")
       n = Aveline.Chat.People.list_page_size() + 2

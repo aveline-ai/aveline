@@ -7,9 +7,11 @@ module Workspace.Api exposing
     , Author(..)
     , Card
     , DocEvent
+    , Finding
     , Form
     , FormAnswer
     , FormQuestion
+    , FoundThread
     , Grid
     , Image
     , Link
@@ -44,8 +46,11 @@ module Workspace.Api exposing
     , deployer
     , docEventDecoder
     , fetchAll
+    , fetchArchived
     , fetchThread
     , fetchThreads
+    , findThreads
+    , findingDecoder
     , formDecoder
     , linkDecoder
     , listingDecoder
@@ -85,6 +90,7 @@ import File exposing (File)
 import Http
 import Json.Decode as D exposing (Decoder)
 import Json.Encode as E
+import Url
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
 
@@ -608,9 +614,39 @@ type alias Listing =
     { role : String
     , me : String
     , shortcuts : List Shortcut
+
+    -- The records of the page's archived threads, by thread id (an
+    -- archived row draws from its record; an open thread's row has none)
+    , records : List ( Int, Record )
     , threads : List Thread
     , more : Maybe String
     , people : List Someone
+    }
+
+
+{-| A thread a search found: its list row and its record (none: no
+summary kept, or an open thread that never had one), where it matched
+(`matchedIn`: of "question", "title", "summary"), and its title, its
+summary and its matched questions as parts whose odd places are the
+matched words (`Workspace.Found.parts` draws them: never HTML).
+-}
+type alias FoundThread =
+    { thread : Thread
+    , record : Maybe Record
+    , matchedIn : List String
+    , title : List String
+    , summary : Maybe (List String)
+    , questions : List (List String)
+    }
+
+
+{-| A search's answer: its best threads (twenty at most), whether every
+word matched ("all") or any ("any"), and how many threads match in all.
+-}
+type alias Finding =
+    { threads : List FoundThread
+    , matched : String
+    , count : Int
     }
 
 
@@ -932,10 +968,9 @@ fetchThreads config before toMsg =
         toMsg
 
 
-{-| "Show archived": the open threads and the archived ones together, one
+{-| "All threads": the open threads and the archived ones together, one
 list newest activity first (an owner's pins still first), its first page
-or the page after a cursor. (`?archived=1`, the archived ones alone, is
-kept on the server for older pages.)
+or the page after a cursor.
 -}
 fetchAll : Config -> Maybe String -> (Result Api.Error Listing -> msg) -> Cmd msg
 fetchAll config before toMsg =
@@ -952,6 +987,52 @@ fetchAll config before toMsg =
         toMsg
 
 
+{-| The archived threads alone, newest activity first: the first page or
+the page after a cursor.
+-}
+fetchArchived : Config -> Maybe String -> (Result Api.Error Listing -> msg) -> Cmd msg
+fetchArchived config before toMsg =
+    fetchList config
+        ("?archived=1"
+            ++ (case before of
+                    Just cursor ->
+                        "&before=" ++ cursor
+
+                    Nothing ->
+                        ""
+               )
+        )
+        toMsg
+
+
+{-| The threads a search finds, open and archived together, the last
+word as a prefix while it is being typed (the server's rule: none after
+a space).
+-}
+findThreads : Config -> String -> (Result Api.Error Finding -> msg) -> Cmd msg
+findThreads config words toMsg =
+    Api.get config (config.apiBase ++ "/threads?archived=all&prefix=1&q=" ++ Url.percentEncode words) findingDecoder toMsg
+
+
+findingDecoder : Decoder Finding
+findingDecoder =
+    D.map3 Finding
+        (D.field "threads"
+            (D.list
+                (D.map6 FoundThread
+                    threadDecoder
+                    (D.oneOf [ D.field "record" (D.nullable recordDecoder), D.succeed Nothing ])
+                    (D.oneOf [ D.field "matched_in" (D.list D.string), D.succeed [] ])
+                    (D.oneOf [ D.field "title_parts" (D.list D.string), D.map List.singleton (D.field "title" D.string) ])
+                    (D.oneOf [ D.field "summary_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
+                    (D.oneOf [ D.field "matched_questions" (D.list (D.field "parts" (D.list D.string))), D.succeed [] ])
+                )
+            )
+        )
+        (D.oneOf [ D.field "matched" D.string, D.succeed "all" ])
+        (D.oneOf [ D.field "count" D.int, D.succeed 0 ])
+
+
 fetchList : Config -> String -> (Result Api.Error Listing -> msg) -> Cmd msg
 fetchList config query toMsg =
     Api.get config (config.apiBase ++ query) listingDecoder toMsg
@@ -961,10 +1042,20 @@ fetchList config query toMsg =
 -}
 listingDecoder : Decoder Listing
 listingDecoder =
-    D.map6 Listing
+    D.map7 Listing
         (D.field "role" D.string)
         (D.field "me" D.string)
         shortcutsDecoder
+        (D.field "threads"
+            (D.list
+                (D.oneOf
+                    [ D.map2 (\id record -> [ ( id, record ) ]) (D.field "id" D.int) (D.field "record" recordDecoder)
+                    , D.succeed []
+                    ]
+                )
+                |> D.map List.concat
+            )
+        )
         (D.field "threads" (D.list threadDecoder))
         (D.oneOf [ D.field "more" (D.nullable D.string), D.succeed Nothing ])
         peopleDecoder

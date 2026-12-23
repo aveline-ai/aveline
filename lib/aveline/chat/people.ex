@@ -647,6 +647,10 @@ defmodule Aveline.Chat.People do
          {:ok, edit} <- ArchiveRules.parse_edit(body),
          :ok <- edited(Archive.edit(scope, thread.id, edit, {user_id, role_name(role)})) do
       announce_record(scope, thread.id)
+      # The lists that show archived threads draw its row from its record:
+      # they are told as they are when a thread is archived (the lobby's
+      # `archived`, which a page takes any number of times), and read again.
+      announce_archived(scope, thread)
       {:ok, ok([{"record", Wire.record_json(Archive.record(scope, thread.id))}])}
     end
   end

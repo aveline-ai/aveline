@@ -52,7 +52,7 @@ gone =
 -}
 reads : List ( String, Route, Msg )
 reads =
-    [ ( "Chat: the threads", Route.Inbox, GotListing 0 (Ok { role = "owner", me = "u", shortcuts = [], threads = [], more = Just "1", people = [] }) )
+    [ ( "Chat: the threads", Route.Inbox, GotListing 0 (Ok { role = "owner", me = "u", shortcuts = [], records = [], threads = [], more = Just "1", people = [] }) )
     , ( "Chat: the threads, failed", Route.Inbox, GotListing 0 gone )
     , ( "Chat: the # picker's docs", Route.Inbox, GotRefLinks (Ok [ ( "doc", "a", "A" ) ]) )
     , ( "Releases", Route.Releases, GotReleases (Ok { live = { version = Just "1", sha = Nothing, shippedAt = Nothing, buildSha = Nothing, matches = True, unrecorded = False }, releases = [], more = Nothing }) )

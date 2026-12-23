@@ -75,7 +75,7 @@ here : Page.Model
 here =
     Page.init Config.defaults (Route.Thread 7)
         |> Tuple.first
-        |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread 7, thread 8 ], more = Nothing, people = [] }))
+        |> step (GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread 7, thread 8 ], more = Nothing, people = [] }))
         |> step (GotThread 0 (Ok (read 7 True (old [ 1, 2, 3, 4, 5, 6 ]))))
         |> step (scrolled False)
 
@@ -263,7 +263,7 @@ suite =
                             step (heard "message" (message 9 "live")) landed
 
                         listed =
-                            step (GotListing (Since.now live.since) (Ok { role = "owner", me = "sam", shortcuts = [], threads = [ thread 7 ], more = Nothing, people = [] })) live
+                            step (GotListing (Since.now live.since) (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread 7 ], more = Nothing, people = [] })) live
                     in
                     [ row here, row landed, row live, row listed, row (elsewhere live) ]
                         |> Expect.equal [ [ 0 ], [ 2 ], [ 3 ], [ 3 ], [ 3 ] ]

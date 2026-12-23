@@ -39,7 +39,7 @@ thread n title at archived =
 
 listing : List W.Thread -> W.Listing
 listing threads =
-    { role = "owner", me = "ann", shortcuts = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "bo", name = "Bo", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ] }
+    { role = "owner", me = "ann", shortcuts = [], records = [], threads = threads, more = Nothing, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "bo", name = "Bo", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ] }
 
 
 {-| Thread 7 open for Ann, the list holding the open threads, and the
