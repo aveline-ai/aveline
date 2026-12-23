@@ -10,6 +10,8 @@ defmodule AvelineWeb.BodyEndTest do
   """
   use AvelineWeb.ChatCase, async: false
 
+  import AvelineWeb.RawHttp
+
   alias AvelineWeb.BodyLimits
   alias AvelineWeb.Plugs.BodyEnd
 
@@ -21,63 +23,7 @@ defmodule AvelineWeb.BodyEndTest do
     owner = account("own")
     ws = workspace(owner, "end")
     key = deployer(ws)
-    server = start_supervised!({Bandit, plug: AvelineWeb.Endpoint, port: 0, ip: :loopback, startup_log: false})
-    {:ok, {_address, port}} = ThousandIsland.listener_info(server)
-    %{owner: owner, ws: ws, key: key, port: port}
-  end
-
-  # ---------- a client that keeps its connection ----------
-
-  defp open(port) do
-    {:ok, socket} = :gen_tcp.connect(~c"localhost", port, [:binary, active: false, send_timeout: 20_000])
-    socket
-  end
-
-  defp write(socket, method, path, headers, body) do
-    head =
-      ["#{method} #{path} HTTP/1.1\r\nhost: localhost\r\n", for({k, v} <- headers, do: "#{k}: #{v}\r\n"), "\r\n"]
-
-    # A server that stopped reading may refuse the rest: that is the case under test.
-    _ = :gen_tcp.send(socket, [head, body])
-    :ok
-  end
-
-  defp send_post(socket, path, type, body, headers \\ []),
-    do: write(socket, "POST", path, [{"content-type", type}, {"content-length", byte_size(body)} | headers], body)
-
-  # The next answer on the connection, or what became of it, within `ms`.
-  defp answer(socket, ms \\ 8_000), do: heading(socket, "", System.monotonic_time(:millisecond) + ms)
-
-  defp heading(socket, got, deadline) do
-    case :binary.split(got, "\r\n\r\n") do
-      [head, rest] ->
-        ["HTTP/1.1 " <> status | lines] = String.split(head, "\r\n")
-
-        headers =
-          Map.new(lines, fn line ->
-            [k, v] = String.split(line, ": ", parts: 2)
-            {String.downcase(k), v}
-          end)
-
-        length = String.to_integer(Map.get(headers, "content-length", "0"))
-        {String.to_integer(binary_part(status, 0, 3)), headers, body(socket, rest, length, deadline)}
-
-      [_] ->
-        case :gen_tcp.recv(socket, 0, max(deadline - System.monotonic_time(:millisecond), 0)) do
-          {:ok, more} -> heading(socket, got <> more, deadline)
-          {:error, :timeout} -> :waited
-          {:error, _} -> :closed
-        end
-    end
-  end
-
-  defp body(_socket, got, length, _deadline) when byte_size(got) >= length, do: binary_part(got, 0, length)
-
-  defp body(socket, got, length, deadline) do
-    case :gen_tcp.recv(socket, 0, max(deadline - System.monotonic_time(:millisecond), 0)) do
-      {:ok, more} -> body(socket, got <> more, length, deadline)
-      {:error, _} -> got
-    end
+    %{owner: owner, ws: ws, key: key, port: listen()}
   end
 
   defp code(body), do: Jason.decode!(body)["error"]["code"]
@@ -180,9 +126,16 @@ defmodule AvelineWeb.BodyEndTest do
           {"dense", dense()},
           {"not JSON", "{not json"},
           {"long and not JSON", "{" <> String.duplicate("a", 400_000)},
+          {"long enough to matter and not JSON", "{" <> String.duplicate("a", 60_000)},
           {"not UTF-8", <<"{\"a\":\"", 0xFF, "\"}">>}
         ] do
-      assert refusal(ctx.port, &send_post(&1, "/papi/auth/start", @json, body)) == {400, "bad_request", :closed}, what
+      # Outside a workspace only 64 KB is read: a longer body is told so, whatever is in it.
+      outside =
+        if byte_size(body) > BodyLimits.outside_bytes(),
+          do: {413, "too_large", :closed},
+          else: {400, "bad_request", :closed}
+
+      assert refusal(ctx.port, &send_post(&1, "/papi/auth/start", @json, body)) == outside, what
 
       assert refusal(ctx.port, &send_post(&1, docs, @json, body, bearer(ctx.key))) == {400, "bad_request", :closed},
              what
@@ -235,7 +188,7 @@ defmodule AvelineWeb.BodyEndTest do
     assert {200, headers, _} = answer(socket)
     # Any session cookie the server set (a signed-out reader has a CSRF token of their own).
     cookie = headers |> Map.get("set-cookie", "") |> String.split(";") |> hd()
-    send_post(socket, "/papi/workspaces", @json, long_json(1_000_000), [{"cookie", cookie}])
+    send_post(socket, "/papi/workspaces", @json, long_json(50_000), [{"cookie", cookie}])
     assert {status, _, body} = first = answer(socket)
     assert {status, code(body)} in [{403, "csrf"}, {401, "signed_out"}]
     assert afterwards(socket, first) == :kept
@@ -396,26 +349,48 @@ defmodule AvelineWeb.BodyEndTest do
 
     assert length(routes) > 100
 
-    callers = [{"nobody", []}, {"a session", session(ctx.owner)}, {"an agent", bearer(ctx.key)}]
+    # Made anew for each request: some of these addresses revoke a key, or mint another.
+    callers = [
+      {"nobody", fn -> [] end},
+      {"a session", fn -> session(ctx.owner) end},
+      {"an agent", fn -> bearer(deployer(ctx.ws)) end}
+    ]
 
     bodies = [
       {"small JSON", @json, "{}"},
       {"JSON past every length", @json, long_json(9_000_000)},
       {"a form past every length", @form, form([part("text", String.duplicate("a", 1_100_000))])},
       {"bytes of no kind", "application/octet-stream", :binary.copy(<<0>>, 2_000_000)},
+      {"plain text", "text/plain", "hello"},
+      {"a type that is not one", "no such type", "hello"},
       {"a picture past any length", "image/jpeg", :binary.copy(<<0xFF>>, 2_000_000)}
     ]
 
-    slow =
-      for {method, path} <- routes, {who, headers} <- callers, {what, type, body} <- bodies do
+    answers =
+      for {method, path} <- routes, {who, headers} <- callers, {what, type, body} <- bodies, into: %{} do
         Aveline.Chat.Limiter.reset()
-        {got, took} = timed(ctx.port, method, path, [{"content-type", type} | headers], body)
-        # Answered, or (a body cut off) closed: never left waiting, and never an error of ours.
-        if took >= 1_000 or got == :waited or elem_or(got) == 500,
-          do: "#{method} #{path}, #{who}, #{what}: #{inspect(elem_or(got))} in #{took} ms"
+        {got, took} = timed(ctx.port, method, path, [{"content-type", type} | headers.()], body)
+        {{method, path, who, what}, {elem_or(got), took}}
       end
 
-    assert Enum.reject(slow, &is_nil/1) == []
+    # Answered, or (a body cut off) closed: never left waiting, and never an error of ours.
+    bad =
+      for {{method, path, who, what}, {status, took}} <- answers, took >= 1_000 or status in [:waited, 500] do
+        "#{method} #{path}, #{who}, #{what}: #{inspect(status)} in #{took} ms"
+      end
+
+    assert bad == []
+
+    # And the walk got past the doors: these are answers from inside.
+    status = fn path, who, what -> answers |> Map.fetch!({"POST", path, who, what}) |> elem(0) end
+    assert status.(api(ctx.ws) <> "/docs", "an agent", "small JSON") == 422
+    assert status.(api(ctx.ws) <> "/messages", "an agent", "plain text") == 415
+    assert status.(api(ctx.ws) <> "/approvals", "an agent", "a type that is not one") == 415
+    assert status.(papi(ctx.ws) <> "/docs", "a session", "plain text") == 415
+    # Longer than the door reads, by its own account: told so before its type is looked at.
+    assert status.(papi(ctx.ws) <> "/docs", "a session", "bytes of no kind") == 413
+    assert status.(papi(ctx.ws) <> "/logo", "a session", "plain text") == 415
+    assert status.("/papi/workspaces", "a session", "plain text") == 415
   end
 
   defp elem_or({status, _, _}), do: status

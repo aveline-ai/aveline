@@ -1463,6 +1463,15 @@ message written between that read and the join came on no channel. A
 read never takes a message off the page: one the page already holds,
 newer than the read's newest, stays (two reads can answer out of order).
 
+**A send the server was too busy to read** (`Workspace.Busy`). A message
+with images takes an upload slot, two for an account, and an account's
+own agents take theirs from the same two, so a person's picture can meet
+their agents' uploads (`429 upload_busy`). The message stays drawn as on
+its way and goes again by itself after two seconds (the refusal's
+`retry_after_s`), three times; a fourth refusal is said in place with
+Retry, as any other refusal is at once. Discarded meanwhile, it is not
+sent again.
+
 ## Ports
 
 | port | direction | module |

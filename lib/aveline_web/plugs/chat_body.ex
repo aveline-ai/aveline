@@ -29,6 +29,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
 
   import Plug.Conn
 
+  alias AvelineWeb.BodyClock
   alias AvelineWeb.BodyLimits
   alias AvelineWeb.Plugs.BodyEnd
 
@@ -39,10 +40,10 @@ defmodule AvelineWeb.Plugs.ChatBody do
   def call(conn, _opts) do
     cond do
       conn.private[:chat_files] == true ->
-        parse(conn, parsers())
+        conn |> parse(parsers(), most(conn, BodyLimits.message_file_bytes())) |> read_or_not_json()
 
       conn.private[:chat_files] == :logo ->
-        parse(conn, logo_parsers())
+        conn |> parse(logo_parsers(), most(conn, Aveline.Workspaces.LogoRules.max_body_bytes())) |> read_or_not_json()
 
       form?(conn) ->
         # An upload in `body_params` is no JSON field: refused before
@@ -55,10 +56,10 @@ defmodule AvelineWeb.Plugs.ChatBody do
         conn
 
       conn.private[:chat_files] == :skills ->
-        conn |> parse(skills_parsers()) |> a_json_body()
+        conn |> parse(skills_parsers(), Aveline.Skills.Rules.max_sync_bytes()) |> a_json_body()
 
       true ->
-        conn |> parse(json_only()) |> read_or_not_json()
+        conn |> parse(json_only(), BodyLimits.json_bytes()) |> read_or_not_json()
     end
   end
 
@@ -76,9 +77,11 @@ defmodule AvelineWeb.Plugs.ChatBody do
 
   @parsers Plug.Parsers.init(
              parsers: [
-               {:urlencoded, length: BodyLimits.json_bytes()},
-               {:multipart, length: BodyLimits.field_bytes(), file_length: BodyLimits.message_file_bytes()},
-               {:json, length: BodyLimits.json_bytes()}
+               {:urlencoded, [length: BodyLimits.json_bytes()] ++ BodyLimits.json_read()},
+               {:multipart,
+                [length: BodyLimits.field_bytes(), file_length: BodyLimits.message_file_bytes()] ++
+                  BodyLimits.upload_read()},
+               {:json, [length: BodyLimits.json_bytes()] ++ BodyLimits.json_read()}
              ],
              pass: ["*/*"],
              json_decoder: Jason
@@ -86,17 +89,18 @@ defmodule AvelineWeb.Plugs.ChatBody do
 
   @logo_parsers Plug.Parsers.init(
                   parsers: [
-                    {:urlencoded, length: BodyLimits.json_bytes()},
+                    {:urlencoded, [length: BodyLimits.json_bytes()] ++ BodyLimits.json_read()},
                     {:multipart,
-                     length: BodyLimits.field_bytes(), file_length: Aveline.Workspaces.LogoRules.max_body_bytes()},
-                    {:json, length: BodyLimits.json_bytes()}
+                     [length: BodyLimits.field_bytes(), file_length: Aveline.Workspaces.LogoRules.max_body_bytes()] ++
+                       BodyLimits.upload_read()},
+                    {:json, [length: BodyLimits.json_bytes()] ++ BodyLimits.json_read()}
                   ],
                   pass: ["*/*"],
                   json_decoder: Jason
                 )
 
   @json_only Plug.Parsers.init(
-               parsers: [{:json, length: BodyLimits.json_bytes()}],
+               parsers: [{:json, [length: BodyLimits.json_bytes()] ++ BodyLimits.json_read()}],
                pass: ["*/*"],
                json_decoder: Jason
              )
@@ -104,9 +108,11 @@ defmodule AvelineWeb.Plugs.ChatBody do
   @skills_parsers Plug.Parsers.init(
                     parsers: [
                       {:json,
-                       length: Aveline.Skills.Rules.max_sync_bytes(),
-                       nest_all_json: true,
-                       max_parse_heap_size: AvelineWeb.Plugs.SyncJson.max_heap_words()}
+                       [
+                         length: Aveline.Skills.Rules.max_sync_bytes(),
+                         nest_all_json: true,
+                         max_parse_heap_size: AvelineWeb.Plugs.SyncJson.max_heap_words()
+                       ] ++ BodyLimits.json_read()}
                     ],
                     pass: ["*/*"],
                     json_decoder: {AvelineWeb.Plugs.SyncJson, :decode!, []}
@@ -131,27 +137,94 @@ defmodule AvelineWeb.Plugs.ChatBody do
   defp json_only, do: @json_only
   defp skills_parsers, do: @skills_parsers
 
-  # A body that cannot be read is a 400 (its answer gives the upload slot
-  # back and removes its files, `Workshop.Web.Uploads`). Any other
-  # exception would leave the slot held until the connection closed: it is
-  # given back, and the files removed, before the exception goes on.
-  defp parse(conn, parsers) do
-    Plug.Parsers.call(conn, parsers)
+  @between_parts 64_000
+
+  # The most a body at a door that takes files may be: a multipart's
+  # fields and files, and the lines between its parts (which neither
+  # length counts); JSON's own length otherwise.
+  defp most(conn, files) do
+    if multipart?(conn), do: BodyLimits.field_bytes() + files + @between_parts, else: BodyLimits.json_bytes()
+  end
+
+  defp parse(conn, parsers, most) do
+    slot? = conn.private[:chat_upload_slot] != nil
+    read(conn, parsers, most, if(slot?, do: BodyLimits.upload_floor(), else: BodyLimits.json_floor()))
+  end
+
+  @doc """
+  The connection with its body read by `parsers` (`Plug.Parsers.init/1`'s
+  answer), or refused, halted:
+
+    * a body that says it is longer than `most` is the door's 413 at
+      once, unread;
+    * the rest is read under a clock on the whole of it
+      (`AvelineWeb.BodyClock`: a minute and its declared length at
+      `floor` bytes a second), and one that is too slow, by the piece or
+      over all, is the 408 (`too_slow/1`);
+    * a body that cannot be read is a 400, one longer than it said the
+      413 (`too_large/2`).
+
+  Each answer gives the upload slot back and removes its files
+  (`AvelineWeb.Plugs.ChatUploads`). Any other exception would leave the
+  slot held until the connection closed: it is given back, and the files
+  removed, before the exception goes on.
+  """
+  @with_a_body ~w(POST PUT PATCH DELETE)
+
+  @spec read(Plug.Conn.t(), tuple(), pos_integer(), pos_integer()) :: Plug.Conn.t()
+  def read(conn, parsers, most, floor) do
+    declared = BodyLimits.declared(conn)
+
+    # (A method that carries no body is not read, whatever length it says.)
+    if conn.method in @with_a_body and is_integer(declared) and declared > most,
+      do: too_long(conn),
+      else: read_until(conn, parsers, BodyClock.now() + BodyClock.whole_ms(conn, most, floor))
+  end
+
+  defp read_until(conn, parsers, until) do
+    BodyClock.run(conn, until, &Plug.Parsers.call(&1, parsers))
   rescue
     e in Plug.Parsers.RequestTooLargeError ->
       too_large(conn, e)
 
-    _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
-      unreadable(conn)
+    e in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
+      if too_slow?(e) or late?(until), do: too_slow(conn), else: unreadable(conn)
 
     e ->
-      AvelineWeb.Plugs.ChatUploads.abandon(conn)
-      reraise e, __STACKTRACE__
+      # A read the clock's watch ended fails as a sender that hung up would.
+      if too_slow?(e) or late?(until) do
+        too_slow(conn)
+      else
+        AvelineWeb.Plugs.ChatUploads.abandon(conn)
+        reraise e, __STACKTRACE__
+      end
   catch
     kind, reason ->
       AvelineWeb.Plugs.ChatUploads.abandon(conn)
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
+
+  defp late?(until), do: BodyClock.now() >= until
+
+  @doc """
+  Whether `e` is the server's own error for a body that did not come in
+  the time its reads are given (`AvelineWeb.BodyLimits`).
+  """
+  @spec too_slow?(Exception.t()) :: boolean()
+  def too_slow?(%Bandit.HTTPError{} = e), do: Plug.Exception.status(e) == 408
+  def too_slow?(%BodyClock.TooSlow{}), do: true
+  # A multipart's parser wraps whatever stopped it.
+  def too_slow?(%Plug.Parsers.ParseError{exception: e}), do: too_slow?(e)
+  def too_slow?(_e), do: false
+
+  @doc """
+  The answer to a body that came too slowly, or stopped: the 408 in the
+  API's envelope, halted, and the connection closed (what is left of the
+  body is not waited for). Not the server's own 408, which is an error
+  page and an error in the log for what is only a poor line.
+  """
+  @spec too_slow(Plug.Conn.t()) :: Plug.Conn.t()
+  def too_slow(conn), do: conn |> BodyEnd.partly_read() |> refuse(408, "too_slow", BodyLimits.too_slow())
 
   @doc """
   The answer to a body `Plug.Parsers` would not read (`e`), halted. Plug
@@ -164,6 +237,12 @@ defmodule AvelineWeb.Plugs.ChatBody do
     * a body longer than its door reads: the door's sentence
       (`AvelineWeb.BodyLimits`; a logo's and a sync's own), the rest of
       the body still on its way.
+
+  A body that comes slowly is read a piece at a time, each given its
+  time (`AvelineWeb.BodyLimits.json_read/0`, `upload_read/0`), and the
+  whole has a clock from its declared length (`AvelineWeb.BodyClock`);
+  one that stops, or comes slower than either, is the 408 `too_slow` in
+  the envelope (`too_slow/1`), not the server's own.
 
   Either way the parser raised, and what the connection knew of its own
   reading went with it: `AvelineWeb.Plugs.BodyEnd` is told which, and
@@ -205,6 +284,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
   defp too_long(%Plug.Conn{private: %{chat_files: true}} = conn),
     do: too_long(conn, if(multipart?(conn), do: :message, else: :json))
 
+  defp too_long(%Plug.Conn{private: %{chat_files: :outside}} = conn), do: too_long(conn, :outside)
   defp too_long(conn), do: too_long(conn, :json)
 
   defp too_long(conn, kind), do: refuse(conn, 413, "too_large", BodyLimits.sentence(kind))

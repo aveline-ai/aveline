@@ -84,8 +84,28 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   one that stops coming, one that drips, one that never ends, one
   without its length; a photo too big (read by hand,
   `AvelineWeb.SmallBody`); and every POST, PUT, PATCH and DELETE address
-  in the router, as nobody, a session and an agent, with five bodies:
+  in the router, as nobody, a session and an agent, with seven bodies:
   none keeps its caller waiting a second, and none is answered 500.
+  `test/aveline_web/slow_body_test.exs`: on the same real connection, a
+  doc at 5, 20 and 50 KB a second, a picture of 2 MB at 100 KB a second
+  and one of 150 KB at 6, all read; and senders that stop half way (a
+  doc, a sign-in, a logo, a photo): told so in the envelope after 15
+  seconds, closed, and nothing in the log. One test, all at once: 25 s.
+  Then the clock on the whole (its minute made 3 s): senders that keep
+  every piece alive and are too slow over all, cut with the 408 and the
+  slot given back; and one account with two uploads held and a key it
+  minted refused a third, while another account's upload is answered.
+  A body with no length in chunks of a byte, at five doors: each ended
+  at the clock, no slot left held, nothing logged, and each request
+  reached its 408 (so the watch found the server's socket: the check a
+  Bandit or Thousand Island upgrade must pass); a body that ends as the
+  watch cuts in, swept a millisecond at a time: every answer on a good
+  connection or saying close; over HTTP/2 (curl) the same drip, and a
+  body with its length too slow over all: the 408; a head that declares
+  more than its door reads: refused at once.
+  `test/aveline_web/body_clock_test.exs`: the clock itself, on an
+  adapter of the test's, and a read that never comes back: its process
+  ended at the clock, and the upload slot it held given back.
 - `test/aveline/photos_jpeg_test.exs`, `photos_rules_test.exs`,
   `test/aveline_web/photo_test.exs`, `photo_race_test.exs` and
   `small_body_test.exs`: a person's

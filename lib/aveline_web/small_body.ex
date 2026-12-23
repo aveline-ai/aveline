@@ -14,8 +14,9 @@ defmodule AvelineWeb.SmallBody do
 
   @doc """
   The body, or why not: past `max` bytes, too slow (`whole_ms` gone), cut
-  off, or sent without its length. A piece that takes longer than `piece_ms` ends the request (the
-  server's 408). Either way with the connection as it is after what was
+  off, or sent without its length. A piece that takes longer than
+  `piece_ms` is too slow as well (16 KB in 15 s: about 1 KB a second).
+  Either way with the connection as it is after what was
   read: the answer must go on that one, which knows how much of the body
   is still to come (`AvelineWeb.Plugs.BodyEnd`).
   """
@@ -24,7 +25,9 @@ defmodule AvelineWeb.SmallBody do
           | {:error, :too_big | :too_slow | :cut_off | :no_length, Plug.Conn.t()}
   def read(conn, max, opts \\ []) do
     piece_ms = Keyword.get(opts, :piece_ms, 15_000)
-    until = now() + Keyword.get(opts, :whole_ms, 60_000)
+    # A minute, and the time the most it may be takes at the floor.
+    whole = AvelineWeb.BodyClock.whole_ms(conn, max, AvelineWeb.BodyLimits.json_floor())
+    until = now() + Keyword.get(opts, :whole_ms, whole)
 
     if Plug.Conn.get_req_header(conn, "transfer-encoding") == [],
       do: pieces(conn, max, piece_ms, until, []),
@@ -44,7 +47,12 @@ defmodule AvelineWeb.SmallBody do
     end
   rescue
     # Whoever was sending has gone: nothing here failed.
-    Bandit.TransportError -> {:error, :cut_off, conn}
+    Bandit.TransportError ->
+      {:error, :cut_off, conn}
+
+    # A piece that did not come in its time: the door's own sentence, not the server's 408.
+    e in Bandit.HTTPError ->
+      if Plug.Exception.status(e) == 408, do: {:error, :too_slow, conn}, else: reraise(e, __STACKTRACE__)
   end
 
   defp piece(state, conn, max, piece_ms, until, read) do

@@ -331,6 +331,40 @@ its request is read, in a directory only the server's user can open, and
 is removed when the request ends. A server killed outright (`kill -9`)
 can leave such files there until the machine or container is replaced.
 
+The server takes a body at the pace of whoever sends it. Nothing in
+`fly.toml` or in this guide has the proxy in front hold a request back
+until it is whole (it ends TLS and passes requests on), so a slow sender
+is taken to be the server's to wait for, and it does, a piece at a time
+(docs/api.md, "How slowly a body may come"). Behind a proxy that does
+hold bodies back, they arrive fast and none of this is reached.
+
+What a slow sender can cost, at the worst:
+
+- **signed out**: a body under `/papi` outside a workspace that says it
+  is over 64 KB is refused before any of it is read; one within that,
+  or one that says no length, has 92 seconds at most, so a connection
+  that only drips holds 64 KB for a minute and a half;
+- **uploads**: at most four are read at once on a machine, two for one
+  account, and a key counts as the account that minted it, in whatever
+  workspace: one person with every key they minted holds two, half.
+  Holding all four takes two accounts, each connection sending at about
+  4.4 KB a second or more (a piece in its 15 seconds), 55 minutes a
+  request at most and then again;
+  others' uploads are `429 upload_busy` meanwhile, and messages without
+  images are not held up. A workspace is not counted: its people and its
+  agents upload side by side, two each;
+- **JSON behind a door**: 1.5 MB for 13.5 minutes at most, from someone
+  the door let in.
+
+**Upgrading Bandit or Thousand Island.** The clock ends a read that
+never comes back by shutting the reading side of the server's own
+socket, which it finds inside those libraries' structs
+(`AvelineWeb.BodyClock`). If they move, it falls back to killing the
+request 15 seconds later, and a dripped body is held that much longer.
+`mix test test/aveline_web/slow_body_test.exs` says so ("did not reach
+its refusal"): run it, as the whole suite does, on any upgrade of
+either.
+
 ## Logs
 
     fly logs --app YOUR-APP
