@@ -324,6 +324,13 @@ know a logo's file from a chat image, so that workspace's own members and
 its deployer key can fetch the logo's bytes by file id there (nobody
 outside the workspace can). Remove the logos first if that matters.
 
+## Uploads on their way
+
+An uploaded image is a file in the machine's temporary directory while
+its request is read, in a directory only the server's user can open, and
+is removed when the request ends. A server killed outright (`kill -9`)
+can leave such files there until the machine or container is replaced.
+
 ## Logs
 
     fly logs --app YOUR-APP

@@ -157,10 +157,52 @@ Inside, every id a request names is looked up in this workspace alone:
 another workspace's thread, message, card, file or form is "not there",
 and "not there" is the unknown answer too (`AvelineWeb.Chat.Reply`).
 Bodies are read only past the door (`AvelineWeb.Plugs.Parsers` leaves
-them unread; `AvelineWeb.Plugs.ChatBody` reads them: multipart up to 25
-MB on the doors that take images, JSON alone elsewhere, `415` for a form
-body sent to a JSON door). Pages under `/w/<slug>` do the same with the
-unknown page.
+them unread; `AvelineWeb.Plugs.ChatBody` reads them: multipart on the
+doors that take images, JSON alone elsewhere, `415` for a form body sent
+to a JSON door). Pages under `/w/<slug>` do the same with the unknown
+page.
+
+**How long a body may be** (`AvelineWeb.BodyLimits`; the lengths are
+ours, not the web library's defaults, which change):
+
+| body | read up to | a longer one |
+|---|---|---|
+| JSON, at every door (a workspace's, the agent's, and `/papi` outside a workspace) | 1,500,000 bytes | `413 too_large` "That is too much to send at once: 1.5 MB at most." |
+| a form's fields sent urlencoded, where a door reads them | the same | the same |
+| multipart on a door that takes images: its files | 25,000,000 bytes together (24 MB of images, a message's most, and a margin: a little over 24 MB is still "The images on one message are 24 MB at most.") | `413 too_large` "That is too much to send at once: the images on one message are 24 MB at most, and the rest of it 1 MB." |
+| the same: its fields (every part that is no file) | 1,000,000 bytes together, each part's headers counted in it: a little less of the fields' own words | the same |
+| a logo's multipart: its file | 6,500,000 bytes | `422` "A logo is 6 MB at most." ("A workspace's logo") |
+| the same: anything sent beside the file | 1,000,000 bytes, as above | `413 too_large` "That is too much to send with a logo: send the image alone." (a body that does not say its length, sent in chunks: the logo's sentence) |
+| a sync of the skills | 8,000,000 bytes | `422 sync_too_big` ("Skills") |
+
+Nothing is kept past the length, an upload's slot is given back and its
+files are removed.
+
+JSON within the length can still take more memory to decode than a
+request may (millions of small values; nothing a door accepts looks like
+it): it is read whole and is `400 bad_request` "That is not a request.";
+a sync says its own (`sync_too_big`, "Skills").
+
+**A refusal and the connection** (`AvelineWeb.Plugs.BodyEnd`, HTTP/1).
+Any answer of 400 and over to a request whose body was not read to its
+end (one of the refusals above, a door that turned the caller away, a
+`415`, a `429`, a body that is not what its type says) carries
+`connection: close`, and the server closes the connection after it: a
+client opens another for its next request. Before answering, the server
+reads the rest of the body and throws it away, up to 32 MB and 5
+seconds, whichever comes first, so that a client still sending has
+finished when the answer comes and reads it. A body past that is cut
+there, and so is one that stops coming or comes slower than 64 KB a
+second (16 KB in a quarter of a second): such a client may see the
+connection fail in place of the answer. A body sent without its length
+(`transfer-encoding: chunked`) is not read away at all: the answer goes
+at once, and closes. A refusal of a body that was read (a `422` from a
+rule) keeps the connection. 1.5 MB of JSON holds the longest doc there can be,
+however a client writes it: 100,000 characters, each at most twelve bytes
+when escaped (`\uXXXX\uXXXX`), is 1,200,000, with its title, summary,
+why and questions about 1,245,000. (One request that replaces a whole doc
+of that kind through `edit`, old words and new, is longer: save the doc
+instead.)
 
 Refusals keep the Workshop's codes and sentences: `422
 validation_failed`, `409 answered | withdrawn | closed | named |
@@ -171,7 +213,8 @@ images_unavailable`
 (the last: an instance keeping files in a bucket could not store the
 images just now, docs/deploy.md "File storage"; with `retry_after_s`
 and `retry-after`), `403 deployer_only | builder_only |
-not_your_thread` (an agent, never a stranger), `400 bad_request`. Each
+not_your_thread` (an agent, never a stranger), `400 bad_request`, `413
+too_large` (above). Each
 is a reason in the code, said once by `Aveline.Chat.Refusal`
 (`test/aveline/chat_refusal_test.exs` pins every one, byte for byte).
 
@@ -873,9 +916,9 @@ are `422` "A logo is a PNG, JPEG or WebP image."; too big is `422` "A logo
 is 6 MB at most."; no file "Choose an image to upload."; more than one "A
 workspace has one logo: send one image.". The image is stored as sent
 (nothing is resized or re-encoded). The whole body is read no further
-than 6.5 MB (the image and its multipart wrapping; the chat's doors read
-25 MB): a longer one is the same "A logo is 6 MB at most." and nothing
-of it is kept. A set is an upload as a chat image
+than 6.5 MB of file (the image and a margin; the chat's doors read 25
+MB) and 1 MB of anything else: a longer one is the same "A logo is 6 MB
+at most." and nothing of it is kept. A set is an upload as a chat image
 is: it spends the account's minute of uploads (20) and an upload slot
 before its body is read (`429`); the image door has its own minute (120 a
 minute an account), as has remove (30).
@@ -1162,7 +1205,7 @@ other text the request sent:
 | `422 sync_too_big` | the body is longer than 8,000,000 bytes (refused unread past that) | A sync is 8 MB at most: send fewer changed skills at once. |
 | `422 sync_too_big` | the body is within 8,000,000 bytes and its JSON takes more memory to decode than a sync may (below, "The caps": no body of skills within the caps does) | A sync's JSON takes more memory to read than the server allows: send fewer changed skills at once. |
 | `400 bad_request` | the body is not a JSON object: not JSON, bytes that are not UTF-8, a content type that is not JSON (`text/plain`, `application/octet-stream`, ...) or no content type, no bytes at all, or JSON that is an array, a string, a number, `true`, `false` or `null` | That is not a request. |
-| `415 unsupported_media_type` | a form or multipart body | Send JSON. |
+| `415 unsupported_media_type` | a form or multipart body, or one of a type that is not JSON (`application/octet-stream`, text, an image), at a door that takes JSON | Send JSON. |
 | `429 upload_busy` | two syncs of this key are already being read on this node, or four uploads are (with `retry-after`) | One upload at a time. Try again in a moment. |
 | `429 rate_limited` | more than 30 syncs a minute from one key (with `retry_after_s`) | That's a lot at once. Try again in a minute. |
 | `422 validation_failed` | `commit` missing or not a full lowercase sha | A commit is its full id: 40 or 64 lowercase hex characters. |

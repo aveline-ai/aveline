@@ -26,6 +26,8 @@ defmodule AvelineWeb.Endpoint do
   @spec session_options() :: keyword()
   def session_options, do: @session_options
 
+  # A refusal's unread body: read away, or the connection closed.
+  plug AvelineWeb.Plugs.BodyEnd
   plug AvelineWeb.Plugs.ForceSSL
 
   # The one socket: the session cookie names who it is (connect info).
@@ -51,7 +53,10 @@ defmodule AvelineWeb.Endpoint do
 
   # A workspace's chat bodies are read after its door (AvelineWeb.Plugs.ChatBody).
   plug AvelineWeb.Plugs.Parsers,
-    parsers: [:urlencoded, :json],
+    parsers: [
+      {:urlencoded, length: AvelineWeb.BodyLimits.json_bytes()},
+      {:json, length: AvelineWeb.BodyLimits.json_bytes()}
+    ],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 

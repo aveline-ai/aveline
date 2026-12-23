@@ -5,9 +5,10 @@ defmodule AvelineWeb.Plugs.ChatBody do
   lifted from the Workshop's `Workshop.Web.Body`).
   The doors that take images (a new thread, a message, the agent's message
   and card; their routes carry `private: %{chat_files: true}`) read
-  multipart up to 25 MB (24 MB of images, a message's most, and their
-  words), JSON and forms; a workspace's logo (`chat_files: :logo`) reads
-  the same up to a logo's own length
+  multipart (25 MB of files: 24 MB of images, a message's most, and a
+  margin; 1 MB of fields beside them, the words), JSON and forms (1.5 MB
+  each); a workspace's logo (`chat_files: :logo`) reads the same with a
+  logo's own length of files
   (`Aveline.Workspaces.LogoRules.max_body_bytes/0`), and a longer body is
   the logo's own refusal, said without reading it to its end; a sync of
   the workspace's skills (`chat_files: :skills`) reads JSON alone up to a
@@ -16,20 +17,20 @@ defmodule AvelineWeb.Plugs.ChatBody do
   longer body is the sync's own refusal, unread past that, and anything
   but a JSON object (another content type or none, an empty body, a JSON
   array, string or number) is the 400; every other
-  door reads JSON alone, and a form or multipart body sent to one is a
-  415 before anything decodes it. A body that cannot be read is a 400.
-  All in the API's envelope.
+  door reads JSON alone (1.5 MB), and a form or multipart body sent to
+  one is a 415 before anything decodes it. A body that cannot be read is a
+  400; one longer than its door reads is a 413 `too_large` with the most
+  it reads (`AvelineWeb.BodyLimits`, where every length here is, and
+  why). After either the connection is closed
+  (`AvelineWeb.Plugs.BodyEnd`). All in the API's envelope.
   """
 
   @behaviour Plug
 
   import Plug.Conn
 
-  # A message's images (24 MB at most together) and their words: a margin, no more.
-  @multipart_length 25_000_000
-
-  @spec multipart_length() :: pos_integer()
-  def multipart_length, do: @multipart_length
+  alias AvelineWeb.BodyLimits
+  alias AvelineWeb.Plugs.BodyEnd
 
   @impl true
   def init(opts), do: opts
@@ -46,7 +47,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
       form?(conn) ->
         # An upload in `body_params` is no JSON field: refused before
         # anything decodes it.
-        refuse(conn, 415, "unsupported_media_type", "Send JSON.")
+        not_json(conn)
 
       conn.private[:chat_files] == :skills and not match?(%Plug.Conn.Unfetched{}, conn.body_params) ->
         # Already read (a test's connection hands its params over as a
@@ -57,29 +58,48 @@ defmodule AvelineWeb.Plugs.ChatBody do
         conn |> parse(skills_parsers()) |> a_json_body()
 
       true ->
-        parse(conn, json_only())
+        conn |> parse(json_only()) |> read_or_not_json()
     end
   end
 
+  @doc """
+  A body of a type no parser here reads (`application/octet-stream`, an
+  image, text) is passed over unread, its params never set: at a door
+  that takes JSON that is the 415 a form gets, not a controller reading
+  params that are not there.
+  """
+  @spec read_or_not_json(Plug.Conn.t()) :: Plug.Conn.t()
+  def read_or_not_json(%Plug.Conn{halted: false, body_params: %Plug.Conn.Unfetched{}} = conn), do: not_json(conn)
+  def read_or_not_json(conn), do: conn
+
+  defp not_json(conn), do: refuse(conn, 415, "unsupported_media_type", "Send JSON.")
+
   @parsers Plug.Parsers.init(
-             parsers: [:urlencoded, {:multipart, length: @multipart_length, file_length: @multipart_length}, :json],
+             parsers: [
+               {:urlencoded, length: BodyLimits.json_bytes()},
+               {:multipart, length: BodyLimits.field_bytes(), file_length: BodyLimits.message_file_bytes()},
+               {:json, length: BodyLimits.json_bytes()}
+             ],
              pass: ["*/*"],
              json_decoder: Jason
            )
 
   @logo_parsers Plug.Parsers.init(
                   parsers: [
-                    :urlencoded,
+                    {:urlencoded, length: BodyLimits.json_bytes()},
                     {:multipart,
-                     length: Aveline.Workspaces.LogoRules.max_body_bytes(),
-                     file_length: Aveline.Workspaces.LogoRules.max_body_bytes()},
-                    :json
+                     length: BodyLimits.field_bytes(), file_length: Aveline.Workspaces.LogoRules.max_body_bytes()},
+                    {:json, length: BodyLimits.json_bytes()}
                   ],
                   pass: ["*/*"],
                   json_decoder: Jason
                 )
 
-  @json_only Plug.Parsers.init(parsers: [:json], pass: ["*/*"], json_decoder: Jason)
+  @json_only Plug.Parsers.init(
+               parsers: [{:json, length: BodyLimits.json_bytes()}],
+               pass: ["*/*"],
+               json_decoder: Jason
+             )
 
   @skills_parsers Plug.Parsers.init(
                     parsers: [
@@ -122,7 +142,7 @@ defmodule AvelineWeb.Plugs.ChatBody do
       too_large(conn, e)
 
     _ in [Plug.Parsers.ParseError, Plug.Parsers.BadEncodingError] ->
-      refuse(conn, 400, "bad_request", "That is not a request.")
+      unreadable(conn)
 
     e ->
       AvelineWeb.Plugs.ChatUploads.abandon(conn)
@@ -133,26 +153,86 @@ defmodule AvelineWeb.Plugs.ChatBody do
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
-  # Too long to be a logo: said as the logo's door says it.
-  defp too_large(%Plug.Conn{private: %{chat_files: :logo}} = conn, _e) do
-    AvelineWeb.Chat.Reply.refuse(conn, Aveline.Workspaces.LogoRefusal.render({:invalid, :logo, :too_big}))
+  @doc """
+  The answer to a body `Plug.Parsers` would not read (`e`), halted. Plug
+  raises the one error for two things, and says which in its message
+  (test/aveline_web/body_limits_test.exs and skills_test.exs pin that):
+
+    * JSON within the length and too dense to decode in the memory a
+      decode may take (millions of small values): read whole, and not a
+      request (a sync: its own refusal, `AvelineWeb.Plugs.SyncJson`);
+    * a body longer than its door reads: the door's sentence
+      (`AvelineWeb.BodyLimits`; a logo's and a sync's own), the rest of
+      the body still on its way.
+
+  Either way the parser raised, and what the connection knew of its own
+  reading went with it: `AvelineWeb.Plugs.BodyEnd` is told which, and
+  the answer closes the connection.
+  """
+  @spec too_large(Plug.Conn.t(), Plug.Parsers.RequestTooLargeError.t()) :: Plug.Conn.t()
+  def too_large(conn, %Plug.Parsers.RequestTooLargeError{} = e) do
+    if String.contains?(Exception.message(e), "max_parse_heap_size"),
+      do: conn |> BodyEnd.read() |> too_dense(),
+      else: conn |> BodyEnd.partly_read() |> too_long()
   end
 
-  # Too long to be a sync, or within the length and too dense to decode
-  # in the memory a sync's decode may take (`AvelineWeb.Plugs.SyncJson`;
-  # Plug raises the one error for both, and says which in its message:
-  # test/aveline_web/skills_test.exs pins that): said as the sync's door
-  # says each.
-  defp too_large(%Plug.Conn{private: %{chat_files: :skills}} = conn, e) do
-    reason =
-      if String.contains?(Exception.message(e), "max_parse_heap_size"),
-        do: {:invalid, :sync, :too_dense},
-        else: {:invalid, :sync, {:too_big, Aveline.Skills.Rules.max_sync_bytes()}}
+  defp too_dense(%Plug.Conn{private: %{chat_files: :skills}} = conn),
+    do: AvelineWeb.Chat.Reply.refuse(conn, Aveline.Skills.Refusal.render({:invalid, :sync, :too_dense}))
 
+  defp too_dense(conn), do: refuse(conn, 400, "bad_request", "That is not a request.")
+
+  defp too_long(%Plug.Conn{private: %{chat_files: :skills}} = conn) do
+    reason = {:invalid, :sync, {:too_big, Aveline.Skills.Rules.max_sync_bytes()}}
     AvelineWeb.Chat.Reply.refuse(conn, Aveline.Skills.Refusal.render(reason))
   end
 
-  defp too_large(conn, _e), do: refuse(conn, 400, "bad_request", "That is not a request.")
+  # A logo: a body no longer than a logo's file may be was too long in
+  # what it sent beside the file; any other is too long to be a logo,
+  # said as the logo's door says it.
+  defp too_long(%Plug.Conn{private: %{chat_files: :logo}} = conn) do
+    cond do
+      not multipart?(conn) ->
+        too_long(conn, :json)
+
+      declared_length(conn) <= Aveline.Workspaces.LogoRules.max_body_bytes() ->
+        too_long(conn, :logo_fields)
+
+      true ->
+        AvelineWeb.Chat.Reply.refuse(conn, Aveline.Workspaces.LogoRefusal.render({:invalid, :logo, :too_big}))
+    end
+  end
+
+  defp too_long(%Plug.Conn{private: %{chat_files: true}} = conn),
+    do: too_long(conn, if(multipart?(conn), do: :message, else: :json))
+
+  defp too_long(conn), do: too_long(conn, :json)
+
+  defp too_long(conn, kind), do: refuse(conn, 413, "too_large", BodyLimits.sentence(kind))
+
+  @doc """
+  The answer to a body that is not what its type says (JSON that is not
+  JSON, bytes that are not UTF-8, a multipart that is not one): 400,
+  halted. JSON was read to its end to find that out; a multipart's parser
+  stops where it breaks.
+  """
+  @spec unreadable(Plug.Conn.t()) :: Plug.Conn.t()
+  def unreadable(conn) do
+    conn = if multipart?(conn), do: BodyEnd.partly_read(conn), else: BodyEnd.read(conn)
+    refuse(conn, 400, "bad_request", "That is not a request.")
+  end
+
+  defp multipart?(conn),
+    do: Enum.any?(get_req_header(conn, "content-type"), &String.starts_with?(&1, "multipart/"))
+
+  # The length the request says it has; one that says none is taken for long.
+  defp declared_length(conn) do
+    with [value] <- get_req_header(conn, "content-length"),
+         {n, ""} <- Integer.parse(value) do
+      n
+    else
+      _ -> :infinity
+    end
+  end
 
   defp form?(conn) do
     Enum.any?(get_req_header(conn, "content-type"), fn type ->

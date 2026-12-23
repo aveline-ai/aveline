@@ -55,8 +55,8 @@ defmodule Aveline.Chat.Rules do
 
   @doc """
   The most one message's images may weigh together, a person's or the
-  agent's: four at their largest, inside the 25 MB a multipart body may be
-  (`Workshop.Web.Body`).
+  agent's: four at their largest, inside the 25 MB of files a multipart
+  body may hold (`AvelineWeb.BodyLimits`).
   """
   @spec max_message_image_bytes() :: pos_integer()
   def max_message_image_bytes, do: 24_000_000
