@@ -68,7 +68,9 @@ it leaves it easier to find. How to do both well is `aveline guide`
 ("Search first", "Leave it easier to find than you found it"): plain
 text kept in the CLI, the same for every workspace, read once a session
 after the orientation. Its wording lives there and is not repeated
-here. This section is what this instance's doors do, and the rules a
+here. The same text is the `using-aveline` skill for Claude Code, which
+a person adds to a project with `aveline skill install` (an agent runs
+it only when asked: it writes into their repository). This section is what this instance's doors do, and the rules a
 search is under; the other sections point here.
 
 - **Three searches, in this order.** `aveline questions --q "their

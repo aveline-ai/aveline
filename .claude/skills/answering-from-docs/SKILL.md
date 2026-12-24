@@ -25,7 +25,9 @@ changed by a pull request.
 (`aveline questions --q`, `aveline docs --q`, `aveline threads --q
 ... --all`), how to judge a hit from its snippets, when to try again
 with other words, and `--thread T` when the search is for a thread.
-Run it and follow it; it is not repeated here. `docs/agents.md`,
+Run it and follow it; it is not repeated here. The same text is the
+`using-aveline` skill, which a person adds to a project with `aveline
+skill install` (never run it unasked). `docs/agents.md`,
 "Search first", says what each search reads and answers on this
 instance.
 
