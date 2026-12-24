@@ -819,7 +819,13 @@ update ctx msg model =
                 model
 
         Untag ->
-            changed ctx { address | tag = Nothing, q = without [ "tag:" ] address.q } model
+            -- The chip goes with its tag: the focus goes to the box, so the
+            -- keys are still the Desk's.
+            let
+                ( next, cmd, out ) =
+                    changed ctx { address | tag = Nothing, q = without [ "tag:" ] address.q } model
+            in
+            ( next, Cmd.batch [ cmd, ctx.focus box ], out )
 
         SetState word ->
             changed ctx

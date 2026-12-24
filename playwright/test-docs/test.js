@@ -534,9 +534,10 @@ async function filters(browser, width) {
   await page.locator("#av-desk-tag").waitFor({ state: "detached" });
   await until("every doc with the words", async () => (await deskFound()) > 36);
   check(!/[?&]tag=/.test(page.url()), `the chip pressed takes the tag off the search (${await page.locator("#av-desk-count").innerText()})`);
+  await until("the focus in the box, the chip gone", () => page.evaluate(() => document.activeElement.id === "av-desk-q"));
   await page.keyboard.press("Escape");
   await page.waitForSelector("#av-desk", { state: "detached" });
-  check((await chips()) === "decision", "back on Docs the list's own filter is as it was");
+  check((await chips()) === "decision", "the keys are still the Desk's (the focus went to the box), and back on Docs the list's own filter is as it was");
 
   // Clear takes the tag off.
   await page.click("#av-on-clear");
