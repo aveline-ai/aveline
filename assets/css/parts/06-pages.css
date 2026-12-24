@@ -130,8 +130,8 @@
 /* Narrow: the kinds on one line, the two menus sharing the line under it
    (16px, so a phone does not zoom on them). */
 @media (max-width: 1023.98px) {
-  .av-desk-menu { font-size: 16px; height: 36px; order: 2; flex: 1 1 0; }
-  .av-desk-chip { height: 36px; }
+  .av-desk-menu { font-size: 16px; height: 44px; order: 2; flex: 1 1 0; }
+  .av-desk-chip { height: 44px; min-width: 44px; }
   .av-desk-filters::after { content: ""; flex-basis: 100%; order: 1; }
   .av-desk-filters > select:first-of-type { margin-left: 0; }
 }
@@ -209,7 +209,10 @@
 .av-desk-open { flex: none; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: var(--round-md); border: 1px solid var(--border-strong); background: none; font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong); white-space: nowrap; cursor: pointer; }
 .av-desk-open:hover { background: var(--surface-hover); }
 .av-desk-kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; box-sizing: border-box; padding: 0 5px; border-radius: var(--round-sm); border: 1px solid var(--border-strong); font-size: var(--fs-xs); font-weight: 600; line-height: 1; color: var(--fg-muted); background: var(--surface-hover); font-family: inherit; }
-.av-desk-read { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 24px; outline: none; }
+/* Its place is held by the script while a page is drawn above
+   (`workspaceDesk` "hold"), in every browser the same way: the browser's
+   own anchoring is off, so the two never both move it. */
+.av-desk-read { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; padding: 12px 16px 24px; outline: none; }
 .av-desk-read > .av-rows, .av-desk-doc { max-width: var(--av-measure); margin: 0 auto; }
 .av-desk-doc { font-size: var(--fs-md); line-height: 1.6; }
 .av-desk-pane.is-loading .av-desk-read { opacity: 0.6; }
@@ -248,6 +251,9 @@
 .av-desk-recent .av-desk-row { flex: 1; min-width: 0; width: auto; }
 .av-desk-recent .av-desk-x { color: var(--fg-muted); }
 .av-desk-tag { gap: 6px; }
+.av-desk-tags { display: contents; }
+/* The recent search the arrows are on (the caret stays in the box). */
+.av-desk-recent.is-sel { background: var(--av-active); box-shadow: inset 2px 0 0 var(--av-agent); }
 .av-desk-tips { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; flex: 1; min-height: 0; overflow-y: auto; padding: 24px; text-align: center; }
 .av-desk-tips h2 { margin: 0; font-size: var(--fs-xl); font-weight: 700; color: var(--fg-strong); }
 .av-desk-tips > p { margin: 0 0 12px; max-width: 420px; font-size: var(--fs-md); line-height: 1.5; color: var(--av-muted); }
@@ -292,3 +298,12 @@
   .av-find-in { gap: 8px; padding: 0 10px; }
 }
 @media (max-width: 420px) { .av-find-result { display: none; } }
+/* A doc's strip has no stepper, so there is room for which result it is
+   at any width (the key's hint goes where there is no keyboard). */
+.av-find.is-doc .av-find-result { display: inline-flex; flex: none; }
+.av-find.is-doc .av-find-result > .av-find-quiet { display: inline; }
+@media (max-width: 720px) { .av-find.is-doc .av-desk-kbd { display: none; } }
+@media (max-width: 420px) { .av-find.is-doc .av-find-in { gap: 6px; padding: 0 6px; } }
+/* Under 360px the list's head has no room for its own magnifier beside
+   the view's name: the slim bar's is right above it. */
+@media (max-width: 359.98px) { .av-search-door { display: none; } }

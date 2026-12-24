@@ -22,7 +22,7 @@ defmodule Aveline.Search.Rules do
     unfinished. `offset`: how many of the best results to pass over.
     """
     @enforce_keys [:q, :kinds, :which, :from, :prefix]
-    defstruct [:q, :kinds, :which, :from, :prefix, :tag, offset: 0]
+    defstruct [:q, :kinds, :which, :from, :prefix, tags: [], offset: 0]
 
     @type t :: %__MODULE__{
             q: String.t() | nil,
@@ -30,7 +30,7 @@ defmodule Aveline.Search.Rules do
             which: :open | :archived | :all,
             from: String.t() | nil,
             prefix: boolean(),
-            tag: String.t() | nil,
+            tags: [String.t()],
             offset: non_neg_integer()
           }
   end
@@ -62,7 +62,8 @@ defmodule Aveline.Search.Rules do
   `?q=&in=&state=&from=&prefix=` as asked. Among the words, outside
   quotes, a form says the same as a parameter and wins over it:
   `in:docs`, `in:threads`, `in:all`; `is:open`, `is:archived`, `is:all`;
-  `from:NAME`; `tag:TAG` (or `tag=`), one tag: the docs that carry it,
+  `from:NAME`; `tag:TAG`, once for each tag (or `tag=a,b`, as the docs'
+  list takes it): the docs the tags filter to (`Aveline.Docs.TagFilter`),
   and so docs alone, whatever `in` says (a thread has no tags). A form
   with a value it does not know (`is:late`, a tag no tag is written as) is left
   among the words. With no parameter and no form: everything, open and
@@ -86,15 +87,15 @@ defmodule Aveline.Search.Rules do
   end
 
   defp asked(q, forms, params, prefix) do
-    tag = forms[:tag] || tag(params["tag"])
+    tags = if(forms[:tags], do: Enum.reverse(forms[:tags]), else: tags(params["tag"]))
 
     %Asked{
       q: q,
-      kinds: if(tag, do: :docs, else: forms[:in] || kinds(params["in"]) || :all),
+      kinds: if(tags != [], do: :docs, else: forms[:in] || kinds(params["in"]) || :all),
       which: forms[:is] || which(params["state"]) || :all,
       from: forms[:from] || from(params["from"]),
       prefix: q != nil and prefix,
-      tag: tag,
+      tags: tags,
       offset: offset(params["offset"])
     }
   end
@@ -138,6 +139,15 @@ defmodule Aveline.Search.Rules do
 
   defp tag(_), do: nil
 
+  # `tag=a,b`: each a tag as tags are written, each once, as many as a
+  # filter may hold; anything else is no tag at all.
+  defp tags(v) when is_binary(v) do
+    found = v |> String.split(",", trim: true) |> Enum.map(&tag/1) |> Enum.uniq()
+    if Enum.all?(found) and length(found) <= Aveline.Docs.Rules.max_tags(), do: found, else: []
+  end
+
+  defp tags(_), do: []
+
   # The words with the forms taken out, the forms, and whether the last
   # token is a word (a form typed last is not an unfinished word).
   defp forms(q) do
@@ -149,8 +159,14 @@ defmodule Aveline.Search.Rules do
         closes = if rem(quotes, 2) == 1, do: not in_quote, else: in_quote
 
         case if(in_quote or quotes > 0, do: nil, else: form(token)) do
-          nil -> {[token | kept], forms, closes, true}
-          {key, value} -> {kept, Map.put(forms, key, value), closes, false}
+          nil ->
+            {[token | kept], forms, closes, true}
+
+          {:tag, tag} ->
+            {kept, Map.update(forms, :tags, [tag], &if(tag in &1, do: &1, else: [tag | &1])), closes, false}
+
+          {key, value} ->
+            {kept, Map.put(forms, key, value), closes, false}
         end
       end)
 

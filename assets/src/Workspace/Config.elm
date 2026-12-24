@@ -58,6 +58,10 @@ type alias Config =
     , slug : String
     , origin : String
     , reader : Reader
+
+    -- The reader's account id: what is kept on the device for them alone
+    -- is kept under it (the recent searches).
+    , readerId : String
     , deployerName : String
     , sections : List Section
     , ownerName : Maybe String
@@ -142,6 +146,7 @@ defaults =
     , slug = "demo"
     , origin = "http://localhost"
     , reader = { name = "", role = Member }
+    , readerId = ""
     , deployerName = deployerDefault
     , sections = Sections.all
     , ownerName = Nothing

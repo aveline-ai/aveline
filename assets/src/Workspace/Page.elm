@@ -24,6 +24,7 @@ port module Workspace.Page exposing
     , refChoices
     , rows
     , rowsWith
+    , strip
     , subscriptions
     , threadsOf
     , typingWords
@@ -789,7 +790,7 @@ initPlain config at =
     ( model
     , Cmd.batch
         [ W.fetchThreads config Nothing (GotListing (Since.now model.since))
-        , workspaceUnstash (Desk.recentsKey config.slug)
+        , workspaceUnstash (Desk.recentsKey config)
         , R.fetch config Nothing GotReleases
         , fetchOpen model
         , workspaceOpen { topic = config.topicPrefix, thread = Maybe.withDefault 0 selected }
@@ -1227,6 +1228,8 @@ type
     | FindNext
     | FindClose
     | GotFindMatches Int (Result Api.Error SApi.Matches)
+      -- The results of the search a strip read from the address is of.
+    | GotFindResults String (Result Api.Error SApi.Answer)
     | Tick Time.Posix
     | GotZone Time.Zone
     | DraftChanged String
@@ -2840,14 +2843,14 @@ updatePage msg model =
                         ( found, findCmd ) =
                             findDoc slug words next
                     in
-                    ( found, Cmd.batch [ cmds, findCmd ], Go (pathTo model (Route.Docs (Route.DocPage slug))) )
+                    ( found, Cmd.batch [ cmds, findCmd ], Go (foundPath found (Route.Docs (Route.DocPage slug))) )
 
                 Desk.OpenThread id message ->
                     let
                         ( found, findCmd ) =
                             findIn id message next
                     in
-                    ( found, Cmd.batch [ cmds, findCmd ], Go (pathTo model (Route.Thread id)) )
+                    ( found, Cmd.batch [ cmds, findCmd ], Go (foundPath found (Route.Thread id)) )
 
                 -- A thread about the words: they are its first, unless
                 -- the composer already holds something.
@@ -2874,7 +2877,15 @@ updatePage msg model =
                 Just f ->
                     case f.matches of
                         Just held ->
-                            sought ( { model | finding = Just { f | message = Select.step by held.ids f.message } }, Cmd.none, NoOut )
+                            let
+                                to =
+                                    Select.step by held.ids f.message
+
+                                stepped =
+                                    { model | finding = Just { f | message = to, back = backAt (Address.Thread f.thread) to f.back } }
+                            in
+                            -- The address says which match: a reload is at it.
+                            sought ( stepped, Cmd.none, Replace (foundPath stepped (Route.Thread f.thread)) )
 
                         Nothing ->
                             ( model, Cmd.none, NoOut )
@@ -2901,14 +2912,14 @@ updatePage msg model =
                                 ( found, findCmd ) =
                                     findIn id (List.head row.messages) model
                             in
-                            ( found, findCmd, Go (pathTo model (Route.Thread id)) )
+                            ( found, findCmd, Go (foundPath found (Route.Thread id)) )
 
                         Address.Doc slug ->
                             let
                                 ( found, findCmd ) =
                                     findDoc slug (List.filter (\w -> not (String.contains ":" w)) words) model
                             in
-                            ( found, findCmd, Go (pathTo model (Route.Docs (Route.DocPage slug))) )
+                            ( found, findCmd, Go (foundPath found (Route.Docs (Route.DocPage slug))) )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -2916,8 +2927,52 @@ updatePage msg model =
         FindClose ->
             ( { model | finding = Nothing, docFinding = Nothing }
             , Cmd.batch [ unmark, workspaceFind { root = docRoot, words = [], message = Nothing, n = 0, row = Nothing } ]
-            , NoOut
+            , -- The address no longer carries the search.
+              if model.finding /= Nothing || model.docFinding /= Nothing then
+                Replace (pathTo model model.at)
+
+              else
+                NoOut
             )
+
+        GotFindResults back result ->
+            case result of
+                Ok got ->
+                    let
+                        resultRows =
+                            SApi.rows got.hits
+
+                        same f =
+                            f.back == back && f.results == []
+                    in
+                    ( { model
+                        | finding =
+                            model.finding
+                                |> Maybe.map
+                                    (\f ->
+                                        if same f then
+                                            { f | results = resultRows }
+
+                                        else
+                                            f
+                                    )
+                        , docFinding =
+                            model.docFinding
+                                |> Maybe.map
+                                    (\f ->
+                                        if same f then
+                                            { f | results = resultRows }
+
+                                        else
+                                            f
+                                    )
+                      }
+                    , Cmd.none
+                    , NoOut
+                    )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
 
         GotFindMatches thread result ->
             case ( model.finding, result ) of
@@ -4347,7 +4402,7 @@ incoming value model =
                     payload
             of
                 Ok stashed ->
-                    if stashed.key == Desk.recentsKey model.config.slug then
+                    if stashed.key == Desk.recentsKey model.config then
                         ( { model | desk = Desk.recents stashed.value model.desk }, Cmd.none, NoOut )
 
                     else
@@ -6879,17 +6934,29 @@ findIn thread message model =
         read =
             desk.answer |> Maybe.map (.answer >> .read)
 
-        q =
-            read |> Maybe.map .q |> Maybe.withDefault desk.address.q
+        -- The Desk's search while it is up; from a strip (the next result,
+        -- with the Desk long gone or never opened in this visit), the
+        -- strip's own.
+        search =
+            case ( desk.on, model.finding, model.docFinding ) of
+                ( False, Just f, _ ) ->
+                    { back = f.back, q = f.q, from = f.from, results = f.results }
 
-        from =
-            read |> Maybe.andThen .from |> Maybe.map .written
+                ( False, Nothing, Just f ) ->
+                    { back = f.back, q = f.q, from = (Address.fromQuery f.back).from, results = f.results }
+
+                _ ->
+                    { back = Address.toQuery desk.address
+                    , q = read |> Maybe.map .q |> Maybe.withDefault desk.address.q
+                    , from = read |> Maybe.andThen .from |> Maybe.map .written
+                    , results = desk.answer |> Maybe.map (.answer >> .hits >> SApi.rows) |> Maybe.withDefault []
+                    }
 
         held =
             desk.matches
                 |> Maybe.andThen
                     (\m ->
-                        if m.thread == thread then
+                        if desk.on && m.thread == thread then
                             Just m.matches
 
                         else
@@ -6901,21 +6968,123 @@ findIn thread message model =
             Just
                 { thread = thread
                 , message = message
-                , back = Address.toQuery desk.address
-                , q = q
-                , from = from
+                , back = backAt (Address.Thread thread) message search.back
+                , q = search.q
+                , from = search.from
                 , matches = held
-                , results = desk.answer |> Maybe.map (.answer >> .hits >> SApi.rows) |> Maybe.withDefault []
+                , results = search.results
                 , shown = Nothing
                 , n = 0
                 }
       }
     , if held == Nothing then
-        SApi.matches model.config thread { q = q, from = from, prefix = Maybe.map (.answer >> .matched) desk.answer /= Just "near" } (GotFindMatches thread)
+        SApi.matches model.config thread { q = search.q, from = search.from, prefix = Maybe.map (.answer >> .matched) desk.answer /= Just "near" } (GotFindMatches thread)
 
       else
         Cmd.none
     )
+
+
+{-| A search's address with another result picked in it.
+-}
+backAt : Address.Pick -> Maybe Int -> String -> String
+backAt pick message back =
+    let
+        address =
+            Address.fromQuery back
+    in
+    Address.toQuery { address | pick = Just pick, message = message, reading = False }
+
+
+{-| A thread's or a doc's address with the search its strip is of, so a
+reload keeps the strip (`Route.found`).
+-}
+foundPath : Model -> Route.Route -> String
+foundPath model route =
+    Route.withFound
+        (case ( route, model.finding, model.docFinding ) of
+            ( Route.Thread _, Just f, _ ) ->
+                f.back
+
+            ( Route.Docs _, _, Just f ) ->
+                f.back
+
+            _ ->
+                ""
+        )
+        (pathTo model route)
+
+
+{-| The address carries the search a thread or a doc was opened from
+(`?found=`): its strip is shown. One this page already holds (it wrote
+the address itself) is left as it is; else (a reload, a link, Back) it
+is read again: the thread's matches, and the search's results for
+"Result i of n" and the next one.
+-}
+strip : Maybe String -> Model -> ( Model, Cmd Msg )
+strip carried model =
+    case ( carried, model.at ) of
+        ( Just back, Route.Thread id ) ->
+            if Maybe.map .thread model.finding == Just id then
+                ( model, Cmd.none )
+
+            else
+                let
+                    address =
+                        Address.fromQuery back
+
+                    ( sought_, seekCmd ) =
+                        seek
+                            { model
+                                | finding =
+                                    Just
+                                        { thread = id
+                                        , message = address.message
+                                        , back = back
+                                        , q = address.q
+                                        , from = address.from
+                                        , matches = Nothing
+                                        , results = []
+                                        , shown = Nothing
+                                        , n = 0
+                                        }
+                            }
+                in
+                ( sought_
+                , Cmd.batch
+                    [ seekCmd
+                    , SApi.matches model.config id { q = address.q, from = address.from, prefix = not address.exact } (GotFindMatches id)
+                    , SApi.search model.config address (GotFindResults back)
+                    ]
+                )
+
+        ( Just back, Route.Docs (Route.DocPage slug) ) ->
+            if Maybe.map .slug model.docFinding == Just slug then
+                ( model, Cmd.none )
+
+            else
+                let
+                    address =
+                        Address.fromQuery back
+
+                    words =
+                        address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
+
+                    desk =
+                        model.desk
+
+                    n =
+                        desk.finds + 1
+                in
+                ( { model | docFinding = Just { slug = slug, back = back, q = address.q, words = words, results = [], n = n }, desk = { desk | finds = n } }
+                , Cmd.batch
+                    [ workspaceFind { root = docRoot, words = words, message = Nothing, n = n, row = Nothing }
+                    , SApi.search model.config address (GotFindResults back)
+                    ]
+                )
+
+        _ ->
+            ( model, Cmd.none )
 
 
 {-| The Desk's result after this one, if any.
@@ -6982,7 +7151,7 @@ findDoc slug words model =
                 from
     in
     ( { model
-        | docFinding = Just { slug = slug, back = search.back, q = search.q, words = words, results = search.results, n = n }
+        | docFinding = Just { slug = slug, back = backAt (Address.Doc slug) Nothing search.back, q = search.q, words = words, results = search.results, n = n }
         , desk = { desk | finds = n }
       }
     , workspaceFind { root = docRoot, words = words, message = Nothing, n = n, row = Nothing }
@@ -7008,7 +7177,7 @@ docFindView model =
                             |> List.head
                             |> Maybe.map (\( i, _ ) -> ( i + 1, List.length f.results ))
                 in
-                Html.div [ class "av-find", id "av-find", A.attribute "role" "search", A.attribute "aria-label" "The search this doc was opened from" ]
+                Html.div [ class "av-find is-doc", id "av-find", A.attribute "role" "search", A.attribute "aria-label" "The search this doc was opened from" ]
                     [ Html.div [ class "av-find-in" ]
                         [ Html.a [ class "av-find-link", id "av-find-back", A.href (pathTo model (Route.Search f.back)) ]
                             [ Icon.icon "chevron-left" Icon.S12, Html.text "Search" ]
@@ -7839,6 +8008,7 @@ searchLineView model run =
                             [ class "av-search-line-btn"
                             , classList [ ( "is-none", run.first.found <= 0 ) ]
                             , A.href href
+                            , id ("av-search-line-" ++ String.fromInt run.first.id)
                             , A.attribute "aria-label" said
                             , A.attribute "data-tip" ("Open in Search: as it is now, not as it was at " ++ when run.first)
                             , A.attribute "data-search-event" (String.fromInt run.first.id)
@@ -7917,6 +8087,14 @@ searchLineView model run =
 
                                             "ArrowUp" ->
                                                 go -1
+
+                                            -- Home and End are the list's too (left to the
+                                            -- browser they scroll the thread under it).
+                                            "Home" ->
+                                                D.succeed ( SearchStep run.first.id, True )
+
+                                            "End" ->
+                                                D.succeed ( SearchStep (SearchLines.all run |> List.reverse |> List.head |> Maybe.map .id |> Maybe.withDefault run.first.id), True )
 
                                             "Enter" ->
                                                 -- On the list itself Enter goes to its first row;

@@ -130,6 +130,15 @@ type alias Model =
     , banner : Banner
     , recent : List String
 
+    -- The recent search the arrows are on, with the box empty (Down from
+    -- the box, Enter searches it).
+    , recentAt : Maybe Int
+
+    -- The reader's own last search, set aside while the Desk shows an
+    -- agent's (opened from its line): it is the last search again once
+    -- the Desk is left.
+    , before : Maybe Address
+
     -- The second step (under 1024px: the pane is up, `address.reading`)
     -- was entered in this visit, with a history entry of its own.
     , pushed : Bool
@@ -166,7 +175,9 @@ type Msg
     | GotPage Bool Int Int (Result Http.Error W.ThreadPage)
     | Forget String
     | ForgetAll
-    | Untag
+      -- A key that is not the Desk's: left and right are the caret's again.
+    | Unstep
+    | Untag String
     | StepMatch Int
     | Open
     | Unread
@@ -221,6 +232,8 @@ init =
     , brought = Nothing
     , banner = NoBanner
     , recent = []
+    , recentAt = Nothing
+    , before = Nothing
     , pushed = False
     , moreAsked = False
     , paneMore = Nothing
@@ -315,11 +328,11 @@ arrive ctx query model =
                 Address.fromQuery query
 
             address =
-                if query == "" || (named.kinds == kept.kinds && named.tag == kept.tag) then
+                if query == "" || (named.kinds == kept.kinds && named.tags == kept.tags) then
                     { kept | reading = False }
 
                 else
-                    { kept | kinds = named.kinds, tag = named.tag, pick = Nothing, message = Nothing, agentSearch = Nothing, reading = False }
+                    { kept | kinds = named.kinds, tags = named.tags, pick = Nothing, message = Nothing, agentSearch = Nothing, reading = False }
 
             next =
                 { up | address = address, wrote = Address.toQuery address, pushed = False }
@@ -335,16 +348,42 @@ arrive ctx query model =
 
     else
         let
-            address =
+            named =
                 Address.fromQuery query
 
             same =
-                Address.sameSearch address model.address
+                Address.sameSearch named model.address
+
+            -- Back from the second step (under 1024px, the entry it
+            -- pushed): the results, with the row just read still the one
+            -- selected, not the one that was selected before it.
+            unread =
+                up.pushed && model.address.reading && not named.reading && same
+
+            address =
+                if unread then
+                    { named | pick = model.address.pick, message = model.address.message }
+
+                else
+                    named
 
             next =
                 { up
                     | address = address
-                    , wrote = query
+                    , wrote = Address.toQuery address
+                    , recentAt = Nothing
+
+                    -- An agent's search is shown: the reader's own last one
+                    -- is set aside, to be the last search again.
+                    , before =
+                        if address.agentSearch == Nothing then
+                            Nothing
+
+                        else if model.address.agentSearch == Nothing then
+                            Just model.address
+
+                        else
+                            model.before
                     , waiting = []
                     , stepping = False
                     , pushed = up.pushed && address.reading
@@ -385,7 +424,11 @@ arrive ctx query model =
             , cmd
             , bannerCmd
             ]
-        , None
+        , if unread then
+            Replace bannered.wrote
+
+          else
+            None
         )
 
 
@@ -393,7 +436,30 @@ arrive ctx query model =
 -}
 leave : Context -> Model -> ( Model, Cmd Msg )
 leave ctx model =
-    remember ctx { model | on = False, waiting = [] }
+    if model.address.agentSearch /= Nothing then
+        -- An agent's search, opened from its line: it is not the reader's
+        -- own. Nothing of it is kept: not among the recent searches, not
+        -- as the last search the Desk opens with.
+        ( { model
+            | on = False
+            , waiting = []
+            , address = model.before |> Maybe.withDefault Address.empty |> (\a -> { a | reading = False })
+            , before = Nothing
+            , wrote = ""
+            , answer = Nothing
+            , asked = Nothing
+            , pane = Nothing
+            , paneAsked = Nothing
+            , matches = Nothing
+            , banner = NoBanner
+            , settled = ""
+            , trouble = Fine
+          }
+        , Cmd.none
+        )
+
+    else
+        remember ctx { model | on = False, waiting = [] }
 
 
 {-| The words searched are the newest of the recent searches (the last
@@ -408,7 +474,7 @@ remember ctx model =
         recent =
             List.take 8 (q :: List.filter (\r -> r /= q) model.recent)
     in
-    if q == "" || recent == model.recent then
+    if q == "" || recent == model.recent || model.address.agentSearch /= Nothing then
         ( model, Cmd.none )
 
     else
@@ -418,7 +484,7 @@ remember ctx model =
 keepRecent : Context -> List String -> Cmd Msg
 keepRecent ctx recent =
     ctx.keep
-        { key = recentsKey ctx.config.slug
+        { key = recentsKey ctx.config
         , value =
             if recent == [] then
                 ""
@@ -428,11 +494,13 @@ keepRecent ctx recent =
         }
 
 
-{-| Where a workspace's recent searches are kept on the device.
+{-| Where a person's recent searches in a workspace are kept on the
+device: theirs alone (another person signed in on the same browser has
+their own), and gone when they log out (`Device.forget`).
 -}
-recentsKey : String -> String
-recentsKey slug =
-    "av-searches-" ++ slug ++ "-0"
+recentsKey : { a | slug : String, readerId : String } -> String
+recentsKey config =
+    "av-searches-" ++ config.slug ++ "-" ++ config.readerId ++ "-0"
 
 
 {-| The recent searches as the device kept them (text that is not a
@@ -729,6 +797,7 @@ update ctx msg model =
                         , banner = NoBanner
                         , typed = model.typed + 1
                         , stepping = False
+                        , recentAt = Nothing
                         , cut = String.length all > 200
                     }
             in
@@ -823,21 +892,21 @@ update ctx msg model =
                 { address
                     | kinds = kinds
                     , q = without [ "in:", "tag:" ] address.q
-                    , tag =
-                        if kinds == Docs && address.tag /= Nothing && (Address.typed address.q).tag == Nothing then
-                            address.tag
+                    , tags =
+                        if kinds == Docs && (Address.typed address.q).tags == [] then
+                            address.tags
 
                         else
-                            Nothing
+                            []
                 }
                 model
 
-        Untag ->
+        Untag tag ->
             -- The chip goes with its tag: the focus goes to the box, so the
             -- keys are still the Desk's.
             let
                 ( next, cmd, out ) =
-                    changed ctx { address | tag = Nothing, q = without [ "tag:" ] address.q } model
+                    changed ctx { address | tags = List.filter ((/=) tag) address.tags, q = without [ "tag:" ] address.q } model
             in
             ( next, Cmd.batch [ cmd, ctx.focus box ], out )
 
@@ -917,7 +986,20 @@ update ctx msg model =
         Key press ->
             if not (fresh model) then
                 if Address.isEmpty address then
-                    ( model, Cmd.none, None )
+                    -- No words: the arrows go through the recent searches,
+                    -- and Enter searches the one they are on.
+                    case ( press, model.recentAt |> Maybe.andThen (\i -> List.drop i model.recent |> List.head) ) of
+                        ( Enter, Just words ) ->
+                            update ctx (Recent words) model
+
+                        ( Down, _ ) ->
+                            ( { model | recentAt = Select.among (List.length model.recent) 1 model.recentAt }, Cmd.none, None )
+
+                        ( Up, _ ) ->
+                            ( { model | recentAt = Select.among (List.length model.recent) -1 model.recentAt }, Cmd.none, None )
+
+                        _ ->
+                            ( model, Cmd.none, None )
 
                 else
                     ( { model | waiting = Select.queue press model.waiting }, Cmd.none, None )
@@ -1118,7 +1200,7 @@ update ctx msg model =
                 recent =
                     List.filter (\r -> r /= words) model.recent
             in
-            ( { model | recent = recent }, keepRecent ctx recent, None )
+            ( { model | recent = recent, recentAt = Nothing }, keepRecent ctx recent, None )
 
         ForgetAll ->
             ( { model | recent = [] }, Cmd.batch [ keepRecent ctx [], ctx.focus box ], None )
@@ -1146,7 +1228,10 @@ update ctx msg model =
                 ( next, cmd, out ) =
                     changed ctx { address | q = words, pick = Nothing, message = Nothing, exact = False } model
             in
-            ( next, Cmd.batch [ cmd, ctx.focus box ], out )
+            ( { next | recentAt = Nothing }, Cmd.batch [ cmd, ctx.focus box ], out )
+
+        Unstep ->
+            ( { model | stepping = False }, Cmd.none, None )
 
         Start ->
             let
@@ -1226,17 +1311,29 @@ update ctx msg model =
                     ( model, Cmd.none, None )
 
         GotBanner want result ->
+            let
+                -- A plain search: no banner, and the address no longer
+                -- names an agent's search.
+                plain =
+                    said ( { model | banner = NoBanner, address = { address | agentSearch = Nothing }, before = Nothing }, Cmd.none )
+            in
             if model.banner /= BannerAsked want then
                 ( model, Cmd.none, None )
 
             else
                 case result of
                     Ok search ->
-                        ( { model | banner = Banner search }, Cmd.none, None )
+                        if Api.sameAsked search address then
+                            ( { model | banner = Banner search }, Cmd.none, None )
+
+                        else
+                            -- The address's words are not the agent's search:
+                            -- the banner would say what was never searched.
+                            plain
 
                     -- An id that names nothing: the plain search.
                     Err _ ->
-                        ( { model | banner = NoBanner }, Cmd.none, None )
+                        plain
 
 
 {-| The rows shown are the typed search's own: the selection is settled
@@ -1422,7 +1519,7 @@ view v model =
             [ class "av-desk"
             , id "av-desk"
             , classList [ ( "is-reading", model.address.reading && model.address.pick /= Nothing ) ]
-            , E.preventDefaultOn "keydown" (D.map (\m -> ( v.toMsg m, True )) (keys model))
+            , E.preventDefaultOn "keydown" (D.map (\( m, mine ) -> ( v.toMsg m, mine )) (keys model))
             ]
             [ Html.div [ class "av-desk-col" ]
                 [ Html.map v.toMsg (topView v model)
@@ -1436,7 +1533,7 @@ view v model =
 
 {-| The Desk's keys (`Select.key`), and Escape.
 -}
-keys : Model -> D.Decoder Msg
+keys : Model -> D.Decoder ( Msg, Bool )
 keys model =
     D.map6
         (\name on atEnd composing held alt ->
@@ -1490,10 +1587,16 @@ keys model =
             (\found ->
                 case found of
                     Just msg ->
-                        D.succeed msg
+                        D.succeed ( msg, True )
 
                     Nothing ->
-                        D.fail "not the Desk's"
+                        -- Not the Desk's: the key does what it does (Home, a
+                        -- letter), and left and right are the caret's again.
+                        if model.stepping then
+                            D.succeed ( Unstep, False )
+
+                        else
+                            D.fail "not the Desk's"
             )
 
 
@@ -1592,15 +1695,16 @@ topView v model =
             [ chip All "All"
             , chip Threads "Threads"
             , chip Docs "Docs"
-            , case a.tag of
-                Just tag ->
-                    -- The Docs page's tag filter, carried here: one tap
-                    -- takes it off.
-                    Html.button [ A.type_ "button", class "av-desk-chip is-on av-desk-tag", id "av-desk-tag", A.attribute "aria-label" ("Tagged " ++ tag ++ ": remove the tag"), E.onClick Untag ]
-                        [ Icon.icon "tag" Icon.S12, Html.text tag, Icon.icon "x-mark" Icon.S12 ]
-
-                Nothing ->
-                    Html.text ""
+            , -- The Docs page's tag filter, carried here: each tag a chip
+              -- that one tap takes off.
+              Html.span [ class "av-desk-tags" ]
+                (List.map
+                    (\tag ->
+                        Html.button [ A.type_ "button", class "av-desk-chip is-on av-desk-tag", id ("av-desk-tag-" ++ tag), A.attribute "aria-label" ("Tagged " ++ tag ++ ": remove the tag"), E.onClick (Untag tag) ]
+                            [ Icon.icon "tag" Icon.S12, Html.text tag, Icon.icon "x-mark" Icon.S12 ]
+                    )
+                    a.tags
+                )
             , if searched == Docs then
                 Html.text ""
 
@@ -1786,6 +1890,16 @@ noticeView model =
 
                                         Nothing ->
                                             []
+                                   )
+                                ++ (case answer.read.noTags of
+                                        [] ->
+                                            []
+
+                                        [ tag ] ->
+                                            [ Html.p [ class "av-desk-note", id "av-desk-notag" ] [ Html.text ("No tag here is called “" ++ tag ++ "”.") ] ]
+
+                                        tags ->
+                                            [ Html.p [ class "av-desk-note", id "av-desk-notag" ] [ Html.text ("No tags here are called " ++ String.join ", " (List.map (\t -> "“" ++ t ++ "”") tags) ++ ".") ] ]
                                    )
                                 ++ (if model.address.exact && typed /= "" then
                                         [ Html.p [ class "av-desk-note", id "av-desk-exactly" ] [ Html.text "The words exactly as typed." ] ]
@@ -2072,7 +2186,7 @@ startView v model =
                 ]
                 :: List.indexedMap
                     (\i words ->
-                        Html.div [ class "av-desk-recent" ]
+                        Html.div [ class "av-desk-recent", classList [ ( "is-sel", model.recentAt == Just i ) ] ]
                             [ Html.button [ A.type_ "button", class "av-desk-row", id ("av-desk-recent-" ++ String.fromInt i), E.onClick (v.toMsg (Recent words)) ]
                                 [ Icon.icon "magnifying-glass" Icon.S16, Html.span [ class "av-desk-row-name is-plain" ] [ Html.text words ] ]
                             , Html.button

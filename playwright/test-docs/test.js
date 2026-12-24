@@ -604,16 +604,20 @@ async function filters(browser, width) {
   // A search inside the filter: the Search Desk, opened from here, is
   // within the tag (a chip there), and one tap takes the tag off.
   await page.click("#av-docs-search");
-  await page.waitForSelector("#av-desk-tag");
-  check((await page.locator("#av-desk-tag").innerText()).trim() === "decision" && (await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true", "the Desk opened from a filtered list carries the tag, as a chip");
+  await page.waitForSelector(".av-desk-tag");
+  check((await page.locator(".av-desk-tag").allInnerTexts()).map((t) => t.trim()).join() === "decision" && (await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true", "the Desk opened from a filtered list carries the tag, as a chip");
   await page.fill("#av-desk-q", "tiles");
   const deskFound = async () => Number(((await page.locator("#av-desk-count").innerText().catch(() => "")).match(/(\d+) results?/) || [])[1] || 0);
   await until("the search inside the tag", async () => (await deskFound()) === 36);
   check(/[?&]tag=decision/.test(page.url()), `a search inside the filter: the docs with the tag alone (${await page.locator("#av-desk-count").innerText()})`);
-  await page.click("#av-desk-tag");
-  await page.locator("#av-desk-tag").waitFor({ state: "detached" });
+  await page.click('[id="av-desk-tag-decision"]');
+  await page.locator(".av-desk-tag").waitFor({ state: "detached" });
   await until("every doc with the words", async () => (await deskFound()) > 36);
   check(!/[?&]tag=/.test(page.url()), `the chip pressed takes the tag off the search (${await page.locator("#av-desk-count").innerText()})`);
+  // Two tags filter the search as they filter the list (12 of the 61 docs).
+  await page.fill("#av-desk-q", "tiles tag:decision tag:status:open");
+  await until("the search inside two tags", async () => (await deskFound()) === 12);
+  check(true, "two tags typed: the docs the list shows with both");
   await until("the focus in the box, the chip gone", () => page.evaluate(() => document.activeElement.id === "av-desk-q"));
   await page.keyboard.press("Escape");
   await page.waitForSelector("#av-desk", { state: "detached" });

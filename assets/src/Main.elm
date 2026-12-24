@@ -29,6 +29,7 @@ import Api.Workspaces as Workspaces
 import Browser
 import Browser.Events
 import Browser.Navigation as Nav
+import Device
 import Html exposing (Html)
 import Html.Attributes exposing (class, id)
 import Json.Decode as D
@@ -93,6 +94,10 @@ type Page
 
 type alias Model =
     { key : Nav.Key
+
+    -- The search the address says a thread or a doc was opened from
+    -- (`?found=`, `Workspace.Route.found`): its strip is the address's.
+    , found : Maybe String
     , session : Session
     , route : Route
     , page : Page
@@ -194,6 +199,7 @@ init raw url key =
             go flags.login
                 (Route.fromUrl url)
                 { key = key
+                , found = WRoute.found url
                 , session = flags.session
                 , route = Route.NotFound
                 , page = NotFoundPage
@@ -264,8 +270,12 @@ enter model loginFlags route =
 
         Route.Workspace slug at ->
             let
+                -- With the strip of the search the address carries.
+                stripped ( chat, cmd ) =
+                    Chat.strip model.found chat |> Tuple.mapSecond (\more -> Cmd.batch [ cmd, more ])
+
                 start place =
-                    Chat.init (workspaceConfig model place) at |> paged slug
+                    Chat.init (workspaceConfig model place) at |> stripped |> paged slug
             in
             case ( session.me, placeOf session slug, model.page ) of
                 ( Nothing, _, _ ) ->
@@ -273,7 +283,7 @@ enter model loginFlags route =
 
                 ( Just _, Just place, WorkspacePage current ) ->
                     if current.slug == slug then
-                        Chat.open at current.chat |> paged slug
+                        Chat.open at current.chat |> stripped |> paged slug
 
                     else
                         start place
@@ -346,6 +356,7 @@ updateApp msg model =
                 (Route.fromUrl url)
                 { model
                     | menu = Nothing
+                    , found = WRoute.found url
                     , photo = photo
                     , bell = Maybe.map (\b -> { b | bell = Bell.close b.bell }) model.bell
                     , chrome = Chrome.update Chrome.Navigated model.chrome |> Tuple.first
@@ -428,7 +439,7 @@ updateApp msg model =
 
         GotLogout (Ok csrf) ->
             settle { model | photoKnown = False, zone = Zone.told Nothing model.zone, session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
-                |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Nav.pushUrl model.key "/" ])
+                |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Device.forget, Nav.pushUrl model.key "/" ])
 
         GotLogout (Err _) ->
             ( model, Cmd.none )
@@ -982,6 +993,7 @@ workspaceConfig model place =
                     Session.Member ->
                         Workspace.Menu.Member
             }
+        , readerId = session.me |> Maybe.andThen .id |> Maybe.withDefault ""
         , deployerName = Workspace.Config.deployerDefault
         , sections = Sections.shipped
         , visit = model.visits

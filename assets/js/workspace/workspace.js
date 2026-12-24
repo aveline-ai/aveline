@@ -513,7 +513,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       return "";
     }
   };
-  const stashOk = (key) => typeof key === "string" && /^av-(form|review|searches)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
+  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-searches-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
@@ -575,6 +575,16 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     deskReturn = el instanceof HTMLElement && el !== document.body && el.id ? { id: el.id, path: location.pathname } : null;
     deskWaiting = { keys: "", until: Date.now() + 1500 };
   };
+  // Asked for by an agent's search in a thread (its line, or a row of
+  // its fold): that link gets the focus back, as a key's does.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const link = e.target instanceof Element && e.target.closest(".av-search-line a[id]");
+      if (link) deskReturn = { id: link.id, path: location.pathname };
+    },
+    true,
+  );
   document.addEventListener(
     "keydown",
     (e) => {
@@ -715,13 +725,28 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     const el = document.getElementById("av-desk-pane");
     if (!el) return;
     if (how === "hold") {
-      const before = { height: el.scrollHeight, top: el.scrollTop };
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const now = document.getElementById("av-desk-pane");
-          if (now === el && Math.abs(now.scrollTop - before.top) < 2) now.scrollTop = before.top + (now.scrollHeight - before.height);
-        }),
-      );
+      // Older messages are about to be drawn above. The place is kept by
+      // a message on screen: where it stands in the pane now is where it
+      // stands after the draw, put right in the same frame (an observer
+      // runs after the page's patch and before the paint), so no frame
+      // shows the pane somewhere else.
+      const box = el.getBoundingClientRect();
+      const first = [...el.querySelectorAll("[data-msg-id]")].find((m) => m.getBoundingClientRect().bottom > box.top);
+      if (!first) return;
+      // By its id, not its element: the page may draw the message again
+      // in another element when rows go in above it.
+      const id = first.dataset.msgId;
+      const was = first.getBoundingClientRect().top - box.top;
+      const height = el.scrollHeight;
+      const seen = new MutationObserver(() => {
+        if (!el.isConnected) return void seen.disconnect();
+        if (el.scrollHeight === height) return;
+        const anchor = el.querySelector(`[data-msg-id="${id}"]`);
+        if (anchor) el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - was;
+        seen.disconnect();
+      });
+      seen.observe(el, { childList: true, subtree: true });
+      setTimeout(() => seen.disconnect(), 3000);
       return;
     }
     const by = { pageup: -0.85, pagedown: 0.85, halfup: -0.5, halfdown: 0.5 }[how];
@@ -734,6 +759,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // The Search Desk's box is drawn with the Desk: asked for in the
       // frame before it is there, it is looked for again the next few.
       if (!el) return void (id === "av-desk-q" && tries > 0 && focus(tries - 1));
+      // A row of an open fold of searches: brought into its list's view,
+      // so the focus the arrows move is always seen.
+      if (id.startsWith("av-search-step-")) {
+        el.focus({ preventScroll: true });
+        return void el.scrollIntoView({ block: "nearest" });
+      }
       el.focus({ preventScroll: true });
       // The Search Desk's box: the last search is in it, selected, so the
       // next key starts a new one and an arrow keeps it.

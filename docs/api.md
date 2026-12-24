@@ -983,17 +983,19 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
 - **Typed forms**, outside quotes, taken out of the words and winning
   over the parameter of the same name: `in:docs`, `in:threads`
   (`in:all`); `is:open`, `is:archived` (`is:all`); `from:mara`,
-  `from:@mara`, `from:agent`; `tag:runbook`. One with a value the
-  search does not know stays a word.
+  `from:@mara`, `from:agent`; `tag:runbook`, once for each tag. One
+  with a value the search does not know stays a word.
 - **Parameters**: `in` (`all`, `threads`, `docs`; default all), `state`
   (`open`, `archived`, `all`; default all; docs are neither),
   `from` (a username in any case; `agent` or `agents` for any agent,
   `deployer` for the deployer). With `from`, only that author's
   messages are searched: no thread by its own words, no doc. A name no
   one here has finds nothing (`read.from.kind: null`), not a 422.
-  `tag` (one tag, as tags are written; anything else is none): the
-  docs that carry it, and so docs alone whatever `in` says, since a
-  thread has no tags (`read.tag`, and `read.in` is `docs`).
+  `tag` (tags as the docs' list takes them, `tag=a,b`; anything else
+  is none; tags typed win): the docs they filter to
+  (`Aveline.Docs.TagFilter`), and so docs alone whatever `in` says,
+  since a thread has no tags (`read.tags`, and `read.in` is `docs`).
+  `read.tags_unknown` lists those the workspace does not have.
   `exact=1`: the words as typed, never their nearest ("A mistyped
   word").
 - **Code words.** A message's words are stored with `. / _ : @ < > &`
@@ -1089,7 +1091,7 @@ two pages can move the rest by one.
 `found_messages` are its best two: the words around the first match
 (240 characters at most, an ellipsis where words are left out), `parts`
 alternating plain and matched, starting plain: text, never HTML.
-`read`: `{q, near, maybe, in, state, tag, from: {written, kind: user | agent
+`read`: `{q, near, maybe, in, state, tags, tags_unknown, from: {written, kind: user | agent
 | null, id, name} | null}`: what was searched after the typed forms
 were taken out; `near` and `maybe` as "A mistyped word" says (each null
 when it does not apply). `from` names a person who holds a role here,

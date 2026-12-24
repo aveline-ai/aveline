@@ -2307,17 +2307,16 @@ searchDoor ctx model =
         [ Icon.icon "magnifying-glass" Icon.S20 ]
 
 
-{-| The Desk's address for the docs, within the list's first tag when it
-is filtered.
+{-| The Desk's address for the docs, within the list's tags when it is
+filtered (all of them: the search filters as the list does).
 -}
 searchQuery : List String -> String
 searchQuery filter =
-    case filter of
-        tag :: _ ->
-            "in=docs&tag=" ++ Url.percentEncode tag
+    if filter == [] then
+        "in=docs"
 
-        [] ->
-            "in=docs"
+    else
+        "in=docs&tag=" ++ Url.percentEncode (String.join "," filter)
 
 
 newDoc : Context -> Html Msg

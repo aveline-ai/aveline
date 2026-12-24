@@ -104,7 +104,16 @@ defmodule Aveline.Search do
            {"offset", asked.offset},
            {"next",
             if(merged.count > asked.offset + length(results) and results != [], do: asked.offset + length(results))},
-           {"read", read_json(q, nearest && near_words(nearest, results), maybe, asked, from, people)}
+           {"read",
+            read_json(
+              q,
+              nearest && near_words(nearest, results),
+              maybe,
+              asked,
+              from,
+              people,
+              tags_unknown(scope, asked.tags)
+            )}
          ])}
       end
     end
@@ -142,7 +151,7 @@ defmodule Aveline.Search do
     none = %{matched: "any", count: 0, found: []}
 
     with {:ok, threads} <-
-           if(from == :nobody or asked.tag != nil,
+           if(from == :nobody or asked.tags != [],
              do: {:ok, none},
              else:
                People.searched(
@@ -162,7 +171,7 @@ defmodule Aveline.Search do
              do: {:ok, none},
              else:
                scope
-               |> Aveline.Docs.Search.run(q, List.wrap(asked.tag),
+               |> Aveline.Docs.Search.run(q, asked.tags,
                  prefix: asked.prefix,
                  order: :together,
                  limit: asked.offset + Rules.results()
@@ -339,14 +348,23 @@ defmodule Aveline.Search do
     object([{"kind", "doc"} | values])
   end
 
-  defp read_json(q, near, maybe, asked, from, people) do
+  # The tags asked for that the workspace does not have.
+  defp tags_unknown(_scope, []), do: []
+
+  defp tags_unknown(scope, tags) do
+    known = Aveline.Docs.Store.Tags.tag_slugs(scope)
+    Enum.reject(tags, &MapSet.member?(known, &1))
+  end
+
+  defp read_json(q, near, maybe, asked, from, people, tags_unknown) do
     object([
       {"q", q},
       {"near", near},
       {"maybe", maybe},
       {"in", Atom.to_string(asked.kinds)},
       {"state", Atom.to_string(asked.which)},
-      {"tag", asked.tag},
+      {"tags", asked.tags},
+      {"tags_unknown", tags_unknown},
       {"from",
        case from do
          nil ->
