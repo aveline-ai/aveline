@@ -1,8 +1,8 @@
 # Vendor notes: using-aveline
 
 Not a Workshop skill and not written here. `SKILL.md` is written by
-the `aveline` CLI (aveline-ai/cli, branch `v2-skill-markdown`, at
-b993a94: skill version 2, the plain Markdown one), by running
+the `aveline` CLI (aveline-ai/cli, branch `v2`, at 1242f5d: skill
+version 2, the plain Markdown one), by running
 `aveline skill install` at this repository's root on 2026-12-24. Its
 text is the CLI's own: the same words as `aveline guide`, assembled
 from one source in the CLI, the same for every project that uses
