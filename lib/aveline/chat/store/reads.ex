@@ -11,6 +11,26 @@ defmodule Aveline.Chat.Store.Reads do
 
   @type scope :: Scope.t()
 
+  @doc """
+  How many of a thread the reader has not read: the texts and cards by
+  others after their mark, as a list row counts them
+  (`Aveline.Chat.Store.Threads`).
+  """
+  @spec unread(scope(), String.t(), integer()) :: non_neg_integer()
+  def unread(scope, user_id, thread_id) do
+    [[n]] =
+      query!(
+        scope,
+        "SELECT count(*) FROM messages m WHERE m.workspace_id = $W AND m.thread_id = $2 " <>
+          "AND m.kind IN ('text', 'approval') AND m.user_id IS DISTINCT FROM $1::text::uuid " <>
+          "AND m.id > coalesce((SELECT r.last_read_message_id FROM reads r WHERE r.workspace_id = $W " <>
+          "AND r.user_id = $1::text::uuid AND r.thread_id = $2), 0)",
+        [user_id, thread_id]
+      ).rows
+
+    n
+  end
+
   @doc "Move the reader's mark in a thread forward to a message id (never back)."
   @spec mark_read(scope(), String.t(), integer(), integer()) :: :ok
   def mark_read(scope, user_id, thread_id, message_id), do: mark_read(scope, user_id, thread_id, message_id, nil)

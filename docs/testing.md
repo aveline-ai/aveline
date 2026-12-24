@@ -565,6 +565,10 @@ line or the fold's row its focus back; Home, End and coming back to an
 open fold; the recent searches by the arrows, under the person's id,
 gone at Log out; `tag:nosuchtag`; on a phone, Back re-selects the row
 read, 44px filters, the list's head at 320, a doc's strip.
+A thread opened at an old match keeps its unread until its end is
+reached; a `found` address with no message or a bad one rings and
+counts the nearest match; a doc's strip read again says the words as
+the search read them.
 `test-docs` holds the search inside a tag filter (the Desk's tag chips,
 and two tags typed).
 

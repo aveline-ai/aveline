@@ -692,13 +692,6 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       const r = target.getBoundingClientRect();
       el.scrollTop += r.top - box.top - Math.max(16, (box.height - r.height) / 2);
       find.brought = true;
-      if (root === "av-log") {
-        // The thread was brought to a message, not to its end: the page is
-        // told where the pane is (it took a thread just opened to be at
-        // its newest, and would go there when looked at again).
-        lastAt = nearBottom(el);
-        send({ type: "scrolled", payload: { at_bottom: lastAt } });
-      }
     } else if (find.first && find.first.startContainer.isConnected) {
       el.scrollTop += find.first.getBoundingClientRect().top - box.top - box.height / 4;
       find.brought = true;
@@ -708,6 +701,14 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (!find.topped) el.scrollTop = 0;
       find.topped = true;
       again();
+    }
+    if (root === "av-log") {
+      // The thread was brought to what was found, not to its end: the page
+      // is told where the pane is. It took a thread just opened to be at
+      // its newest (and would go there when looked at again); one whose
+      // unread it counts under the pane reads them when this is the end.
+      lastAt = nearBottom(el);
+      send({ type: "scrolled", payload: { at_bottom: lastAt } });
     }
   };
   app.ports.workspaceFind?.subscribe(({ root, words, message, n, row }) => {

@@ -112,7 +112,8 @@ async function main() {
     // A thread deep enough that reading up from its end takes pages.
     const deep = await thread("deep-well", "Fathom 0.");
     let fathom = 0;
-    for (let i = 1; i <= 110; i++) fathom = await say(deep, `Fathom ${i}: the rope pays out, and the lead goes down past the old marks.`);
+    const fathoms = [];
+    for (let i = 1; i <= 110; i++) fathoms.push((fathom = await say(deep, `Fathom ${i}: the rope pays out, and the lead goes down past the old marks.`)));
     const profile = await thread("profile-pictures", "Profile pictures are in.");
     await person(profile, "Can I crop mine? It cuts my head off.");
     const drafts = await thread("composer-drafts", "Keep what was typed in a thread.");
@@ -462,6 +463,45 @@ async function main() {
     );
     const moved = Math.max(...frames.seen) - Math.min(...frames.seen);
     check(before0 < 111 && frames.grew && (await drawn()) > before0 && moved <= 2, `the page above is drawn with no frame out of place: the message on screen moved ${moved}px over ${frames.seen.length} frames (${before0} messages, then ${await drawn()})`);
+
+    // A thread opened at an old match is not read: what is unread in it
+    // stays so, counted under the pane, until its end is reached.
+    const unreadOf = async (id) => (await (await page.request.get(`${base}${W}/threads/${id}`)).json()).thread.unread;
+    const unread0 = await unreadOf(deep);
+    await page.goto(`${base}/w/${w.slug}/t/${deep}?found=${encodeURIComponent(`q=fathom&thread=${deep}&m=${fathoms[2]}`)}`);
+    await page.waitForSelector(`#av-log #av-m-${fathoms[2]}.is-found`, { timeout: 20000 });
+    await until("the old match in view", async () => (await inView(page, "av-log")).seen, 15000);
+    await page.waitForSelector(".av-jump.is-on");
+    // lint-ok: an absence: nothing reads the thread while its reader is at the old match.
+    await page.waitForTimeout(800);
+    const under = (await page.locator(".av-jump").innerText()).replace(/\s+/g, " ").trim();
+    check(unread0 > 3 && (await unreadOf(deep)) === unread0 && under.includes(`${unread0} new messages`), `a thread opened at an old match is not read: ${unread0} unread before, ${await unreadOf(deep)} after, and under the pane "${under}"`);
+    await page.evaluate(() => {
+      const log = document.getElementById("av-log");
+      log.scrollTop = log.scrollHeight;
+    });
+    await until("read at its end", async () => (await unreadOf(deep)) === 0);
+    await until("nothing counted under the pane", async () => (await page.locator(".av-jump.is-on").count()) === 0);
+    check(true, "its end reached, it is read");
+
+    // An address with the search and no message, or one that is no match:
+    // the nearest match is ringed and counted, and the address says it.
+    for (const m of ["", "&m=abc", `&m=${fathom}`]) {
+      await page.goto(`${base}/w/${w.slug}/t/${logo}?found=${encodeURIComponent(`q=crop&thread=${logo}${m}`)}`);
+      await page.waitForSelector("#av-log .av-msg.is-found");
+      await until("the match counted", async () => /\d of 4/.test(await page.locator("#av-find-place").innerText().catch(() => "")));
+      await until("the address with the match", async () => /m%3D\d+/.test(page.url()));
+      const ringed = await page.locator("#av-log .av-msg.is-found").getAttribute("id");
+      check(page.url().includes(`m%3D${ringed.replace("av-m-", "")}`) && (await inView(page, "av-log")).seen, `a found address with ${m ? `"${m.slice(1)}"` : "no message"}: the nearest match ringed, counted (${(await page.locator("#av-find-place").innerText()).replace(/\s+/g, " ").trim()}), in the address`);
+    }
+
+    // A doc's strip read again from its address says the words as the
+    // search read them, not as they were typed.
+    await page.goto(`${base}/w/${w.slug}/docs/${doc}?found=${encodeURIComponent(`q=in:docs crop&doc=${doc}`)}`);
+    await page.waitForSelector("#av-find.is-doc");
+    await until("the words as the search read them", async () => (await page.locator("#av-find .av-find-words").innerText()).trim() === "crop");
+    check(true, "a doc's strip read again from its address says the words as the search read them (crop, not in:docs crop)");
+
     await page.goto(`${base}/w/${w.slug}/t/${logo}`);
     await page.waitForSelector("#av-log .av-msg");
     await page.fill("#av-input", "half a thought");

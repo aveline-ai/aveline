@@ -795,6 +795,13 @@ left while its pane glides down to a message just read has the glide end at
 once, on that message: its end, later, would have set the pane under what
 came since (`assets/js/workspace/workspace.js`).
 
+**A thread opened at a message a search found** (the Desk's Enter, a
+`?found=` address) is not at its end, so it is not read
+(`Reading.Sought`): what the reader has not read of it (the page's
+`thread.unread`) is counted under the pane as for one who has scrolled
+up, and read when the end is reached (the pane, brought to the message,
+says where it is: `scrolled`). One with nothing unread opens as before.
+
 The older messages kept are read again after the newest page, a page at a
 time, each put in place as it comes: a card answered meanwhile says so, a
 message that left goes, and what is on the screen does not move
@@ -942,7 +949,12 @@ strip is the address's: the thread opens at
 its `m`, closing the strip takes `found` out, and a page that begins on
 such an address (a reload, Back, a link) reads the strip again
 (`Page.strip`: the thread's matches, and the search's results for
-"Result i of n" and `J`). A doc opens the same way (`<base>/docs/<slug>?found=`): at its first
+"Result i of n" and `J`). Read again, it is as it was first opened: the
+words are those the search's answer says (`read.q`, and for a doc the
+words found in it, so "cropped" is marked for "crop"), and a `found`
+with no `m`, or one that is not a match, settles on the nearest match
+as the Desk does (`Select.settle`), ringed, counted, and written to the
+address. A doc opens the same way (`<base>/docs/<slug>?found=`): at its first
 marked word, its words marked, with the strip (back to the search, the
 words, "Result i of n" at every width, `J`). The message found is ringed whatever it is drawn
 as (a bubble, a card, a handover, the archive card, a quiet line), and a

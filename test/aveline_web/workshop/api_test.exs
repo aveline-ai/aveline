@@ -838,8 +838,17 @@ defmodule AvelineWeb.Workshop.ApiTest do
         |> Enum.find(&(&1["id"] == id))
       end
 
+      # The thread itself says the same count as its row: reading the
+      # page reads nothing.
+      page = fn owner ->
+        (owner |> signed_in() |> get("/papi/workshop/threads/#{id}") |> json_response(200))["thread"]["unread"]
+      end
+
       assert line.(first)["unread"] == 3
       assert line.(second)["unread"] == 3
+      assert page.(first) == 3
+      assert page.(first) == 3
+      assert page.(member) == 2
       assert me(first.id).unread == 1
       assert me(second.id).unread == 1
 
@@ -850,6 +859,8 @@ defmodule AvelineWeb.Workshop.ApiTest do
 
       assert line.(first)["unread"] == 0
       assert line.(second)["unread"] == 3
+      assert page.(first) == 0
+      assert page.(second) == 3
       assert me(first.id).unread == 0
       assert me(second.id).unread == 1
     end

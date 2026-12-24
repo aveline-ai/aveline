@@ -1060,6 +1060,48 @@ suite =
                                     , pageOut Page.FindNext >> Expect.equal (Page.Go "/workspace/docs/pictures?found=q%3Dcrop%26doc%3Dpictures")
                                     ]
                         , \_ -> known |> Page.strip (Just "q=other&thread=7&m=71") |> Tuple.first |> .finding |> Maybe.map .q |> Expect.equal (Just "crop")
+
+                        -- No message in the address, or one that is not a
+                        -- match: the nearest that is, ringed, counted, and
+                        -- in the address.
+                        , \_ ->
+                            [ "q=crop&thread=7", "q=crop&thread=7&m=abc", "q=crop&thread=7&m=9999" ]
+                                |> List.map
+                                    (\back ->
+                                        onThread
+                                            |> Page.strip (Just back)
+                                            |> Tuple.first
+                                            |> Page.update (Page.GotFindMatches 7 (Ok { ids = [ 71, 72 ], words = [ "crop" ] }))
+                                            |> (\( m, _, told ) -> ( m.finding |> Maybe.andThen .message, told ))
+                                    )
+                                |> Expect.equal
+                                    [ ( Just 71, Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D71" )
+                                    , ( Just 71, Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D71" )
+                                    , ( Just 72, Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D72" )
+                                    ]
+                        , \_ ->
+                            onThread
+                                |> Page.strip (Just "q=crop&thread=7")
+                                |> Tuple.first
+                                |> pageStep (Page.GotFindMatches 7 (Ok { ids = [ 71, 72 ], words = [ "crop" ] }))
+                                |> pageStep (Page.GotFindResults "q=crop&thread=7" (Ok three))
+                                |> Expect.all
+                                    [ strip >> Query.has [ text "1 of 2", text "Result 1 of 3" ]
+                                    , Page.view >> Query.fromHtml >> Query.find [ id "av-m-71" ] >> Query.has [ class "is-found" ]
+                                    ]
+
+                        -- The address is read again as typed; the strip
+                        -- says the words as the search read them, and a
+                        -- doc is marked with the words found in it.
+                        , \_ ->
+                            onThread
+                                |> go (Route.Docs (Route.DocPage "pictures"))
+                                |> Page.strip (Just "q=in%3Adocs+crop&doc=pictures")
+                                |> Tuple.first
+                                |> pageStep (Page.GotFindResults "q=in%3Adocs+crop&doc=pictures" (Ok (answer [ DocHit { slug = "pictures", title = "Pictures", at = 1, matchedIn = [ "body" ], questions = [], snippets = [ { heading = Nothing, parts = [ "it is ", "Cropped", " to a ", "crop" ] } ] } ])))
+                                |> .docFinding
+                                |> Maybe.map (\f -> ( f.q, f.words ))
+                                |> Expect.equal (Just ( "crop", [ "cropped", "crop" ] ))
                         , \_ -> onThread |> Page.strip Nothing |> Tuple.first |> .finding |> Expect.equal Nothing
                         , \_ -> [ Route.withFound "q=crop&thread=7" "/w/x/t/7", Route.withFound "" "/w/x/t/7", Route.withFound "q=a" "/w/x/docs?view=v" ] |> Expect.equal [ "/w/x/t/7?found=q%3Dcrop%26thread%3D7", "/w/x/t/7", "/w/x/docs?view=v&found=q%3Da" ]
 
@@ -1069,6 +1111,29 @@ suite =
 
                         -- Back on the Desk and back again: it is still the thread's.
                         , \_ -> known |> go (Route.Search "q=crop&thread=7&m=71") |> go (Route.Thread 7) |> .finding |> Maybe.map .thread |> Expect.equal (Just 7)
+                        ]
+                        ()
+            , test "a thread opened at a message found is not read: its unread are counted under the pane" <|
+                \_ ->
+                    let
+                        unread =
+                            thread 7 "thread-7" |> (\t -> { t | unread = 3 })
+
+                        land carried =
+                            Page.init Config.defaults (Route.Thread 7)
+                                |> Tuple.first
+                                |> pageStep (Page.GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ unread ], more = Nothing, people = [] }))
+                                |> Page.strip carried
+                                |> Tuple.first
+                                |> pageStep (Page.GotThread 0 (Ok (opened unread [ message 71 7 "the crop box", message 72 7 "crop again" ])))
+                                |> (\m -> { below = m.below, atBottom = m.atBottom, row = List.map .unread m.threads })
+                    in
+                    Expect.all
+                        [ \_ -> land (Just "q=crop&thread=7&m=71") |> Expect.equal { below = 3, atBottom = False, row = [ 3 ] }
+                        , \_ -> land (Just "q=crop&thread=7") |> Expect.equal { below = 3, atBottom = False, row = [ 3 ] }
+
+                        -- Opened as a thread opens: at its newest, read.
+                        , \_ -> land Nothing |> Expect.equal { below = 0, atBottom = True, row = [ 0 ] }
                         ]
                         ()
             , test "a thread about the words: they are its first, unless the composer already holds something" <|

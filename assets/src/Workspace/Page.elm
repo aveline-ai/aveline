@@ -1699,8 +1699,18 @@ updatePage msg model =
 
                         -- An archived thread with a record opens on it, at
                         -- the top, as a doc opens on its head.
+                        -- Opened at a message a search found: what is
+                        -- unread stays so, counted under the pane, until
+                        -- its end is reached.
+                        what =
+                            if held == Nothing && Maybe.map .thread next.finding == Just page.thread.id && page.thread.unread > 0 then
+                                Reading.Sought page.thread.unread
+
+                            else
+                                Reading.Landed new
+
                         ( seen, seeing ) =
-                            readingAt (Archive.opensAt { first = held == Nothing, archived = page.thread.archived, record = page.record }) (Reading.Landed new) next
+                            readingAt (Archive.opensAt { first = held == Nothing, archived = page.thread.archived, record = page.record }) what next
 
                         ( asked, again ) =
                             readAgain (List.head page.messages |> Maybe.map .id |> Maybe.withDefault 0) seen
@@ -2942,8 +2952,55 @@ updatePage msg model =
                         resultRows =
                             SApi.rows got.hits
 
+                        -- (The strip's own search may have been stepped
+                        -- to another message meanwhile: the same search.)
                         same f =
-                            f.back == back && f.results == []
+                            sameSearch f.back back && f.results == []
+
+                        desk =
+                            model.desk
+
+                        -- A doc's words as the search found them in it
+                        -- ("cropped" for "crop"), as the Desk marks them.
+                        docWords f =
+                            got.hits
+                                |> List.filterMap
+                                    (\hit ->
+                                        case hit of
+                                            SApi.DocHit d ->
+                                                if d.slug == f.slug then
+                                                    Just (SApi.words (List.map .parts d.snippets ++ d.questions))
+
+                                                else
+                                                    Nothing
+
+                                            SApi.ThreadHit _ ->
+                                                Nothing
+                                    )
+                                |> List.head
+                                |> Maybe.andThen
+                                    (\w ->
+                                        if w == [] then
+                                            Nothing
+
+                                        else
+                                            Just w
+                                    )
+                                |> Maybe.withDefault f.words
+
+                        docFound =
+                            model.docFinding
+                                |> Maybe.map
+                                    (\f ->
+                                        if same f then
+                                            { f | results = resultRows, q = got.read.q, words = docWords f, n = desk.finds + 1 }
+
+                                        else
+                                            f
+                                    )
+
+                        remarked =
+                            docFound /= model.docFinding
                     in
                     ( { model
                         | finding =
@@ -2951,23 +3008,25 @@ updatePage msg model =
                                 |> Maybe.map
                                     (\f ->
                                         if same f then
-                                            { f | results = resultRows }
+                                            { f | results = resultRows, q = got.read.q }
 
                                         else
                                             f
                                     )
-                        , docFinding =
-                            model.docFinding
-                                |> Maybe.map
-                                    (\f ->
-                                        if same f then
-                                            { f | results = resultRows }
+                        , docFinding = docFound
+                        , desk =
+                            if remarked then
+                                { desk | finds = desk.finds + 1 }
 
-                                        else
-                                            f
-                                    )
+                            else
+                                desk
                       }
-                    , Cmd.none
+                    , case ( remarked, docFound ) of
+                        ( True, Just f ) ->
+                            workspaceFind { root = docRoot, words = f.words, message = Nothing, n = f.n, row = Nothing }
+
+                        _ ->
+                            Cmd.none
                     , NoOut
                     )
 
@@ -2978,7 +3037,28 @@ updatePage msg model =
             case ( model.finding, result ) of
                 ( Just f, Ok got ) ->
                     if f.thread == thread then
-                        sought ( { model | finding = Just { f | matches = Just got } }, Cmd.none, NoOut )
+                        let
+                            shown =
+                                f.results |> List.filter (\r -> r.pick == Address.Thread thread) |> List.concatMap .messages
+
+                            -- The address named no message, or one that
+                            -- does not match: the nearest that does, as
+                            -- the Desk settles, so it is ringed and counted.
+                            message =
+                                Select.settle got.ids shown f.message
+
+                            settled =
+                                { model | finding = Just { f | matches = Just got, message = message, back = backAt (Address.Thread thread) message f.back } }
+                        in
+                        sought
+                            ( settled
+                            , Cmd.none
+                            , if message /= f.message && model.at == Route.Thread thread && not model.desk.on then
+                                Replace (foundPath settled (Route.Thread thread))
+
+                              else
+                                NoOut
+                            )
 
                     else
                         ( model, Cmd.none, NoOut )
@@ -6994,6 +7074,22 @@ backAt pick message back =
             Address.fromQuery back
     in
     Address.toQuery { address | pick = Just pick, message = message, reading = False }
+
+
+{-| Two strips' searches are one search, whichever result and message
+each is at.
+-}
+sameSearch : String -> String -> Bool
+sameSearch a b =
+    let
+        search back =
+            let
+                address =
+                    Address.fromQuery back
+            in
+            Address.toQuery { address | pick = Nothing, message = Nothing, reading = False }
+    in
+    search a == search b
 
 
 {-| A thread's or a doc's address with the search its strip is of, so a
