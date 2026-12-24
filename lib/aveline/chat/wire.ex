@@ -509,6 +509,32 @@ defmodule Aveline.Chat.Wire do
     ])
   end
 
+  @doc """
+  An agent's search recorded against a thread, as people's client draws
+  it (a quiet line, not a message): `{id, thread_id, after_id, q, in,
+  found, by: {kind, name, agent_key_id, for}, at_ms}`; `in` is
+  `threads`, `docs` or `questions`.
+  """
+  @spec search_event_json(map()) :: Jason.OrderedObject.t()
+  def search_event_json(s) do
+    object([
+      {"id", s.id},
+      {"thread_id", s.thread_id},
+      {"after_id", s.after_id},
+      {"q", s.q},
+      {"in", s.place},
+      {"found", s.found},
+      {"by",
+       object([
+         {"kind", s.by.kind},
+         {"name", s.by.name},
+         {"agent_key_id", s.by.agent_key_id},
+         {"for", s.by.for && object([{"id", s.by.for.id}, {"name", s.by.for.name}])}
+       ])},
+      {"at_ms", s.at_ms}
+    ])
+  end
+
   defp message_json_(message, client_ref) do
     of = Map.get(message, :answer_of)
 

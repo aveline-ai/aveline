@@ -125,6 +125,7 @@ defmodule Aveline.Chat.Refusal do
           | :deployer_only
           | :builder_only
           | :not_your_thread
+          | {:invalid, :search_thread, :format}
           | {:conflict, :named | :answers_closed | :form_closed | :draft_sent}
           | {:conflict, {:forms_open, pos_integer()}}
           | {:forms_limited, pos_integer()}
@@ -204,6 +205,9 @@ defmodule Aveline.Chat.Refusal do
 
   def render(:not_your_thread),
     do: {:forbidden, "not_your_thread", "That thread is another agent's: read it, but do not write in it."}
+
+  def render({:invalid, :search_thread, :format}),
+    do: invalid("thread_id is a thread's id: a whole number.")
 
   def render({:conflict, :named}), do: {:conflict, "named", "A person named this thread."}
 

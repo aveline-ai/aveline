@@ -251,6 +251,86 @@ async function run(browser, width) {
   check((await owner.page.textContent(".av-ref-doc")).includes("Tile sizes"), "a #doc: reference is a chip with the doc's title");
   await shoot(owner.page, `${tag}-06-doc-in-chat`);
 
+  // The agent's searches for this thread (docs/client.md, "An agent's
+  // searches"): each appears while the person watches, as a quiet line
+  // and no message; a second folds into the first; the fold opens by
+  // the keyboard; a reload reads them back.
+  const unreadBefore = await owner.page.locator(".av-item.is-unread").count();
+  const said = await owner.page.locator(".av-msg").count();
+  await agent("GET", `/docs?q=tiles&thread_id=${threadId}`);
+  await owner.page.waitForSelector(".av-search-line");
+  const one = await owner.page.textContent(".av-search-line");
+  check(/searched docs for “tiles” · \d+ found/.test(one), `an agent's search with the thread is a quiet line as it happens: ${one}`);
+  check((await owner.page.getAttribute(".av-search-line", "aria-live")) === "off", "the line is not read out as it arrives");
+  // By the keyboard alone: back from the composer, a Tab at a time, to the line.
+  await owner.page.focus("#av-input");
+  for (let i = 0; i < 60 && !(await owner.page.evaluate(() => document.activeElement.matches(".av-search-line-btn"))); i++) await owner.page.keyboard.press("Shift+Tab");
+  check(await owner.page.evaluate(() => document.activeElement.matches(".av-search-line-btn")), "the line is reached by Tab");
+  await owner.page.waitForFunction(() => { const t = document.querySelector("#av-tip"); return t && t.getBoundingClientRect().width > 0 && /\d:\d\d/.test(t.textContent); });
+  check(true, "the line's time is its tip, by the keyboard's focus");
+  await owner.page.evaluate(() => document.activeElement.blur());
+  await agent("GET", `/doc-questions?q=nothing-such-here&thread_id=${threadId}`);
+  await owner.page.waitForSelector("button.av-search-line-btn");
+  check((await owner.page.locator(".av-search-line").count()) === 1, "the next search folds into the same line");
+  check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 2 times: tiles, nothing-such-here"), "the fold says how many times and for what");
+  check((await owner.page.locator(".av-msg").count()) === said && (await owner.page.locator(".av-item.is-unread").count()) === unreadBefore, "a search is no message: none added, nothing unread");
+  await agent("GET", `/docs?q=tiles`);
+  await owner.page.focus("button.av-search-line-btn");
+  await owner.page.keyboard.press("Enter");
+  await owner.page.waitForSelector(".av-search-steps");
+  check((await owner.page.locator(".av-search-step").count()) === 2, "Enter opens the fold: one row a search; a search without the thread is no row");
+  check((await owner.page.locator(".av-search-step.is-none").count()) === 1, "the search that found nothing is dimmed");
+  // Twelve more, each of other words: the open list stays 280px tall at most and scrolls in itself.
+  for (let i = 0; i < 12; i++) await agent("GET", `/docs?q=tiles+${i}&thread_id=${threadId}`);
+  await owner.page.waitForFunction(() => document.querySelectorAll(".av-search-step").length === 14);
+  const box = await owner.page.evaluate(() => { const l = document.querySelector(".av-search-steps"); return { h: l.getBoundingClientRect().height, scroll: l.scrollHeight }; });
+  check(box.h <= 280 && box.scroll > box.h, `a long fold is ${box.h}px tall and scrolls in itself (${box.scroll}px of rows)`);
+  check((await owner.page.locator(".av-search-line button, .av-search-line a[href], .av-search-line [tabindex]").count()) === 2, "an open fold of fourteen is two stops for the keyboard: its button and its list");
+  // The open fold is no trap: the wheel over it, at its end, moves the thread.
+  const full = owner.page.viewportSize();
+  await owner.page.setViewportSize({ width: full.width, height: 440 });
+  const over = await owner.page.evaluate(() => {
+    const log = document.querySelector("#av-log"), list = document.querySelector(".av-search-steps");
+    list.scrollTop = 0;
+    log.scrollTop = log.scrollHeight;
+    const r = log.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    return { x, y, top: log.scrollTop, onList: !!document.elementFromPoint(x, y).closest(".av-search-steps") };
+  });
+  check(over.onList && over.top > 0, `the pointer is over the open fold, the thread scrolled down (${over.top}px)`);
+  await owner.page.mouse.move(over.x, over.y);
+  await owner.page.mouse.wheel(0, -600);
+  await owner.page.waitForFunction((top) => document.querySelector("#av-log").scrollTop < top, over.top);
+  check(true, "the wheel over an open fold, past its end, moves the thread");
+  await owner.page.setViewportSize(full);
+  check((await owner.page.locator(".av-search-line a").count()) === 0, "no link to a Search Desk the page does not have yet");
+  await shoot(owner.page, `${tag}-06b-agent-searches`);
+  await owner.page.reload();
+  await owner.page.waitForSelector("button.av-search-line-btn");
+  check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 14 times"), "read again, the searches are still the thread's");
+  // The fold is the last thing in the thread, the thread at its end and at rest
+  // (read again, nothing gliding): opened,
+  // its list would be below the pane, so it is brought into view.
+  // (The window is made short, so this short thread is taller than its pane.)
+  const tall = owner.page.viewportSize();
+  await owner.page.setViewportSize({ width: tall.width, height: 360 });
+  const lastThing = await owner.page.evaluate(() => {
+    const log = document.querySelector("#av-log"), btn = document.querySelector("button.av-search-line-btn");
+    log.scrollTop = log.scrollHeight;
+    return log.scrollHeight > log.clientHeight + 40 && [...log.querySelectorAll(".av-msg")].every((m) => m.getBoundingClientRect().top < btn.getBoundingClientRect().top);
+  });
+  check(lastThing, "the fold is the last thing in a thread taller than its pane");
+  await owner.page.click("button.av-search-line-btn");
+  await owner.page.waitForSelector(".av-search-steps");
+  const shown = await owner.page
+    .waitForFunction(() => {
+      const log = document.querySelector("#av-log").getBoundingClientRect(), list = document.querySelector(".av-search-steps").getBoundingClientRect();
+      // All of it, or (taller than the pane) from its top.
+      return list.top >= log.top - 1 && (list.bottom <= log.bottom + 1 || list.top <= log.top + 1);
+    }, null, { timeout: 5000 })
+    .then(() => true, () => false);
+  check(shown, "a fold opened at the end of the thread is brought into view, not left below the pane");
+  await owner.page.setViewportSize(tall);
+
   // A tag with a position, a view, the view as a board.
   await papi(owner, "POST", `/papi/workspaces/${wa.slug}/doc-tags`, { slug: "status:draft", description: "Being written", position: 2 });
   await papi(owner, "POST", `/papi/workspaces/${wa.slug}/doc-tags`, { slug: "status:done", description: "Settled", position: 1 });

@@ -158,6 +158,7 @@ opened role messages =
                         , people = people
                         , reactionKinds = kinds
                         , docEvents = []
+                        , searchEvents = []
                         , record = Nothing
                         }
                     )
@@ -415,7 +416,7 @@ viewerSuite =
                             |> step (OpenImage 12)
                             |> step
                                 (GotThread 0
-                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], docEvents = [], record = Nothing })
+                                    (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ newest ], more = True, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing })
                                 )
 
                     gone model =
@@ -562,6 +563,9 @@ suite =
 
                                     DocLine _ ->
                                         "doc"
+
+                                    SearchRow _ ->
+                                        "search"
                             )
                         |> Expect.equal [ "day", "group2" ]
             , test "a kind the page does not know draws its words as text" <|
@@ -573,7 +577,7 @@ suite =
                         ( model, _ ) =
                             Page.init config (Route.Thread 7)
                     in
-                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
+                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ { odd | kind = "from-later" } ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.has [ text "A line of a kind from later." ]
@@ -1021,7 +1025,7 @@ suite =
 
                         land m =
                             m
-                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
 
                         on =
                             model
@@ -1074,7 +1078,7 @@ suite =
                             Page.init config (Route.Thread 7)
 
                         page t =
-                            step (GotThread 0 (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
+                            step (GotThread 0 (Ok { role = "owner", me = "sam", thread = t, shortcuts = [], messages = [ message 1 (Agent W.deployer) "Kept." ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing })) model
                                 |> Page.view
                                 |> Query.fromHtml
                     in
@@ -1099,7 +1103,7 @@ suite =
                             model
                                 |> step (PickListView TL.All)
                                 |> step (GotAll 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ old ], more = Nothing, people = [] }))
-                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
+                                |> step (GotThread 0 (Ok { role = "owner", me = "sam", thread = old, shortcuts = [], messages = [], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
 
                         back =
                             step (Unarchived (Ok thread)) opened_

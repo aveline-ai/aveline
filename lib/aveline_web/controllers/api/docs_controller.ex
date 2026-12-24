@@ -27,13 +27,21 @@ defmodule AvelineWeb.Api.DocsController do
   defp answer(conn, result), do: reply(conn, Aveline.Docs.Refusal.answer(result))
 
   @spec list(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def list(conn, params), do: answer(conn, Docs.list_json(s(conn), who(conn), params))
+  def list(conn, params),
+    do:
+      search_reply(conn, :docs, params, fn ->
+        Aveline.Docs.Refusal.answer(Docs.list_json(s(conn), who(conn), params))
+      end)
 
   @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def show(conn, %{"doc" => slug} = p), do: answer(conn, Docs.get_json(s(conn), who(conn), slug, p["v"], p["section"]))
 
   @spec question_search(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def question_search(conn, params), do: answer(conn, Docs.question_search_json(s(conn), who(conn), params))
+  def question_search(conn, params),
+    do:
+      search_reply(conn, :questions, params, fn ->
+        Aveline.Docs.Refusal.answer(Docs.question_search_json(s(conn), who(conn), params))
+      end)
 
   @spec history(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def history(conn, %{"doc" => slug} = p), do: answer(conn, Docs.history_json(s(conn), who(conn), slug, p["before"]))

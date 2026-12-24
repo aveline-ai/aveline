@@ -60,7 +60,7 @@ openedAs role config messages =
 
         ( landed, _, _ ) =
             Page.update
-                (GotThread 0 (Ok { role = role, me = "bo", thread = thread, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }))
+                (GotThread 0 (Ok { role = role, me = "bo", thread = thread, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
                 model
     in
     Page.view landed |> Query.fromHtml

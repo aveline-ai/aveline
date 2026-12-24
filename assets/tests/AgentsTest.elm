@@ -64,6 +64,7 @@ opened agent messages =
                         , people = []
                         , reactionKinds = []
                         , docEvents = []
+                        , searchEvents = []
                         , record = Nothing
                         }
                     )
@@ -179,6 +180,7 @@ suite =
                                         , people = []
                                         , reactionKinds = []
                                         , docEvents = []
+                                        , searchEvents = []
                                         , record = Nothing
                                         }
                                     )

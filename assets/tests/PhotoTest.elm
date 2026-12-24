@@ -550,7 +550,7 @@ card =
             { id = id_, threadId = 7, kind = "text", author = W.Person { id = who, name = who, role = Just "member" }, body = "hello", replies = [], card = Nothing, images = [], at = 1000 * id_, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
 
         read here =
-            GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ said 1 "kim", said 2 "gone", said 3 "sam" ], more = False, people = here, reactionKinds = [], docEvents = [], record = Nothing })
+            GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ said 1 "kim", said 2 "gone", said 3 "sam" ], more = False, people = here, reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing })
 
         inThread =
             Page.init Config.defaults (Route.Thread 7) |> Tuple.first |> step (read (kim :: people))

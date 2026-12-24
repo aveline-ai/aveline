@@ -1297,6 +1297,77 @@ Nothing moves when a card changes state but the card itself: its
 buttons give way to a stamp of one line. At 390 and 320 wide a long
 button ("Archive without a summary") takes a row of its own.
 
+## An agent's searches (`Workspace.SearchLines`, `Workspace.SearchAddress`)
+
+An agent that searches for a thread (docs/api.md, "An agent's searches
+in a thread") leaves a quiet centred line where it happened, between the
+messages, as a doc's change does (`Page.rowsWith`): "The deployer
+searched docs for “zoom” · 1 found". It is an event, not a message: no
+bubble, no author's head, nothing unread. The owner on the picked mock:
+"quiet, simple, not in the way, but easy to introspect if you want to
+see".
+
+- **Neighbours fold** into one line that counts them: "The deployer
+  searched 5 times: crop, 44px, handle size narrow screen, +2" (the
+  first three different searches, each cut at 40 characters, then how
+  many more). Two searches are neighbours when the same agent made them
+  and nothing stands between them in the thread: no message, no doc
+  line, no other agent's search (`SearchLines.join`, asked by the row
+  builder only for the line just before; `SearchLines.runs` is the same
+  rule over a list). The order is never changed to make a fold.
+- **The fold is a button** (`aria-expanded`, `aria-controls`): a click,
+  Enter or Space opens the list, one row a search: the words, where
+  ("in docs"; on a phone the row wraps) and how many. The list is 280px
+  tall at most (about ten rows) and scrolls in itself, so a thread's
+  hundred searches are never taller than the screen; at its ends the
+  wheel and the finger go on to the thread. A fold opened as the last
+  thing in the thread is brought into view by its nearest edge
+  (`workspaceScroll "into:<id>"`); one in view moves nothing. Which folds are open
+  is the open thread's (`Open.unfolded`, by the fold's first search), so
+  a search arriving live grows an open fold in place.
+- **Nothing found** is said ("nothing found", never a zero) and dimmed
+  (`is-none`).
+- **Live**: `search_event` on the thread's topic adds the line, or folds
+  it into the one before; a reader at the bottom stays at the bottom. A
+  read of the thread that was on its way while a search was heard does
+  not take it away (`SearchLines.readAgain`: those held that are newer
+  than any the read found, and stand after the read's newest message,
+  are kept; one held from before the read's page is not, so a thread
+  that moved on while the socket was cut has no old line on top of its
+  newest page). A doc's quiet lines are kept by the same rule.
+  "Earlier" brings the older pages' searches with their messages.
+- **A screen reader** hears one sentence a line when it is reached (the
+  button's `aria-label`, or the line's own words; the icons are hidden
+  from it), and nothing as lines arrive or a count grows: each line is
+  `aria-live="off"` inside the log's polite region. Each query is in a
+  `<bdi>`: its direction is its own.
+- **The time** is the line's tip (`data-tip`): a single line that is no
+  link yet takes the keyboard's focus (`tabindex`), and a finger's tap
+  pins the tip. An open fold is one stop, the list itself (the arrows
+  scroll it), however many rows it holds: a row's time is its tip under
+  a mouse or a finger, and hidden text for a screen reader.
+
+**Opening a search in the Search Desk.** `Workspace.SearchAddress` builds
+the one address:
+
+    <base>/search?q=<words>&in=<threads|docs>&agent_search=<id>
+
+`q` is the words, percent-encoded; `in` is where the Desk should look (a
+search of the docs' questions looks in the docs); `agent_search` is the
+search's id. The Desk shows what the search finds **now**, and reads
+`GET agent-searches/<id>` for its banner: who searched (`by`), when
+(`at_ms`), in which thread (`thread_id`), where (`in`) and how many it
+found then (`found`), so it can say "the deployer's search, 12:22 pm;
+results as of now". An id that names nothing (the search dropped past
+its thread's hundred, or another workspace's) is the unknown answer:
+the Desk then shows the search with no banner.
+
+The page has no Search Desk yet, so **a line is words and not a link**:
+`SearchAddress.link` answers the address only when `Route.fromPath` knows
+`<base>/search`, and the lines (and each row of a fold) become links,
+with "Open in Search" as their tip, the day the Desk's route lands. No
+line ever leads to the unknown page.
+
 ## The threads' views and search (`Workspace.ThreadList`)
 
 Chat's list is found as Docs' is (the owner: "like docs ... product
@@ -1449,7 +1520,7 @@ The socket: `/socket` with `_csrf_token` as its connect param; topics
 `w:<workspace uuid>:lobby` (`activity`, whose `kind` may be `skills`,
 `members`, `agents`, `logo`, `photo`, `doc`, `docs`, `release`; and the reader's own `read`,
 `note`, `pinned`, `doc_pinned`, `role`) and `w:<workspace uuid>:t:<thread id>` (`message`,
-`card`, `status`, `thread`, `reactions`, `typing`, `doc_event`); the page
+`card`, `status`, `thread`, `reactions`, `typing`, `doc_event`, `search_event`); the page
 sends `typing` up the thread's channel. `workspace.js` joins only a topic
 matching `^w:[0-9A-Za-z-]{1,64}$`, and leaves the old workspace's lobby
 and thread before joining another's. A lobby the server closes after

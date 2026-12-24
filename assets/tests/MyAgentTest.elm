@@ -62,6 +62,7 @@ opened role me t messages =
                         , people = []
                         , reactionKinds = []
                         , docEvents = []
+                        , searchEvents = []
                         , record = Nothing
                         }
                     )
