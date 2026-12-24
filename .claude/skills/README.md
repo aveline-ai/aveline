@@ -48,6 +48,7 @@ secret in a skill.
 | `archiving-threads` | a person presses "Archive?" in a thread, or a thread's work is live and nothing else is open in it |
 | `answering-from-docs` | a person asks a question in a thread, or a thread settles something worth keeping (how to search is not a skill: it is `aveline guide`, in the CLI, the same for every workspace) |
 | `shipping` | the deployer session carding, merging, deploying and recording a release |
+| `using-aveline` | working in a project that has a `.aveline` file: the session start, search first, leave it easier to find. **Written by `aveline skill install`, never edited here** (below) |
 
 ## The rules of this folder
 
@@ -86,6 +87,25 @@ secret in a skill.
   checked against it, with what is still unverified said plainly.
 - **Third-party text only where its licence allows**, with its notice
   carried verbatim beside the skill in `LICENSE-upstream.txt`.
+
+## The one skill that is not written here
+
+`using-aveline` is the text of `aveline guide` as a skill. The `aveline`
+CLI carries it and writes it (`aveline skill install`, at the
+repository's root), so that every project using Aveline has the same
+words and nobody copies them. In this folder that means:
+
+- **Never edit `using-aveline/SKILL.md`.** The CLI knows the file by
+  its text: an edited one is reported to every session and is no longer
+  updated. To change the wording, change it in the CLI; to update it,
+  run `aveline skill install` again and commit what it wrote.
+  `aveline skill status` says whether it is current.
+- **The rules above bind it only where the CLI's file meets them.** Its
+  frontmatter also has `metadata:` (a version and a checksum), which the
+  page's reader lets by; its `VENDOR.md` says where else it differs.
+- Not to be confused with `aveline skills` (plural), the deployer's
+  sync of this whole folder to the Skills page: that sends
+  `using-aveline` like any other skill.
 
 ## Adding or changing one
 

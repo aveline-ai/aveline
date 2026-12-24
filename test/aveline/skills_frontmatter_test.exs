@@ -57,6 +57,10 @@ defmodule Aveline.SkillsFrontmatterTest do
     {"---\nname: first\nname: second\n---\n", {"first", nil, 4}},
     {"---\nmetadata:\n  name: nested\n  description: nested\nname: top\n---\n", {"top", nil, 6}},
     {"---\nallowed-tools:\n- Read\n- Bash\nname: x\nlicense: MIT\n---\n", {"x", nil, 7}},
+    # A version and a checksum under metadata, after the two keys, as
+    # `aveline skill install` writes them: neither is taken for a word.
+    {"---\nname: using-x\ndescription: Use when.\nmetadata:\n  version: \"1\"\n  checksum: sha256:ab12\n---\n\n# X\n",
+     {"using-x", "Use when.", 7}},
     {"---\nName: capital\nDESCRIPTION: no\n---\n", {nil, nil, 4}},
     {"---\n  name: indented key\n---\n", {nil, nil, 3}},
     {"---\nname:x\n---\n", {nil, nil, 3}},
@@ -82,6 +86,33 @@ defmodule Aveline.SkillsFrontmatterTest do
 
   test "the table" do
     for {text, expected} <- @table, do: assert(read(text) == expected, inspect(text))
+  end
+
+  # The repository's own skills are what its deployer syncs to the page:
+  # each is read as its folder's name and a one-line description.
+  test "every skill of this repository reads as its folder's name, with a description" do
+    folders = Path.wildcard(".claude/skills/*/SKILL.md")
+    assert length(folders) > 10
+
+    for path <- folders do
+      folder = path |> Path.dirname() |> Path.basename()
+      assert %Frontmatter{name: ^folder, description: description, lines: lines} = Frontmatter.parse(File.read!(path))
+      assert is_binary(description) and String.starts_with?(description, "Use when"), path
+      assert lines >= 4, path
+    end
+  end
+
+  test "the using-aveline skill, as `aveline skill install` wrote it: its metadata is let by" do
+    text = File.read!(".claude/skills/using-aveline/SKILL.md")
+    assert %Frontmatter{name: "using-aveline", description: description, lines: 7} = Frontmatter.parse(text)
+    assert String.starts_with?(description, "Use whenever you work in a project that has a .aveline file")
+    assert String.ends_with?(description, "leaving what you found easier to find.")
+    assert String.length(description) <= 400
+    refute description =~ ": "
+    refute description =~ "version"
+    refute description =~ "checksum"
+    # The page renders from the line after the frontmatter.
+    assert text |> String.split("\n") |> Enum.drop(7) |> Enum.drop_while(&(&1 == "")) |> hd() == "# Using Aveline"
   end
 
   test "a name and a description are cut, not refused" do
