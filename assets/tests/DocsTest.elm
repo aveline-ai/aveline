@@ -84,12 +84,12 @@ by =
 
 orientation : Docs.Item
 orientation =
-    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", id = Nothing, name = "The library", role = Nothing, for = Nothing }, atMs = now - 3600000, matchedQuestions = [], snippets = [] }
+    { slug = "orientation", title = "Orientation: how we work here", tags = [], version = 1, orientation = True, by = { kind = "library", id = Nothing, name = "The library", role = Nothing, for = Nothing }, atMs = now - 3600000 }
 
 
 item : String -> String -> Docs.Item
 item slug title =
-    { slug = slug, title = title, tags = [ "area:ci" ], version = 3, orientation = False, by = by, atMs = now - 7200000, matchedQuestions = [], snippets = [] }
+    { slug = slug, title = title, tags = [ "area:ci" ], version = 3, orientation = False, by = by, atMs = now - 7200000 }
 
 
 doc : Int -> Int -> Docs.Doc
@@ -122,7 +122,7 @@ theTags =
 
 found : List Docs.Item -> Docs.Page
 found items =
-    { docs = items, more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing }
+    { docs = items, more = Nothing, pins = Nothing, tally = Nothing, view = Nothing }
 
 
 withList : Page.Model -> Page.Model
@@ -198,11 +198,11 @@ list =
                     , \_ -> h |> Query.find [ id "av-docs-pick" ] |> Query.has [ text "Pick a doc to read it" ]
                     ]
                     ()
-        , test "a search or a tag asks again; an answer to an older ask is dropped" <|
+        , test "a tag asks again; an answer to an older ask is dropped" <|
             \_ ->
                 let
                     typed =
-                        start DocList |> withList |> step (DocsMsg (Docs.Typed "gate"))
+                        start DocList |> withList |> step (DocsMsg (Docs.Filter "area:ci"))
                 in
                 Expect.all
                     [ \_ ->

@@ -7,7 +7,6 @@ module Workspace.Api exposing
     , Author(..)
     , Card
     , DocEvent
-    , Finding
     , Form
     , FormAnswer
     , FormQuestion
@@ -48,10 +47,11 @@ module Workspace.Api exposing
     , fetchAll
     , fetchArchived
     , fetchThread
+    , fetchThreadAfter
+    , fetchThreadAround
     , fetchThreads
-    , findThreads
-    , findingDecoder
     , formDecoder
+    , foundThreadDecoder
     , linkDecoder
     , listingDecoder
     , markRead
@@ -641,16 +641,6 @@ type alias FoundThread =
     }
 
 
-{-| A search's answer: its best threads (twenty at most), whether every
-word matched ("all") or any ("any"), and how many threads match in all.
--}
-type alias Finding =
-    { threads : List FoundThread
-    , matched : String
-    , count : Int
-    }
-
-
 type alias ThreadPage =
     { role : String
     , me : String
@@ -1007,32 +997,17 @@ fetchArchived config before toMsg =
         toMsg
 
 
-{-| The threads a search finds, open and archived together, the last
-word as a prefix while it is being typed (the server's rule: none after
-a space).
+{-| A thread a search found: its list row with what matched.
 -}
-findThreads : Config -> String -> (Result Api.Error Finding -> msg) -> Cmd msg
-findThreads config words toMsg =
-    Api.get config (config.apiBase ++ "/threads?archived=all&prefix=1&q=" ++ Url.percentEncode words) findingDecoder toMsg
-
-
-findingDecoder : Decoder Finding
-findingDecoder =
-    D.map3 Finding
-        (D.field "threads"
-            (D.list
-                (D.map6 FoundThread
-                    threadDecoder
-                    (D.oneOf [ D.field "record" (D.nullable recordDecoder), D.succeed Nothing ])
-                    (D.oneOf [ D.field "matched_in" (D.list D.string), D.succeed [] ])
-                    (D.oneOf [ D.field "title_parts" (D.list D.string), D.map List.singleton (D.field "title" D.string) ])
-                    (D.oneOf [ D.field "summary_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
-                    (D.oneOf [ D.field "matched_questions" (D.list (D.field "parts" (D.list D.string))), D.succeed [] ])
-                )
-            )
-        )
-        (D.oneOf [ D.field "matched" D.string, D.succeed "all" ])
-        (D.oneOf [ D.field "count" D.int, D.succeed 0 ])
+foundThreadDecoder : Decoder FoundThread
+foundThreadDecoder =
+    D.map6 FoundThread
+        threadDecoder
+        (D.oneOf [ D.field "record" (D.nullable recordDecoder), D.succeed Nothing ])
+        (D.oneOf [ D.field "matched_in" (D.list D.string), D.succeed [] ])
+        (D.oneOf [ D.field "title_parts" (D.list D.string), D.map List.singleton (D.field "title" D.string) ])
+        (D.oneOf [ D.field "summary_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
+        (D.oneOf [ D.field "matched_questions" (D.list (D.field "parts" (D.list D.string))), D.succeed [] ])
 
 
 fetchList : Config -> String -> (Result Api.Error Listing -> msg) -> Cmd msg
@@ -1066,19 +1041,38 @@ listingDecoder =
 {-| A thread's newest page, or the page before message `before`.
 -}
 fetchThread : Config -> Int -> Maybe Int -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
-fetchThread config id before toMsg =
-    Api.get config
-        (config.apiBase
-            ++ "/threads/"
-            ++ String.fromInt id
-            ++ (case before of
-                    Just b ->
-                        "?before=" ++ String.fromInt b
+fetchThread config id before =
+    fetchThreadAt config
+        id
+        (case before of
+            Just b ->
+                "?before=" ++ String.fromInt b
 
-                    Nothing ->
-                        ""
-               )
+            Nothing ->
+                ""
         )
+
+
+{-| The page of a thread around one message (`?around=`: the twenty-five
+up to it and the twenty-five after), for the Search Desk's pane.
+-}
+fetchThreadAround : Config -> Int -> Int -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
+fetchThreadAround config id message =
+    fetchThreadAt config id ("?around=" ++ String.fromInt message)
+
+
+{-| The page of a thread after one message (`?after=`: the fifty after
+it, oldest first).
+-}
+fetchThreadAfter : Config -> Int -> Int -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
+fetchThreadAfter config id message =
+    fetchThreadAt config id ("?after=" ++ String.fromInt message)
+
+
+fetchThreadAt : Config -> Int -> String -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
+fetchThreadAt config id query toMsg =
+    Api.get config
+        (config.apiBase ++ "/threads/" ++ String.fromInt id ++ query)
         (D.map6 ThreadPage
             (D.field "role" D.string)
             (D.field "me" D.string)

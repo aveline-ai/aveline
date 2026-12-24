@@ -1,10 +1,8 @@
 module ThreadListTest exposing (suite)
 
-{-| Finding threads (docs/client.md, "The threads' views and search"): the
-list's three views and their menu, an archived thread's row drawn from
-its record, the search box (a pause, an answer to older words dropped,
-the last answer kept while the next comes), a search's rows with the
-words marked, and what a server before any of it still shows.
+{-| The threads' list (docs/client.md, "The threads' views"): its three
+views and their menu, an archived thread's row drawn from its record,
+and the way to the Search Desk where its search box was.
 -}
 
 import Expect
@@ -22,7 +20,7 @@ import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.Route as Route
 import Workspace.TagFilter exposing (Key(..))
-import Workspace.ThreadList as TL exposing (Does(..), Shown(..))
+import Workspace.ThreadList as TL exposing (Does(..))
 
 
 thread : W.Thread
@@ -62,22 +60,6 @@ record =
 ctx : TL.Context
 ctx =
     { zone = Time.utc, now = now, href = \n -> "/w/harbor/threads/" ++ String.fromInt n, selected = Nothing }
-
-
-found : W.FoundThread
-found =
-    { thread = thread
-    , record = Just record
-    , matchedIn = [ "question" ]
-    , title = [ "profile-pictures" ]
-    , summary = Just [ "Profile pictures, a person's card and the online dot." ]
-    , questions = [ [ "What does a person's ", "card", " show?" ] ]
-    }
-
-
-finding : List W.FoundThread -> W.Finding
-finding threads =
-    { threads = threads, matched = "all", count = List.length threads }
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -140,158 +122,6 @@ suite =
                         , \_ -> TL.key Away TL.Archived |> Expect.equal Close
                         , \_ -> TL.key (Letter "a") TL.Open |> Expect.equal Naught
                         , \_ -> TL.key Right TL.Open |> Expect.equal Naught
-                        ]
-                        ()
-            ]
-        , describe "the search box"
-            [ test "a phrase typed is one search; typed slowly, at most one a gap, and never the server's sixty a minute" <|
-                \_ ->
-                    let
-                        -- What the page does with the box, in ms: a key at each time,
-                        -- its pause's end, a gap's end. The searches sent, by time.
-                        run keys =
-                            let
-                                events =
-                                    List.concatMap (\at -> [ ( at, 0, Key at ) ]) keys
-
-                                go queue find n sent =
-                                    case List.sortBy (\( at, order, _ ) -> ( at, order )) queue of
-                                        [] ->
-                                            List.reverse sent
-
-                                        ( at, _, event ) :: rest ->
-                                            case event of
-                                                Key _ ->
-                                                    let
-                                                        next =
-                                                            TL.typed (String.repeat (n + 1) "a") find
-                                                    in
-                                                    go (( at + TL.pause, 1, Settled next.asked ) :: rest) next (n + 1) sent
-
-                                                Settled asked ->
-                                                    thenSend at rest n sent (TL.settled asked find)
-
-                                                Cooled ->
-                                                    thenSend at rest n sent (TL.cooled find)
-
-                                thenSend at rest n sent ( find, send ) =
-                                    if send then
-                                        go (( at + TL.gap, 2, Cooled ) :: rest) find n (( at, find.words ) :: sent)
-
-                                    else
-                                        go rest find n sent
-                            in
-                            go events TL.idle 0 []
-
-                        every ms count =
-                            List.map (\i -> i * ms) (List.range 1 count)
-                    in
-                    Expect.all
-                        [ -- Twenty-two keys, 120 ms apart: one search, of all of it.
-                          \_ -> run (every 120 22) |> Expect.equal [ ( 22 * 120 + TL.pause, String.repeat 22 "a" ) ]
-
-                        -- A key every 501 ms for over three minutes: each pause ends, but the gap holds any one minute to 55.
-                        , \_ -> run (every 501 400) |> List.map Tuple.first |> busiestMinute |> Expect.atMost 55
-                        , \_ -> run (every 501 120) |> List.map Tuple.first |> gaps |> List.minimum |> Maybe.withDefault 0 |> Expect.atLeast TL.gap
-
-                        -- And the last search sent is of the last words typed.
-                        , \_ -> run (every 501 120) |> List.reverse |> List.head |> Maybe.map Tuple.second |> Expect.equal (Just (String.repeat 120 "a"))
-                        , \_ -> run (every 700 5) |> List.reverse |> List.head |> Maybe.map Tuple.second |> Expect.equal (Just (String.repeat 5 "a"))
-                        , \_ -> (60000 // TL.gap) |> Expect.lessThan 60
-                        ]
-                        ()
-            , test "a view picked while the box cools: the next search still waits its gap" <|
-                \_ ->
-                    let
-                        ( sent, first ) =
-                            TL.settled 1 (TL.typed "card" TL.idle)
-
-                        again =
-                            TL.typed "pin" (TL.cleared sent)
-                    in
-                    Expect.all
-                        [ \_ -> first |> Expect.equal True
-                        , \_ -> TL.searching (TL.cleared sent) |> Expect.equal False
-                        , \_ -> TL.settled again.asked again |> Tuple.second |> Expect.equal False
-                        , \_ -> TL.settled again.asked again |> Tuple.first |> TL.cooled |> Tuple.second |> Expect.equal True
-                        , \_ -> TL.cooled (TL.cleared sent) |> Expect.equal ( { idle_ | asked = 2 }, False )
-                        ]
-                        ()
-            , test "typed: a pause is asked for the newest words alone" <|
-                \_ ->
-                    let
-                        one =
-                            TL.typed "ca" TL.idle
-
-                        two =
-                            TL.typed "card" one
-                    in
-                    Expect.all
-                        [ \_ -> TL.searching TL.idle |> Expect.equal False
-                        , \_ -> TL.searching one |> Expect.equal True
-                        , \_ -> one.waiting |> Expect.equal True
-                        , \_ -> TL.settled one.asked two |> Expect.equal ( two, False )
-                        , \_ -> TL.settled two.asked two |> Tuple.second |> Expect.equal True
-                        , \_ -> TL.searching (TL.typed "   " TL.idle) |> Expect.equal False
-                        , \_ -> TL.settled 1 (TL.typed "   " TL.idle) |> Tuple.second |> Expect.equal False
-                        , \_ -> TL.pause |> Expect.equal 500
-                        ]
-                        ()
-            , test "an answer to older words is dropped; the newest lands; the last one stays while the next comes" <|
-                \_ ->
-                    let
-                        one =
-                            TL.typed "ca" TL.idle
-
-                        two =
-                            TL.typed "card" one
-
-                        landed =
-                            TL.landed two.asked (Ok (finding [ found ])) two
-
-                        three =
-                            TL.typed "cards" landed
-                    in
-                    Expect.all
-                        [ \_ -> TL.landed one.asked (Ok (finding [ found ])) two |> Expect.equal two
-                        , \_ -> landed.shown |> Expect.equal (Got (finding [ found ]))
-                        , \_ -> landed.waiting |> Expect.equal False
-                        , \_ -> three.shown |> Expect.equal (Got (finding [ found ]))
-                        , \_ -> three.waiting |> Expect.equal True
-                        , \_ -> TL.landed three.asked (Err "60 searches a minute: wait a moment and search again.") three |> .shown |> Expect.equal (Refused "60 searches a minute: wait a moment and search again.")
-                        ]
-                        ()
-            , test "emptied, the box is as it began but for its count: an answer on its way is dropped" <|
-                \_ ->
-                    let
-                        asked =
-                            TL.typed "card" TL.idle
-
-                        emptied =
-                            TL.typed "" (TL.landed asked.asked (Ok (finding [ found ])) asked)
-                    in
-                    Expect.all
-                        [ \_ -> emptied.shown |> Expect.equal Nothing_
-                        , \_ -> emptied.waiting |> Expect.equal False
-                        , \_ -> TL.landed asked.asked (Ok (finding [ found ])) emptied |> Expect.equal emptied
-                        , \_ -> TL.landed emptied.asked (Ok (finding [ found ])) emptied |> Expect.equal emptied
-                        ]
-                        ()
-            , test "what it found, in words" <|
-                \_ ->
-                    let
-                        said f =
-                            TL.note { words = "card", asked = 1, waiting = False, shown = f, cooling = False, held = False }
-                    in
-                    Expect.all
-                        [ \_ -> said (Got (finding [])) |> Expect.equal "No threads match."
-                        , \_ -> said (Got (finding [ found ])) |> Expect.equal "1 thread matches."
-                        , \_ -> said (Got (finding [ found, found ])) |> Expect.equal "2 threads match."
-                        , \_ -> said (Got { threads = [ found, found ], matched = "all", count = 31 }) |> Expect.equal "The best 2 of 31 threads that match."
-                        , \_ -> said (Refused "That search took too long: try fewer or plainer words.") |> Expect.equal "That search took too long: try fewer or plainer words."
-                        , \_ -> TL.note TL.idle |> Expect.equal ""
-                        , \_ -> TL.more (finding [ found ]) |> Expect.equal Nothing
-                        , \_ -> TL.more { threads = [ found ], matched = "all", count = 31 } |> Expect.equal (Just "The best 1 of 31. More words narrow it.")
                         ]
                         ()
             ]
@@ -362,89 +192,16 @@ suite =
                             , Query.find [ class "av-badge" ] >> Query.has [ class "is-on", text "3" ]
                             ]
             ]
-        , describe "a search's row"
-            [ test "the matched question first, its words marked; the summary left out when only a question matched" <|
-                \_ ->
-                    let
-                        row =
-                            TL.foundRow ctx (\_ -> "8:56 pm") found |> Query.fromHtml
-                    in
-                    Expect.all
-                        [ Query.children [] >> Query.first >> Query.has [ class "av-doc-row-q", text "What does a person's " ]
-                        , Query.find [ class "av-doc-row-q" ] >> Query.find [ tag "mark" ] >> Query.has [ text "card" ]
-                        , Query.find [ class "av-doc-row-title" ] >> Query.has [ text "profile-pictures" ]
-                        , Query.findAll [ class "av-doc-row-snip" ] >> Query.count (Expect.equal 0)
-                        , Query.find [ class "av-archived-tag" ] >> Query.has [ text "Archived" ]
-                        , Query.find [ class "av-doc-row-meta" ] >> Query.has [ text "v25 · v26 · v27 · Dec 18" ]
-                        ]
-                        row
-            , test "a match in the title or the summary: the words marked there, the summary shown" <|
-                \_ ->
-                    let
-                        row =
-                            TL.foundRow ctx
-                                (\_ -> "8:56 pm")
-                                { found | thread = open, record = Nothing, matchedIn = [ "title", "summary" ], title = [ "hover-", "card", "-on-phones" ], summary = Just [ "… the person's ", "card", " opens under the thumb …" ], questions = [] }
-                                |> Query.fromHtml
-                    in
-                    Expect.all
-                        [ Query.findAll [ class "av-doc-row-q" ] >> Query.count (Expect.equal 0)
-                        , Query.find [ class "av-doc-row-title" ] >> Query.find [ tag "mark" ] >> Query.has [ text "card" ]
-                        , Query.find [ class "av-doc-row-snip" ] >> Query.has [ text "… the person's ", text " opens under the thumb …" ]
-                        , Query.find [ class "av-doc-row-snip" ] >> Query.find [ tag "mark" ] >> Query.has [ text "card" ]
-                        , Query.find [ class "av-archived-tag" ] >> Query.has [ class "is-open", text "Open" ]
-                        , Query.find [ class "av-doc-row-meta" ] >> Query.has [ text "active 8:56 pm" ]
-                        ]
-                        row
-            , test "a match in a question and the summary shows both; one in the title alone shows the summary plain" <|
-                \_ ->
-                    Expect.all
-                        [ \_ ->
-                            TL.foundRow ctx (\_ -> "") { found | matchedIn = [ "question", "summary" ] }
-                                |> Query.fromHtml
-                                |> Query.findAll [ class "av-doc-row-snip" ]
-                                |> Query.count (Expect.equal 1)
-                        , \_ ->
-                            TL.foundRow ctx (\_ -> "") { found | matchedIn = [ "title" ], questions = [] }
-                                |> Query.fromHtml
-                                |> Query.find [ class "av-doc-row-snip" ]
-                                |> Query.findAll [ tag "mark" ]
-                                |> Query.count (Expect.equal 0)
-                        ]
-                        ()
-            , test "nothing a thread says is ever HTML: a title's tags are its words" <|
-                \_ ->
-                    TL.foundRow ctx (\_ -> "") { found | title = [ "<b>", "bold", "</b>" ] }
-                        |> Query.fromHtml
-                        |> Query.find [ class "av-doc-row-title" ]
-                        |> Query.has [ text "<b>", text "</b>" ]
-            ]
-        , describe "what the server says"
-            [ test "a search's answer: each thread's row, its record, where it matched and its parts" <|
-                \_ ->
-                    """{"ok":true,"threads":[{"id":7,"title":"profile-pictures","archived":true,"last_message_ms":9000,"last_message_id":9,"unread":0,
-                       "record":{"archived_ms":5,"archived_by":null,"summary":"Pictures.","questions":["What does a card show?"],"written":null,"releases":["v25"],"messages":3},
-                       "matched_in":["question"],"title_parts":["profile-pictures"],"summary_parts":["Pictures."],
-                       "matched_questions":[{"text":"What does a card show?","parts":["What does a ","card"," show?"]}]}],
-                       "matched":"any","count":4,"in":"all"}"""
-                        |> D.decodeString W.findingDecoder
-                        |> Result.map (\f -> ( ( f.matched, f.count ), List.map (\t -> ( t.thread.id, t.matchedIn, t.questions )) f.threads, List.map (\t -> ( Maybe.andThen .summary t.record, t.summary, t.title )) f.threads ))
-                        |> Expect.equal (Ok ( ( "any", 4 ), [ ( 7, [ "question" ], [ [ "What does a ", "card", " show?" ] ] ) ], [ ( Just "Pictures.", Just [ "Pictures." ], [ "profile-pictures" ] ) ] ))
-            , test "a row with none of the search's fields still reads: its title is its one part" <|
-                \_ ->
-                    """{"ok":true,"threads":[{"id":8,"title":"hover-card","last_message_ms":1,"last_message_id":1}]}"""
-                        |> D.decodeString W.findingDecoder
-                        |> Result.map (\f -> ( f.matched, f.count, List.map (\t -> ( t.title, t.summary, t.record )) f.threads ))
-                        |> Expect.equal (Ok ( "all", 0, [ ( [ "hover-card" ], Nothing, Nothing ) ] ))
-            ]
         , describe "on the page"
-            [ test "the head is the view's menu button and New thread; under it the search box; no switch" <|
+            [ test "the head is the view's menu button, the way to the Search Desk (a magnifier, set to threads) and New thread; no box, no switch" <|
                 \_ ->
                     html page
                         |> Expect.all
                             [ Query.find [ id "av-threads-view" ] >> Query.has [ text "Open threads", attribute (Html.Attributes.attribute "aria-expanded" "false"), attribute (Html.Attributes.attribute "aria-haspopup" "menu") ]
                             , Query.has [ id "av-new" ]
-                            , Query.find [ id "av-threads-q" ] >> Query.has [ attribute (Html.Attributes.placeholder "Search threads"), attribute (Html.Attributes.type_ "search") ]
+                            , Query.find [ id "av-threads-search" ] >> Query.has [ tag "a", class "av-icon-btn", attribute (Html.Attributes.href "/workspace/search?in=threads"), attribute (Html.Attributes.attribute "aria-label" "Search threads and messages") ]
+                            , Query.hasNot [ id "av-threads-q" ]
+                            , Query.hasNot [ tag "input" ]
                             , Query.hasNot [ id "av-archived" ]
                             , Query.hasNot [ id "av-threads-menu" ]
                             ]
@@ -541,80 +298,5 @@ suite =
                         , \_ -> step (GotMoreThreads 0 TL.Archived (Ok older)) paged |> html |> Query.has [ text "Older." ]
                         ]
                         ()
-            , test "typing searches after a pause: the title says All threads, the rows are the search's, and emptied the list is back" <|
-                \_ ->
-                    let
-                        typed =
-                            step (FindTyped "card") page
-
-                        landed =
-                            step (GotFound typed.find.asked (Ok (finding [ found, { found | thread = open, record = Nothing, matchedIn = [ "title" ], title = [ "hover-", "card", "-on-phones" ], summary = Nothing, questions = [] } ]))) typed
-                    in
-                    Expect.all
-                        [ \_ -> html page |> Query.find [ id "av-threads-q" ] |> Event.simulate (Event.input "card") |> Event.expect (FindTyped "card")
-                        , \_ -> html typed |> Query.find [ id "av-threads-view" ] |> Query.has [ text "All threads" ]
-                        , \_ -> html typed |> Query.findAll [ class "av-item" ] |> Query.count (Expect.equal 0)
-                        , \_ -> html landed |> Query.find [ id "av-found" ] |> Query.findAll [ class "is-found" ] |> Query.count (Expect.equal 2)
-                        , \_ -> html landed |> Query.find [ id "av-found" ] |> Query.findAll [ tag "mark" ] |> Query.count (Expect.equal 2)
-                        , \_ -> html landed |> Query.has [ text "2 threads match." ]
-                        , \_ -> step (GotFound 0 (Ok (finding [ found ]))) typed |> .find |> Expect.equal typed.find
-                        , \_ -> step (FindTyped "") landed |> html |> Query.findAll [ class "is-found" ] |> Query.count (Expect.equal 0)
-                        , \_ -> step (FindTyped "") landed |> html |> Query.find [ id "av-threads-view" ] |> Query.has [ text "Open threads" ]
-                        , \_ -> step (FindTyped "") landed |> html |> Query.findAll [ class "av-item" ] |> Query.count (Expect.equal 1)
-                        , \_ -> step (FindSettled 99) typed |> Expect.equal typed
-                        ]
-                        ()
-            , test "nothing found, any word, more than shown, and a refusal each say so" <|
-                \_ ->
-                    let
-                        typed =
-                            step (FindTyped "card") page
-
-                        got answer =
-                            step (GotFound typed.find.asked answer) typed |> html
-                    in
-                    Expect.all
-                        [ \_ -> got (Ok (finding [])) |> Query.find [ id "av-found-none" ] |> Query.has [ text "No threads match, open or archived." ]
-                        , \_ -> got (Ok { threads = [ found ], matched = "any", count = 1 }) |> Query.has [ text "No thread has every word: these have some." ]
-                        , \_ -> got (Ok { threads = [ found ], matched = "all", count = 31 }) |> Query.has [ text "The best 1 of 31. More words narrow it." ]
-                        , \_ -> got (Err (Api.ApiError { code = "search_limited", message = "60 searches a minute: wait a moment and search again." })) |> Query.find [ id "av-found-refused" ] |> Query.has [ text "60 searches a minute: wait a moment and search again." ]
-                        ]
-                        ()
-            , test "picking a view ends a search" <|
-                \_ ->
-                    page
-                        |> step (FindTyped "card")
-                        |> step (PickListView TL.All)
-                        |> Expect.all
-                            [ .find >> TL.searching >> Expect.equal False
-                            , .listView >> Expect.equal TL.All
-                            , html >> Query.find [ id "av-threads-q" ] >> Query.has [ attribute (Html.Attributes.value "") ]
-                            ]
             ]
         ]
-
-
-type Event
-    = Key Int
-    | Settled Int
-    | Cooled
-
-
-{-| The most searches sent in any one minute.
--}
-busiestMinute : List Int -> Int
-busiestMinute times =
-    times
-        |> List.map (\from -> List.length (List.filter (\t -> t >= from && t < from + 60000) times))
-        |> List.maximum
-        |> Maybe.withDefault 0
-
-
-gaps : List Int -> List Int
-gaps times =
-    List.map2 (\a b -> b - a) times (List.drop 1 times)
-
-
-idle_ : TL.Find
-idle_ =
-    TL.idle

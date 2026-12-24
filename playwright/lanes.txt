@@ -57,3 +57,12 @@
 # or closed, goes half a minute after the last page; a stranger hears none;
 # and nothing is read by a page nobody looks at.
 1 test-online  # 48s (on port 4790, a fresh database, 2026-12-16)
+# The Search Desk against the real server: `/` and Cmd or Ctrl-K (in the
+# composer and the doc editor too), one search a phrase, the pane on the
+# message that matched, the arrows, a key that waits for its rows, a
+# reload, Enter (the thread at its message, the strip, J), Escape back to
+# the thread, its place and the words in its composer; near, exact, any
+# word and Did you mean; the search not reached; the two Search buttons
+# where the boxes were; an agent's search's banner (its door doubled);
+# a phone's two steps at 390 and 320.
+1 test-search  # 40s (on port 4786, a fresh database, 2026-12-23)

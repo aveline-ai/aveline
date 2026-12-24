@@ -907,10 +907,6 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-trow .av-doc-row-meta { gap: 8px; min-height: 20px; }
 .av-archived-tag.is-open { color: var(--success-fg); border-color: color-mix(in oklab, var(--success-fg) 45%, transparent); }
 .av-list-bar > .av-named { margin-left: 8px; }
-.av-threads-top { padding-bottom: 4px; }
-.av-found.is-settling { opacity: 0.6; }
-.av-found-more { padding: 10px 16px 14px 19px; font-size: var(--fs-xs); color: var(--av-muted); }
-.av-found-hint { font-size: var(--fs-sm); color: var(--av-hint); }
 
 .av-archived-tag {
   flex: none; font-size: var(--fs-xs); font-weight: 600; line-height: 18px; padding: 0 6px; border-radius: var(--round-sm, 4px);
@@ -1129,6 +1125,7 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-ico-bookmark-solid { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22currentColor%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M17.593%203.322c1.1.128%201.907%201.077%201.907%202.185V21L12%2017.25%204.5%2021V5.507c0-1.108.806-2.057%201.907-2.185a48.507%2048.507%200%200%201%2011.186%200Z%22%2F%3E%3C%2Fsvg%3E"); }
 .av-ico-check { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m4.5%2012.75%206%206%209-13.5%22%2F%3E%3C%2Fsvg%3E"); }
 .av-ico-chevron-down { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m19.5%208.25-7.5%207.5-7.5-7.5%22%2F%3E%3C%2Fsvg%3E"); }
+.av-ico-chevron-up { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m4.5%2015.75%207.5-7.5%207.5%207.5%22%2F%3E%3C%2Fsvg%3E"); }
 .av-ico-exclamation-triangle { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M12%209v3.75m-9.303%203.376c-.866%201.5.217%203.374%201.948%203.374h14.71c1.73%200%202.813-1.874%201.948-3.374L13.949%203.378c-.866-1.5-3.032-1.5-3.898%200L2.697%2016.126ZM12%2015.75h.007v.008H12v-.008Z%22%2F%3E%3C%2Fsvg%3E"); }
 .av-ico-lock-closed { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22M16.5%2010.5V6.75a4.5%204.5%200%201%200-9%200v3.75m-.75%2011.25h10.5a2.25%202.25%200%200%200%202.25-2.25v-6.75a2.25%202.25%200%200%200-2.25-2.25H6.75a2.25%202.25%200%200%200-2.25%202.25v6.75a2.25%202.25%200%200%200%202.25%202.25Z%22%2F%3E%3C%2Fsvg%3E"); }
 .av-ico-magnifying-glass { --av-ico: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20fill%3D%22none%22%20viewBox%3D%220%200%2024%2024%22%20stroke-width%3D%221.5%22%20stroke%3D%22currentColor%22%3E%3Cpath%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20d%3D%22m21%2021-5.197-5.197m0%200A7.5%207.5%200%201%200%205.196%205.196a7.5%207.5%200%200%200%2010.607%2010.607Z%22%2F%3E%3C%2Fsvg%3E"); }
@@ -1404,13 +1401,8 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .av-doc-row:hover .av-doc-row-title { text-decoration: underline; text-underline-offset: 2px; }
-/* A search's row (docs/client.md, "Docs"): the matched question first,
-   then the title, then up to two snippets under it, each two lines at
-   most; the matched words marked, quietly. */
-.av-doc-row-q {
-  font-size: var(--fs-sm); font-weight: 600; line-height: 1.4; color: var(--fg-secondary); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
-}
+/* A row's line under its title (a thread's summary; in the Search Desk a
+   doc's snippet), two lines at most; a search's words marked, quietly. */
 .av-doc-row-snip {
   font-size: var(--fs-sm); line-height: 1.45; color: var(--fg-muted); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
@@ -1968,11 +1960,6 @@ a.av-search-step-row:hover { background: var(--surface-hover); }
 .av-doc-mentions .av-ref { max-width: 100%; }
 .av-doc-questions { width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical; font: inherit; font-size: var(--fs-sm); }
 .av-doc-questions-label { display: block; margin: 8px 0 4px; }
-.av-docs-answers { padding: 8px 0 10px; border-bottom: 1px solid var(--av-line); }
-.av-docs-answer { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; text-decoration: none; color: inherit; }
-.av-docs-answer:hover .av-docs-answer-q { text-decoration: underline; }
-.av-docs-answer-q { font-size: var(--fs-sm); font-weight: 600; color: var(--fg-strong); }
-.av-docs-answer-doc { font-size: var(--fs-xs); color: var(--av-muted); }
 
 /* ---- Questions in the chat (docs/client.md, "Questions in the chat").
    An agent's form: never a card (no SHIP, no ref); the eyebrow names it.

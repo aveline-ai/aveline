@@ -1,4 +1,4 @@
-module Workspace.Form exposing (Draft, Msg(..), Pick, decodeDraft, empty, encodeAnswers, encodeDraft, ignored, stashKey, update, view)
+module Workspace.Form exposing (Draft, Msg(..), Pick, asked, decodeDraft, empty, encodeAnswers, encodeDraft, ignored, stashKey, update, view)
 
 {-| An agent's questions in the thread (docs/client.md, "Questions in the
 chat"): one question at a time, the headers a row of chips that says how
@@ -248,6 +248,33 @@ view cfg form draft =
 
         _ ->
             open cfg form draft
+
+
+{-| What a form that is no longer open asked, in full: each question's
+words and its choices. Shown under the form of a message a search found
+(the Search Desk's pane, a thread opened from it), so the words found
+are there to be read: an answered form shows only its headers and the
+answers, a withdrawn one its headers. Nothing for an open form, which
+shows its questions itself.
+-}
+asked : Form -> Html msg
+asked form =
+    if form.state /= "answered" && form.state /= "withdrawn" then
+        Html.text ""
+
+    else
+        Html.div [ class "av-form-asked", A.attribute "data-form-asked" (String.fromInt form.id) ]
+            (Html.p [ class "av-form-eyebrow" ] [ Html.text "What was asked" ]
+                :: List.map
+                    (\q ->
+                        Html.p [ class "av-form-asked-q" ]
+                            [ Html.b [] [ Html.text q.header ]
+                            , Html.text (" · " ++ q.question)
+                            , Html.span [ class "av-form-quiet" ] [ Html.text (" (" ++ String.join ", " (List.map .label q.options) ++ ")") ]
+                            ]
+                    )
+                    form.questions
+            )
 
 
 summary : { toMsg : Msg -> msg, answeredLine : String, answeredMark : Html msg } -> Form -> Html msg

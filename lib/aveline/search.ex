@@ -142,7 +142,7 @@ defmodule Aveline.Search do
     none = %{matched: "any", count: 0, found: []}
 
     with {:ok, threads} <-
-           if(from == :nobody,
+           if(from == :nobody or asked.tag != nil,
              do: {:ok, none},
              else:
                People.searched(
@@ -162,7 +162,7 @@ defmodule Aveline.Search do
              do: {:ok, none},
              else:
                scope
-               |> Aveline.Docs.Search.run(q, [],
+               |> Aveline.Docs.Search.run(q, List.wrap(asked.tag),
                  prefix: asked.prefix,
                  order: :together,
                  limit: asked.offset + Rules.results()
@@ -346,6 +346,7 @@ defmodule Aveline.Search do
       {"maybe", maybe},
       {"in", Atom.to_string(asked.kinds)},
       {"state", Atom.to_string(asked.which)},
+      {"tag", asked.tag},
       {"from",
        case from do
          nil ->

@@ -1,31 +1,16 @@
 module Workspace.ThreadList exposing
     ( Context
     , Does(..)
-    , Find
-    , Shown(..)
     , View(..)
     , buttonId
-    , cleared
-    , cooled
     , day
-    , foundRow
-    , gap
-    , idle
     , keeps
     , key
-    , landed
     , menu
-    , more
     , name
-    , note
-    , pause
     , recordRow
     , rowId
-    , searchBox
-    , searching
-    , settled
     , title
-    , typed
     , views
     , when
     )
@@ -43,9 +28,8 @@ import Html exposing (Html)
 import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Time
-import Workspace.Api as W exposing (Finding, FoundThread, Record, Thread)
+import Workspace.Api as W exposing (Record, Thread)
 import Workspace.DocsMenus as Menus
-import Workspace.Found as Found
 import Workspace.Icon as Icon
 import Workspace.TagFilter exposing (Key(..))
 import Workspace.Time as WTime
@@ -164,18 +148,13 @@ key pressed at =
             Naught
 
 
-{-| The rail's title: the view shown (while a search runs, every thread:
-a search is over all of them), and the menu's button.
+{-| The rail's title: the view shown, and the menu's button.
 -}
-title : { view : View, finding : Bool, open : Bool, press : msg } -> Html msg
+title : { view : View, open : Bool, press : msg } -> Html msg
 title t =
     let
         shown =
-            if t.finding then
-                name All
-
-            else
-                name t.view
+            name t.view
     in
     Html.button
         [ A.type_ "button"
@@ -240,197 +219,6 @@ menu m =
             views
         )
     ]
-
-
-
--- THE SEARCH
-
-
-{-| What the list shows of a search: nothing yet, its answer, or why it
-has none.
--}
-type Shown
-    = Nothing_
-    | Got Finding
-    | Refused String
-
-
-{-| The search box: its words, how many times they have changed (an
-answer to older words is dropped), whether an answer is on its way, and
-what is shown (the last answer stays while the next one comes, so the
-rows do not blink as a word is typed).
--}
-type alias Find =
-    { words : String
-    , asked : Int
-    , waiting : Bool
-    , shown : Shown
-    , cooling : Bool
-    , held : Bool
-    }
-
-
-idle : Find
-idle =
-    { words = "", asked = 0, waiting = False, shown = Nothing_, cooling = False, held = False }
-
-
-{-| The box emptied by the page (a view picked): no search, but a search
-sent a moment ago still counts against the next (`gap`).
--}
-cleared : Find -> Find
-cleared find =
-    { idle | asked = find.asked + 1, cooling = find.cooling }
-
-
-{-| Whether the list is a search's: there are words in the box.
--}
-searching : Find -> Bool
-searching find =
-    String.trim find.words /= ""
-
-
-{-| How long after the last key the search is asked, in ms: Docs' pause
-(`DocsPane.searchPause`), so a phrase typed is one search, not one a key.
--}
-pause : Int
-pause =
-    500
-
-
-{-| The least time between two searches sent, in ms. Someone typing a key
-every 501 ms would otherwise send two a second; with this the box sends
-at most 54 a minute, under the server's 60, however it is typed in.
--}
-gap : Int
-gap =
-    1100
-
-
-{-| The box as typed. Emptied, the list is the view's again.
--}
-typed : String -> Find -> Find
-typed words find =
-    if String.trim words == "" then
-        { find | words = words, asked = find.asked + 1, waiting = False, shown = Nothing_, held = False }
-
-    else
-        { find | words = words, asked = find.asked + 1, waiting = True }
-
-
-{-| A pause that began at `asked` has ended. When it is still the newest
-(nothing was typed since) the search is sent, and the box cools for
-`gap`; while it cools the search is held, and `cooled` sends it. The
-Bool: whether to send now (and start the cooling).
--}
-settled : Int -> Find -> ( Find, Bool )
-settled asked find =
-    if asked /= find.asked || not (searching find) then
-        ( find, False )
-
-    else if find.cooling then
-        ( { find | held = True }, False )
-
-    else
-        ( { find | cooling = True, held = False }, True )
-
-
-{-| The gap after a search has passed: one held meanwhile is sent now (the
-words as they are), and the box cools again.
--}
-cooled : Find -> ( Find, Bool )
-cooled find =
-    if find.held && searching find then
-        ( { find | held = False, cooling = True }, True )
-
-    else
-        ( { find | held = False, cooling = False }, False )
-
-
-{-| An answer to the words as they were at `asked`.
--}
-landed : Int -> Result String Finding -> Find -> Find
-landed asked answer find =
-    if asked /= find.asked || not (searching find) then
-        find
-
-    else
-        { find
-            | waiting = False
-            , shown =
-                case answer of
-                    Ok finding ->
-                        Got finding
-
-                    Err why ->
-                        Refused why
-        }
-
-
-{-| The search box, as Docs' is.
--}
-searchBox : { find : Find, typed : String -> msg } -> Html msg
-searchBox s =
-    Html.div [ class "av-docs-top av-threads-top" ]
-        [ Html.div [ class "av-docs-bar" ]
-            [ Html.div [ class "av-kn-search", A.attribute "role" "search" ]
-                [ Html.label [ class "av-sr-only", A.for "av-threads-q" ] [ Html.text "Search threads" ]
-                , Icon.icon "magnifying-glass" Icon.S16
-                , Html.input
-                    [ id "av-threads-q"
-                    , class "av-kn-input"
-                    , A.type_ "search"
-                    , A.placeholder "Search threads"
-                    , A.value s.find.words
-                    , A.maxlength 200
-                    , A.attribute "autocomplete" "off"
-                    , E.onInput s.typed
-                    ]
-                    []
-                ]
-            ]
-        , Html.p [ class "av-sr-only", A.attribute "role" "status" ] [ Html.text (note s.find) ]
-        ]
-
-
-{-| What a search found, in words (for a screen reader, and under the
-rows when there are more than shown).
--}
-note : Find -> String
-note find =
-    case ( searching find, find.shown ) of
-        ( False, _ ) ->
-            ""
-
-        ( True, Got finding ) ->
-            if finding.count == 0 then
-                "No threads match."
-
-            else if finding.count == 1 then
-                "1 thread matches."
-
-            else if finding.count > List.length finding.threads then
-                "The best " ++ String.fromInt (List.length finding.threads) ++ " of " ++ String.fromInt finding.count ++ " threads that match."
-
-            else
-                String.fromInt finding.count ++ " threads match."
-
-        ( True, Refused why ) ->
-            why
-
-        ( True, Nothing_ ) ->
-            ""
-
-
-{-| How many more threads match than are shown: said under the rows.
--}
-more : Finding -> Maybe String
-more finding =
-    if finding.count > List.length finding.threads then
-        Just ("The best " ++ String.fromInt (List.length finding.threads) ++ " of " ++ String.fromInt finding.count ++ ". More words narrow it.")
-
-    else
-        Nothing
 
 
 
@@ -584,53 +372,5 @@ recordRow ctx thread record =
                )
             ++ [ Html.span [ class "av-doc-row-meta" ]
                     [ Html.text (String.join " · " (releases record ++ [ "archived " ++ when ctx thread record ])) ]
-               ]
-        )
-
-
-{-| A search's row: the matched question first, the title, the summary
-(unless only a question matched), then whether the thread is open or
-archived, its releases and its day; the matched words marked.
-`active` says an open thread's last activity ("active 8:56 pm").
--}
-foundRow : Context -> (Int -> String) -> FoundThread -> Html msg
-foundRow ctx active found =
-    let
-        thread =
-            found.thread
-
-        inQuestion =
-            List.member "question" found.matchedIn
-
-        inSummary =
-            List.member "summary" found.matchedIn
-    in
-    link ctx
-        thread
-        [ ( "is-found", True ) ]
-        (List.map (\q -> Html.span [ class "av-doc-row-q" ] (Found.parts q)) (List.take 1 found.questions)
-            ++ [ Html.span [ class "av-item-top" ]
-                    [ Html.span [ class "av-doc-row-title av-trow-title" ] (Found.parts found.title)
-                    , unread thread
-                    ]
-               ]
-            ++ (case ( found.summary, inSummary || not inQuestion ) of
-                    ( Just parts, True ) ->
-                        [ Html.span [ class "av-doc-row-snip" ] (Found.parts parts) ]
-
-                    _ ->
-                        []
-               )
-            ++ [ Html.span [ class "av-doc-row-meta" ]
-                    (if thread.archived then
-                        [ Html.span [ class "av-archived-tag" ] [ Html.text "Archived" ]
-                        , Html.text (String.join " · " (releases found.record ++ [ when ctx thread found.record ]))
-                        ]
-
-                     else
-                        [ Html.span [ class "av-archived-tag is-open" ] [ Html.text "Open" ]
-                        , Html.text ("active " ++ active thread.lastMessageMs)
-                        ]
-                    )
                ]
         )

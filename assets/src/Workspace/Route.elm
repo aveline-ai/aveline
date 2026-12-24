@@ -4,7 +4,8 @@ module Workspace.Route exposing (DocsAt(..), Route(..), docSlug, fromPath, fromU
 (`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
 agent's panel (`<base>/agent`), the docs (`<base>/docs`; `DocsAt` names
 where in them), the members (`<base>/team`) or the skills
-(`<base>/skills`, one at `<base>/skills/<name>`). The base is the workspace's (`Config.pageBase`,
+(`<base>/skills`, one at `<base>/skills/<name>`) or the Search Desk
+(`<base>/search`, its state in the query). The base is the workspace's (`Config.pageBase`,
 `/w/<slug>`). Any other address under the base is no address of the
 page (`Nothing`): the host's unknown page. Which sections are drawn at all
 is `Workspace.Sections`' to say.
@@ -25,6 +26,9 @@ type Route
     | Skills
     | Skill String
     | Docs DocsAt
+      -- The Search Desk: its query, as the address has it ("": none;
+      -- `Workspace.Search.Address` reads it)
+    | Search String
 
 
 {-| Where in the docs: the list (`/docs`), the tags (`/docs/tags`), a new
@@ -72,12 +76,15 @@ docSlug at =
             Nothing
 
 
-{-| The Workspace address a URL names, if any. The query and the fragment
-are not read.
+{-| The Workspace address a URL names, if any. The query is read for the
+releases, a saved view and the Search Desk; the fragment never.
 -}
 fromUrl : String -> Url -> Maybe Route
 fromUrl base url =
     case fromPath base url.path of
+        Just (Search _) ->
+            Just (Search (Maybe.withDefault "" url.query))
+
         Just Releases ->
             -- One release picked: `<base>/releases?v=<version>` (the same
             -- page address, so a host serves nothing new).
@@ -192,6 +199,9 @@ fromPath base path =
 
         Just [ "team" ] ->
             Just Team
+
+        Just [ "search" ] ->
+            Just (Search "")
 
         Just [ "team", member ] ->
             if String.length member <= 64 && String.all (\c -> Char.isAlphaNum c || c == '-') member then
@@ -404,6 +414,16 @@ toPath base route =
 
         Skill name ->
             root ++ "/skills/" ++ name
+
+        Search query ->
+            root
+                ++ "/search"
+                ++ (if query == "" then
+                        ""
+
+                    else
+                        "?" ++ query
+                   )
 
         Docs at ->
             root

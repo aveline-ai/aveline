@@ -232,14 +232,27 @@ suite =
                     , SearchAddress.address "/w/harbor" { id = 2, q = "a", place = "threads" }
                     ]
                         |> Expect.equal [ "/w/harbor/search?q=a&in=docs&agent_search=1", "/w/harbor/search?q=a&in=threads&agent_search=2" ]
-            , test "no link while the page has no Search Desk: the address is no address of the page" <|
+            , test "a link, now the page has a Search Desk: the address is an address of the page" <|
                 \_ ->
-                    -- When the Desk's route lands, this becomes `Just` the address and the lines become links.
                     Expect.all
-                        [ \_ -> Route.fromPath "/w/harbor" "/w/harbor/search" |> Expect.equal Nothing
-                        , \_ -> SearchAddress.link "/w/harbor" { id = 12, q = "crop", place = "docs" } |> Expect.equal Nothing
+                        [ \_ -> Route.fromPath "/w/harbor" "/w/harbor/search" |> Expect.notEqual Nothing
+                        , \_ -> SearchAddress.link "/w/harbor" { id = 12, q = "crop", place = "docs" } |> Expect.equal (Just "/w/harbor/search?q=crop&in=docs&agent_search=12")
                         ]
                         ()
+            , test "an open fold's rows by the arrows: from the list the first or the last, then one at a time, never past an end" <|
+                \_ ->
+                    let
+                        run =
+                            { first = search 2 1 "a" 1, rest = [ search 3 1 "b" 1, search 5 1 "c" 1 ] }
+                    in
+                    [ SearchLines.step 1 Nothing run
+                    , SearchLines.step -1 Nothing run
+                    , SearchLines.step 1 (Just 2) run
+                    , SearchLines.step 1 (Just 5) run
+                    , SearchLines.step -1 (Just 3) run
+                    , SearchLines.step -1 (Just 2) run
+                    ]
+                        |> Expect.equal [ Just 2, Just 5, Just 3, Just 5, Just 2, Just 2 ]
             ]
         , describe "in the thread"
             [ test "a line stands after its message; neighbours fold; a message or a doc line between keeps them apart" <|
@@ -257,7 +270,7 @@ suite =
                     Page.rowsWith Time.utc 100000 "ann" [ message 1 "Looking." ] [] [ search 2 1 "a" 1, bos (search 3 1 "b" 1), bos (search 4 1 "c" 1) ]
                         |> shape
                         |> Expect.equal [ "day", "group1", "search1", "search2" ]
-            , test "one search: a quiet line, one sentence, not a message, not a link while there is no Desk" <|
+            , test "one search: a quiet line, one sentence, not a message, a link to the Desk" <|
                 \_ ->
                     opened [ message 1 "Looking." ] [] [ search 2 1 "zoom" 1 ]
                         |> html
@@ -268,8 +281,7 @@ suite =
 
                             -- Not read out as it arrives; its time (its tip) by the keyboard too.
                             , Query.find [ class "av-search-line" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-live" "off") ]
-                            , Query.find [ class "av-search-line-btn" ] >> Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "data-tip" "12:00 am") ]
-                            , Query.find [ class "av-search-line" ] >> Query.hasNot [ tag "a" ]
+                            , Query.find [ tag "a", class "av-search-line-btn" ] >> Query.has [ attribute (Html.Attributes.href (SearchAddress.address Config.defaults.pageBase { id = 2, q = "zoom", place = "docs" })), attribute (Html.Attributes.attribute "data-tip" "Open in Search: as it is now, not as it was at 12:00 am") ]
                             , Query.find [ class "av-search-line" ] >> Query.hasNot [ tag "button" ]
                             , Query.find [ class "av-search-line" ] >> Query.hasNot [ class "is-none" ]
                             , Query.findAll [ class "av-msg" ] >> Query.count (Expect.equal 1)
@@ -304,6 +316,11 @@ suite =
                         , press >> html >> Query.find [ tag "button", class "av-search-line-btn" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-expanded" "true"), attribute (Html.Attributes.attribute "aria-controls" "av-search-steps-2") ]
                         , press >> html >> Query.find [ class "av-search-steps" ] >> Query.has [ attribute (Html.Attributes.id "av-search-steps-2") ]
                         , press >> html >> Query.findAll [ class "av-search-step" ] >> Query.count (Expect.equal 2)
+
+                        -- Two stops, open: the button and the list. The rows are links no Tab stops at.
+                        , press >> html >> Query.find [ class "av-search-steps" ] >> Query.has [ attribute (Html.Attributes.tabindex 0) ]
+                        , press >> html >> Query.findAll [ tag "a", class "av-search-step-row", attribute (Html.Attributes.tabindex -1) ] >> Query.count (Expect.equal 2)
+                        , press >> html >> Query.find [ attribute (Html.Attributes.id "av-search-step-3") ] >> Query.has [ attribute (Html.Attributes.href (SearchAddress.address Config.defaults.pageBase { id = 3, q = "44px", place = "docs" })) ]
                         , press >> html >> Query.findAll [ class "av-search-step" ] >> Query.first >> Query.has [ text "crop", text "in docs", text "5 found" ]
                         , press >> html >> Query.findAll [ class "av-search-step" ] >> Query.index 1 >> Query.has [ class "is-none", text "44px", text "nothing found" ]
                         , press >> press >> html >> Query.hasNot [ class "av-search-steps" ]
@@ -349,7 +366,7 @@ suite =
                         |> Query.findAll [ class "av-search-step-row" ]
                         |> Query.first
                         |> Expect.all
-                            [ Query.has [ attribute (Html.Attributes.attribute "data-tip" "12:00 am") ]
+                            [ Query.has [ attribute (Html.Attributes.attribute "data-tip" "Open in Search: as it is now, not as it was at 12:00 am") ]
                             , Query.hasNot [ attribute (Html.Attributes.tabindex 0) ]
                             , Query.find [ tag "bdi" ] >> Query.has [ text "crop" ]
                             , Query.has [ text "in docs" ]
@@ -369,7 +386,10 @@ suite =
                             -- The button and the list: two stops.
                             , Query.findAll [ attribute (Html.Attributes.tabindex 0) ] >> Query.count (Expect.equal 1)
                             , Query.find [ class "av-search-steps" ] >> Query.has [ attribute (Html.Attributes.tabindex 0), attribute (Html.Attributes.attribute "aria-label" "The deployer's searches") ]
-                            , Query.findAll [ tag "a" ] >> Query.count (Expect.equal 0)
+
+                            -- Its rows are links to the Search Desk no Tab stops at: the arrows reach them.
+                            , Query.findAll [ tag "a" ] >> Query.count (Expect.equal 40)
+                            , Query.findAll [ tag "a", attribute (Html.Attributes.tabindex -1) ] >> Query.count (Expect.equal 40)
                             ]
             , test "a read that was on its way while a search was heard does not take the search away" <|
                 \_ ->

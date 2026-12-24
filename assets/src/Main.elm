@@ -604,6 +604,14 @@ updateApp msg model =
                         Chat.Go path ->
                             ( withPage, Cmd.batch [ Cmd.map (chatMsg next) cmd, Nav.pushUrl model.key path ] )
 
+                        -- The Search Desk's own address: the entry is
+                        -- replaced as it is typed, so Back leaves the Desk.
+                        Chat.Replace path ->
+                            ( withPage, Cmd.batch [ Cmd.map (chatMsg next) cmd, Nav.replaceUrl model.key path ] )
+
+                        Chat.GoBack ->
+                            ( withPage, Cmd.batch [ Cmd.map (chatMsg next) cmd, Nav.back model.key 1 ] )
+
                         Chat.LogOutEverywhere ->
                             ( { withPage | menu = Nothing }, Cmd.batch [ Cmd.map (chatMsg next) cmd, Auth.logoutEverywhere model.session GotLogout ] )
 

@@ -22,7 +22,7 @@ defmodule Aveline.Search.Rules do
     unfinished. `offset`: how many of the best results to pass over.
     """
     @enforce_keys [:q, :kinds, :which, :from, :prefix]
-    defstruct [:q, :kinds, :which, :from, :prefix, offset: 0]
+    defstruct [:q, :kinds, :which, :from, :prefix, :tag, offset: 0]
 
     @type t :: %__MODULE__{
             q: String.t() | nil,
@@ -30,6 +30,7 @@ defmodule Aveline.Search.Rules do
             which: :open | :archived | :all,
             from: String.t() | nil,
             prefix: boolean(),
+            tag: String.t() | nil,
             offset: non_neg_integer()
           }
   end
@@ -61,7 +62,9 @@ defmodule Aveline.Search.Rules do
   `?q=&in=&state=&from=&prefix=` as asked. Among the words, outside
   quotes, a form says the same as a parameter and wins over it:
   `in:docs`, `in:threads`, `in:all`; `is:open`, `is:archived`, `is:all`;
-  `from:NAME`. A form with a value it does not know (`is:late`) is left
+  `from:NAME`; `tag:TAG` (or `tag=`), one tag: the docs that carry it,
+  and so docs alone, whatever `in` says (a thread has no tags). A form
+  with a value it does not know (`is:late`, a tag no tag is written as) is left
   among the words. With no parameter and no form: everything, open and
   archived, anyone's. `q` with no word left is no search (`q: nil`); one
   too long, not text or with a NUL is refused (the docs search's rule).
@@ -83,12 +86,15 @@ defmodule Aveline.Search.Rules do
   end
 
   defp asked(q, forms, params, prefix) do
+    tag = forms[:tag] || tag(params["tag"])
+
     %Asked{
       q: q,
-      kinds: forms[:in] || kinds(params["in"]) || :all,
+      kinds: if(tag, do: :docs, else: forms[:in] || kinds(params["in"]) || :all),
       which: forms[:is] || which(params["state"]) || :all,
       from: forms[:from] || from(params["from"]),
       prefix: q != nil and prefix,
+      tag: tag,
       offset: offset(params["offset"])
     }
   end
@@ -125,6 +131,13 @@ defmodule Aveline.Search.Rules do
 
   defp from(_), do: nil
 
+  defp tag(v) when is_binary(v) do
+    t = v |> String.trim() |> String.downcase()
+    if Aveline.Docs.Rules.tag?(t), do: t
+  end
+
+  defp tag(_), do: nil
+
   # The words with the forms taken out, the forms, and whether the last
   # token is a word (a form typed last is not an unfinished word).
   defp forms(q) do
@@ -145,12 +158,13 @@ defmodule Aveline.Search.Rules do
   end
 
   defp form(token) do
-    case Regex.run(~r/^(from|in|is):(.+)$/iu, token) do
+    case Regex.run(~r/^(from|in|is|tag):(.+)$/iu, token) do
       [_, key, value] ->
         case {String.downcase(key), String.downcase(value)} do
           {"in", v} -> if(k = kinds(v), do: {:in, k})
           {"is", v} -> if(w = which(v), do: {:is, w})
           {"from", _} -> if(f = from(String.trim_leading(value, "@")), do: {:from, f})
+          {"tag", v} -> if(t = tag(v), do: {:tag, t})
         end
 
       _ ->

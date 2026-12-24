@@ -141,6 +141,26 @@ defmodule Aveline.Tooling.SmokesForTest do
     refute "test-online" in smokes_for(s, base)
   end
 
+  test "10. the search, the Desk and what it is drawn with: test-search", %{s: s} do
+    S.write!(s, "playwright/lanes.txt", "1 test-signin\n1 test-search\n")
+    S.write!(s, "playwright/test-search/test.js", "// the Search Desk\n")
+    S.commit!(s, "the smoke of the Search Desk")
+    base = S.head(s)
+
+    for path <-
+          ~w(lib/aveline/search.ex lib/aveline/search/rules.ex lib/aveline/chat/store/message_search.ex
+             lib/aveline/docs/search.ex assets/js/workspace/workspace.js assets/src/Workspace/Search/Desk.elm
+             assets/src/Workspace/Page.elm assets/src/Ui/TwoPane.elm) do
+      S.write!(s, path, "x")
+      assert "test-search" in smokes_for(s, base), path
+      S.git!(s.checkout, ["checkout", "-q", "--", "."])
+      S.git!(s.checkout, ["clean", "-qfd"])
+    end
+
+    S.write!(s, "assets/src/Photo.elm", "x")
+    refute "test-search" in smokes_for(s, base)
+  end
+
   test "a smoke not in lanes.txt is never picked", %{s: s, base: base} do
     S.write!(s, "playwright/test-other/test.js", "page.click('#signin-email')\n")
     assert smokes_for(s, base) == []

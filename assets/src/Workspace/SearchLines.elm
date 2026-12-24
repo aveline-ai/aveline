@@ -1,4 +1,4 @@
-module Workspace.SearchLines exposing (Run, Search, all, count, decoder, join, named, noun, one, readAgain, runs, sentence, where_, words)
+module Workspace.SearchLines exposing (Run, Search, all, count, decoder, join, named, noun, one, readAgain, runs, sentence, step, where_, words)
 
 {-| An agent's searches in a thread (docs/client.md, "An agent's
 searches"): each a quiet line where it happened ("The agent searched
@@ -64,6 +64,37 @@ all run =
 count : Run -> Int
 count run =
     1 + List.length run.rest
+
+
+{-| The row an arrow goes to in an open fold: the list is the keyboard's
+one stop, and its rows (links to the Search Desk) are reached by the
+arrows. From the list itself (no row focused) Down is the first row and
+Up the last; from a row, the next or the one before, never past an end.
+-}
+step : Int -> Maybe Int -> Run -> Maybe Int
+step by from run =
+    let
+        ids =
+            List.map .id (all run)
+
+        at =
+            from |> Maybe.andThen (\id -> ids |> List.indexedMap Tuple.pair |> List.filter (\( _, x ) -> x == id) |> List.head |> Maybe.map Tuple.first)
+
+        last =
+            List.length ids - 1
+    in
+    (case at of
+        Just i ->
+            clamp 0 last (i + by)
+
+        Nothing ->
+            if by > 0 then
+                0
+
+            else
+                last
+    )
+        |> (\i -> List.drop i ids |> List.head)
 
 
 {-| The run with a search that comes next in the thread, when the two are

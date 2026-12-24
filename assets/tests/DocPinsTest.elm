@@ -187,12 +187,12 @@ context =
 
 item : String -> Docs.Item
 item slug =
-    { slug = slug, title = "The " ++ slug, tags = [], version = 1, orientation = slug == "orientation", by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0, matchedQuestions = [], snippets = [] }
+    { slug = slug, title = "The " ++ slug, tags = [], version = 1, orientation = slug == "orientation", by = { kind = "user", id = Nothing, name = "Ann", role = Nothing, for = Nothing }, atMs = 0 }
 
 
 answer : Maybe (List String) -> List String -> Docs.Model -> Docs.Model
 answer pins docs model =
-    step (GotList model.asked False (Ok { docs = List.map item docs, more = Just "1_1", answers = [], pins = Maybe.map (\all -> { at = 0, found = List.map item all }) pins, tally = Nothing, view = Nothing })) model
+    step (GotList model.asked False (Ok { docs = List.map item docs, more = Just "1_1", pins = Maybe.map (\all -> { at = 0, found = List.map item all }) pins, tally = Nothing, view = Nothing })) model
 
 
 view : String -> V.View
@@ -273,7 +273,7 @@ rail =
             \_ ->
                 start DocList
                     |> step More
-                    |> (\m -> step (GotList m.asked True (Ok { docs = [ item "y", item "z" ], more = Nothing, answers = [], pins = Nothing, tally = Nothing, view = Nothing })) m)
+                    |> (\m -> step (GotList m.asked True (Ok { docs = [ item "y", item "z" ], more = Nothing, pins = Nothing, tally = Nothing, view = Nothing })) m)
                     |> rowsAre [ "d", "z", "orientation", "a", "b", "c", "y" ]
         , test "a press moves the row at once; refused, it is back" <|
             \_ ->
@@ -285,7 +285,7 @@ rail =
                     , pressed False "d" >> step (PinSaid ADoc "d" False (Err Api.NetworkError)) >> rowsAre [ "d", "z", "orientation", "a", "b", "c" ]
                     ]
                     (start DocList)
-        , test "with a filter, a search or a view on, the order is the list's own; a pinned row still shows its pin" <|
+        , test "with a filter or a view on, the order is the list's own; a pinned row still shows its pin" <|
             \_ ->
                 let
                     narrowed change =
@@ -293,12 +293,9 @@ rail =
                 in
                 Expect.all
                     [ \_ -> narrowed (Filter "area:api")
-                    , \_ -> narrowed (Typed "wor")
                     , \_ -> start (DocView "v1" Nothing) |> Expect.all [ rowsAre [ "orientation", "a", "b", "c", "d" ], column >> pinIs True "av-doc-pin-d" ]
                     ]
                     ()
-        , test "while a search is typed the rows there stay as they are" <|
-            \_ -> start DocList |> step (Typed "w") |> rowsAre [ "d", "z", "orientation", "a", "b", "c" ]
         , test "another tab's press: the row it was told, or the one here" <|
             \_ ->
                 let

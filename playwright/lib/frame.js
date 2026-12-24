@@ -15,9 +15,9 @@
  *    rail (the settings, a board) has no line to meet: `whole: true` skips
  *    this half.
  * 2. **One even row in the bar** (`rowHolds`, which a walk at another
- *    wide width may call by itself). The six sections are drawn in one
- *    row (one top, one height), Chat, Releases, Docs, Queries, Team, Skills
- *    in that order, with the same GAP (4) px between each; each says its
+ *    wide width may call by itself). The seven sections are drawn in one
+ *    row (one top, one height), Chat, Releases, Docs, Queries, Team, Skills,
+ *    Search in that order, with the same GAP (4) px between each; each says its
  *    word and nothing else (the owner: "I dont want any numbers in the top
  *    bar": no unread count, no version) and is exactly as wide as that
  *    word plus TAB_PAD (12) px each side, within 1px; the row ends before
@@ -46,8 +46,8 @@ const TAB_PAD = 12;
 const BAR_PAD = 12;
 const ACCOUNT_MAX = 120;
 const END_GAP = 8;
-const SECTIONS = ["inbox", "releases", "docs", "queries", "team", "skills"];
-const WORDS = ["Chat", "Releases", "Docs", "Queries", "Team", "Skills"];
+const SECTIONS = ["inbox", "releases", "docs", "queries", "team", "skills", "search"];
+const WORDS = ["Chat", "Releases", "Docs", "Queries", "Team", "Skills", "Search"];
 
 const bottom = (b) => Math.round(b.y + b.height);
 
@@ -89,7 +89,7 @@ async function frameHolds(page, check, where, opts = {}) {
 }
 
 // The bar's row by itself, at any width that draws the top bar (from
-// 1024): one row, all six sections, equal gaps, each tab its word alone
+// 1024): one row, all seven sections, equal gaps, each tab its word alone
 // and as wide as the word plus the same padding, ending before the bell
 // and before where the bell is when the account's name is the longest
 // drawn. Returns the tabs' boxes.

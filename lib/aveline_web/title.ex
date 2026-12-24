@@ -18,7 +18,7 @@ defmodule AvelineWeb.Title do
   """
 
   @typedoc "A section's label, as `Workspace.Sections` says it; the settings are no section but have a page."
-  @type section :: :chat | :releases | :docs | :queries | :team | :skills | :settings
+  @type section :: :chat | :search | :releases | :docs | :queries | :team | :skills | :settings
 
   @spec home() :: String.t()
   def home, do: "Aveline"
@@ -69,6 +69,7 @@ defmodule AvelineWeb.Title do
   @spec section([String.t()]) :: {:ok, section()} | :none
   def section([]), do: {:ok, :chat}
   def section(["t", _id]), do: {:ok, :chat}
+  def section(["search"]), do: {:ok, :search}
   def section(["releases"]), do: {:ok, :releases}
   def section(["docs", "queries" | _]), do: {:ok, :queries}
   def section(["docs" | _]), do: {:ok, :docs}
@@ -83,6 +84,7 @@ defmodule AvelineWeb.Title do
 
   @spec label(section()) :: String.t()
   def label(:chat), do: "Chat"
+  def label(:search), do: "Search"
   def label(:releases), do: "Releases"
   def label(:docs), do: "Docs"
   def label(:queries), do: "Queries"
