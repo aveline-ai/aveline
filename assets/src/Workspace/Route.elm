@@ -1,4 +1,4 @@
-module Workspace.Route exposing (DocsAt(..), Route(..), docSlug, fromPath, fromUrl, skillName, toPath)
+module Workspace.Route exposing (DocsAt(..), Route(..), docSlug, found, fromPath, fromUrl, skillName, toPath, withFound)
 
 {-| Where in the Workspace: the Inbox (`<base>`), one thread
 (`<base>/t/:id`), the releases (`<base>/releases`), the reader's own
@@ -121,6 +121,45 @@ fromUrl base url =
 
         other ->
             other
+
+
+{-| The search a thread or a doc was opened from, when its address
+carries one (`?found=<the Search Desk's query, percent-encoded>`): the
+strip above it is the address's, so a reload keeps it (docs/client.md,
+"The Search Desk").
+-}
+found : Url -> Maybe String
+found url =
+    url.query
+        |> Maybe.andThen (param "found")
+        |> Maybe.andThen Url.percentDecode
+        |> Maybe.andThen
+            (\q ->
+                if q == "" then
+                    Nothing
+
+                else
+                    Just q
+            )
+
+
+{-| A page's address with the search it was opened from.
+-}
+withFound : String -> String -> String
+withFound query path =
+    if query == "" then
+        path
+
+    else
+        path
+            ++ (if String.contains "?" path then
+                    "&"
+
+                else
+                    "?"
+               )
+            ++ "found="
+            ++ Url.percentEncode query
 
 
 param : String -> String -> Maybe String

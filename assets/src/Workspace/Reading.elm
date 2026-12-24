@@ -22,6 +22,9 @@ type What
       -- The thread read (again): how many it has that were not here, or
       -- Nothing where the pane has no place to keep.
     | Landed (Maybe Int)
+      -- The thread opened at a message a search found, not at its end:
+      -- how many of it the reader has not read.
+    | Sought Int
       -- Something of the reader's own has news (a reaction to their words).
     | Noted
     | Scrolled Bool
@@ -172,6 +175,11 @@ step what pane =
 
                 Nothing ->
                     read (Just "bottom") { pane | below = 0, atBottom = True }
+
+        Sought unread ->
+            -- As for one who has scrolled up: nothing is read, what is
+            -- unread is counted under the pane, and is read at the bottom.
+            Step { pane | atBottom = False, below = unread, unseen = False } Nothing False
 
         Noted ->
             read Nothing pane

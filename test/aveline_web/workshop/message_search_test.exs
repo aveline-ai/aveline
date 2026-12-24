@@ -263,7 +263,8 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
                "maybe" => nil,
                "in" => "all",
                "state" => "all",
-               "tag" => nil,
+               "tags" => [],
+               "tags_unknown" => [],
                "from" => nil
              }
     end
@@ -537,7 +538,8 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
                "maybe" => nil,
                "in" => "all",
                "state" => "open",
-               "tag" => nil,
+               "tags" => [],
+               "tags_unknown" => [],
                "from" => nil
              }
     end
@@ -633,12 +635,19 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       for conn <- [search(owner, "walrus tag:runbook"), person_get(owner, "/search?q=walrus&tag=runbook&in=threads")] do
         answer = ok!(conn)
         assert kinds(answer) == [{"doc", "walrus-care"}]
-        assert answer["read"]["tag"] == "runbook" and answer["read"]["in"] == "docs"
+        assert answer["read"]["tags"] == ["runbook"] and answer["read"]["in"] == "docs"
+        assert answer["read"]["tags_unknown"] == []
         assert answer["counts"] == %{"docs" => 1, "threads" => 0}
       end
 
-      assert found(owner, "walrus tag:nothing-has-it")["count"] == 0
-      assert found(owner, "walrus")["read"]["tag"] == nil
+      # A tag the workspace does not have: nothing, and the answer says which.
+      none = found(owner, "walrus tag:nothing-has-it tag:runbook")
+      assert none["count"] == 0
+
+      assert none["read"]["tags"] == ["nothing-has-it", "runbook"] and
+               none["read"]["tags_unknown"] == ["nothing-has-it"]
+
+      assert found(owner, "walrus")["read"]["tags"] == []
     end
 
     test "a minute of its own, not the thread list's" do

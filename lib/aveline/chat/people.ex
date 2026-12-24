@@ -291,7 +291,13 @@ defmodule Aveline.Chat.People do
        ok([
          {"role", role_name(role)},
          {"me", user_id},
-         {"thread", Wire.thread_json(thread, 0, now_ms, starter: may_move?(user_id, role, thread))},
+         # `unread`: what the reader has not read of it, so a page that
+         # opens it away from its end (at a message a search found) can
+         # count them under the pane without reading them.
+         {"thread",
+          Wire.thread_json(thread, Store.Reads.unread(scope, user_id, thread.id), now_ms,
+            starter: may_move?(user_id, role, thread)
+          )},
          {"shortcuts", shortcuts_json(role)},
          {"messages", Enum.map(page, &Wire.message_json(&1, nil))},
          {"doc_events", Enum.map(events, &Wire.doc_event_json/1)},

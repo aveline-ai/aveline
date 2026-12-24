@@ -42,20 +42,27 @@ defmodule Aveline.SearchRulesTest do
                Rules.parse(%{"q" => "crop in:all is:all", "in" => "docs"})
     end
 
-    test "tag: one tag, typed or as a parameter, and so docs alone" do
-      assert {:ok, %Asked{q: "crop", tag: "runbook", kinds: :docs}} = Rules.parse(%{"q" => "crop tag:runbook"})
+    test "tag: tags typed or as a parameter, and so docs alone" do
+      assert {:ok, %Asked{q: "crop", tags: ["runbook"], kinds: :docs}} = Rules.parse(%{"q" => "crop tag:runbook"})
 
-      assert {:ok, %Asked{q: "crop", tag: "status:todo", kinds: :docs}} =
+      # Each typed is one more; the parameter is the docs' list's own (`a,b`).
+      assert {:ok, %Asked{q: "crop", tags: ["runbook", "status:todo"]}} =
+               Rules.parse(%{"q" => "tag:runbook crop tag:status:todo tag:runbook"})
+
+      assert {:ok, %Asked{tags: ["a", "status:done"], kinds: :docs}} =
+               Rules.parse(%{"q" => "crop", "tag" => "a, status:done,a"})
+
+      assert {:ok, %Asked{q: "crop", tags: ["status:todo"], kinds: :docs}} =
                Rules.parse(%{"q" => "TAG:Status:todo crop in:threads"})
 
-      assert {:ok, %Asked{q: "crop", tag: "runbook", kinds: :docs}} =
+      assert {:ok, %Asked{q: "crop", tags: ["runbook"], kinds: :docs}} =
                Rules.parse(%{"q" => "crop", "tag" => "runbook", "in" => "threads"})
 
       # The typed one wins; one that is no tag stays a word, or is no parameter.
-      assert {:ok, %Asked{tag: "a"}} = Rules.parse(%{"q" => "crop tag:a", "tag" => "b"})
-      assert {:ok, %Asked{q: "crop tag:Not_one", tag: nil, kinds: :all}} = Rules.parse(%{"q" => "crop tag:Not_one"})
-      assert {:ok, %Asked{tag: nil}} = Rules.parse(%{"q" => "crop", "tag" => "a,b"})
-      assert {:ok, %Asked{tag: nil}} = Rules.parse(%{"q" => "crop"})
+      assert {:ok, %Asked{tags: ["a"]}} = Rules.parse(%{"q" => "crop tag:a", "tag" => "b"})
+      assert {:ok, %Asked{q: "crop tag:Not_one", tags: [], kinds: :all}} = Rules.parse(%{"q" => "crop tag:Not_one"})
+      assert {:ok, %Asked{tags: []}} = Rules.parse(%{"q" => "crop", "tag" => "a,Not_one"})
+      assert {:ok, %Asked{tags: []}} = Rules.parse(%{"q" => "crop"})
     end
 
     test "a form with a value it does not know, or inside quotes, stays among the words" do

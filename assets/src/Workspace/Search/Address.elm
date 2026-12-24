@@ -48,7 +48,7 @@ type alias Address =
     , kinds : Kinds
     , state : State
     , from : Maybe String
-    , tag : Maybe String
+    , tags : List String
     , pick : Maybe Pick
     , message : Maybe Int
     , exact : Bool
@@ -59,7 +59,7 @@ type alias Address =
 
 empty : Address
 empty =
-    { q = "", kinds = All, state = Any, from = Nothing, tag = Nothing, pick = Nothing, message = Nothing, exact = False, agentSearch = Nothing, reading = False }
+    { q = "", kinds = All, state = Any, from = Nothing, tags = [], pick = Nothing, message = Nothing, exact = False, agentSearch = Nothing, reading = False }
 
 
 {-| No words: nothing to search for.
@@ -105,7 +105,7 @@ searchKey a =
         , kindsWord a.kinds
         , stateWord a.state
         , Maybe.withDefault "" a.from
-        , Maybe.withDefault "" a.tag
+        , String.join "," a.tags
         , if a.exact then
             "1"
 
@@ -164,7 +164,7 @@ toQuery a =
       else
         text "state" (stateWord a.state)
     , a.from |> Maybe.andThen (text "from")
-    , a.tag |> Maybe.andThen (text "tag")
+    , text "tag" (String.join "," a.tags)
     , case a.pick of
         Just (Thread id) ->
             number "thread" (Just id)
@@ -276,7 +276,7 @@ fromQuery query =
                     else
                         Just f
                 )
-    , tag = get "tag" |> Maybe.map (String.trim >> String.toLower) |> Maybe.andThen tagOf
+    , tags = get "tag" |> Maybe.map tagsOf |> Maybe.withDefault []
     , pick = pick
     , message =
         case pick of
@@ -289,6 +289,34 @@ fromQuery query =
     , agentSearch = positive "agent_search"
     , reading = get "pane" == Just "1" && pick /= Nothing
     }
+
+
+{-| The tags of `tag=a,b` (the docs' list's own filter): each a tag as
+tags are written, each once, sixteen at most; anything else is none.
+-}
+tagsOf : String -> List String
+tagsOf s =
+    let
+        asked =
+            s |> String.toLower |> String.split "," |> List.map String.trim |> List.filter ((/=) "")
+
+        found =
+            List.filterMap tagOf asked
+                |> List.foldl
+                    (\t kept ->
+                        if List.member t kept then
+                            kept
+
+                        else
+                            kept ++ [ t ]
+                    )
+                    []
+    in
+    if List.length (List.filterMap tagOf asked) == List.length asked && List.length found <= 16 then
+        found
+
+    else
+        []
 
 
 {-| A tag as tags are written (`runbook`, `status:todo`), or nothing.
@@ -320,10 +348,10 @@ tagOf s =
 
 {-| What the words themselves say, as the server reads them (a form
 typed among the words, outside quotes, wins over the Desk's own
-filters): `in:docs`, `in:threads`, `in:all`, and `tag:x` (docs alone).
-The last one typed of each is the one.
+filters): `in:docs`, `in:threads`, `in:all` (the last one typed is the
+one), and `tag:x`, once for each tag (docs alone).
 -}
-typed : String -> { kinds : Maybe Kinds, tag : Maybe String }
+typed : String -> { kinds : Maybe Kinds, tags : List String }
 typed q =
     let
         read word ( inQuote, found ) =
@@ -347,7 +375,13 @@ typed q =
             else if String.startsWith "tag:" low then
                 case tagOf (String.dropLeft 4 low) of
                     Just t ->
-                        ( closes, { found | tag = Just t } )
+                        ( closes
+                        , if List.member t found.tags then
+                            found
+
+                          else
+                            { found | tags = found.tags ++ [ t ] }
+                        )
 
                     Nothing ->
                         ( closes, found )
@@ -375,7 +409,7 @@ typed q =
                     _ ->
                         ( closes, found )
     in
-    String.words q |> List.foldl read ( False, { kinds = Nothing, tag = Nothing } ) |> Tuple.second
+    String.words q |> List.foldl read ( False, { kinds = Nothing, tags = [] } ) |> Tuple.second
 
 
 {-| The kinds the search is of: what the words say, else the Desk's own
@@ -387,7 +421,7 @@ kindsOf a =
         said =
             typed a.q
     in
-    if a.tag /= Nothing || said.tag /= Nothing then
+    if a.tags /= [] || said.tags /= [] then
         Docs
 
     else

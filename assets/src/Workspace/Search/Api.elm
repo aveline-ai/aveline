@@ -1,4 +1,4 @@
-module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundThread, Hit(..), Matches, Read, agentSearch, agentSearchDecoder, answerDecoder, doc, marked, matches, more, pickOf, rows, search, searchUrl, words)
+module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundThread, Hit(..), Matches, Read, agentSearch, agentSearchDecoder, answerDecoder, doc, marked, matches, more, pickOf, rows, sameAsked, search, searchUrl, words)
 
 {-| The Search Desk's doors (docs/api.md, "Searching everything"): the
 search of everything, a thread's matching messages, a doc to read, and
@@ -63,6 +63,9 @@ type alias Read =
     , near : Maybe String
     , maybe : Maybe String
     , from : Maybe { written : String, known : Bool }
+
+    -- The tags asked for that the workspace does not have.
+    , noTags : List String
     }
 
 
@@ -96,6 +99,23 @@ type alias AgentSearch =
     , by : String
     , atMs : Int
     }
+
+
+{-| The address asks what the agent's search asked: the same words, in
+the same place (a search of the docs' questions is one of the docs).
+Only then is the Desk's banner true of what it shows.
+-}
+sameAsked : AgentSearch -> Address -> Bool
+sameAsked asked address =
+    String.trim asked.q
+        == String.trim address.q
+        && address.kinds
+        == (if asked.place == "threads" then
+                Address.Threads
+
+            else
+                Address.Docs
+           )
 
 
 pickOf : Hit -> Pick
@@ -208,12 +228,11 @@ searchUrl apiBase a =
                 Nothing ->
                     ""
            )
-        ++ (case a.tag of
-                Just tag ->
-                    "&tag=" ++ Url.percentEncode tag
+        ++ (if a.tags == [] then
+                ""
 
-                Nothing ->
-                    ""
+            else
+                "&tag=" ++ Url.percentEncode (String.join "," a.tags)
            )
         ++ (if a.exact then
                 "&exact=1"
@@ -245,7 +264,7 @@ answerDecoder =
         (D.oneOf [ D.at [ "counts", "threads" ] D.int, D.succeed 0 ])
         (D.oneOf
             [ D.field "read"
-                (D.map4 Read
+                (D.map5 Read
                     (D.oneOf [ D.field "q" D.string, D.succeed "" ])
                     (D.oneOf [ D.field "near" (D.nullable D.string), D.succeed Nothing ])
                     (D.oneOf [ D.field "maybe" (D.nullable D.string), D.succeed Nothing ])
@@ -260,8 +279,9 @@ answerDecoder =
                         , D.succeed Nothing
                         ]
                     )
+                    (D.oneOf [ D.field "tags_unknown" (D.list D.string), D.succeed [] ])
                 )
-            , D.succeed { q = "", near = Nothing, maybe = Nothing, from = Nothing }
+            , D.succeed { q = "", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] }
             ]
         )
         (D.oneOf [ D.field "next" (D.nullable D.int), D.succeed Nothing ])

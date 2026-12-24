@@ -557,7 +557,20 @@ paste is cut and said; `in:docs` presses the chip; a doc opens at its
 match with marks and the strip; the recent searches are kept over a
 reload, removed one by one and all; on a phone the browser's Back from
 the pane is the results, the title is whole and the buttons are 44px.
-`test-docs` holds the search inside a tag filter (the Desk's tag chip).
+A later review's: paging up in the pane leaves the message on screen
+where it is in every frame sampled; after Home, Right is the caret's;
+the strip survives a reload; an agent's search is not kept as the
+reader's, other words with its id show no banner, and Escape gives the
+line or the fold's row its focus back; Home, End and coming back to an
+open fold; the recent searches by the arrows, under the person's id,
+gone at Log out; `tag:nosuchtag`; on a phone, Back re-selects the row
+read, 44px filters, the list's head at 320, a doc's strip.
+A thread opened at an old match keeps its unread until its end is
+reached; a `found` address with no message or a bad one rings and
+counts the nearest match; a doc's strip read again says the words as
+the search read them.
+`test-docs` holds the search inside a tag filter (the Desk's tag chips,
+and two tags typed).
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

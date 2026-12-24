@@ -77,7 +77,7 @@ docHit slug =
 
 answer : List Hit -> Api.Answer
 answer found =
-    { hits = found, matched = "all", count = List.length found, docs = 1, threads = 2, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing }, next = Nothing }
+    { hits = found, matched = "all", count = List.length found, docs = 1, threads = 2, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] }, next = Nothing }
 
 
 three : Api.Answer
@@ -412,7 +412,7 @@ suite =
                         |> Expect.equal
                             (Ok
                                 ( ( [ Doc "pictures", Thread 7 ], "near", ( 2, 1, 1 ) )
-                                , { q = "crpo", near = Just "crop", maybe = Nothing, from = Just { written = "zed", known = False } }
+                                , { q = "crpo", near = Just "crop", maybe = Nothing, from = Just { written = "zed", known = False }, noTags = [] }
                                 , [ { pick = Doc "pictures", messages = [] }, { pick = Thread 7, messages = [ 71 ] } ]
                                 )
                             )
@@ -705,7 +705,7 @@ suite =
                                 |> arrive ""
                                 |> step (Typed "crpo")
                                 |> (\m -> step (Settled m.typed) m)
-                                |> step (Got 1 (Ok { three | matched = "near", read = { q = "crop", near = Just "crop", maybe = Nothing, from = Nothing } }))
+                                |> step (Got 1 (Ok { three | matched = "near", read = { q = "crop", near = Just "crop", maybe = Nothing, from = Nothing, noTags = [] } }))
 
                         exact =
                             near |> step Exactly
@@ -739,7 +739,7 @@ suite =
                                 |> arrive ""
                                 |> step (Typed "logo uplaod from:mara")
                                 |> (\m -> step (Settled m.typed) m)
-                                |> step (Got 1 (Ok { three | matched = "any", read = { q = "logo uplaod", near = Nothing, maybe = Just "logo upload", from = Nothing } }))
+                                |> step (Got 1 (Ok { three | matched = "any", read = { q = "logo uplaod", near = Nothing, maybe = Just "logo upload", from = Nothing, noTags = [] } }))
                     in
                     Expect.all
                         [ \_ -> view offered |> Query.find [ id "av-desk-maybe" ] |> Query.has [ text "Did you mean ", text "logo upload" ]
@@ -791,9 +791,9 @@ suite =
                             asked |> step (Got 1 (Ok a)) |> view
                     in
                     Expect.all
-                        [ \_ -> got { three | matched = "any", read = { q = "crop zebra", near = Nothing, maybe = Nothing, from = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has both words. These have one of them." ]
-                        , \_ -> got { three | matched = "any", read = { q = "a b c", near = Nothing, maybe = Nothing, from = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has every word. These have some of them." ]
-                        , \_ -> got { three | read = { q = "crop", near = Nothing, maybe = Nothing, from = Just { written = "zed", known = False } } } |> Query.find [ id "av-desk-nobody" ] |> Query.has [ text "Nobody here is called “zed”." ]
+                        [ \_ -> got { three | matched = "any", read = { q = "crop zebra", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has both words. These have one of them." ]
+                        , \_ -> got { three | matched = "any", read = { q = "a b c", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has every word. These have some of them." ]
+                        , \_ -> got { three | read = { q = "crop", near = Nothing, maybe = Nothing, from = Just { written = "zed", known = False }, noTags = [] } } |> Query.find [ id "av-desk-nobody" ] |> Query.has [ text "Nobody here is called “zed”." ]
                         , \_ -> got three |> Query.hasNot [ class "av-desk-note" ]
                         , \_ -> got (answer []) |> Query.find [ id "av-desk-none" ] |> Query.has [ text "Nothing has “crop”", text "Start a thread about “crop”", text "Write a doc" ]
                         , \_ -> asked |> step (Got 1 (Ok (answer []))) |> out Start |> Expect.equal (StartThread "crop")
@@ -915,6 +915,43 @@ suite =
                         , \_ -> from |> step (GotBanner 4 (Err Http.NetworkError)) |> step (Got 1 (Ok three)) |> view |> Expect.all [ Query.hasNot [ id "av-desk-banner" ], Query.findAll [ class "av-desk-hit" ] >> Query.count (Expect.equal 3) ]
                         , \_ -> from |> step (GotBanner 9 (Ok { search | id = 9 })) |> view |> Query.hasNot [ id "av-desk-banner" ]
 
+                        -- The banner is shown only over the search it is of: an address with other
+                        -- words (or another place) and that id is a plain search, and says so.
+                        , \_ ->
+                            Desk.init
+                                |> arrive "q=somethingelse&in=threads&agent_search=4"
+                                |> (\m -> Desk.update ctx (GotBanner 4 (Ok search)) m)
+                                |> (\( m, _, o ) -> ( m.address.agentSearch, Desk.bannerThread m, o ))
+                                |> Expect.equal ( Nothing, Nothing, Replace "q=somethingelse&in=threads" )
+                        , \_ -> Desk.init |> arrive "q=crop&in=docs&agent_search=4" |> step (GotBanner 4 (Ok search)) |> view |> Query.hasNot [ id "av-desk-banner" ]
+                        , \_ -> [ Api.sameAsked search { empty | q = " crop ", kinds = Threads }, Api.sameAsked { search | place = "questions" } { empty | q = "crop", kinds = Docs }, Api.sameAsked search { empty | q = "crop" } ] |> Expect.equal [ True, True, False ]
+
+                        -- It is the agent's search, not the reader's: left, it is not among the recent
+                        -- searches, and the Desk opens again with the reader's own last search.
+                        , \_ ->
+                            shown
+                                |> arrive "q=walrus&in=threads&agent_search=4"
+                                |> step (GotBanner 4 (Ok { search | q = "walrus" }))
+                                |> (\m -> Desk.leave ctx m |> Tuple.first)
+                                |> (\m -> ( m.recent, m.address.q, m.address.agentSearch ))
+                                |> Expect.equal ( [], "crop", Nothing )
+                        , \_ ->
+                            Desk.init
+                                |> arrive "q=walrus&in=threads&agent_search=4"
+                                |> (\m -> Desk.leave ctx m |> Tuple.first)
+                                |> arrive ""
+                                |> (\m -> ( m.recent, m.address.q, m.asked ))
+                                |> Expect.equal ( [], "", Nothing )
+
+                        -- Made the reader's own (the words changed), it is kept as any search.
+                        , \_ ->
+                            Desk.init
+                                |> arrive "q=walrus&in=threads&agent_search=4"
+                                |> step (Typed "walrus tusk")
+                                |> (\m -> Desk.leave ctx m |> Tuple.first)
+                                |> (\m -> ( m.recent, m.address.q ))
+                                |> Expect.equal ( [ "walrus tusk" ], "walrus tusk" )
+
                         -- The words changed: it is no longer that search.
                         , \_ -> bannered |> step (Typed "crop box") |> (\m -> ( m.address.agentSearch, Desk.bannerThread m )) |> Expect.equal ( Nothing, Nothing )
                         ]
@@ -945,7 +982,7 @@ suite =
                         , \_ -> onThread |> go (Route.Search "") |> go (Route.Search "q=crop") |> pageOut (Page.DeskMsg Escape) |> Expect.equal Page.GoBack
                         , \_ -> Page.init Config.defaults (Route.Search "q=crop") |> Tuple.first |> pageOut (Page.DeskMsg Escape) |> Expect.equal (Page.Go "/workspace")
                         , \_ ->
-                            Page.init Config.defaults (Route.Search "q=crop&agent_search=4")
+                            Page.init Config.defaults (Route.Search "q=crop&in=threads&agent_search=4")
                                 |> Tuple.first
                                 |> pageStep (Page.DeskMsg (GotBanner 4 (Ok { id = 4, threadId = 9, q = "crop", place = "threads", found = 1, by = "The deployer", atMs = 0 })))
                                 |> pageOut (Page.DeskMsg Escape)
@@ -991,7 +1028,7 @@ suite =
                             Page.view >> Query.fromHtml >> Query.find [ id "av-find" ]
                     in
                     Expect.all
-                        [ \_ -> desked |> pageOut (Page.DeskMsg (Key Enter)) |> Expect.equal (Page.Go "/workspace/t/7")
+                        [ \_ -> desked |> pageOut (Page.DeskMsg (Key Enter)) |> Expect.equal (Page.Go "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D71")
                         , \_ -> entered.finding |> Maybe.map (\f -> ( f.thread, f.message, f.q )) |> Expect.equal (Just ( 7, Just 71, "crop" ))
                         , \_ -> known |> strip |> Query.has [ text "crop", text "1 of 2", text " in this thread", text "Result 1 of 3", text "next result" ]
                         , \_ -> known |> strip |> Query.find [ id "av-find-back" ] |> Query.has [ attribute (Html.Attributes.href "/workspace/search?q=crop&thread=7&m=71") ]
@@ -1001,9 +1038,72 @@ suite =
                         , \_ -> known |> pageStep (Page.FindStep 1) |> pageStep (Page.FindStep 1) |> strip |> Query.has [ text "2 of 2" ]
 
                         -- The next result is a doc: its page, and the strip is the thread's alone.
-                        , \_ -> known |> pageOut Page.FindNext |> Expect.equal (Page.Go "/workspace/docs/pictures")
-                        , \_ -> known |> pageOut (Page.Incoming (E.object [ ( "type", E.string "key" ), ( "payload", E.string "next" ) ])) |> Expect.equal (Page.Go "/workspace/docs/pictures")
+                        , \_ -> known |> pageOut Page.FindNext |> Expect.equal (Page.Go "/workspace/docs/pictures?found=q%3Dcrop%26doc%3Dpictures")
+                        , \_ -> known |> pageOut (Page.Incoming (E.object [ ( "type", E.string "key" ), ( "payload", E.string "next" ) ])) |> Expect.equal (Page.Go "/workspace/docs/pictures?found=q%3Dcrop%26doc%3Dpictures")
                         , \_ -> known |> pageStep Page.FindClose |> Page.view |> Query.fromHtml |> Query.hasNot [ id "av-find" ]
+
+                        -- The strip is the address's (`?found=`): a step says which match, closing takes it out,
+                        -- and a page that begins on such an address (a reload) has the strip again.
+                        , \_ -> known |> pageOut (Page.FindStep 1) |> Expect.equal (Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D72")
+                        , \_ -> known |> pageOut Page.FindClose |> Expect.equal (Page.Replace "/workspace/t/7")
+                        , \_ -> onThread |> pageOut Page.FindClose |> Expect.equal Page.NoOut
+                        , \_ ->
+                            onThread
+                                |> Page.strip (Just "q=crop&thread=7&m=72")
+                                |> Tuple.first
+                                |> pageStep (Page.GotFindMatches 7 (Ok { ids = [ 71, 72 ], words = [ "crop" ] }))
+                                |> pageStep (Page.GotFindResults "q=crop&thread=7&m=72" (Ok three))
+                                |> Expect.all
+                                    [ strip >> Query.has [ text "crop", text "2 of 2", text "Result 1 of 3", text "next result" ]
+                                    , strip >> Query.find [ id "av-find-back" ] >> Query.has [ attribute (Html.Attributes.href "/workspace/search?q=crop&thread=7&m=72") ]
+                                    , Page.view >> Query.fromHtml >> Query.find [ id "av-m-72" ] >> Query.has [ class "is-found" ]
+                                    , pageOut Page.FindNext >> Expect.equal (Page.Go "/workspace/docs/pictures?found=q%3Dcrop%26doc%3Dpictures")
+                                    ]
+                        , \_ -> known |> Page.strip (Just "q=other&thread=7&m=71") |> Tuple.first |> .finding |> Maybe.map .q |> Expect.equal (Just "crop")
+
+                        -- No message in the address, or one that is not a
+                        -- match: the nearest that is, ringed, counted, and
+                        -- in the address.
+                        , \_ ->
+                            [ "q=crop&thread=7", "q=crop&thread=7&m=abc", "q=crop&thread=7&m=9999" ]
+                                |> List.map
+                                    (\back ->
+                                        onThread
+                                            |> Page.strip (Just back)
+                                            |> Tuple.first
+                                            |> Page.update (Page.GotFindMatches 7 (Ok { ids = [ 71, 72 ], words = [ "crop" ] }))
+                                            |> (\( m, _, told ) -> ( m.finding |> Maybe.andThen .message, told ))
+                                    )
+                                |> Expect.equal
+                                    [ ( Just 71, Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D71" )
+                                    , ( Just 71, Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D71" )
+                                    , ( Just 72, Page.Replace "/workspace/t/7?found=q%3Dcrop%26thread%3D7%26m%3D72" )
+                                    ]
+                        , \_ ->
+                            onThread
+                                |> Page.strip (Just "q=crop&thread=7")
+                                |> Tuple.first
+                                |> pageStep (Page.GotFindMatches 7 (Ok { ids = [ 71, 72 ], words = [ "crop" ] }))
+                                |> pageStep (Page.GotFindResults "q=crop&thread=7" (Ok three))
+                                |> Expect.all
+                                    [ strip >> Query.has [ text "1 of 2", text "Result 1 of 3" ]
+                                    , Page.view >> Query.fromHtml >> Query.find [ id "av-m-71" ] >> Query.has [ class "is-found" ]
+                                    ]
+
+                        -- The address is read again as typed; the strip
+                        -- says the words as the search read them, and a
+                        -- doc is marked with the words found in it.
+                        , \_ ->
+                            onThread
+                                |> go (Route.Docs (Route.DocPage "pictures"))
+                                |> Page.strip (Just "q=in%3Adocs+crop&doc=pictures")
+                                |> Tuple.first
+                                |> pageStep (Page.GotFindResults "q=in%3Adocs+crop&doc=pictures" (Ok (answer [ DocHit { slug = "pictures", title = "Pictures", at = 1, matchedIn = [ "body" ], questions = [], snippets = [ { heading = Nothing, parts = [ "it is ", "Cropped", " to a ", "crop" ] } ] } ])))
+                                |> .docFinding
+                                |> Maybe.map (\f -> ( f.q, f.words ))
+                                |> Expect.equal (Just ( "crop", [ "cropped", "crop" ] ))
+                        , \_ -> onThread |> Page.strip Nothing |> Tuple.first |> .finding |> Expect.equal Nothing
+                        , \_ -> [ Route.withFound "q=crop&thread=7" "/w/x/t/7", Route.withFound "" "/w/x/t/7", Route.withFound "q=a" "/w/x/docs?view=v" ] |> Expect.equal [ "/w/x/t/7?found=q%3Dcrop%26thread%3D7", "/w/x/t/7", "/w/x/docs?view=v&found=q%3Da" ]
 
                         -- Another thread, or the list: no strip.
                         , \_ -> known |> go (Route.Thread 9) |> .finding |> Expect.equal Nothing
@@ -1011,6 +1111,29 @@ suite =
 
                         -- Back on the Desk and back again: it is still the thread's.
                         , \_ -> known |> go (Route.Search "q=crop&thread=7&m=71") |> go (Route.Thread 7) |> .finding |> Maybe.map .thread |> Expect.equal (Just 7)
+                        ]
+                        ()
+            , test "a thread opened at a message found is not read: its unread are counted under the pane" <|
+                \_ ->
+                    let
+                        unread =
+                            thread 7 "thread-7" |> (\t -> { t | unread = 3 })
+
+                        land carried =
+                            Page.init Config.defaults (Route.Thread 7)
+                                |> Tuple.first
+                                |> pageStep (Page.GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ unread ], more = Nothing, people = [] }))
+                                |> Page.strip carried
+                                |> Tuple.first
+                                |> pageStep (Page.GotThread 0 (Ok (opened unread [ message 71 7 "the crop box", message 72 7 "crop again" ])))
+                                |> (\m -> { below = m.below, atBottom = m.atBottom, row = List.map .unread m.threads })
+                    in
+                    Expect.all
+                        [ \_ -> land (Just "q=crop&thread=7&m=71") |> Expect.equal { below = 3, atBottom = False, row = [ 3 ] }
+                        , \_ -> land (Just "q=crop&thread=7") |> Expect.equal { below = 3, atBottom = False, row = [ 3 ] }
+
+                        -- Opened as a thread opens: at its newest, read.
+                        , \_ -> land Nothing |> Expect.equal { below = 0, atBottom = True, row = [ 0 ] }
                         ]
                         ()
             , test "a thread about the words: they are its first, unless the composer already holds something" <|
@@ -1063,7 +1186,7 @@ suite =
                                     ]
 
                         -- Docs filtered by a tag: the Desk is opened within it.
-                        , \_ -> DocsPane.searchQuery [ "runbook", "ops" ] |> Expect.equal "in=docs&tag=runbook"
+                        , \_ -> DocsPane.searchQuery [ "runbook", "ops" ] |> Expect.equal "in=docs&tag=runbook%2Cops"
                         , \_ -> DocsPane.searchQuery [ "status:todo" ] |> Expect.equal "in=docs&tag=status%3Atodo"
                         ]
                         ()
@@ -1213,13 +1336,13 @@ suite =
                             Desk.init |> arrive "q=crop&in=docs&tag=runbook"
                     in
                     Expect.all
-                        [ \_ -> Address.typed "crop in:docs" |> Expect.equal { kinds = Just Docs, tag = Nothing }
-                        , \_ -> Address.typed "IN:Threads crop tag:status:todo" |> Expect.equal { kinds = Just Threads, tag = Just "status:todo" }
-                        , \_ -> Address.typed "crop \"in:docs tag:x\" in:cards tag:Not_one" |> Expect.equal { kinds = Nothing, tag = Nothing }
+                        [ \_ -> Address.typed "crop in:docs" |> Expect.equal { kinds = Just Docs, tags = [] }
+                        , \_ -> Address.typed "IN:Threads crop tag:status:todo" |> Expect.equal { kinds = Just Threads, tags = [ "status:todo" ] }
+                        , \_ -> Address.typed "crop \"in:docs tag:x\" in:cards tag:Not_one" |> Expect.equal { kinds = Nothing, tags = [] }
                         , \_ -> Address.kindsOf { empty | q = "crop in:docs", kinds = Threads } |> Expect.equal Docs
                         , \_ -> Address.kindsOf { empty | q = "crop", kinds = Threads } |> Expect.equal Threads
                         , \_ -> Address.kindsOf { empty | q = "crop tag:ops" } |> Expect.equal Docs
-                        , \_ -> Address.kindsOf { empty | q = "crop", tag = Just "ops", kinds = All } |> Expect.equal Docs
+                        , \_ -> Address.kindsOf { empty | q = "crop", tags = [ "ops" ], kinds = All } |> Expect.equal Docs
                         , \_ -> pressed (shown |> step (Typed "crop in:docs")) "docs"
                         , \_ -> pressed shown "all"
 
@@ -1227,26 +1350,47 @@ suite =
                         , \_ -> shown |> step (Typed "crop in:docs") |> step (SetKinds Threads) |> (\m -> ( m.address.q, m.address.kinds )) |> Expect.equal ( "crop", Threads )
 
                         -- The tag from the Docs page: in the address, asked, a chip.
-                        , \_ -> tagged.address |> (\a -> ( a.tag, Address.toQuery a )) |> Expect.equal ( Just "runbook", "q=crop&in=docs&tag=runbook" )
+                        , \_ -> tagged.address |> (\a -> ( a.tags, Address.toQuery a )) |> Expect.equal ( [ "runbook" ], "q=crop&in=docs&tag=runbook" )
                         , \_ -> Api.searchUrl "/api" tagged.address |> String.contains "&tag=runbook" |> Expect.equal True
-                        , \_ -> view tagged |> Query.find [ id "av-desk-tag" ] |> Query.has [ text "runbook" ]
+                        , \_ -> view tagged |> Query.find [ id "av-desk-tag-runbook" ] |> Query.has [ text "runbook" ]
                         , \_ -> view tagged |> Query.hasNot [ id "av-desk-from" ]
-                        , \_ -> tagged |> step Untag |> (\m -> ( m.address.tag, Maybe.map .seq m.asked )) |> Expect.equal ( Nothing, Just 2 )
-                        , \_ -> tagged |> step (SetKinds All) |> .address |> .tag |> Expect.equal Nothing
+                        , \_ -> tagged |> step (Untag "runbook") |> (\m -> ( m.address.tags, Maybe.map .seq m.asked )) |> Expect.equal ( [], Just 2 )
+
+                        -- Every tag of the Docs page's filter is carried, each a chip of its own.
+                        , \_ -> Address.fromQuery "q=crop&tag=runbook%2Cstatus%3Atodo,runbook" |> (\a -> ( a.tags, Address.toQuery a )) |> Expect.equal ( [ "runbook", "status:todo" ], "q=crop&tag=runbook%2Cstatus%3Atodo" )
+                        , \_ -> Address.typed "tag:a crop tag:b tag:a" |> .tags |> Expect.equal [ "a", "b" ]
+                        , \_ ->
+                            Desk.arrive ctx "q=crop&in=docs&tag=runbook,ops" Desk.init
+                                |> (\( m, _, _ ) -> m)
+                                |> Expect.all
+                                    [ view >> Query.findAll [ class "av-desk-tag" ] >> Query.count (Expect.equal 2)
+                                    , step (Untag "runbook") >> .address >> .tags >> Expect.equal [ "ops" ]
+                                    ]
+
+                        -- A tag the workspace does not have is said.
+                        , \_ ->
+                            shown
+                                |> step (Typed "crop tag:nosuchtag")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> (\m -> step (Got m.seq (Ok { three | hits = [], count = 0, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing, noTags = [ "nosuchtag" ] } })) m)
+                                |> view
+                                |> Query.find [ id "av-desk-notag" ]
+                                |> Query.has [ text "No tag here is called “nosuchtag”." ]
+                        , \_ -> tagged |> step (SetKinds All) |> .address |> .tags |> Expect.equal []
                         , \_ -> Address.sameSearch tagged.address { empty | q = "crop", kinds = Docs } |> Expect.equal False
-                        , \_ -> Address.fromQuery "q=x&tag=Not_one" |> .tag |> Expect.equal Nothing
+                        , \_ -> Address.fromQuery "q=x&tag=Not_one" |> .tags |> Expect.equal []
 
                         -- From Docs with a tag while the last search is kept: the same words, within the tag.
                         , \_ ->
                             Desk.arrive ctx "in=docs&tag=runbook" (Desk.leave ctx shown |> Tuple.first)
-                                |> (\( m, _, o ) -> ( m.address.tag, m.address.kinds, o ))
-                                |> Expect.equal ( Just "runbook", Docs, Replace "q=crop&in=docs&tag=runbook" )
+                                |> (\( m, _, o ) -> ( m.address.tags, m.address.kinds, o ))
+                                |> Expect.equal ( [ "runbook" ], Docs, Replace "q=crop&in=docs&tag=runbook" )
                         ]
                         ()
             , test "the same words under another filter are the same words; other words are not" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop ", kinds = Docs, state = Address.Open, from = Just "mara", tag = Just "ops" }) |> Expect.equal True
+                        [ \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop ", kinds = Docs, state = Address.Open, from = Just "mara", tags = [ "ops" ] }) |> Expect.equal True
                         , \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop box" }) |> Expect.equal False
                         , \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop", exact = True }) |> Expect.equal False
                         , \_ -> Address.sameWords "" (Address.searchKey { empty | q = "crop" }) |> Expect.equal False
@@ -1275,7 +1419,29 @@ suite =
                         , \_ -> Desk.recents (Just "[\"crop\",\" \",\"invite link\"]") Desk.init |> .recent |> Expect.equal [ "crop", "invite link" ]
                         , \_ -> Desk.recents (Just "not a list") many |> .recent |> Expect.equal []
                         , \_ -> Desk.recents Nothing many |> .recent |> Expect.equal []
-                        , \_ -> Desk.recentsKey "harbor-7j3d" |> Expect.equal "av-searches-harbor-7j3d-0"
+
+                        -- On a phone, the browser's Back from the pane: the results, the row just read
+                        -- still selected (not the one selected before it), and the address says so.
+                        , \_ ->
+                            shown
+                                |> step (Tapped (Thread 9) Nothing True)
+                                |> Desk.arrive ctx shown.wrote
+                                |> (\( m, _, o ) -> ( ( m.address.pick, m.address.reading ), o ))
+                                |> Expect.equal ( ( Just (Thread 9), False ), Replace "q=crop&thread=9&m=91" )
+
+                        -- A key that is not the Desk's (Home, a letter) ends the stepping: right is the caret's again.
+                        , \_ -> shown |> step (Key Right) |> (\m -> ( m.stepping, (step Unstep m).stepping )) |> Expect.equal ( True, False )
+
+                        -- Kept for the person, not the browser: another person's are under another key.
+                        , \_ -> Desk.recentsKey { slug = "harbor-7j3d", readerId = "6f1c" } |> Expect.equal "av-searches-harbor-7j3d-6f1c-0"
+
+                        -- From the empty box: Down goes into them, Up back to the box, Enter searches the one the arrows are on.
+                        , \_ -> [ Select.among 3 1 Nothing, Select.among 3 1 (Just 0), Select.among 3 1 (Just 2), Select.among 3 -1 (Just 1), Select.among 3 -1 (Just 0), Select.among 3 -1 Nothing, Select.among 0 1 Nothing ] |> Expect.equal [ Just 0, Just 1, Just 2, Just 0, Nothing, Nothing, Nothing ]
+                        , \_ -> many |> step Clear |> step (Key Down) |> step (Key Down) |> (\m -> ( m.recentAt, view m |> Query.find [ class "av-desk-recent", class "is-sel" ] |> Query.has [ text "nine" ] )) |> Tuple.first |> Expect.equal (Just 1)
+                        , \_ -> many |> step Clear |> step (Key Down) |> step (Key Down) |> view |> Query.find [ class "av-desk-recent", class "is-sel" ] |> Query.has [ text "nine" ]
+                        , \_ -> many |> step Clear |> step (Key Down) |> step (Key Down) |> step (Key Enter) |> (\m -> ( m.address.q, m.recentAt, m.asked /= Nothing )) |> Expect.equal ( "nine", Nothing, True )
+                        , \_ -> many |> step Clear |> step (Key Down) |> step (Key Up) |> .recentAt |> Expect.equal Nothing
+                        , \_ -> many |> step Clear |> step (Key Enter) |> .address |> .q |> Expect.equal ""
                         ]
                         ()
             , test "the pane pages: near its top the page before is read and goes in above, near its end the one after" <|

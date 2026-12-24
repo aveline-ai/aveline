@@ -54,6 +54,17 @@ const app = Elm.Main.init({
 // (`Photo`'s ports).
 installPhoto(app);
 
+// Logged out (`Device.forget`): what the browser kept for the person
+// outside the session (their recent searches) goes, so the next person
+// to sign in here does not see it.
+app.ports.deviceForget?.subscribe(() => {
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("av-searches-"))
+      .forEach((k) => localStorage.removeItem(k));
+  } catch (_) {}
+});
+
 // Looked at again, perhaps from another time zone, or after another device
 // said its own (`Zone`).
 document.addEventListener("visibilitychange", () => {

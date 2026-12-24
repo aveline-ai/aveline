@@ -1,4 +1,4 @@
-module Workspace.Search.Select exposing (Press(..), Row, Selection, at, atLast, keep, key, move, place, queue, run, settle, step)
+module Workspace.Search.Select exposing (Press(..), Row, Selection, among, at, atLast, keep, key, move, place, queue, run, settle, step)
 
 {-| What is selected in the Search Desk, and how keys move it
 (docs/client.md, "The Search Desk"). A selection names its result by
@@ -291,6 +291,33 @@ key { stepping, on, atEnd } name =
 
         _ ->
             Nothing
+
+
+{-| Where the arrows are among `count` rows under the box (the recent
+searches, with no words typed): none is the box itself. Down from the
+box is the first, up from the first is the box again, and down stops
+at the last.
+-}
+among : Int -> Int -> Maybe Int -> Maybe Int
+among count by from =
+    if count <= 0 then
+        Nothing
+
+    else
+        case from of
+            Nothing ->
+                if by > 0 then
+                    Just 0
+
+                else
+                    Nothing
+
+            Just i ->
+                if i + by < 0 then
+                    Nothing
+
+                else
+                    Just (min (count - 1) (i + by))
 
 
 unless : Bool -> a -> Maybe a
