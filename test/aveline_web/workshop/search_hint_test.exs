@@ -40,6 +40,13 @@ defmodule AvelineWeb.Workshop.SearchHintTest do
       some = agent_get("/threads?q=zoom+marmalade&archived=all") |> ok!()
       assert some["matched"] == "any" and some["count"] == 1
       assert some["hint"] =~ "leads"
+      refute some["hint"] =~ "--all"
+
+      open = agent_get("/threads?q=zoom+marmalade") |> ok!()
+      assert open["matched"] == "any" and open["count"] == 1 and open["in"] == "open"
+      assert open["hint"] =~ "leads"
+      assert open["hint"] =~ "Archived threads were not searched"
+      assert open["hint"] =~ "--all"
     end
   end
 

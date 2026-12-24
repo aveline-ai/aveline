@@ -81,9 +81,12 @@ search is under; the other sections point here.
   of threads' records; an entry of `kind: "doc"` names its doc (`slug`,
   `title`), one of `kind: "thread"` its thread (`thread_id`, `ref`,
   `title`, `archived`). `docs --q`: the docs' titles, summaries,
-  questions and bodies (`--tag status:todo` narrows it; several with
-  commas: any of one scope, all of the others, so `--tag
-  status:todo,status:doing,area:api`). `threads --q`: titles, summaries,
+  questions and bodies (`--tag status:todo` narrows it; repeat `--tag`
+  for several: any of one scope, all of the others, so `--tag
+  status:todo --tag status:doing --tag area:api` is `area:api` in either
+  status; the CLI refuses a comma in one `--tag`, exit 2, and sends them
+  to the door as `tag=status:todo,status:doing,area:api`). `threads
+  --q`: titles, summaries,
   questions and the messages an agent reads (never an aside); a file
   name finds the message that names it (`search.ex`), a version the
   thread its release lists (`v28`). Without `--all` or `--archived` a

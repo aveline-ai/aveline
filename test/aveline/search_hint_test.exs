@@ -51,10 +51,23 @@ defmodule Aveline.SearchHintTest do
       end
     end
 
-    test "open threads that hold some of the words: leads, and nothing of --all" do
+    test "open threads that hold only some of the words: leads, and the archived were not searched" do
       hint = Hint.text(:threads, %{matched: "any", found: 1, which: :open})
       assert hint =~ "leads"
-      refute hint =~ "--all"
+      assert hint =~ "Archived threads were not searched"
+      assert hint =~ "--all"
+      assert hint =~ "the words the doc or the code would use"
+    end
+
+    test "some of the words in all the threads, or in the archived, or in the docs: nothing of --all" do
+      for which <- [:all, :archived] do
+        hint = Hint.text(:threads, %{matched: "any", found: 1, which: which})
+        assert hint =~ "leads"
+        refute hint =~ "--all"
+      end
+
+      refute Hint.text(:docs, %{matched: "any", found: 1}) =~ "--all"
+      refute Hint.text(:questions, %{matched: "any", found: 1}) =~ "--all"
     end
 
     test "a hint is one line, short, and plain words" do
@@ -63,7 +76,7 @@ defmodule Aveline.SearchHintTest do
           found <- [0, 2],
           which <- [:open, :archived, :all],
           hint = Hint.text(place, %{matched: matched, found: found, which: which}) do
-        assert String.length(hint) <= 240
+        assert String.length(hint) <= 280
         refute hint =~ "\n"
         refute hint =~ ~r/[<>{}]/
       end

@@ -32,6 +32,11 @@ defmodule Aveline.Search.Hint do
 
   def text(_place, %{found: 0}), do: "Nothing matched. Try #{@other_words}."
 
+  def text(:threads, %{matched: "any", which: :open}),
+    do:
+      "No open thread holds every word: these hold only some, so read them as leads. " <>
+        "Archived threads were not searched: search them too (--all), or try #{@other_words}."
+
   def text(_place, %{matched: "any"}),
     do: "No result holds every word: these hold only some, so read them as leads. Try #{@other_words}."
 

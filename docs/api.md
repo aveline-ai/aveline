@@ -834,6 +834,7 @@ The words are written once, in `Aveline.Search.Hint` (pure):
 |---|---|
 | some result holds every word (`matched: "all"`, something found) | none: the field is absent |
 | results that hold only some of the words (`matched: "any"`) | they are leads; try the words the doc or the code would use |
+| the same from `threads?q=` over the open threads (no `archived=`) | they are leads, and archived threads were not searched: search them too (`--all`), or try other words |
 | nothing found | try the words the doc or the code would use |
 | nothing found by `threads?q=` over the open threads (no `archived=`) | archived threads were not searched: search them too (`--all`), or try other words |
 
