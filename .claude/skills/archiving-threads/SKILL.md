@@ -62,8 +62,10 @@ aveline archive --thread T \
   --question "What does a person's card show?"
 ```
 
-Write both for the next searcher (`aveline guide tend`): the words a
-person would type, the feature's name, the version. **This is the one
+Write both for the next searcher (`aveline guide tend`; the same text
+is the `using-aveline` skill, which a person adds to a project with
+`aveline skill install`): the words a person would type, the feature's
+name, the version. **This is the one
 chance an agent has**: once the thread is archived, an agent cannot
 change its summary or questions; only a person can. A record that
 turns out hard to find is then tended in the docs, and said in the

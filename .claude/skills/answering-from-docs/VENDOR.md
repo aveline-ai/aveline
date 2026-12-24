@@ -103,3 +103,10 @@ answer the fields `docs/agents.md`, "Search first", names.
 
 Not verified: `aveline guide` is in the CLI only once that pull request
 is merged; until then the installed CLI has no such command.
+
+## Changed 2026-12-23: names the using-aveline skill
+
+One line names the `using-aveline` skill and `aveline skill install`
+(aveline-ai/cli, merged into its branch `v2` as pull request 19: `aveline
+skill --help`). The skill is not installed in this repository: that is
+the owner's to ask for.
