@@ -13,6 +13,20 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
 
   defp found(user, q), do: person_get(user, "/search?q=" <> URI.encode_www_form(q)) |> ok!()
 
+  # A search as the page sends it (`prefix=1`: the last word may be
+  # unfinished) and as typed whole: the same results in the same order,
+  # or the test fails. The skills' cases all ask both ways.
+  defp both(user, q, more \\ "") do
+    plain = person_get(user, "/search?q=" <> URI.encode_www_form(q) <> more) |> ok!()
+    typing = person_get(user, "/search?prefix=1&q=" <> URI.encode_www_form(q) <> more) |> ok!()
+    names = fn answer -> Enum.map(answer["results"], &{&1["kind"], &1["name"] || &1["title"]}) end
+
+    assert {typing["matched"], typing["counts"], names.(typing)} == {plain["matched"], plain["counts"], names.(plain)},
+           q
+
+    plain
+  end
+
   defp marked(parts) do
     parts
     |> Enum.with_index()
@@ -602,47 +616,47 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
 
     test "22. a skill by its name, as written or as words: that skill first", c do
       for q <- ["mocks-first", "mocks first", "independent review"] do
-        answer = found(c.mara, q)
+        answer = both(c.mara, q)
         assert {"skill", _} = hd(kinds(answer)), q
         assert answer["matched"] == "all", q
       end
 
-      assert hd(kinds(found(c.mara, "mocks first"))) == {"skill", "mocks-first"}
+      assert hd(kinds(both(c.mara, "mocks first"))) == {"skill", "mocks-first"}
     end
 
     test "23. words only in what a skill is for: the skill, its description marked", c do
-      answer = found(c.mara, "second reader")
+      answer = both(c.mara, "second reader")
       assert kinds(answer) == [{"skill", "independent-review"}]
       assert top(answer)["matched_in"] == ["description"]
       assert marked(top(answer)["description_parts"]) =~ "needs a [second] [reader] before merge"
     end
 
     test "24. words in a skill's text: quoted under its heading", c do
-      answer = found(c.mara, "findings that block")
+      answer = both(c.mara, "findings that block")
       assert kinds(answer) == [{"skill", "independent-review"}]
       assert [%{"heading" => "The verdict", "parts" => parts}] = top(answer)["snippets"]
       assert marked(parts) =~ "[findings] that [block]"
     end
 
     test "25. a remembered phrase in a skill", c do
-      answer = found(c.mara, ~s("a mock costs minutes"))
+      answer = both(c.mara, ~s("a mock costs minutes"))
       assert kinds(answer) == [{"skill", "mocks-first"}]
       assert answer["matched"] == "all"
     end
 
     test "26. a mistyped word only a skill holds: read as the nearest, and said so", c do
-      answer = found(c.mara, "verdcit")
+      answer = both(c.mara, "verdcit")
       assert answer["matched"] == "near"
       assert answer["read"]["near"] == "verdict"
       assert kinds(answer) == [{"skill", "independent-review"}]
     end
 
     test "27. a word skills and threads share: all of them, one list; in:skills keeps the skills", c do
-      answer = found(c.mara, "grid")
+      answer = both(c.mara, "grid")
       assert {"thread", "mock-grid-crop-marks"} in kinds(answer)
       assert {"skill", "mocks-first"} in kinds(answer)
       assert answer["counts"]["skills"] == 1
-      assert kinds(found(c.mara, "grid in:skills")) == [{"skill", "mocks-first"}]
+      assert kinds(both(c.mara, "grid in:skills")) == [{"skill", "mocks-first"}]
     end
   end
 
@@ -695,15 +709,15 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
     defp order(answer), do: Enum.map(answer["results"], &(&1["name"] || &1["title"]))
 
     test "28. tests: the skill named for them, then the thread, then skills that only mention them", c do
-      assert ["unit-tests-first", "ci-is-red", "pure-core"] = order(found(c.mara, "tests"))
+      assert ["unit-tests-first", "ci-is-red", "pure-core"] = order(both(c.mara, "tests"))
     end
 
     test "29. error: the thread that says it before every skill that says it often", c do
-      assert ["ci-is-red", "pure-core", "accessibility", "shipping"] = order(found(c.mara, "error"))
+      assert ["ci-is-red", "pure-core", "accessibility", "shipping"] = order(both(c.mara, "error"))
     end
 
     test "30. release: the thread, then the skill that is for it, then one that mentions it", c do
-      answer = found(c.mara, "release")
+      answer = both(c.mara, "release")
       mine = Enum.filter(order(answer), &(&1 in ["notes-page", "shipping", "accessibility"]))
       assert mine == ["notes-page", "shipping", "accessibility"]
       assert Enum.find_index(order(answer), &(&1 == "shipping")) > Enum.find_index(order(answer), &(&1 == "notes-page"))
@@ -713,7 +727,7 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
     end
 
     test "31. name: the thread first; the skills by how often they say it", c do
-      answer = found(c.mara, "name")
+      answer = both(c.mara, "name")
       kinds = Enum.map(answer["results"], & &1["kind"])
       assert kinds == Enum.reject(kinds, &(&1 == "skill")) ++ Enum.filter(kinds, &(&1 == "skill"))
       assert "notes-page" in order(answer)
@@ -721,9 +735,9 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
     end
 
     test "32. shipping, accessibility: a skill's own name is a title, so the skill is first", c do
-      assert hd(order(found(c.mara, "shipping"))) == "shipping"
-      assert hd(order(found(c.mara, "accessibility"))) == "accessibility"
-      assert top(found(c.mara, "shipping"))["kind"] == "skill"
+      assert hd(order(both(c.mara, "shipping"))) == "shipping"
+      assert hd(order(both(c.mara, "accessibility"))) == "accessibility"
+      assert top(both(c.mara, "shipping"))["kind"] == "skill"
     end
   end
 
@@ -798,15 +812,15 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       :ok
     end
 
-    defp first_then_skill(user, q, firsts, skill, strict \\ true) do
-      answer = found(user, q)
+    defp first_then_skill(user, q, firsts, skill, strict \\ false) do
+      answer = both(user, q)
       names = order(answer)
       assert answer["matched"] == "any", inspect({q, names})
       for first <- firsts, do: assert(first in names, inspect({q, names}))
       assert skill in names, inspect({q, names})
       at = fn name -> Enum.find_index(names, &(&1 == name)) end
       for first <- firsts, do: assert(at.(first) < at.(skill), inspect({q, names}))
-      # No skill before a thread or a doc that says some of the words.
+      # (`strict`: no skill before any thread or doc at all.)
       kinds = Enum.map(answer["results"], & &1["kind"])
 
       if strict do
@@ -852,27 +866,58 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
     end
 
     test "38. a skill whose name and what it is for hold every word: a search of every word, the skill alone", c do
-      answer = found(c.mara, "tide tables almanac")
+      answer = both(c.mara, "tide tables almanac")
       assert answer["matched"] == "all"
       assert order(answer) == ["tide-tables"]
       assert answer["counts"] == %{"docs" => 0, "threads" => 0, "skills" => 1}
 
       # Wholly in what it is for, two words: it counts as a message that
       # says them, and the search is one of every word.
-      answer = found(c.mara, "slip almanac")
+      answer = both(c.mara, "slip almanac")
       assert answer["matched"] == "all"
       assert order(answer) == ["tide-tables"]
     end
 
+    test "41. a quote around one word, or bare words beside a phrase, is no phrase search: the thread still first", c do
+      first_then_skill(
+        c.mara,
+        ~s("keyboard" shortcuts list),
+        ["keyboard-shortcuts", "Keyboard shortcuts"],
+        "accessibility"
+      )
+
+      first_then_skill(c.mara, ~s("migration" lock timeout error), ["migration-lock-timeout"], "postgres-queries")
+      answer = first_then_skill(c.mara, ~s("lock timeout" pricing plan), ["pricing-plan"], "postgres-migrations", false)
+      assert "migration-lock-timeout" in order(answer)
+      # One quoted phrase and nothing else: found as typed, the skill alone.
+      answer = both(c.mara, ~s("pricing table is an example"))
+      assert answer["matched"] == "all"
+      assert order(answer) == ["postgres-migrations"]
+    end
+
+    test "42. a skill named for one word does not stand before the thread titled for three", c do
+      answer = both(c.mara, "migration lock timeout error")
+      assert hd(order(answer)) == "migration-lock-timeout"
+      assert Enum.find_index(order(answer), &(&1 == "postgres-migrations")) > 0
+    end
+
+    test "43. a skill whose text holds every word stands above what holds one of them, and says so", c do
+      text(thread(token(), "harbour-notes"), nil, "The pile by the east wall needs paint.")
+      answer = both(c.mara, "east pile rows")
+      assert answer["matched"] == "any"
+      assert order(answer) == ["tide-tables", "harbour-notes"]
+      assert hd(answer["results"])["every"] == true
+    end
+
     test "39. only a skill's text holds the words, and nothing else holds any: the skill, every word", c do
-      answer = found(c.mara, "east pile rows")
+      answer = both(c.mara, "east pile rows")
       assert answer["matched"] == "all"
       assert order(answer) == ["tide-tables"]
     end
 
     test "40. under the Skills chip the same skills are listed, and the chips count the same", c do
-      all = found(c.mara, "keyboard shortcuts list")
-      skills = person_get(c.mara, "/search?in=skills&q=" <> URI.encode_www_form("keyboard shortcuts list")) |> ok!()
+      all = both(c.mara, "keyboard shortcuts list")
+      skills = both(c.mara, "keyboard shortcuts list", "&in=skills")
       assert skills["counts"] == all["counts"]
       assert "accessibility" in order(skills)
       assert Enum.all?(skills["results"], &(&1["kind"] == "skill"))

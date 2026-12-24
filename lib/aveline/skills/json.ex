@@ -62,6 +62,9 @@ defmodule Aveline.Skills.Json do
       {"commit", r.commit},
       {"at_ms", r.at_ms},
       {"matched_in", r.matched_in},
+      # It holds every word of the search (true in an every-word answer;
+      # in an any-word one, the skill whose text holds them all).
+      {"every", r.every},
       {"name_parts", r.name_parts},
       {"description_parts", r.description_parts},
       {"snippets",

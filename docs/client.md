@@ -1011,6 +1011,10 @@ and the threads, ranked with them.
   from that page shows neither. On a phone the pane opening on a skill
   reads it again (it was read while hidden, perhaps before a sync), and
   one gone is said over the results, not shown from memory.
+- **Some of the words only** (`matched: "any"`), with a skill listed
+  whose long text holds them all (`every`): the note says "No doc or
+  thread has every word. These have some of them." (`#av-desk-any`),
+  not that nothing has.
 - **On the skill's own page** the words found in its name are marked
   in the head (`Skills.nameParts`, the strip's words), as in the Desk's.
 - **Enter** opens the skill's own page,
@@ -1606,8 +1610,10 @@ see".
   wheel and the finger go on to the thread. A fold opened as the last
   thing in the thread is brought into view by its nearest edge
   (`workspaceScroll "into:<id>"`; looked for over the next frames until
-  it is drawn, and brought again in the two after, since a busy machine
-  may not draw it in the first); one in view moves nothing. Which folds are open
+  it is drawn, since a busy machine may not draw it in the first, and
+  for a second brought again whenever the pane's height changes, the
+  frame it does and the two after; a scroll the hold did not make,
+  the height as it was, is the reader's and ends it); one in view moves nothing. Which folds are open
   is the open thread's (`Open.unfolded`, by the fold's first search), so
   a search arriving live grows an open fold in place.
 - **Nothing found** is said ("nothing found", never a zero) and dimmed

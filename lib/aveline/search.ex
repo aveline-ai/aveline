@@ -216,7 +216,12 @@ defmodule Aveline.Search do
                      found =
                        s.results
                        |> named_in_order(q, asked.prefix)
-                       |> Enum.map(&Map.put(&1, :whole, s.matched == "all"))
+                       # In the any-word answer, one that holds them all in its
+                       # text stands above what holds some of them. Not one
+                       # that is there for its name: a name that holds one word
+                       # adds nothing to a text that holds them all, and the
+                       # thread titled for three of the words comes first.
+                       |> Enum.map(&Map.put(&1, :whole, &1.every and (s.matched == "all" or not &1.titled)))
 
                      %{matched: s.matched, count: s.count, found: found}
                    end

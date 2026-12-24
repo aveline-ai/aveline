@@ -345,6 +345,9 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   const pane = () => document.getElementById("av-log");
   const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
   let lastAt = null;
+  // How many times the page itself has put the pane on its end (a thread
+  // held on its newest message): a scroll of its own, not the reader's.
+  let pins = 0;
   // While the page itself scrolls to the newest message (a smooth glide),
   // the frames on the way are not the reader scrolling up: they are not
   // reported, and when the glide ends the pane is set on the bottom again
@@ -359,7 +362,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     if (!now) return;
     // Above where the glide began, the reader went up meanwhile: leave
     // them there, and say where they are.
-    if (now.scrollTop + 4 >= glideFrom) now.scrollTop = now.scrollHeight;
+    if (now.scrollTop + 4 >= glideFrom) { pins += 1; now.scrollTop = now.scrollHeight; }
     const at = nearBottom(now);
     if (at !== lastAt) {
       lastAt = at;
@@ -407,14 +410,21 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // not move the thread.
       // It may not be drawn in the first frame after the click (a busy
       // machine): it is looked for again the next few, as the focus port
-      // looks for the Desk's box. And what holds a thread on its newest
-      // message may run after it is brought (the pane pinned to its end as
-      // the window settles), which would leave the list's top above the
-      // pane: for a second it is kept in view, unless the reader takes
-      // the thread somewhere themselves (a wheel, a finger, a key).
+      // looks for the Desk's box. And for a second after it is brought it
+      // is brought again when the pane's height changes (the list's rows,
+      // the window settling) or the page itself puts the pane on its end
+      // (`pins`: a thread held on its newest message, which may run long
+      // after the click on a busy machine and would leave the list's top
+      // above the pane). Only then: any other scroll the hold did not
+      // make is the reader's (a wheel, a finger, a key, the scrollbar, a
+      // script), and the hold lets go at once.
       const id = what.slice(5);
       let until = 0;
       let let_go = false;
+      let size = null;
+      let left = 0;
+      let settling = 0;
+      let pinned = pins;
       const letGo = () => { let_go = true; };
       const mine = ["wheel", "touchstart", "pointerdown", "keydown"];
       const done = () => mine.forEach((e) => document.removeEventListener(e, letGo, true));
@@ -429,12 +439,23 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
             // After this frame's own click: only what the reader does next.
             setTimeout(() => mine.forEach((e) => document.addEventListener(e, letGo, { capture: true, passive: true })), 0);
           }
-          // All of it; or, taller than the pane, from its top.
-          const r = opened.getBoundingClientRect();
-          const box = log.getBoundingClientRect();
-          if (r.top < box.top || r.height >= box.height) {
-            if (Math.abs(r.top - box.top) > 1) log.scrollTop += r.top - box.top;
-          } else if (r.bottom > box.bottom) log.scrollTop += r.bottom - box.bottom;
+          const now = `${log.scrollHeight}:${log.clientHeight}`;
+          // The height changed, or the page pinned the pane, in this
+          // frame or the two before (what follows a change runs a frame
+          // after it).
+          if (now !== size || pins !== pinned) settling = 3;
+          pinned = pins;
+          if (settling > 0) {
+            settling -= 1;
+            // All of it; or, taller than the pane, from its top.
+            const r = opened.getBoundingClientRect();
+            const box = log.getBoundingClientRect();
+            if (r.top < box.top || r.height >= box.height) {
+              if (Math.abs(r.top - box.top) > 1) log.scrollTop += r.top - box.top;
+            } else if (r.bottom > box.bottom) log.scrollTop += r.bottom - box.bottom;
+          } else if (Math.abs(log.scrollTop - left) > 1) return void done();
+          size = now;
+          left = log.scrollTop;
           if (Date.now() < until) into(0);
           else done();
         });
@@ -472,13 +493,14 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
           // The page was left before this was drawn. Still behind its tab
           // (a browser that draws there): the bottom as it is now, at once.
           // Back already: "return" says where the pane goes.
-          if (document.visibilityState === "hidden") now.scrollTop = now.scrollHeight;
+          if (document.visibilityState === "hidden") { pins += 1; now.scrollTop = now.scrollHeight; }
           return;
         }
         if (what === "release" && held) {
           now.scrollTop = held.top + (now.scrollHeight - held.height);
           held = null;
         } else if (what === "bottom") {
+          pins += 1;
           now.scrollTop = now.scrollHeight;
           lastAt = true;
         } else if (what === "top") {
@@ -496,12 +518,13 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
           gliding = 0;
           const came = now.scrollHeight - now.scrollTop - now.clientHeight;
           lastAt = came < now.clientHeight - 48;
-          if (lastAt) now.scrollTop = now.scrollHeight;
+          if (lastAt) { pins += 1; now.scrollTop = now.scrollHeight; }
           send({ type: "scrolled", payload: { at_bottom: lastAt } });
         } else if (what === "smooth") {
           const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
           lastAt = true;
           if (!calm) glide(now);
+          pins += 1;
           now.scrollTo({ top: now.scrollHeight, behavior: calm ? "auto" : "smooth" });
         }
       }),
@@ -856,7 +879,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
       else root.style.removeProperty("--av-vh");
       settle();
-      if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) p.scrollTop = p.scrollHeight; });
+      if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) { pins += 1; p.scrollTop = p.scrollHeight; } });
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);

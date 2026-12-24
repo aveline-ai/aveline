@@ -2043,7 +2043,24 @@ noticeView model =
                                     else
                                         [ Html.p [ class "av-desk-note", id "av-desk-any" ]
                                             [ Html.text
-                                                (if List.length (String.words answer.read.q) == 2 then
+                                                (if
+                                                    List.any
+                                                        (\hit ->
+                                                            case hit of
+                                                                SkillHit s ->
+                                                                    s.every
+
+                                                                _ ->
+                                                                    False
+                                                        )
+                                                        answer.hits
+                                                 then
+                                                    -- A skill listed holds them all in its
+                                                    -- long text (which does not make the
+                                                    -- search one of every word).
+                                                    "No doc or thread has every word. These have some of them."
+
+                                                 else if List.length (String.words answer.read.q) == 2 then
                                                     "Nothing has both words. These have one of them."
 
                                                  else

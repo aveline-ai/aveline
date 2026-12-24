@@ -1126,7 +1126,10 @@ name is its title):
    under 1 (0.5 to 0.99); one that says them only in its text counts
    under 0.5 (`Aveline.Skills.Search.matches/3`); a search of two
    words or more that its name and what it is for hold whole counts 1,
-   as a message that says them (`matches/4`). So, at the same
+   as a message that says them (`matches/4`; the words are counted by
+   their stems, so one word typed with `prefix=1` is one word). In an
+   any-word answer a skill found by its name counts 1, not every time
+   what it is for says the word. So, at the same
    rank above, a doc or a thread that says the word once comes before
    a skill that is not named for it, and skills keep their order among
    themselves (named, then described, then by how often);
@@ -1140,11 +1143,15 @@ any-word results are left out and counted 0, skills as the rest.
 thousand words holds most sets of three words somewhere, and would
 hide the thread or doc named for two of them. The skills make a search
 one of every word only when one of them holds every word in its name
-and what it is for (or the search has a quoted phrase, found as
-typed). Otherwise, while a doc or a thread holds some of the words,
+and what it is for (or the search is one quoted phrase and nothing
+else, found as typed; a quote around one word of several is no such
+thing). Otherwise, while a doc or a thread holds some of the words,
 `matched` is `"any"` and the skills are listed beside them by the same
-any-word reading, ranked as any skill is (the one whose text holds
-every word among them); when no doc and no thread holds any of the
+any-word reading. A skill there whose text holds every word says so
+(`every: true`) and stands above what holds only some of them and is
+not titled for any, unless it is there for its name (a name that holds
+one word adds nothing: the thread titled for three of the words comes
+first); when no doc and no thread holds any of the
 words, the skills that hold every word are the answer and `matched` is
 `"all"`. A long doc's body, and a thread whose messages hold the words
 only between them, still make a search one of every word. **Past the first twenty**: `offset=N` passes over

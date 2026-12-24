@@ -67,9 +67,11 @@ defmodule Aveline.Skills.Search do
         WHERE u.lexeme = ANY(qs.lx) OR ($3::text IS NOT NULL AND starts_with(u.lexeme, $3::text)))::int AS head,
       h.vt @@ qs.aq AS in_t, h.vs @@ qs.aq AS in_s, h.vb @@ qs.aq AS in_b,
       -- Its name and what it is for hold the search between them
-      -- (every word, when every word is asked), and how many words that is.
+      -- (every word, when every word is asked), and how many words the
+      -- search is: its stems, not the query's nodes (a last word matched
+      -- as a prefix too is one word and two nodes).
       (h.vt || h.vs) @@ qs.mq AS headed,
-      numnode(qs.mq) AS nodes
+      cardinality(qs.lx) AS nodes
     FROM hits h CROSS JOIN qs
   ),
   top AS (
@@ -128,7 +130,7 @@ defmodule Aveline.Skills.Search do
   or what a bounded search answers when it cannot (`Search.bounded/2`).
   Every word first, then any word, as the docs search. A result is
   `%{name, description, commit, at_ms, matched_in, name_parts,
-  description_parts, snippets, titled, headed, matches}`: `matched_in` of
+  description_parts, snippets, titled, headed, every, matches}`: `matched_in` of
   `name`, `description`, `body`; `name_parts` the name with its matching
   words marked (nil when it holds none); `description_parts` the words around the match in what it is
   for (nil when it holds none); `snippets` up to two of the body, each
@@ -141,8 +143,10 @@ defmodule Aveline.Skills.Search do
   every word (`Aveline.Search.Rules.merge/6`): when no skill found is
   `headed` (and the search is of more than one word), `loose` is the
   any-word answer as well, the skills to list beside the docs and
-  threads that hold some of the words. A search with a quoted phrase
-  is always `strong`: a phrase is found as it was typed.
+  threads that hold some of the words; in it a skill that holds every
+  word (in its text) says so (`every`), and stands above what holds
+  only some. A search that is one quoted phrase and nothing else is
+  always `strong`: a phrase is found as it was typed.
   """
   @spec run(Scope.t(), String.t(), keyword()) :: {:ok, map()} | {:error, :busy | :slow | :unreadable}
   def run(%Scope{} = scope, q, opts \\ []) do
@@ -161,10 +165,12 @@ defmodule Aveline.Skills.Search do
           all = found("all", rows)
 
           cond do
-            # A phrase is held as it was typed: no accident of a long text.
-            String.contains?(q, "\"") -> %{all | strong: true}
+            # A search that is one quoted phrase is held as it was typed:
+            # no accident of a long text. (A quote around one word of
+            # several, or with bare words beside it, is no such thing.)
+            String.match?(String.trim(q), ~r/^"[^"]+"$/u) -> %{all | strong: true}
             all.strong or (w.any == "" and w.last == nil) -> all
-            true -> Map.put(all, :loose, any.())
+            true -> Map.put(all, :loose, loose(any.(), all))
           end
       end
     end)
@@ -230,6 +236,12 @@ defmodule Aveline.Skills.Search do
   defp do_matches(head, _occ) when head > 0, do: 0.5 + min(head, 49) / 100
   defp do_matches(0, occ), do: min(occ, 49) / 100
 
+  # The any-word answer, each skill that holds every word marked so.
+  defp loose(any, all) do
+    every = MapSet.new(all.results, & &1.name)
+    %{any | results: Enum.map(any.results, &%{&1 | every: MapSet.member?(every, &1.name)})}
+  end
+
   # Each row says last how many there are in all.
   defp found(matched, rows) do
     count = if rows == [], do: 0, else: rows |> hd() |> List.last()
@@ -271,8 +283,16 @@ defmodule Aveline.Skills.Search do
       snippets: Search.snippets_of(snippets),
       titled: tier >= 3,
       headed: headed,
-      # More than one word: the query is more than one node.
-      matches: matches(tier >= 3, headed and nodes > 1, head, occ)
+      every: all?,
+      matches:
+        cond do
+          # More than one word, whole in its name and what it is for.
+          all? -> matches(tier >= 3, headed and nodes > 1, head, occ)
+          # Among any-word results a name holds one of the words, not the
+          # search: it counts once, not every time what it is for says it.
+          tier >= 3 -> 1
+          true -> matches(false, false, head, occ)
+        end
     }
   end
 end

@@ -57,6 +57,7 @@ archiving =
     , description = Just "Use when a person pressed Archive."
     , commit = "9352866c1d5e7b8a6c4d2e0f1a3b5c7d9e1f2a4b"
     , matchedIn = [ "name", "description", "body" ]
+    , every = True
     , described = Just [ "Use when a person pressed ", "Archive", "." ]
     , snippets = [ { heading = Just "The tap", parts = [ "the thread is ", "archived", "" ] } ]
     }
@@ -66,7 +67,7 @@ archiving =
 -}
 using : Api.FoundSkill
 using =
-    { name = "using-aveline", named = Nothing, description = Just "Use at the start.", commit = "9352866c1d5e", matchedIn = [ "body" ], described = Nothing, snippets = [ { heading = Nothing, parts = [ "when to ", "archive", "" ] } ] }
+    { name = "using-aveline", named = Nothing, description = Just "Use at the start.", commit = "9352866c1d5e", matchedIn = [ "body" ], described = Nothing, snippets = [ { heading = Nothing, parts = [ "when to ", "archive", "" ] } ], every = True }
 
 
 answer : List Hit -> Api.Answer
@@ -200,15 +201,15 @@ suite =
                 \_ ->
                     D.decodeString Api.answerDecoder """{"results":[
                         {"kind":"skill","name":"archiving-threads","description":"Use when a person pressed Archive.","commit":"9352866c1d5e7b8a6c4d2e0f1a3b5c7d9e1f2a4b","at_ms":5,
-                         "matched_in":["name","description","body"],"name_parts":["","archiving","-threads"],"description_parts":["Use when a person pressed ","Archive","."],
+                         "matched_in":["name","description","body"],"every":true,"name_parts":["","archiving","-threads"],"description_parts":["Use when a person pressed ","Archive","."],
                          "snippets":[{"heading":"The tap","text":"the thread is archived","parts":["the thread is ","archived",""]}]},
-                        {"kind":"skill","name":"bare","description":null,"commit":"abc","matched_in":["body"],"name_parts":null,"description_parts":null,"snippets":[]}],
+                        {"kind":"skill","name":"bare","description":null,"commit":"abc","matched_in":["body"],"every":true,"name_parts":null,"description_parts":null,"snippets":[]}],
                         "matched":"all","count":2,"counts":{"docs":1,"threads":4,"skills":2},
                         "read":{"q":"archive","near":null,"in":"all","state":"all","from":null,"skills_out":"from"}}"""
                         |> Result.map (\a -> ( ( a.hits, ( a.docs, a.threads, a.skills ) ), a.read.skillsOut, Api.rows a.hits ))
                         |> Expect.equal
                             (Ok
-                                ( ( [ SkillHit archiving, SkillHit { name = "bare", named = Nothing, description = Nothing, commit = "abc", matchedIn = [ "body" ], described = Nothing, snippets = [] } ], ( 1, 4, 2 ) )
+                                ( ( [ SkillHit archiving, SkillHit { name = "bare", named = Nothing, description = Nothing, commit = "abc", matchedIn = [ "body" ], described = Nothing, snippets = [], every = True } ], ( 1, 4, 2 ) )
                                 , Just "from"
                                 , [ { pick = Skill "archiving-threads", messages = [] }, { pick = Skill "bare", messages = [] } ]
                                 )
@@ -439,6 +440,19 @@ suite =
                     Expect.all
                         [ \_ -> paned |> step Again |> step (Got 2 (Ok synced)) |> .paneAsked |> Expect.equal (Just ( Skill "archiving-threads", Nothing ))
                         , \_ -> paned |> step Again |> step (Got 2 (Ok three)) |> .paneAsked |> Expect.equal Nothing
+                        ]
+                        ()
+            , test "some words only, and a skill listed holds them all in its text: the note says no doc or thread does" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> shown |> step Again |> step (Got 2 (Ok { three | matched = "any" })) |> view |> Query.find [ id "av-desk-any" ] |> Query.has [ text "No doc or thread has every word. These have some of them." ]
+                        , \_ ->
+                            shown
+                                |> step Again
+                                |> step (Got 2 (Ok { three | matched = "any", hits = [ SkillHit { archiving | every = False }, threadHit 7 ] }))
+                                |> view
+                                |> Query.find [ id "av-desk-any" ]
+                                |> Query.has [ text "Nothing has" ]
                         ]
                         ()
             , test "under Skills the count says skills" <|

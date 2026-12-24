@@ -68,6 +68,10 @@ type alias FoundSkill =
     , matchedIn : List String
     , described : Maybe (List String)
     , snippets : List Found.Snippet
+
+    -- it holds every word of the search (in an any-word answer: the
+    -- skill whose text holds them all)
+    , every : Bool
     }
 
 
@@ -389,7 +393,7 @@ hitDecoder =
                         |> D.map DocHit
 
                 else if kind == "skill" then
-                    D.map7 FoundSkill
+                    D.map8 FoundSkill
                         (D.field "name" D.string)
                         (D.oneOf [ D.field "name_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
                         (D.oneOf [ D.field "description" (D.nullable D.string), D.succeed Nothing ])
@@ -397,6 +401,7 @@ hitDecoder =
                         (D.oneOf [ D.field "matched_in" (D.list D.string), D.succeed [] ])
                         (D.oneOf [ D.field "description_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
                         Found.snippetsDecoder
+                        (D.oneOf [ D.field "every" D.bool, D.succeed False ])
                         |> D.map SkillHit
 
                 else

@@ -248,7 +248,7 @@ run_smokes() {
   for s in $listed; do
     start=$SECONDS
     set +e
-    env PORT="$port" AVELINE_DEV_DATABASE="$lane_db" node "playwright/$s/test.js" 2>&1 | tee "$log_dir/$s.out"
+    env PORT="$port" AVELINE_DEV_DATABASE="$lane_db" AVELINE_SMOKE_SERVER_LOG="$log_dir/server.log" node "playwright/$s/test.js" 2>&1 | tee "$log_dir/$s.out"
     status=${PIPESTATUS[0]}
     set -e
     if (( status != 0 )); then

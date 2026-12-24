@@ -178,7 +178,30 @@ async function run(browser, width) {
     });
     const text = await res.text();
     if (!res.ok) throw new Error(`agent ${method} ${pathname}: ${res.status} ${text}`);
-    return JSON.parse(text);
+    const answer = JSON.parse(text);
+    // A search with a thread of the agent's own leaves a line there. One
+    // that says it left none (the write failed; the server logs why) is
+    // said here, at once, not found out thirty seconds later as a line
+    // that never comes.
+    if (/[?&]thread_id=/.test(pathname) && answer.recorded === false) throw new Error(`agent ${method} ${pathname}: the search was not recorded (recorded: false)${notRecorded()}`);
+    return answer;
+  };
+  // What the server says of searches it did not record, and the thread's
+  // lines as the database holds them: for a line that did not come.
+  const notRecorded = () => {
+    const log = process.env.AVELINE_SMOKE_SERVER_LOG;
+    let said = "";
+    try {
+      if (log) said = fs.readFileSync(log, "utf8").split("\n").filter((l) => /search (was not recorded|is recorded again)/.test(l)).slice(-5).join("\n    ");
+    } catch (_) {}
+    return `\n  server log: ${log ? said || "nothing of a search not recorded" : "(AVELINE_SMOKE_SERVER_LOG is unset)"}`;
+  };
+  const searchRows = (threadId) => {
+    try {
+      return psql(database, `SELECT coalesce(string_agg(s.id || ' ' || s.place || ' "' || s.q || '" ' || s.found || ' ' || s.inserted_at, '; ' ORDER BY s.id), 'none') FROM agent_searches s WHERE s.thread_id = ${Number(threadId)}`);
+    } catch (e) {
+      return `(not read: ${e.message.split("\n")[0]})`;
+    }
   };
 
   // A doc, made in the page by a person.
@@ -258,6 +281,11 @@ async function run(browser, width) {
   await owner.page.waitForSelector(".av-ref-doc");
   check((await owner.page.textContent(".av-ref-doc")).includes("Tile sizes"), "a #doc: reference is a chip with the doc's title");
   await shoot(owner.page, `${tag}-06-doc-in-chat`);
+  // The message is saved (no longer the page's own pending row) before
+  // the agent searches: a search recorded in the instant before the
+  // message stands before it in the thread, the next one after it, and
+  // the two are then two lines with a message between, not one fold.
+  await owner.page.waitForFunction(() => !document.querySelector(".is-pending") && !!document.querySelector("[data-msg-id] .av-ref-doc"));
 
   // The agent's searches for this thread (docs/client.md, "An agent's
   // searches"): each appears while the person watches, as a quiet line
@@ -278,7 +306,12 @@ async function run(browser, width) {
   check(true, "the line's time is its tip, by the keyboard's focus");
   await owner.page.evaluate(() => document.activeElement.blur());
   await agent("GET", `/doc-questions?q=nothing-such-here&thread_id=${threadId}`);
-  await owner.page.waitForSelector("button.av-search-line-btn");
+  await owner.page.waitForSelector("button.av-search-line-btn").catch(async (e) => {
+    // The second search did not fold into the line: what was written,
+    // what the server said, and what the page shows.
+    const lines = await owner.page.locator(".av-search-line").allInnerTexts().catch(() => []);
+    throw new Error(`${e.message.split("\n")[0]}\n  agent_searches of thread ${threadId}: ${searchRows(threadId)}${notRecorded()}\n  the page's lines: ${JSON.stringify(lines)}`);
+  });
   check((await owner.page.locator(".av-search-line").count()) === 1, "the next search folds into the same line");
   check((await owner.page.textContent("button.av-search-line-btn")).includes("searched 2 times: tiles, nothing-such-here"), "the fold says how many times and for what");
   check((await owner.page.locator(".av-msg").count()) === said && (await owner.page.locator(".av-item.is-unread").count()) === unreadBefore, "a search is no message: none added, nothing unread");
