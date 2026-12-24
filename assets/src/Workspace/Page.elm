@@ -23,6 +23,7 @@ port module Workspace.Page exposing
     , receive
     , refChoices
     , rows
+    , rowsWith
     , subscriptions
     , threadsOf
     , typingWords
@@ -102,6 +103,8 @@ import Workspace.Search.Api as SApi
 import Workspace.Search.Back as Back
 import Workspace.Search.Desk as Desk
 import Workspace.Search.Select as Select
+import Workspace.SearchAddress as SearchAddress
+import Workspace.SearchLines as SearchLines
 import Workspace.Sections as Sections
 import Workspace.Settings as Settings
 import Workspace.Since as Since exposing (Since)
@@ -243,6 +246,12 @@ type alias Open =
 
     -- A doc's changes recorded against the thread: quiet lines in the flow.
     , docEvents : List W.DocEvent
+
+    -- The agents' searches recorded against the thread: quiet lines too,
+    -- neighbours folded (`Workspace.SearchLines`); `unfolded`, the folds
+    -- the reader opened, each by its first search.
+    , searches : List SearchLines.Search
+    , unfolded : Set Int
 
     -- The thread's record (docs/client.md, "The archive card"): when and by
     -- whom it was archived, its summary and questions.
@@ -1256,6 +1265,10 @@ type
     | ViewerFocus String
     | Jump
     | LoadOlder
+      -- A fold of an agent's searches, opened or closed (by its first search).
+    | SearchFold Int
+      -- An arrow in an open fold: the row to focus.
+    | SearchStep Int
     | Back
     | NewThread
     | StartRename
@@ -1611,7 +1624,16 @@ updatePage msg model =
                                             withOlder page.docEvents o.docEvents
 
                                         else
-                                            page.docEvents
+                                            -- One heard since the read was sent is kept.
+                                            SearchLines.readAgain (List.map .id page.messages |> List.maximum |> Maybe.withDefault 0) page.docEvents o.docEvents
+                                    , searches =
+                                        if older then
+                                            withOlder page.searchEvents o.searches
+
+                                        else
+                                            -- One heard since the read was sent is kept.
+                                            SearchLines.readAgain (List.map .id page.messages |> List.maximum |> Maybe.withDefault 0) page.searchEvents o.searches
+                                    , unfolded = o.unfolded
 
                                     -- One heard since the read was sent is newer.
                                     , record =
@@ -1623,7 +1645,7 @@ updatePage msg model =
                                     }
 
                                 Nothing ->
-                                    { thread = page.thread, messages = page.messages, more = page.more, older = Nothing, again = Nothing, sure = Nothing, docEvents = page.docEvents, record = page.record }
+                                    { thread = page.thread, messages = page.messages, more = page.more, older = Nothing, again = Nothing, sure = Nothing, docEvents = page.docEvents, searches = page.searchEvents, unfolded = Set.empty, record = page.record }
 
                         landed =
                             { model
@@ -1710,7 +1732,7 @@ updatePage msg model =
                 Just o ->
                     let
                         next =
-                            { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, older = Nothing, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents } }
+                            { model | current = Just { o | messages = page.messages ++ o.messages, more = page.more, older = Nothing, docEvents = page.docEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.docEvents)) o.docEvents, searches = page.searchEvents ++ List.filter (\e -> not (List.any (\n -> n.id == e.id) page.searchEvents)) o.searches } }
 
                         -- Asked before a drop, or before one of them changed:
                         -- they were not here to change, so read once more (a
@@ -2909,6 +2931,35 @@ updatePage msg model =
                 _ ->
                     ( model, Cmd.none, NoOut )
 
+        SearchStep id ->
+            ( model, workspaceFocus (searchStepId id), NoOut )
+
+        SearchFold first ->
+            ( { model
+                | current =
+                    model.current
+                        |> Maybe.map
+                            (\o ->
+                                { o
+                                    | unfolded =
+                                        if Set.member first o.unfolded then
+                                            Set.remove first o.unfolded
+
+                                        else
+                                            Set.insert first o.unfolded
+                                }
+                            )
+              }
+            , -- Opened as the last thing in the thread, the list would be
+              -- below the pane: it is brought into view (its nearest edge).
+              if Maybe.map (\o -> Set.member first o.unfolded) model.current == Just False then
+                workspaceScroll ("into:av-search-steps-" ++ String.fromInt first)
+
+              else
+                Cmd.none
+            , NoOut
+            )
+
         LoadOlder ->
             case model.current of
                 Just o ->
@@ -3691,9 +3742,10 @@ listed at listing model =
     }
 
 
-{-| The doc lines of a read, after those held that it does not have.
+{-| The quiet lines of a read (a doc's changes, an agent's searches), after
+those held that it does not have.
 -}
-withOlder : List W.DocEvent -> List W.DocEvent -> List W.DocEvent
+withOlder : List { e | id : Int } -> List { e | id : Int } -> List { e | id : Int }
 withOlder found held =
     List.filter (\e -> not (List.any (\n -> n.id == e.id) found)) held ++ found
 
@@ -4376,6 +4428,28 @@ incoming value model =
 
                     else
                         ( { model | current = Just { o | docEvents = List.filter (\x -> x.id /= e.id) o.docEvents ++ [ e ] } }
+                        , if Reading.follows model then
+                            workspaceScroll "smooth"
+
+                          else
+                            Cmd.none
+                        , NoOut
+                        )
+
+                _ ->
+                    ( model, Cmd.none, NoOut )
+
+        -- An agent's search for the open thread: its quiet line, alone or
+        -- folded into the one before. The reader is not moved: it is no
+        -- message.
+        Ok ( "search_event", payload ) ->
+            case ( D.decodeValue SearchLines.decoder payload, model.current ) of
+                ( Ok s, Just o ) ->
+                    if o.thread.id /= s.threadId then
+                        ( model, Cmd.none, NoOut )
+
+                    else
+                        ( { model | current = Just { o | searches = List.filter (\x -> x.id /= s.id) o.searches ++ [ s ] } }
                         , if Reading.follows model then
                             workspaceScroll "smooth"
 
@@ -5294,33 +5368,51 @@ type Row
     | ArchiveRow Message W.ArchiveCard
     | Handover Message
     | DocLine W.DocEvent
+    | SearchRow SearchLines.Run
 
 
 rows : Time.Zone -> Int -> String -> List Message -> List Row
 rows zone now me messages =
-    rowsWith zone now me messages []
+    rowsWith zone now me messages [] []
 
 
 {-| The rows, with each doc change's quiet line where it stands: after the
 message it followed (`afterId`), before any message after it; a line ends
-a group, as any quiet line does.
+a group, as any quiet line does. An agent's searches stand the same way,
+among the doc lines by their time; one that follows another search of the
+same agent with nothing between is folded into its line
+(`Workspace.SearchLines.join`).
 -}
-rowsWith : Time.Zone -> Int -> String -> List Message -> List W.DocEvent -> List Row
-rowsWith zone now me messages events =
+rowsWith : Time.Zone -> Int -> String -> List Message -> List W.DocEvent -> List SearchLines.Search -> List Row
+rowsWith zone now me messages events searches =
     let
         -- A tap on an archive card is not a row either: its card says it.
         shown =
             List.filter (\m -> m.kind /= "answer" && m.archiveTap == Nothing) messages
 
+        -- After the same message, by their time (a doc line's: its last change).
         sorted =
-            List.sortBy (\e -> ( e.afterId, e.id )) events
+            List.sortBy Tuple.first
+                (List.map (\e -> ( ( e.afterId, e.at, e.id ), Changed e )) events
+                    ++ List.map (\s -> ( ( s.afterId, s.at, s.id ), Searched s )) searches
+                )
+                |> List.map Tuple.second
 
         ids =
             List.map .id shown
 
         -- Each line goes after the last shown message at or before its afterId.
-        anchor e =
-            ids |> List.filter (\id -> id <= e.afterId) |> List.maximum |> Maybe.withDefault 0
+        anchor line =
+            let
+                afterId =
+                    case line of
+                        Changed e ->
+                            e.afterId
+
+                        Searched s ->
+                            s.afterId
+            in
+            ids |> List.filter (\id -> id <= afterId) |> List.maximum |> Maybe.withDefault 0
 
         lead =
             List.filter (\e -> anchor e == 0) sorted
@@ -5334,8 +5426,24 @@ rowsWith zone now me messages events =
                 Left m ->
                     step zone now me m ( acc, lastDay, lastAuthor )
 
-                Right e ->
+                Right (Changed e) ->
                     ( DocLine e :: acc, lastDay, Nothing )
+
+                Right (Searched s) ->
+                    ( case acc of
+                        (SearchRow run) :: before ->
+                            case SearchLines.join run s of
+                                Just longer ->
+                                    SearchRow longer :: before
+
+                                Nothing ->
+                                    SearchRow (SearchLines.one s) :: acc
+
+                        _ ->
+                            SearchRow (SearchLines.one s) :: acc
+                    , lastDay
+                    , Nothing
+                    )
     in
     items
         |> List.foldl fold ( [], Nothing, Nothing )
@@ -5345,6 +5453,13 @@ rowsWith zone now me messages events =
 type Either a b
     = Left a
     | Right b
+
+
+{-| A quiet line of the flow that is no message.
+-}
+type Line
+    = Changed W.DocEvent
+    | Searched SearchLines.Search
 
 
 step : Time.Zone -> Int -> String -> Message -> ( List Row, Maybe String, Maybe ( String, Int ) ) -> ( List Row, Maybe String, Maybe ( String, Int ) )
@@ -5668,7 +5783,7 @@ deskView model =
                             , finding = Just { thread = page.thread.id, message = message, back = "", q = "", from = Nothing, matches = Nothing, results = [], shown = Nothing, n = 0 }
                         }
                 in
-                rowsWith model.zone model.now model.me page.messages page.docEvents
+                rowsWith model.zone model.now model.me page.messages page.docEvents []
                     |> List.indexedMap (\i r -> ( rowKey i r, rowView quiet r ))
         , head =
             \author ->
@@ -7018,7 +7133,12 @@ logView model =
             Maybe.map .more model.current |> Maybe.withDefault False
 
         threadRows =
-            rowsWith model.zone model.now model.me messages (Maybe.map .docEvents model.current |> Maybe.withDefault [])
+            rowsWith model.zone
+                model.now
+                model.me
+                messages
+                (Maybe.map .docEvents model.current |> Maybe.withDefault [])
+                (Maybe.map .searches model.current |> Maybe.withDefault [])
     in
     Html.div [ class "av-log", id "av-log", A.attribute "role" "log", A.attribute "aria-live" "polite" ]
         [ recordHead model
@@ -7074,6 +7194,9 @@ rowKey i row =
 
         DocLine e ->
             "e-" ++ String.fromInt e.id
+
+        SearchRow run ->
+            "s-" ++ String.fromInt run.first.id
 
 
 {-| The message a search found, which the thread was opened at (or the
@@ -7200,6 +7323,9 @@ rowView model row =
 
         DocLine e ->
             docLineView model e
+
+        SearchRow run ->
+            searchLineView model run
 
         Group g ->
             Html.div
@@ -7606,6 +7732,212 @@ chartParts body =
     in
     go (String.lines body) False 0 [] []
         |> List.filter ((/=) (Left ""))
+
+
+{-| An agent's searches in the thread (docs/client.md, "An agent's
+searches"): a quiet centred line, an event and not a message. One search
+says what, where and how many; neighbours are one line that counts them
+and unfolds into the list. A search that found nothing is dimmed. Each
+search opens in the Search Desk (`Workspace.SearchAddress.link`), with
+the banner that says whose search it was. An open fold is two stops for
+the keyboard, its button and its list: the rows are reached by the
+arrows (`SearchLines.step`), and Enter opens the row focused.
+-}
+searchStepId : Int -> String
+searchStepId id =
+    "av-search-step-" ++ String.fromInt id
+
+
+searchLineView : Model -> SearchLines.Run -> Html Msg
+searchLineView model run =
+    let
+        -- the deployer's searches are signed "The agent" on the wire: the
+        -- workspace's name for it here
+        who =
+            if run.first.by == "The agent" then
+                Actor.deployerLabel model.config
+
+            else
+                run.first.by
+
+        -- One sentence for a screen reader, whatever the words are drawn in.
+        said =
+            SearchLines.sentence who run
+
+        when s =
+            clock model.zone s.at
+
+        opens s =
+            SearchAddress.link model.config.pageBase s
+
+        unfolded =
+            model.current |> Maybe.map (\o -> Set.member run.first.id o.unfolded) |> Maybe.withDefault False
+
+        listId =
+            "av-search-steps-" ++ String.fromInt run.first.id
+
+        -- A search's words are another's text: its direction is its own.
+        bdi q =
+            Html.node "bdi" [] [ Html.text q ]
+
+        single =
+            Html.span []
+                [ Html.text (who ++ " searched " ++ SearchLines.where_ run.first.place ++ " for “")
+                , bdi run.first.q
+                , Html.text ("” · " ++ SearchLines.noun run.first.found)
+                ]
+
+        ( shown, more ) =
+            SearchLines.named run
+
+        folded =
+            Html.span []
+                (Html.text (who ++ " searched " ++ String.fromInt (SearchLines.count run) ++ " times: ")
+                    :: List.intersperse (Html.text ", ") (List.map bdi shown)
+                    ++ (if more > 0 then
+                            [ Html.text (", +" ++ String.fromInt more) ]
+
+                        else
+                            []
+                       )
+                )
+
+        found s =
+            let
+                inside =
+                    [ Icon.icon "magnifying-glass" Icon.S12
+                    , Html.span [ class "av-search-q" ] [ bdi s.q ]
+                    , Html.span [ class "av-search-where" ] [ Html.text ("in " ++ SearchLines.where_ s.place) ]
+                    , Html.span [ class "av-search-found" ] [ Html.text (SearchLines.noun s.found) ]
+
+                    -- Its time, for a screen reader (a mouse and a finger have the tip).
+                    , Html.span [ class "sr-only" ] [ Html.text (", " ++ when s) ]
+                    ]
+            in
+            Html.li [ class "av-search-step", classList [ ( "is-none", s.found <= 0 ) ], A.attribute "data-search-event" (String.fromInt s.id) ]
+                [ case opens s of
+                    Just href ->
+                        -- No stop of its own: the list is the one stop, the
+                        -- arrows go through its rows.
+                        Html.a [ class "av-search-step-row", id (searchStepId s.id), A.tabindex -1, A.href href, A.attribute "data-tip" ("Open in Search: as it is now, not as it was at " ++ when s) ]
+                            (inside ++ [ Icon.icon "arrow-top-right-on-square" Icon.S12 ])
+
+                    Nothing ->
+                        -- Its time is its tip, under a mouse or a finger's tap. No
+                        -- stop of its own: the list is the one stop.
+                        Html.span [ class "av-search-step-row", A.attribute "data-tip" (when s) ] inside
+                ]
+    in
+    -- Not read out as it arrives or as its count grows: the log is a live
+    -- region for what people and agents say, and a search is not said.
+    Html.div [ class "av-search-line", A.attribute "data-search-line" (String.fromInt run.first.id), A.attribute "aria-live" "off" ]
+        (case run.rest of
+            [] ->
+                [ case opens run.first of
+                    Just href ->
+                        Html.a
+                            [ class "av-search-line-btn"
+                            , classList [ ( "is-none", run.first.found <= 0 ) ]
+                            , A.href href
+                            , A.attribute "aria-label" said
+                            , A.attribute "data-tip" ("Open in Search: as it is now, not as it was at " ++ when run.first)
+                            , A.attribute "data-search-event" (String.fromInt run.first.id)
+                            ]
+                            [ Icon.icon "magnifying-glass" Icon.S16, single ]
+
+                    Nothing ->
+                        Html.span
+                            [ class "av-search-line-btn"
+                            , classList [ ( "is-none", run.first.found <= 0 ) ]
+                            , A.tabindex 0
+                            , A.attribute "data-tip" (when run.first)
+                            , A.attribute "data-search-event" (String.fromInt run.first.id)
+                            ]
+                            [ Icon.icon "magnifying-glass" Icon.S16, single ]
+                ]
+
+            _ ->
+                [ Html.button
+                    [ A.type_ "button"
+                    , class "av-search-line-btn"
+                    , classList [ ( "is-none", List.all (\s -> s.found <= 0) (SearchLines.all run) ) ]
+                    , A.attribute "aria-label" said
+                    , A.attribute "aria-expanded"
+                        (if unfolded then
+                            "true"
+
+                         else
+                            "false"
+                        )
+                    , A.attribute "aria-controls" listId
+                    , E.onClick (SearchFold run.first.id)
+                    ]
+                    [ Icon.icon "magnifying-glass" Icon.S16
+                    , folded
+                    , Icon.icon
+                        (if unfolded then
+                            "chevron-down"
+
+                         else
+                            "chevron-right"
+                        )
+                        Icon.S16
+                    ]
+                , if unfolded then
+                    -- One stop for the keyboard, however many rows: the arrows
+                    -- scroll it.
+                    Html.ul
+                        [ class "av-search-steps"
+                        , id listId
+                        , A.tabindex 0
+                        , A.attribute "aria-label" (who ++ "'s searches")
+                        , E.preventDefaultOn "keydown"
+                            (D.map2 Tuple.pair (D.field "key" D.string) (D.at [ "target", "id" ] D.string)
+                                |> D.andThen
+                                    (\( key, target ) ->
+                                        let
+                                            from =
+                                                if String.startsWith "av-search-step-" target then
+                                                    String.toInt (String.dropLeft 15 target)
+
+                                                else
+                                                    Nothing
+
+                                            go by =
+                                                case SearchLines.step by from run of
+                                                    Just to ->
+                                                        D.succeed ( SearchStep to, True )
+
+                                                    Nothing ->
+                                                        D.fail "no row"
+                                        in
+                                        case key of
+                                            "ArrowDown" ->
+                                                go 1
+
+                                            "ArrowUp" ->
+                                                go -1
+
+                                            "Enter" ->
+                                                -- On the list itself Enter goes to its first row;
+                                                -- on a row it is the link's own.
+                                                if from == Nothing then
+                                                    go 1
+
+                                                else
+                                                    D.fail "the link's"
+
+                                            _ ->
+                                                D.fail "not the list's"
+                                    )
+                            )
+                        ]
+                        (List.map found (SearchLines.all run))
+
+                  else
+                    Html.text ""
+                ]
+        )
 
 
 {-| A doc's change in the thread: one quiet line, an event and not a

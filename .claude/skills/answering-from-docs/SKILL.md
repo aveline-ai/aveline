@@ -38,6 +38,11 @@ changed by a pull request.
    --section "Heading"`), or the whole doc before you rely on it: a
    snippet is not the doc, and a doc can be out of date.
 
+When the search is on behalf of a thread, pass `--thread T` to
+`questions --q`, `docs --q` and `threads --q`: the thread then shows a
+quiet line with what you searched and how many it found, so the person
+can see how the answer was found.
+
 Search sees this workspace's docs only. The orientation (`aveline
 orientation`) says how this workspace keeps its docs: its kinds, its
 status tags, where feedback goes.

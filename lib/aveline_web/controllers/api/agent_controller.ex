@@ -102,7 +102,10 @@ defmodule AvelineWeb.Api.AgentController do
 
   @spec threads(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def threads(conn, params),
-    do: said(conn, AgentDoors.threads_json(Conn.scope(conn), Conn.agent(conn), params, now_ms()))
+    do:
+      search_reply(conn, :threads, params, fn ->
+        Refusal.answer(AgentDoors.threads_json(Conn.scope(conn), Conn.agent(conn), params, now_ms()))
+      end)
 
   @spec thread(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def thread(conn, %{"id" => id} = params),

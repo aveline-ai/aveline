@@ -29,7 +29,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
   # guard: :member (any member), :owner (an owner only), :both (either
   # kind of agent), :deployer, :builder. Ids in a path are written
   # :thread, :message, :card, :file, :form, :acard (an archive card), :grid,
-  # and filled in per caller.
+  # :asearch (an agent's search recorded against a thread), and filled in
+  # per caller.
   @people [
     {"GET", "/", :member, nil},
     {"POST", "/threads", :member, %{"text" => "hi"}},
@@ -43,6 +44,8 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/threads/:thread/title", :member, %{"title" => "New"}},
     {"POST", "/threads/:thread/archive", :member, %{}},
     {"POST", "/threads/:thread/unarchive", :member, %{}},
+    # An agent's search, as its thread shows it (`:asearch` in a path).
+    {"GET", "/agent-searches/:asearch", :member, nil},
     {"POST", "/threads/:thread/read", :member, %{"message_id" => 1}},
     {"POST", "/threads/:thread/forms/:form/answer", :member, %{"answers" => [%{"choices" => ["Yes"]}]}},
     {"POST", "/threads/:thread/grids/:grid/review", :member, %{"comment" => "The first one."}},
@@ -297,6 +300,10 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
       })
       |> ok!()
 
+    # A search the deployer ran for the thread (`:asearch` in a path).
+    agent_get(ws, key, "/docs?q=xyzzy#{name}&thread_id=#{thread}") |> ok!()
+    %{"search_events" => [%{"id" => asearch}]} = person_get(ws, owner, "/threads/#{thread}") |> ok!()
+
     conn = "db-#{name}"
 
     person_post(ws, owner, "/connections", %{
@@ -359,6 +366,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
         photo: photo,
         form: form,
         acard: acard,
+        asearch: asearch,
         grid: grid,
         doc: doc,
         tag: tag,
@@ -502,6 +510,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     photo: 999_999_999,
     form: 999_999_999,
     acard: 999_999_999,
+    asearch: 999_999_999,
     grid: 999_999_999,
     doc: "no-such-doc",
     tag: "status:nothing",
@@ -557,6 +566,26 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     %{"messages" => messages} = person_get(ctx.b.ws, ctx.b.owner, "/threads/#{ctx.b.ids.thread}") |> ok!()
     assert [%{"id" => id, "state" => "checking"}] = for(%{"archive" => %{} = a} <- messages, do: a)
     assert id == ctx.b.ids.acard
+  end
+
+  test "an agent's search is recorded in its own workspace's threads alone, and read there alone", ctx do
+    b = ctx.b
+    held = fn -> (person_get(b.ws, b.owner, "/threads/#{b.ids.thread}") |> ok!())["search_events"] end
+    before = held.()
+
+    # A's agents name B's thread: not there, and nothing is written.
+    for key <- [ctx.a.key, ctx.a.builder],
+        door <- ["/threads?q=image", "/docs?q=plan", "/doc-questions?q=plan"] do
+      assert agent_get(ctx.a.ws, key, door <> "&thread_id=#{b.ids.thread}").status == 404, door
+    end
+
+    assert held.() == before
+
+    # B's search is no line of A's, by its id or in A's thread.
+    assert person_get(ctx.a.ws, ctx.a.owner, "/agent-searches/#{b.ids.asearch}").status == 404
+    %{"search_events" => mine} = person_get(ctx.a.ws, ctx.a.owner, "/threads/#{ctx.a.ids.thread}") |> ok!()
+    assert Enum.map(mine, & &1["id"]) == [ctx.a.ids.asearch]
+    assert %{"search" => %{"q" => "xyzzyb"}} = person_get(b.ws, b.owner, "/agent-searches/#{b.ids.asearch}") |> ok!()
   end
 
   test "the members a workspace lists are its own", ctx do

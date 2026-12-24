@@ -185,6 +185,13 @@ the terminal.
   while working a thread: add `--thread T` (a thread you may write in) to
   `doc new|put|edit` and `doc question`; the thread shows one quiet line,
   never a message.
+- **Searching for a thread**: add `--thread T` to `threads --q`, `doc
+  search` and `questions --q` when the search is for a thread you are
+  working (in a thread you only read, the search answers with
+  `recorded: false` and leaves no line). The search answers the same; the
+  thread's people see a quiet line saying what you searched and how many
+  it found, so they can see how the answer was found. It is not a
+  message: nobody is notified, and no agent receives it.
 
 ## Queries and charts
 

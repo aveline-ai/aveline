@@ -396,7 +396,10 @@ thread (the quiet line in the chat); History's three versions with their
 writers (PERSON and the role then, AGENT and for whom); Docs' Search
 button opening the Search Desk set to docs, which finds the question by
 another form of a word, marked; a `#doc:`
-chip in a message; tags with positions and a view drawn as a board; a
+chip in a message; the agent's searches for the thread appearing as the
+owner watches (a quiet line, the second folded into it, the fold opened
+by Enter, no message and nothing unread, read back after a reload); tags
+with positions and a view drawn as a board; a
 second workspace seeing none of it. Then the queries: a connection added
 and tested in Settings, to a scratch database `<lane database>_q` it
 makes with psql (named from the lane's, so the guard's refusals hold),
@@ -539,8 +542,9 @@ left one history entry; a message seventy back (the thread reads
 earlier pages until it has it); near with "Search for ... instead",
 any word, "Did you mean", the search not reached and Try again; the
 two Search buttons where the boxes were, and that the views' menu and
-the tag filter stay; an agent's search's banner, its door doubled in
-the page (`page.route`: the door is another pull request's), and an id
+the tag filter stay; an agent's search for the thread as a line that is
+a link, opening the Desk with its banner from the real door, Escape
+back in the thread, the fold's rows by the arrows and Enter, and an id
 that names nothing; the Search tab; then a phone's two steps at 390 and
 320, nothing wider than the screen, 16px inputs. And what a review
 found: arrowing at a person's pace onto a long thread leaves the ringed

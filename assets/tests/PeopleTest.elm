@@ -63,7 +63,7 @@ opened messages =
         ( model, _ ) =
             Page.init Config.defaults (Route.Thread 7)
     in
-    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds, docEvents = [], record = Nothing })) model
+    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = messages, more = False, people = people, reactionKinds = kinds, docEvents = [], searchEvents = [], record = Nothing })) model
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -309,7 +309,7 @@ suite =
                         ( model, _ ) =
                             Page.init Config.defaults (Route.Thread 7)
                     in
-                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing })) model
+                    step (GotThread 0 (Ok { role = "owner", me = "sam", thread = thread, shortcuts = [], messages = [ message 1 kim "w" ], more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing })) model
                         |> Page.view
                         |> Query.fromHtml
                         |> Query.findAll [ class "av-react-add" ]

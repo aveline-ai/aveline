@@ -57,7 +57,7 @@ message n threadId body =
 
 opened : W.Thread -> List W.Message -> W.ThreadPage
 opened t messages =
-    { role = "owner", me = "sam", thread = t, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], record = Nothing }
+    { role = "owner", me = "sam", thread = t, shortcuts = [], messages = messages, more = False, people = [], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }
 
 
 threadHit : Int -> List Int -> Hit

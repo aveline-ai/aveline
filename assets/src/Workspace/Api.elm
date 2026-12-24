@@ -93,6 +93,7 @@ import Json.Encode as E
 import Url
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
+import Workspace.SearchLines as SearchLines
 
 
 {-| An agent's status line. `agent`: the builder that set it (`Nothing`:
@@ -650,6 +651,7 @@ type alias ThreadPage =
     , people : List Someone
     , reactionKinds : List ReactionKind
     , docEvents : List DocEvent
+    , searchEvents : List SearchLines.Search
     , record : Maybe Record
     }
 
@@ -1084,10 +1086,12 @@ fetchThreadAt config id query toMsg =
             (D.oneOf [ D.field "more" D.bool, D.succeed False ])
             |> D.andThen
                 (\page ->
-                    D.map4 page
+                    D.map5 page
                         peopleDecoder
                         (D.oneOf [ D.field "reactions" (D.list reactionKindDecoder), D.succeed [] ])
                         (D.oneOf [ D.field "doc_events" (D.list docEventDecoder), D.succeed [] ])
+                        -- A server from before the agents' searches sends none.
+                        (D.oneOf [ D.field "search_events" (D.list SearchLines.decoder), D.succeed [] ])
                         -- A server from before the record sends none.
                         (D.oneOf [ D.field "record" (D.nullable recordDecoder), D.succeed Nothing ])
                 )

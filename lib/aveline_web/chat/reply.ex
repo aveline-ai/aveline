@@ -22,6 +22,24 @@ defmodule AvelineWeb.Chat.Reply do
 
   def reply(conn, {:error, error}), do: error(conn, error)
 
+  @doc """
+  An agent's search door, answered: with `thread_id` the search is
+  recorded against that thread for its people to see
+  (`Aveline.Chat.SearchLines`), and a thread the agent may not write in
+  is refused before the search runs. `door` answers as `reply/2` takes
+  it. A person's call is the door alone.
+  """
+  @spec search_reply(Plug.Conn.t(), Aveline.Chat.SearchLines.Rules.place(), map(), (-> Json.answer())) ::
+          Plug.Conn.t()
+  def search_reply(conn, place, params, door) do
+    scope = AvelineWeb.Chat.Conn.scope(conn)
+
+    case Aveline.Chat.SearchLines.around(scope, conn.assigns[:agent], params, place, door) do
+      {:refused, reason} -> reply(conn, Aveline.Chat.Refusal.answer({:error, reason}))
+      answer -> reply(conn, answer)
+    end
+  end
+
   @spec error(Plug.Conn.t(), Json.error()) :: Plug.Conn.t()
   def error(conn, {:not_found, _}), do: AvelineWeb.Unknown.json(conn)
 

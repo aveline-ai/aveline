@@ -48,7 +48,7 @@ opened : List Message -> List W.DocEvent -> Page.Model
 opened messages events =
     Page.init Config.defaults (Route.Thread 7)
         |> Tuple.first
-        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = events, record = Nothing }))
+        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = events, searchEvents = [], record = Nothing }))
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -168,7 +168,7 @@ suite =
             [ test "a read that answers late (older than what the page holds) takes no message off the page" <|
                 \_ ->
                     opened [ message 1 "first words" [], message 2 "came on the channel" [] ] []
-                        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = [ message 1 "first words" [] ], more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = [], record = Nothing }))
+                        |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread, shortcuts = [], messages = [ message 1 "first words" [] ], more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
                         |> html
                         |> Expect.all
                             [ Query.has [ text "first words" ]

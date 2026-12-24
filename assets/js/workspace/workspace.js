@@ -305,7 +305,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // away), so the page hears "joined" every time.
       thread = joinOnce(
         `${topic}:t:${threadId}`,
-        ["message", "card", "status", "thread", "reactions", "typing", "doc_event", "record"],
+        ["message", "card", "status", "thread", "reactions", "typing", "doc_event", "search_event", "record"],
         () => send({ type: "joined", payload: { thread: threadId } }),
       );
     }
@@ -401,6 +401,13 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   app.ports.workspaceScroll?.subscribe((what) => {
     const el = pane();
     if (!el) return;
+    if (what.startsWith("into:")) {
+      // Something opened in the thread (a fold of searches): once drawn, it
+      // is brought into view by its nearest edge. One already in view does
+      // not move the thread.
+      requestAnimationFrame(() => document.getElementById(what.slice(5))?.scrollIntoView({ block: "nearest" }));
+      return;
+    }
     if (what === "hold") {
       // Older messages are about to go in above: keep what is on screen.
       held = { height: el.scrollHeight, top: el.scrollTop };

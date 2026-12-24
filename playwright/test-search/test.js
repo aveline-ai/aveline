@@ -495,24 +495,52 @@ async function main() {
     await page.keyboard.press("/");
     check((await page.locator("#av-desk").count()) === 0 && (await page.locator(".av-doc-text").first().inputValue()).includes("/"), "`/` in a field is a slash, not the Desk");
 
-    // An agent's search: the banner is what its door says. The door is
-    // another pull request's (docs/client.md, "An agent's searches"), so
-    // it is doubled here; an id it does not know shows the plain search.
-    await page.route(/\/papi\/workspaces\/[^/]+\/agent-searches\/41$/, (route) =>
-      route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, search: { id: 41, thread_id: logo, after_id: m2, q: "crop", in: "threads", found: 5, by: { kind: "deployer", name: "deployer", agent_key_id: "k", for: null }, at_ms: Date.now() - 3600000 } }) })
-    );
-    await page.route(/\/papi\/workspaces\/[^/]+\/agent-searches\/42$/, (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "not_found", message: "Not found." } }) }));
-    await page.goto(`${base}/w/${w.slug}/search?q=crop&in=threads&agent_search=41`);
+    // An agent's search: its quiet line in the thread is a link here, and
+    // the banner is what the real door says (docs/client.md, "An agent's
+    // searches"); an id that names nothing shows the plain search.
+    const asks = await fetch(`${base}/api/workspaces/${w.slug}/agent/docs?q=crop&thread_id=${logo}`, { headers: { authorization: `Bearer ${key}` } });
+    check(asks.ok, `the agent searches the docs for the thread (${asks.status})`);
+    await page.goto(`${base}/w/${w.slug}/t/${logo}`);
+    await page.waitForSelector("a.av-search-line-btn");
+    const line = (await page.locator(".av-search-line").innerText()).replace(/\s+/g, " ");
+    const href = await page.getAttribute("a.av-search-line-btn", "href");
+    check(/searched docs for “crop” · 1 found/.test(line) && /\/search\?q=crop&in=docs&agent_search=\d+$/.test(href), `the agent's search is a line in the thread, a link to the Desk (${line}; ${href})`);
+    await page.click("a.av-search-line-btn");
     await page.waitForSelector("#av-desk-banner");
-    await until("its count", async () => /You see 2 as of now/.test(await page.locator("#av-desk-banner").innerText()));
+    await until("its count", async () => /You see 1 as of now/.test(await page.locator("#av-desk-banner").innerText()));
     const banner = (await page.locator("#av-desk-banner").innerText()).replace(/\s+/g, " ");
-    check(/The deployer searched this at \d+:\d\d [ap]m, in workspace-logo-crop\. It found 5\. You see 2 as of now\./.test(banner), `an agent's search: whose, when, where, how many then and now (${banner})`);
-    check((await page.getAttribute("#av-desk-in-threads", "aria-pressed")) === "true" && (await desk(page)).q === "crop", "the words and the kind are the link's");
+    check(/The deployer searched this at \d+:\d\d [ap]m, in workspace-logo-crop\. It found 1\. You see 1 as of now\./.test(banner), `the line opens the Desk with its banner: whose, when, where, how many then and now (${banner})`);
+    check((await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true" && (await desk(page)).q === "crop", "the words and the kind are the link's");
     await shoot(page, "05-banner");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#av-desk", { state: "detached" });
+    check(new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`, "Escape is back in the thread the line is in");
+    // Opened cold from the link: Escape goes to the search's thread.
+    await page.goto(new URL(href, base).toString());
+    await page.waitForSelector("#av-desk-banner");
     await page.keyboard.press("Escape");
     await page.waitForSelector("#av-log");
     check(new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`, "opened cold from a link, Escape goes to the search's thread");
-    await page.goto(`${base}/w/${w.slug}/search?q=crop&in=threads&agent_search=42`);
+    // A second search folds the line: open, the fold is two stops, its rows
+    // reached by the arrows, and Enter opens the row focused.
+    await fetch(`${base}/api/workspaces/${w.slug}/agent/docs?q=picture&thread_id=${logo}`, { headers: { authorization: `Bearer ${key}` } });
+    await page.waitForSelector("button.av-search-line-btn");
+    await page.focus("button.av-search-line-btn");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".av-search-steps");
+    const stops = await page.evaluate(() => [...document.querySelectorAll(".av-search-line *")].filter((e) => e.tabIndex >= 0).length);
+    check(stops === 2 && (await page.locator(".av-search-line a.av-search-step-row").count()) === 2, `an open fold's rows are links, and it is still two stops for the keyboard (${stops})`);
+    await page.keyboard.press("Tab");
+    check(await page.evaluate(() => document.activeElement.matches(".av-search-steps")), "Tab from the button is the list");
+    await page.keyboard.press("ArrowDown");
+    await until("the first row focused", () => page.evaluate(() => document.activeElement.matches("a.av-search-step-row") && document.activeElement === document.querySelector("a.av-search-step-row")));
+    await page.keyboard.press("ArrowDown");
+    await until("the second row focused", () => page.evaluate(() => document.activeElement === document.querySelectorAll("a.av-search-step-row")[1]));
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#av-desk-banner");
+    await until("the second search's Desk", async () => (await desk(page)).q === "picture");
+    check(/agent_search=\d+/.test(page.url()), "the arrows go through the rows, and Enter opens the row focused in the Desk");
+    await page.goto(`${base}/w/${w.slug}/search?q=crop&in=threads&agent_search=99999999`);
     await page.waitForSelector(".av-desk-hit");
     // lint-ok: an absence: the doubled door has answered unknown, and no banner comes.
     await page.waitForTimeout(300);

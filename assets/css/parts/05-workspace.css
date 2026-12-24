@@ -1883,6 +1883,53 @@ av-chart, .av-chart-canvas { display: block; width: 100%; height: 280px; }
 .av-doc-line .av-ref { font-size: var(--fs-xs); font-weight: 600; max-width: min(24ch, 60%); vertical-align: bottom; }
 .av-doc-line-count { white-space: nowrap; }
 .av-doc-line-gone { text-decoration: line-through; }
+/* An agent's searches in the thread (docs/client.md, "An agent's
+   searches"): a quiet centred line, not a message; neighbours are one
+   line that unfolds into its list. Quiet until looked at: the words
+   are the muted colour, the line has no ground of its own until it is
+   pointed at or focused. */
+.av-search-line {
+  align-self: center; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  max-width: 92%; min-width: 0; margin: 10px 0 2px;
+}
+.av-search-line-btn {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0; box-sizing: border-box;
+  padding: 3px 10px; border: 0; border-radius: var(--round-pill, 999px); background: none;
+  font: inherit; font-size: var(--fs-sm); line-height: 1.45; color: var(--av-muted); text-align: left; text-decoration: none;
+}
+.av-search-line-btn > span:not(.av-ico) { min-width: 0; overflow-wrap: anywhere; }
+.av-search-line-btn .av-ico { flex: none; opacity: .75; }
+a.av-search-line-btn, button.av-search-line-btn { cursor: pointer; }
+a.av-search-line-btn:hover, button.av-search-line-btn:hover { background: var(--surface-hover); color: var(--fg-secondary); }
+.av-search-line-btn:focus-visible, .av-search-step-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+/* Found nothing: dimmer, and said so in italics. */
+.av-search-line-btn.is-none { opacity: .7; }
+.av-search-steps {
+  list-style: none; margin: 0; padding: 4px; width: min(520px, 100%); box-sizing: border-box;
+  border: 1px solid var(--av-line); border-radius: var(--round-md); background: var(--av-theirs);
+  /* About ten rows, then the list scrolls in itself: a thread's hundred
+     searches are never a list taller than the screen. At its ends the
+     wheel and the finger go on to the thread (no overscroll-behavior). */
+  max-height: 280px; overflow-y: auto;
+}
+.av-search-steps:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.av-search-step-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 8px; border-radius: var(--round-sm);
+  font-size: var(--fs-sm); line-height: 1.4; color: var(--av-muted); text-decoration: none;
+}
+a.av-search-step-row:hover { background: var(--surface-hover); }
+.av-search-step-row .av-ico { flex: none; opacity: .7; }
+.av-search-q { min-width: 0; overflow-wrap: anywhere; font-weight: var(--weight-medium); color: var(--fg-secondary); }
+.av-search-where { flex: none; }
+.av-search-found { flex: none; margin-left: auto; padding-left: 8px; white-space: nowrap; }
+.av-search-step.is-none .av-search-q { color: var(--av-muted); }
+.av-search-step.is-none .av-search-found { font-style: italic; opacity: .8; }
+/* A phone: the row wraps, the words on a line of their own when they
+   are long; where it searched stays said. */
+@media (max-width: 599.98px) {
+  .av-search-line { max-width: 100%; }
+  .av-search-step-row { flex-wrap: wrap; row-gap: 0; }
+}
 /* A message that draws a chart takes the conversation's whole column (the
    owner: "you really need it to take as much space as available"): its
    group, its row and its bubble stretch; the group's other messages keep
