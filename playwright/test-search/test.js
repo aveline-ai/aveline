@@ -972,8 +972,9 @@ async function main() {
     // to the new words' match.
     await page.click("#av-desk-in-skills");
     await until("the skill alone", async () => (await desk(page)).rows.join(" ") === "av-desk-r-s-tide-tables" && (await desk(page)).busy === "false");
-    await until("at the walrus", matchSeen);
     const paneTop = () => page.evaluate(() => document.getElementById("av-desk-pane").scrollTop);
+    // The skill itself in the pane (not the result before), deep at its walrus.
+    await until("at the walrus", async () => (await desk(page)).title === "tide-tables" && (await page.locator(".av-desk-pane.is-loading").count()) === 0 && (await paneTop()) > 300 && (await matchSeen()));
     const deepTop = await paneTop();
     await page.fill("#av-desk-q", "almanac says");
     await until("the new words' match on screen", async () => (await desk(page)).busy === "false" && (await desk(page)).selected === "av-desk-r-s-tide-tables" && (await paneTop()) < deepTop - 200 && (await matchSeen()));
