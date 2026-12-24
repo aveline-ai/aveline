@@ -459,6 +459,47 @@ suite =
                         |> Page.view
                         |> Query.fromHtml
                         |> Expect.all [ Query.has [ id "av-skill-missing" ], Query.hasNot [ id "av-find" ] ]
+            , test "a skill found not there is forgotten by the Desk: its row, its count and its text in the pane" <|
+                \_ ->
+                    let
+                        paned =
+                            shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Ok read))
+
+                        forgot =
+                            Desk.forget "archiving-threads" paned
+                    in
+                    Expect.all
+                        [ \_ -> forgot.pane |> Expect.equal Nothing
+                        , \_ -> Desk.selectedHit forgot |> Expect.equal Nothing
+                        , \_ -> view forgot |> Query.hasNot [ id "av-desk-r-s-archiving-threads" ]
+                        , \_ -> view forgot |> Query.find [ id "av-desk-gone" ] |> Query.has [ text "archiving-threads" ]
+                        , \_ -> view forgot |> Query.find [ id "av-desk-in-skills" ] |> Query.has [ text "1" ]
+
+                        -- Another skill's text in the pane is left there.
+                        , \_ -> Desk.forget "using-aveline" paned |> .pane |> Expect.equal paned.pane
+                        ]
+                        ()
+            , test "a phone's pane opening on a skill reads it again: it may have been synced away while hidden" <|
+                \_ ->
+                    shown
+                        |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Ok read))
+                        |> step (Tapped (Skill "archiving-threads") Nothing True)
+                        |> .paneAsked
+                        |> Expect.equal (Just ( Skill "archiving-threads", Nothing ))
+            , test "on the skill's own page the words found in its name are marked in the head" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            Html.div [] (Skills.nameParts [ "archiving", "archive" ] "archiving-threads")
+                                |> Query.fromHtml
+                                |> Expect.all
+                                    [ Query.find [ class "av-found-mark" ] >> Query.has [ text "archiving" ]
+                                    , Query.findAll [ class "av-found-mark" ] >> Query.count (Expect.equal 1)
+                                    , Query.has [ text "-", text "threads" ]
+                                    ]
+                        , \_ -> Html.div [] (Skills.nameParts [] "archiving-threads") |> Query.fromHtml |> Query.hasNot [ class "av-found-mark" ]
+                        ]
+                        ()
             ]
         , describe "on the page"
             [ test "Enter: the skill's page, its address carrying the search; the strip under its head" <|

@@ -30,6 +30,13 @@ defmodule AvelineWeb.PlainQueryTest do
 
     assert page.("/w/#{ws.slug}/t/1?found=%ff").status == 200
 
+    # A door spelled with an escape is the same door: the same refusal.
+    for door <- ["/%70api/me?x=%ff", "/p%61pi/me?x=%ff", "/%61pi/me?x=%ff"] do
+      assert_raise Plug.Conn.InvalidQueryError, fn ->
+        Phoenix.ConnTest.dispatch(signed_in(owner), AvelineWeb.Endpoint, :get, door, nil)
+      end
+    end
+
     assert_raise Plug.Conn.InvalidQueryError, fn ->
       Phoenix.ConnTest.dispatch(
         signed_in(owner),

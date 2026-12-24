@@ -212,10 +212,19 @@ defmodule Aveline.Search do
                |> case do
                  {:ok, s} ->
                    # A skill found by every word holds them in one place.
-                   found =
-                     s.results |> named_in_order(q, asked.prefix) |> Enum.map(&Map.put(&1, :whole, s.matched == "all"))
+                   side = fn s ->
+                     found =
+                       s.results
+                       |> named_in_order(q, asked.prefix)
+                       |> Enum.map(&Map.put(&1, :whole, s.matched == "all"))
 
-                   {:ok, %{matched: s.matched, count: s.count, found: found}}
+                     %{matched: s.matched, count: s.count, found: found}
+                   end
+
+                   # `strong`: one of them holds every word in its name and what
+                   # it is for; when none does, `loose` is the any-word answer
+                   # (`Rules.merge/6`).
+                   {:ok, s |> side.() |> Map.merge(%{strong: s.strong, loose: s[:loose] && side.(s.loose)})}
 
                  error ->
                    error

@@ -527,13 +527,30 @@ defmodule Aveline.Search.Rules do
   holds every word in one place). `offset`
   passes over that many of the best. When any side
   holds every word, a side that fell back to any word is left out, and
-  counts nothing. `kinds` keeps one side's results; the counts are every
+  counts nothing. **A skill's long text does not make that so**: the
+  skills count as holding every word only when one of them holds them
+  in its name and what it is for (`strong`; a `SKILL.md` of two
+  thousand words holds most sets of three somewhere, and would hide
+  the thread named for two of them). Otherwise, while a doc or a
+  thread holds some of the words, the skills are their any-word answer
+  too (`loose`), listed beside those and ranked as any skill is; with
+  no doc and no thread at all, the skills that hold every word are the
+  answer, and it is one of every word. `kinds` keeps one side's results; the counts are every
   side's whatever it keeps. `%{matched, count, counts: %{docs,
   threads, skills}, found: [{:doc | :thread | :skill, item}]}`.
   """
   @spec merge(map(), map(), map(), :all | :threads | :docs | :skills, pos_integer(), non_neg_integer()) :: map()
   def merge(docs, threads, skills, kinds, limit \\ @results, offset \\ 0) do
-    matched = if "all" in [docs.matched, threads.matched, skills.matched], do: "all", else: "any"
+    strong? = skills.matched == "all" and Map.get(skills, :strong, true)
+
+    {matched, skills} =
+      cond do
+        "all" in [docs.matched, threads.matched] or strong? -> {"all", skills}
+        skills.matched != "all" -> {"any", skills}
+        docs.count + threads.count == 0 -> {"all", skills}
+        true -> {"any", Map.get(skills, :loose) || %{skills | matched: "any"}}
+      end
+
     side = fn s -> if s.matched == matched, do: s, else: %{s | count: 0, found: []} end
     docs = side.(docs)
     threads = side.(threads)

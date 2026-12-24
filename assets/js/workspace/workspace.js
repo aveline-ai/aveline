@@ -405,7 +405,40 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // Something opened in the thread (a fold of searches): once drawn, it
       // is brought into view by its nearest edge. One already in view does
       // not move the thread.
-      requestAnimationFrame(() => document.getElementById(what.slice(5))?.scrollIntoView({ block: "nearest" }));
+      // It may not be drawn in the first frame after the click (a busy
+      // machine): it is looked for again the next few, as the focus port
+      // looks for the Desk's box. And what holds a thread on its newest
+      // message may run after it is brought (the pane pinned to its end as
+      // the window settles), which would leave the list's top above the
+      // pane: for a second it is kept in view, unless the reader takes
+      // the thread somewhere themselves (a wheel, a finger, a key).
+      const id = what.slice(5);
+      let until = 0;
+      let let_go = false;
+      const letGo = () => { let_go = true; };
+      const mine = ["wheel", "touchstart", "pointerdown", "keydown"];
+      const done = () => mine.forEach((e) => document.removeEventListener(e, letGo, true));
+      const into = (tries) =>
+        requestAnimationFrame(() => {
+          const log = pane();
+          const opened = document.getElementById(id);
+          if (!log || let_go) return void done();
+          if (!opened) return void (tries > 0 ? into(tries - 1) : done());
+          if (!until) {
+            until = Date.now() + 1000;
+            // After this frame's own click: only what the reader does next.
+            setTimeout(() => mine.forEach((e) => document.addEventListener(e, letGo, { capture: true, passive: true })), 0);
+          }
+          // All of it; or, taller than the pane, from its top.
+          const r = opened.getBoundingClientRect();
+          const box = log.getBoundingClientRect();
+          if (r.top < box.top || r.height >= box.height) {
+            if (Math.abs(r.top - box.top) > 1) log.scrollTop += r.top - box.top;
+          } else if (r.bottom > box.bottom) log.scrollTop += r.bottom - box.bottom;
+          if (Date.now() < until) into(0);
+          else done();
+        });
+      into(20);
       return;
     }
     if (what === "hold") {

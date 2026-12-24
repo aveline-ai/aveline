@@ -1006,7 +1006,13 @@ and the threads, ranked with them.
   search) and selects the result that is there; nothing of the result
   before stays under its name. A row whose `commit` is not the one the
   pane read is read again. Its own page from an old address says it is
-  not there, with no strip.
+  not there, with no strip, and the Desk lets it go then too
+  (`Desk.forget`: its row, its count, its text in the pane), so Back
+  from that page shows neither. On a phone the pane opening on a skill
+  reads it again (it was read while hidden, perhaps before a sync), and
+  one gone is said over the results, not shown from memory.
+- **On the skill's own page** the words found in its name are marked
+  in the head (`Skills.nameParts`, the strip's words), as in the Desk's.
 - **Enter** opens the skill's own page,
   `<base>/skills/<name>?found=<the Desk's query>`, as a doc opens: its
   words marked (`#av-skill-page`), the first of them brought into view
@@ -1599,7 +1605,9 @@ see".
   hundred searches are never taller than the screen; at its ends the
   wheel and the finger go on to the thread. A fold opened as the last
   thing in the thread is brought into view by its nearest edge
-  (`workspaceScroll "into:<id>"`); one in view moves nothing. Which folds are open
+  (`workspaceScroll "into:<id>"`; looked for over the next frames until
+  it is drawn, and brought again in the two after, since a busy machine
+  may not draw it in the first); one in view moves nothing. Which folds are open
   is the open thread's (`Open.unfolded`, by the fold's first search), so
   a search arriving live grows an open fold in place.
 - **Nothing found** is said ("nothing found", never a zero) and dimmed

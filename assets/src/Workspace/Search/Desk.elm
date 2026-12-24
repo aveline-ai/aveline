@@ -1,4 +1,4 @@
-module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, fresh, init, leave, marks, recents, recentsKey, refinds, selectedHit, update, view)
+module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, forget, fresh, init, leave, marks, recents, recentsKey, refinds, selectedHit, update, view)
 
 {-| The Search Desk (docs/client.md, "The Search Desk"): one search of
 the docs, the threads and their messages. The results on the left, what
@@ -1195,8 +1195,19 @@ update ctx msg model =
                         -- A new asking, for the pane as it opens.
                         shownNow =
                             { selected | address = read, wrote = Address.toQuery read, pushed = True, finds = selected.finds + 1 }
+
+                        -- A skill read while its pane was hidden may have
+                        -- been synced away since: it is read again as the
+                        -- pane opens (a 404 says it is gone).
+                        ( reread, readCmd ) =
+                            case ( read.pick, shownNow.pane ) of
+                                ( Just (Skill name), Just (SkillPane _) ) ->
+                                    readSkill ctx name (Just ( Skill name, Nothing )) shownNow
+
+                                _ ->
+                                    ( shownNow, Cmd.none )
                     in
-                    ( shownNow, Cmd.batch [ cmds, refind ctx shownNow ], Push (Address.toQuery read) )
+                    ( reread, Cmd.batch [ cmds, readCmd, refind ctx reread ], Push (Address.toQuery read) )
 
                 else
                     said ( selected, cmds )
@@ -1396,17 +1407,12 @@ update ctx msg model =
                                 -- A sync removed it since the search
                                 -- answered: said, its row taken away, the
                                 -- next result selected.
-                                finish ctx
-                                    (settle ctx
-                                        { model
-                                            | answer = model.answer |> Maybe.map (\held -> { held | answer = withoutSkill name held.answer })
-                                            , pane = Nothing
-                                            , paneAsked = Nothing
-                                            , brought = Nothing
-                                            , gone = Just name
-                                            , address = { address | pick = Nothing, message = Nothing }
-                                        }
-                                    )
+                                let
+                                    forgot =
+                                        forget name model
+                                in
+                                -- (On a phone the pane had opened for it: the results again.)
+                                finish ctx (settle ctx { forgot | paneAsked = Nothing, address = { address | pick = Nothing, message = Nothing, reading = False } })
 
                             _ ->
                                 ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
@@ -1525,6 +1531,30 @@ finish ctx ( model, cmd, enter ) =
 
     else
         said ( model, cmd )
+
+
+{-| A skill that is no longer here (its pane or its page answered not
+there): taken from the results kept, and from the pane if it is the
+one drawn there; said until the next search.
+-}
+forget : String -> Model -> Model
+forget name model =
+    { model
+        | answer = model.answer |> Maybe.map (\held -> { held | answer = withoutSkill name held.answer })
+        , pane =
+            case model.pane of
+                Just (SkillPane skill) ->
+                    if skill.name == name then
+                        Nothing
+
+                    else
+                        model.pane
+
+                _ ->
+                    model.pane
+        , brought = Nothing
+        , gone = Just name
+    }
 
 
 {-| An answer without a skill that is no longer there.

@@ -65,13 +65,17 @@ defmodule Aveline.Skills.Search do
         WHERE u.lexeme = ANY(qs.lx) OR ($3::text IS NOT NULL AND starts_with(u.lexeme, $3::text)))::int AS occ,
       (SELECT coalesce(sum(cardinality(u.positions)), 0) FROM unnest(h.vt || h.vs) u
         WHERE u.lexeme = ANY(qs.lx) OR ($3::text IS NOT NULL AND starts_with(u.lexeme, $3::text)))::int AS head,
-      h.vt @@ qs.aq AS in_t, h.vs @@ qs.aq AS in_s, h.vb @@ qs.aq AS in_b
+      h.vt @@ qs.aq AS in_t, h.vs @@ qs.aq AS in_s, h.vb @@ qs.aq AS in_b,
+      -- Its name and what it is for hold the search between them
+      -- (every word, when every word is asked), and how many words that is.
+      (h.vt || h.vs) @@ qs.mq AS headed,
+      numnode(qs.mq) AS nodes
     FROM hits h CROSS JOIN qs
   ),
   top AS (
     SELECT r.*, count(*) OVER () AS matching
     FROM ranked r
-    ORDER BY (r.tier >= 3) DESC, r.occ DESC, r.updated_at DESC, r.id DESC
+    ORDER BY (r.tier >= 3) DESC, r.headed DESC, r.occ DESC, r.updated_at DESC, r.id DESC
     LIMIT $7
   )
   SELECT t.name, t.description, t.commit_sha, (extract(epoch from t.updated_at) * 1000)::bigint,
@@ -113,9 +117,9 @@ defmodule Aveline.Skills.Search do
         ORDER BY rank DESC, p.n
         LIMIT 2
       ) s), '[]'::jsonb) ELSE '[]'::jsonb END,
-    t.tier, t.occ, t.head, t.matching
+    t.tier, t.occ, t.head, t.headed, t.nodes, t.matching
   FROM top t CROSS JOIN qs
-  ORDER BY (t.tier >= 3) DESC, t.occ DESC, t.updated_at DESC, t.id DESC
+  ORDER BY (t.tier >= 3) DESC, t.headed DESC, t.occ DESC, t.updated_at DESC, t.id DESC
   """
 
   @doc """
@@ -124,11 +128,21 @@ defmodule Aveline.Skills.Search do
   or what a bounded search answers when it cannot (`Search.bounded/2`).
   Every word first, then any word, as the docs search. A result is
   `%{name, description, commit, at_ms, matched_in, name_parts,
-  description_parts, snippets, titled, matches}`: `matched_in` of
+  description_parts, snippets, titled, headed, matches}`: `matched_in` of
   `name`, `description`, `body`; `name_parts` the name with its matching
   words marked (nil when it holds none); `description_parts` the words around the match in what it is
   for (nil when it holds none); `snippets` up to two of the body, each
   under its heading; `count`, every skill the search matches.
+
+  `headed`: the skill's name and what it is for hold every word between
+  them; `strong`, whether any skill found is. A `SKILL.md` is long
+  enough to hold most sets of three words somewhere, so a skill that
+  holds every word only with its text does not make the search one of
+  every word (`Aveline.Search.Rules.merge/6`): when no skill found is
+  `headed` (and the search is of more than one word), `loose` is the
+  any-word answer as well, the skills to list beside the docs and
+  threads that hold some of the words. A search with a quoted phrase
+  is always `strong`: a phrase is found as it was typed.
   """
   @spec run(Scope.t(), String.t(), keyword()) :: {:ok, map()} | {:error, :busy | :slow | :unreadable}
   def run(%Scope{} = scope, q, opts \\ []) do
@@ -137,9 +151,21 @@ defmodule Aveline.Skills.Search do
     params = fn all? -> Search.shared_params(w, all?) ++ [limit] end
 
     Search.bounded(fn ->
+      any = fn -> found("any", Store.run!(scope, @search, params.(false)).rows) end
+
       case Store.run!(scope, @search, params.(true)).rows do
-        [] when w.any != "" or w.last != nil -> found("any", Store.run!(scope, @search, params.(false)).rows)
-        rows -> found("all", rows)
+        [] when w.any != "" or w.last != nil ->
+          any.()
+
+        rows ->
+          all = found("all", rows)
+
+          cond do
+            # A phrase is held as it was typed: no accident of a long text.
+            String.contains?(q, "\"") -> %{all | strong: true}
+            all.strong or (w.any == "" and w.last == nil) -> all
+            true -> Map.put(all, :loose, any.())
+          end
       end
     end)
   end
@@ -187,17 +213,53 @@ defmodule Aveline.Skills.Search do
   most.
   """
   @spec matches(boolean(), non_neg_integer(), non_neg_integer()) :: number()
-  def matches(true, head, _occ), do: max(head, 1)
-  def matches(false, head, _occ) when head > 0, do: 0.5 + min(head, 49) / 100
-  def matches(false, 0, occ), do: min(occ, 49) / 100
+  def matches(named?, head, occ), do: matches(named?, false, head, occ)
+
+  @doc """
+  `matches/3`, and: a search of two words or more that a skill's name
+  and what it is for hold whole between them (`phrased?`) counts 1, as
+  a message that says them once: the skill described by the very words
+  asked is not left to the second page of a busy workspace. One word
+  stays under 1.
+  """
+  @spec matches(boolean(), boolean(), non_neg_integer(), non_neg_integer()) :: number()
+  def matches(true, _phrased?, head, _occ), do: max(head, 1)
+  def matches(false, true, _head, _occ), do: 1
+  def matches(false, false, head, occ), do: do_matches(head, occ)
+
+  defp do_matches(head, _occ) when head > 0, do: 0.5 + min(head, 49) / 100
+  defp do_matches(0, occ), do: min(occ, 49) / 100
 
   # Each row says last how many there are in all.
   defp found(matched, rows) do
     count = if rows == [], do: 0, else: rows |> hd() |> List.last()
-    %{matched: matched, count: count, results: Enum.map(rows, &result/1)}
+    results = Enum.map(rows, &result(&1, matched == "all"))
+    %{matched: matched, count: count, results: results, strong: Enum.any?(results, & &1.headed)}
   end
 
-  defp result([name, description, commit, at_ms, in_t, in_s, in_b, named, described, snippets, tier, occ, head, _count]) do
+  defp result(
+         [
+           name,
+           description,
+           commit,
+           at_ms,
+           in_t,
+           in_s,
+           in_b,
+           named,
+           described,
+           snippets,
+           tier,
+           occ,
+           head,
+           headed,
+           nodes,
+           _n
+         ],
+         all?
+       ) do
+    headed = all? and headed
+
     %{
       name: name,
       description: description,
@@ -208,7 +270,9 @@ defmodule Aveline.Skills.Search do
       description_parts: described && SearchRules.parts(around(described), @described),
       snippets: Search.snippets_of(snippets),
       titled: tier >= 3,
-      matches: matches(tier >= 3, head, occ)
+      headed: headed,
+      # More than one word: the query is more than one node.
+      matches: matches(tier >= 3, headed and nodes > 1, head, occ)
     }
   end
 end

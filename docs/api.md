@@ -167,7 +167,10 @@ door, and at every door, and under `/papi` outside a workspace, for a
 body of a type nothing there reads: `application/octet-stream`,
 `text/plain`, an image as it is; a person's photo alone is sent so,
 "Photos", and the skills sync says its own). Pages under `/w/<slug>` do the same with the unknown
-page.
+page. **A page's query that cannot be read** (bytes that are not UTF-8,
+`?found=%00%ff`) is the page without it, not a `400`
+(`AvelineWeb.Plugs.PlainQuery`: `GET` and `HEAD`, never `/papi`,
+`/api` or `/socket`, however their first segment is escaped).
 
 **How long a body may be** (`AvelineWeb.BodyLimits`; the lengths are
 ours, not the web library's defaults, which change):
@@ -1121,7 +1124,9 @@ name is its title):
    skill named for the words counts as a title does (its name and what
    it is for, at least 1); one that says them in what it is for counts
    under 1 (0.5 to 0.99); one that says them only in its text counts
-   under 0.5 (`Aveline.Skills.Search.matches/3`). So, at the same
+   under 0.5 (`Aveline.Skills.Search.matches/3`); a search of two
+   words or more that its name and what it is for hold whole counts 1,
+   as a message that says them (`matches/4`). So, at the same
    rank above, a doc or a thread that says the word once comes before
    a skill that is not named for it, and skills keep their order among
    themselves (named, then described, then by how often);
@@ -1130,7 +1135,19 @@ name is its title):
 
 `count` is every result of the kinds asked for; `counts` every kind's,
 whichever is shown. When one kind holds every word, the others'
-any-word results are left out and counted 0, skills as the rest. **Past the first twenty**: `offset=N` passes over
+any-word results are left out and counted 0, skills as the rest.
+**A skill's long text does not make it so**: a `SKILL.md` of two
+thousand words holds most sets of three words somewhere, and would
+hide the thread or doc named for two of them. The skills make a search
+one of every word only when one of them holds every word in its name
+and what it is for (or the search has a quoted phrase, found as
+typed). Otherwise, while a doc or a thread holds some of the words,
+`matched` is `"any"` and the skills are listed beside them by the same
+any-word reading, ranked as any skill is (the one whose text holds
+every word among them); when no doc and no thread holds any of the
+words, the skills that hold every word are the answer and `matched` is
+`"all"`. A long doc's body, and a thread whose messages hold the words
+only between them, still make a search one of every word. **Past the first twenty**: `offset=N` passes over
 the best N (a whole number from 0, 1,000 at most; anything else is 0);
 `next` is the `offset` of the following page, null when there is none.
 The search is run again for each page: a result that arrives between

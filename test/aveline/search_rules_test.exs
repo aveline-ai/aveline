@@ -289,6 +289,42 @@ defmodule Aveline.SearchRulesTest do
       assert m.(false, 0, 400) == 0.49
       assert m.(false, 0, 400) < m.(false, 1, 0)
       assert m.(false, 9, 0) < 1
+      # Two words or more, whole in its name and what it is for: 1.
+      m4 = &Aveline.Skills.Search.matches/4
+      assert m4.(false, true, 2, 0) == 1
+      assert m4.(false, false, 2, 0) == 0.52
+      assert m4.(true, true, 3, 0) == 3
+    end
+
+    test "a skill's long text does not make a search one of every word" do
+      doc = %{titled: false, matches: 2, at_ms: 5, slug: "d"}
+      thread = %{titled: false, matches: 1, at_ms: 9, id: 1, whole: true}
+      body = %{titled: false, matches: 0.2, at_ms: 7, name: "long"}
+      other = %{titled: false, matches: 0.6, at_ms: 7, name: "described"}
+      loose = %{matched: "any", count: 2, found: [other, body]}
+      weak = %{matched: "all", count: 1, found: [body], strong: false, loose: loose}
+
+      # A doc and a thread hold some of the words: they stay, the skills beside them.
+      merged = Rules.merge(side("any", [doc]), side("any", [thread]), weak, :all)
+      assert merged.matched == "any"
+      assert merged.counts == %{docs: 1, threads: 1, skills: 2}
+      assert Enum.map(merged.found, &elem(&1, 0)) == [:doc, :thread, :skill, :skill]
+
+      # A thread holds every word: the search is of every word, and the
+      # skill that holds them in its text is still one of its results.
+      merged = Rules.merge(side("any", [doc]), side("all", [thread]), weak, :all)
+      assert merged.matched == "all"
+      assert merged.counts == %{docs: 0, threads: 1, skills: 1}
+
+      # Nothing else holds any word: the skill is the answer, every word.
+      merged = Rules.merge(none(), none(), weak, :all)
+      assert merged.matched == "all"
+      assert merged.counts == %{docs: 0, threads: 0, skills: 1}
+
+      # A skill that holds them in its name and what it is for: as before.
+      merged = Rules.merge(side("any", [doc]), side("any", [thread]), %{weak | strong: true, loose: nil}, :all)
+      assert merged.matched == "all"
+      assert merged.counts == %{docs: 0, threads: 0, skills: 1}
     end
 
     defp none, do: side("any", [])

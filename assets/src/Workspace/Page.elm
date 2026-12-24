@@ -3302,7 +3302,23 @@ updatePage msg model =
                         ( next, cmd ) =
                             Skills.update m skills
                     in
-                    ( { model | skills = Just next }, Cmd.map SkillsMsg cmd, NoOut )
+                    ( { model
+                        | skills = Just next
+
+                        -- A skill that is not there (a sync removed it) is
+                        -- not kept among the Desk's results either: Back
+                        -- to the Desk does not show its row or its text.
+                        , desk =
+                            case ( Skills.missing next, model.at ) of
+                                ( True, Route.Skill name ) ->
+                                    Desk.forget name model.desk
+
+                                _ ->
+                                    model.desk
+                      }
+                    , Cmd.map SkillsMsg cmd
+                    , NoOut
+                    )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
@@ -6196,7 +6212,7 @@ railView model =
     else if onSkills model then
         case model.skills of
             Just skills ->
-                Skills.railView { now = model.now, pageBase = model.config.pageBase } skills |> List.map (Html.map SkillsMsg)
+                Skills.railView { now = model.now, pageBase = model.config.pageBase, marked = [] } skills |> List.map (Html.map SkillsMsg)
 
             Nothing ->
                 []
@@ -6750,7 +6766,25 @@ contentView model =
                         Just skills ->
                             -- A skill opened from the Search Desk: its
                             -- strip under the head, as a doc's is.
-                            case Skills.contentView { now = model.now, pageBase = model.config.pageBase } skills |> List.map (Html.map SkillsMsg) of
+                            case
+                                Skills.contentView
+                                    { now = model.now
+                                    , pageBase = model.config.pageBase
+                                    , marked =
+                                        case model.docFinding of
+                                            Just f ->
+                                                if Just model.at == pickRoute f.pick then
+                                                    f.words
+
+                                                else
+                                                    []
+
+                                            Nothing ->
+                                                []
+                                    }
+                                    skills
+                                    |> List.map (Html.map SkillsMsg)
+                            of
                                 head :: rest ->
                                     head :: docFindView model :: rest
 

@@ -1,5 +1,6 @@
 module Workspace.Skills exposing
-    ( File
+    ( Context
+    , File
     , Listed
     , Listing
     , Load(..)
@@ -19,6 +20,7 @@ module Workspace.Skills exposing
     , listingDecoder
     , lost
     , missing
+    , nameParts
     , pendingWords
     , railView
     , requestDecoder
@@ -548,6 +550,11 @@ body skill =
 type alias Context =
     { now : Int
     , pageBase : String
+
+    -- The words a search it was opened from found (lowercase): those
+    -- of its name are marked in the head, which is not the text the
+    -- page's highlights mark.
+    , marked : List String
     }
 
 
@@ -730,6 +737,27 @@ contentView ctx model =
                     []
 
 
+{-| A skill's name, the words of it that a search found marked: a name
+is words joined by hyphens.
+-}
+nameParts : List String -> String -> List (Html msg)
+nameParts marked name =
+    if marked == [] then
+        [ Html.text name ]
+
+    else
+        String.split "-" name
+            |> List.map
+                (\word ->
+                    if List.member (String.toLower word) marked then
+                        Html.mark [ class "av-found-mark" ] [ Html.text word ]
+
+                    else
+                        Html.text word
+                )
+            |> List.intersperse (Html.text "-")
+
+
 {-| A skill's head: its name, and under it the sync that last wrote it.
 -}
 head : Context -> String -> String -> Html Msg
@@ -744,7 +772,7 @@ head ctx name line =
             ]
             [ Html.span [ class "av-ico av-ico-chevron-left is-20", A.attribute "aria-hidden" "true" ] [] ]
         , Html.div [ class "av-head-main" ]
-            [ Html.h2 [ class "av-head-title av-skill-title", id "av-skill-name" ] [ Html.text name ]
+            [ Html.h2 [ class "av-head-title av-skill-title", id "av-skill-name" ] (nameParts ctx.marked name)
             , Html.div [ class "av-head-status" ] [ Html.span [ class "av-head-quiet", id "av-skill-synced" ] [ Html.text line ] ]
             ]
         ]

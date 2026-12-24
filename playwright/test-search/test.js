@@ -178,7 +178,9 @@ async function main() {
     });
     asked.length = 0;
     await page.keyboard.type(" box", { delay: 25 });
-    await until("the next search's rows", async () => asked.length === 1 && (await desk(page)).busy === "false");
+    await until("the next search's rows", async () => asked.length === 1 && (await desk(page)).busy === "false").catch(async (e) => {
+      throw new Error(`${e.message}: asked ${JSON.stringify(asked)}, the Desk ${JSON.stringify(await desk(page))}`);
+    });
     const kept = await page.evaluate(() => ({ fewest: window.fewest, paneGone: window.paneGone }));
     d = await desk(page);
     check(kept.fewest >= 1 && kept.paneGone === 0, `while it was typed the rows stayed and the pane never emptied (fewest ${kept.fewest})`);
@@ -310,6 +312,8 @@ async function main() {
     await page.waitForSelector("#av-find");
     await until("the message ringed in the thread", async () => (await inView(page, "av-log")).seen);
     check(new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`, "Enter opens the thread for real");
+    // (The thread's matches are their own answer: waited for.)
+    await until("the thread's matches counted", async () => /\d of 4 in this thread/.test(await page.locator("#av-find").innerText()));
     const strip = (await page.locator("#av-find").innerText()).replace(/\s+/g, " ");
     check(/crop/.test(strip) && /\d of 4 in this thread/.test(strip) && /Result 1 of 3/.test(strip), `its strip: the words, where the message is, which result (${strip})`);
     check((await inView(page, "av-log")).marks > 0, "the words are marked in the thread");
@@ -491,6 +495,8 @@ async function main() {
       await page.waitForSelector("#av-log .av-msg.is-found");
       await until("the match counted", async () => /\d of 4/.test(await page.locator("#av-find-place").innerText().catch(() => "")));
       await until("the address with the match", async () => /m%3D\d+/.test(page.url()));
+      // (Brought a few frames after it is ringed: waited for, not read at once.)
+      await until("the match in view", async () => (await inView(page, "av-log")).seen);
       const ringed = await page.locator("#av-log .av-msg.is-found").getAttribute("id");
       check(page.url().includes(`m%3D${ringed.replace("av-m-", "")}`) && (await inView(page, "av-log")).seen, `a found address with ${m ? `"${m.slice(1)}"` : "no message"}: the nearest match ringed, counted (${(await page.locator("#av-find-place").innerText()).replace(/\s+/g, " ").trim()}), in the address`);
     }
@@ -1050,6 +1056,27 @@ async function main() {
     // lint-ok: the strip's results would have arrived by now; its absence is what is checked
     await page.waitForTimeout(400);
     check((await page.locator("#av-find").count()) === 0, "a removed skill's page says it is not there, with no strip of results over it");
+    // A skill already read in the pane, then synced away: Enter is its
+    // page saying so, and Back is a Desk that has let it go (no old row,
+    // no old text).
+    const sync = (kept) => agent("/skills/sync", { commit: "2223456789abcdef0123456789abcdef01234567", skills: kept.map((k) => ({ name: k.name, sha256: crypto.createHash("sha256").update(k.body).digest("hex"), body: k.body })) });
+    await page.goto(`${base}/w/${w.slug}/search?q=kelp`);
+    await page.waitForSelector("#av-desk-r-s-tide-tables");
+    await page.click("#av-desk-r-s-tide-tables");
+    await until("the skill read in the pane", async () => (await desk(page)).title === "tide-tables" && (await page.locator(".av-desk-pane.is-loading").count()) === 0);
+    await sync(skills.slice(1, 2));
+    await page.focus("#av-desk-q");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#av-skill-missing");
+    await page.goBack();
+    await page.waitForSelector("#av-desk-gone");
+    await until("the Desk without it", async () => !(await desk(page)).rows.includes("av-desk-r-s-tide-tables") && (await desk(page)).title !== "tide-tables" && (await desk(page)).busy === "false");
+    check(/tide-tables is no longer here/.test((await page.locator("#av-desk-gone").innerText()).replace(/\s+/g, " ")), `a skill in the pane, synced away, opened and come back from: the Desk has let it go (${(await desk(page)).rows.join(" ")}; pane ${(await desk(page)).title})`);
+    await sync(skills.slice(0, 1));
+    // A match in its name alone: marked in the head of its own page too.
+    await page.goto(`${base}/w/${w.slug}/skills/tide-tables?found=${encodeURIComponent("q=tide&skill=tide-tables")}`);
+    await page.waitForSelector("#av-skill-name mark");
+    check((await page.locator("#av-skill-name mark").innerText()) === "tide" && (await page.locator("#av-skill-name").innerText()) === "tide-tables", "on the skill's own page a word found in its name is marked in the head");
     // A found that cannot be read is the plain page.
     const plain = await page.goto(`${base}/w/${w.slug}/skills/tide-tables?found=%00%ff`);
     await page.waitForSelector("#av-skill-body");
@@ -1218,6 +1245,18 @@ async function main() {
         );
       }
       check(true, `${width}: the first row tapped opens the pane at its match (a skill, a doc, a thread)`);
+      if (width === 320) {
+        // The first row's skill, read while its pane was hidden, then
+        // synced away: tapped, it is said gone, not shown from memory.
+        await p.goto(`${base}/w/${w.slug}/search?q=walrus&in=skills`);
+        await p.waitForSelector(".av-desk-hit.is-sel");
+        await until("the pane read under the results", async () => (await p.evaluate(() => document.getElementById("av-desk-title")?.textContent)) === "tide-tables" && (await p.locator(".av-desk-pane.is-loading").count()) === 0);
+        await agent("/skills/sync", { commit: "3323456789abcdef0123456789abcdef01234567", skills: skills.slice(1, 2).map((k) => ({ name: k.name, sha256: crypto.createHash("sha256").update(k.body).digest("hex"), body: k.body })) });
+        await p.locator(".av-desk-hit").first().click();
+        await p.waitForSelector("#av-desk-gone");
+        await until("the results again, without it", async () => (await listShown()) && !(await paneShown()) && (await p.locator(".av-desk-hit").count()) === 0);
+        check(/tide-tables is no longer here/.test((await p.locator("#av-desk-gone").innerText()).replace(/\s+/g, " ")), `${width}: a removed skill's first row tapped: said gone, its old text not shown`);
+      }
       check(phone.errors.length === 0, `${width}: no page errors (${phone.errors.join(" | ")})`);
       await phone.ctx.close();
     }

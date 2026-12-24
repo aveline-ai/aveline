@@ -21,7 +21,8 @@ defmodule AvelineWeb.Plugs.PlainQuery do
 
   def call(conn, _opts), do: conn
 
-  defp page?(%Plug.Conn{path_info: [door | _]}) when door in ["papi", "api", "socket"], do: false
+  # The segment as the router will read it: `%70api` is `papi`.
+  defp page?(%Plug.Conn{path_info: [door | _]}), do: URI.decode(door) not in ["papi", "api", "socket"]
   defp page?(_conn), do: true
 
   @doc "Whether a query string decodes (as `Plug.Conn.fetch_query_params/2` would decode it)."

@@ -336,7 +336,11 @@ async function run(browser, width) {
       return list.top >= log.top - 1 && (list.bottom <= log.bottom + 1 || list.top <= log.top + 1);
     }, null, { timeout: 5000 })
     .then(() => true, () => false);
-  check(shown, "a fold opened at the end of the thread is brought into view, not left below the pane");
+  const where = await owner.page.evaluate(() => {
+    const log = document.querySelector("#av-log").getBoundingClientRect(), list = document.querySelector(".av-search-steps").getBoundingClientRect();
+    return `pane ${Math.round(log.top)} to ${Math.round(log.bottom)}, list ${Math.round(list.top)} to ${Math.round(list.bottom)}`;
+  });
+  check(shown, `a fold opened at the end of the thread is brought into view, not left below the pane (${where})`);
   await owner.page.setViewportSize(tall);
 
   // A tag with a position, a view, the view as a board.

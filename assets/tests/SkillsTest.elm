@@ -105,9 +105,9 @@ opened =
         |> Tuple.first
 
 
-ctx : { now : Int, pageBase : String }
+ctx : Skills.Context
 ctx =
-    { now = now, pageBase = "/w/acme" }
+    { now = now, pageBase = "/w/acme", marked = [] }
 
 
 rail : Skills.Model -> Query.Single Skills.Msg
