@@ -1,4 +1,4 @@
-module Workspace.Search.Select exposing (Press(..), Row, Selection, at, keep, key, move, place, queue, run, step)
+module Workspace.Search.Select exposing (Press(..), Row, Selection, at, atLast, keep, key, move, place, queue, run, settle, step)
 
 {-| What is selected in the Search Desk, and how keys move it
 (docs/client.md, "The Search Desk"). A selection names its result by
@@ -36,24 +36,31 @@ type alias Row =
 
 
 {-| Results arrived: the selection stays on its row when the row is
-still there (its message too, whether or not the row still shows it:
-the pane has it), else goes to the first row and its first message;
-none when there are no rows.
+still there, else goes to the first row and its first message; none
+when there are no rows.
+
+Its message stays too when the words are the ones it was picked for
+(`sameWords`: more results, a filter, the same search again), whether
+or not the row still shows it: the pane has it. With other words the
+message picked matched the old ones, so the row's first message for the
+new words is taken (`settle` puts it right once the thread's matches are
+known).
+
 -}
-keep : List Row -> Selection -> Selection
-keep rows selection =
+keep : Bool -> List Row -> Selection -> Selection
+keep sameWords rows selection =
     case selection.pick |> Maybe.andThen (\p -> at p rows) of
         Just row ->
             { selection
                 | message =
-                    case ( row.pick, selection.message ) of
-                        ( Thread _, Just m ) ->
+                    case ( row.pick, selection.message, sameWords ) of
+                        ( Thread _, Just m, True ) ->
                             Just m
 
-                        ( Thread _, Nothing ) ->
+                        ( Thread _, _, _ ) ->
                             List.head row.messages
 
-                        ( Doc _, _ ) ->
+                        ( Doc _, _, _ ) ->
                             Nothing
             }
 
@@ -160,6 +167,36 @@ inOr ids message =
             Nothing
 
 
+{-| A thread's matches arrived (`ids`, oldest first): the message
+selected is one of them, so "2 of 5" is said and Enter opens a message
+that matches. One that already is stays; else the first of the row's
+own (`shown`, best first) that is; else the nearest; none when the
+thread has no matching message.
+-}
+settle : List Int -> List Int -> Maybe Int -> Maybe Int
+settle ids shown message =
+    case ( ids, message ) of
+        ( [], _ ) ->
+            message
+
+        ( _, Just m ) ->
+            if List.member m ids then
+                message
+
+            else
+                shown |> List.filter (\i -> List.member i ids) |> List.head |> orElse (inOr ids message)
+
+        ( _, Nothing ) ->
+            shown |> List.filter (\i -> List.member i ids) |> List.head |> orElse (List.head ids)
+
+
+{-| The selection is on the last row (down from it asks for more).
+-}
+atLast : List Row -> Selection -> Bool
+atLast rows selection =
+    (rows |> List.reverse |> List.head |> Maybe.map .pick) == selection.pick && selection.pick /= Nothing
+
+
 {-| "2 of 5": where a message is among the matching ones.
 -}
 place : List Int -> Maybe Int -> Maybe ( Int, Int )
@@ -212,20 +249,20 @@ run rows presses selection =
 
 
 {-| The Desk's key a keydown is, if any. `on`: the tag of what has the
-focus. `browsing`: the reader last moved through the results (the
-arrows are the results'), and has not typed since.
+focus. `stepping`: the last key was a step through the matches (left or
+right), with nothing typed or clicked since.
 
 Up and down are always the results' (in the box too: it has one line).
-Left and right step through a thread's matches, except in the box while
-the reader is typing: there they are the caret's (but right with the
-caret after the last letter, `atEnd`, where it has nowhere to go, is the
-next match). Enter opens what is
-selected, unless a button, a link or a menu has the focus: then it is
-theirs. A menu keeps its own arrows.
+Left and right step through a thread's matches, except in the box,
+where they are the caret's, so a typo is fixed with the arrows: there
+right steps only with the caret after the last letter (`atEnd`, where
+it has nowhere to go), and once stepping both do until something else
+is pressed. Enter opens what is selected, unless a button, a link or a
+menu has the focus: then it is theirs. A menu keeps its own arrows.
 
 -}
-key : { browsing : Bool, on : String, atEnd : Bool } -> String -> Maybe Press
-key { browsing, on, atEnd } name =
+key : { stepping : Bool, on : String, atEnd : Bool } -> String -> Maybe Press
+key { stepping, on, atEnd } name =
     let
         field =
             on == "INPUT" || on == "TEXTAREA"
@@ -244,10 +281,10 @@ key { browsing, on, atEnd } name =
             unless own Up
 
         "ArrowLeft" ->
-            unless (own || (field && not browsing)) Left
+            unless (own || (field && not stepping)) Left
 
         "ArrowRight" ->
-            unless (own || (field && not browsing && not atEnd)) Right
+            unless (own || (field && not stepping && not atEnd)) Right
 
         "Enter" ->
             unless pressed Enter

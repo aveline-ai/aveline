@@ -907,7 +907,6 @@ html.av-viewer-open, html.av-viewer-open body { overflow: hidden; }
 .av-trow .av-doc-row-meta { gap: 8px; min-height: 20px; }
 .av-archived-tag.is-open { color: var(--success-fg); border-color: color-mix(in oklab, var(--success-fg) 45%, transparent); }
 .av-list-bar > .av-named { margin-left: 8px; }
-.av-threads-top { padding-bottom: 4px; }
 
 .av-archived-tag {
   flex: none; font-size: var(--fs-xs); font-weight: 600; line-height: 18px; padding: 0 6px; border-radius: var(--round-sm, 4px);

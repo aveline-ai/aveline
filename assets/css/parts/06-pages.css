@@ -221,13 +221,33 @@
 .av-desk-open { gap: 0; }
 .av-desk-open-what { white-space: pre; }
 .av-desk-open .av-desk-kbd { margin-left: 8px; }
-/* A narrow phone: the head's one line keeps room for the title. */
+/* A narrow phone: the title has the head's first line to itself (two
+   lines of it at most), the stepper and Open the line under; and the
+   tag says only what fits ("Archived · 11"). */
 @media (max-width: 479.98px) {
-  .av-desk-head { gap: 6px; }
-  .av-desk-open-what { display: none; }
-  .av-desk-place { gap: 2px; }
+  .av-desk-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); gap: 0 6px; padding-bottom: 6px; }
+  .av-desk-head-words { flex: 1 1 calc(100% - 100px); }
+  .av-desk-head-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .av-desk-place { margin-left: auto; gap: 2px; }
   .av-desk-place-n { min-width: 0; padding: 0 4px; }
+  .av-desk-head > .av-desk-open { margin-left: auto; }
+  .av-desk-place + .av-desk-open { margin-left: 0; }
 }
+@media (max-width: 399.98px) { .av-desk-tag-more { display: none; } }
+/* A finger's targets: 44px, where there is no mouse or the screen is narrow. */
+@media (max-width: 1023.98px), (hover: none) {
+  .av-desk-step, .av-find-step, .av-find-x, .av-desk-x { width: 44px; height: 44px; }
+  .av-desk-open { height: 44px; }
+  .av-desk-box .av-desk-x { margin-right: -10px; }
+  .av-find-link { min-height: 44px; }
+  .av-find-steps { gap: 0; }
+  .av-desk-notes .av-desk-link, .av-desk-label-row .av-desk-link { min-height: 44px; }
+}
+.av-desk-label-row { display: flex; align-items: center; justify-content: space-between; padding-right: 16px; }
+.av-desk-recent { display: flex; align-items: center; padding-right: 14px; }
+.av-desk-recent .av-desk-row { flex: 1; min-width: 0; width: auto; }
+.av-desk-recent .av-desk-x { color: var(--fg-muted); }
+.av-desk-tag { gap: 6px; }
 .av-desk-tips { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; flex: 1; min-height: 0; overflow-y: auto; padding: 24px; text-align: center; }
 .av-desk-tips h2 { margin: 0; font-size: var(--fs-xl); font-weight: 700; color: var(--fg-strong); }
 .av-desk-tips > p { margin: 0 0 12px; max-width: 420px; font-size: var(--fs-md); line-height: 1.5; color: var(--av-muted); }
@@ -240,19 +260,15 @@
 /* What a search found, where it is read: the browser's own highlights
    (workspace.js), drawn as a result's marks are; and the message itself. */
 ::highlight(av-found) { background-color: color-mix(in oklab, var(--accent) 38%, transparent); color: var(--fg-strong); }
-.av-msg.is-found { box-shadow: 0 0 0 2px var(--accent); }
+.av-msg.is-found, .av-card.is-found, .av-handover.is-found, .av-found-wrap > .av-card { box-shadow: 0 0 0 2px var(--accent); }
+.av-quiet.is-found { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--round-md); }
+.av-found-wrap { display: contents; }
+.av-form-asked { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--av-line); }
+.av-form-asked-q { margin: 4px 0 0; font-size: var(--fs-sm); color: var(--fg-secondary); }
 /* A section's way to the Desk (the thread list, Docs): where its search
    box was. */
-.av-search-door {
-  display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; box-sizing: border-box; margin: 0; min-width: 0;
-  border-radius: var(--round-pill); background: var(--av-field); border: 1px solid var(--av-line); color: var(--av-hint); font-size: var(--fs-body); text-decoration: none;
-}
-.av-search-door .av-ico { flex: none; color: var(--av-muted); }
-.av-search-door-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.av-search-door:hover { border-color: var(--border-strong); color: var(--fg-secondary); }
-.av-search-door:focus-visible { border-color: var(--border-strong); outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.av-search-door .av-desk-kbd { flex: none; }
-@media (hover: none) { .av-search-door .av-desk-kbd { display: none; } }
+.av-search-door { margin-left: auto; color: var(--fg-secondary); text-decoration: none; }
+.av-search-door:hover { color: var(--fg-strong); }
 .av-slim-search { color: var(--fg-strong); text-decoration: none; }
 .av-slim-search.is-active { background: var(--surface-press); }
 /* The strip under a thread's head, opened from the Desk. */

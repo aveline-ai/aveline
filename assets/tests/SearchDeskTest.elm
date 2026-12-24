@@ -20,6 +20,7 @@ import Time
 import Url
 import Workspace.Api as W
 import Workspace.Config as Config
+import Workspace.DocsPane as DocsPane
 import Workspace.Found as Found
 import Workspace.Http as Http
 import Workspace.Page as Page
@@ -86,7 +87,7 @@ three =
 
 ctx : Desk.Context
 ctx =
-    { config = Config.defaults, focus = \_ -> Cmd.none, find = \_ -> Cmd.none }
+    { config = Config.defaults, focus = \_ -> Cmd.none, find = \_ -> Cmd.none, pane = \_ -> Cmd.none, keep = \_ -> Cmd.none }
 
 
 step : Desk.Msg -> Desk.Model -> Desk.Model
@@ -106,6 +107,16 @@ arrive query model =
 
 {-| The Desk up, "crop" typed and settled: asked, not answered.
 -}
+opensDoc : Desk.Out -> Maybe String
+opensDoc o =
+    case o of
+        OpenDoc slug _ ->
+            Just slug
+
+        _ ->
+            Nothing
+
+
 asked : Desk.Model
 asked =
     Desk.init |> arrive "" |> step (Typed "crop") |> (\m -> step (Settled m.typed) m)
@@ -237,20 +248,48 @@ suite =
             [ test "results arrive: the row still there keeps the selection, and its message" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Select.keep rows { pick = Just (Thread 9), message = Just 91 } |> Expect.equal { pick = Just (Thread 9), message = Just 91 }
-                        , \_ -> Select.keep (List.reverse rows) { pick = Just (Doc "pictures"), message = Nothing } |> Expect.equal { pick = Just (Doc "pictures"), message = Nothing }
+                        [ \_ -> Select.keep True rows { pick = Just (Thread 9), message = Just 91 } |> Expect.equal { pick = Just (Thread 9), message = Just 91 }
+                        , \_ -> Select.keep True (List.reverse rows) { pick = Just (Doc "pictures"), message = Nothing } |> Expect.equal { pick = Just (Doc "pictures"), message = Nothing }
 
                         -- A message the row no longer shows is still the one: the pane has it.
-                        , \_ -> Select.keep rows { pick = Just (Thread 7), message = Just 70 } |> Expect.equal { pick = Just (Thread 7), message = Just 70 }
-                        , \_ -> Select.keep rows { pick = Just (Thread 7), message = Nothing } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
+                        , \_ -> Select.keep True rows { pick = Just (Thread 7), message = Just 70 } |> Expect.equal { pick = Just (Thread 7), message = Just 70 }
+                        , \_ -> Select.keep True rows { pick = Just (Thread 7), message = Nothing } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
+                        ]
+                        ()
+            , test "other words: the row stays, its message is the row's first for the new words, never the old one" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Select.keep False rows { pick = Just (Thread 7), message = Just 70 } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
+                        , \_ -> Select.keep False rows { pick = Just (Thread 7), message = Just 72 } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
+                        , \_ -> Select.keep False [ { pick = Thread 7, messages = [] } ] { pick = Just (Thread 7), message = Just 70 } |> Expect.equal { pick = Just (Thread 7), message = Nothing }
+                        , \_ -> Select.keep False rows { pick = Just (Doc "pictures"), message = Nothing } |> Expect.equal { pick = Just (Doc "pictures"), message = Nothing }
+                        ]
+                        ()
+            , test "a thread's matches arrive: the message is one of them (the row's own first, else the nearest)" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Select.settle [ 60, 71, 80 ] [ 71, 72 ] (Just 71) |> Expect.equal (Just 71)
+                        , \_ -> Select.settle [ 60, 72, 80 ] [ 71, 72 ] (Just 500) |> Expect.equal (Just 72)
+                        , \_ -> Select.settle [ 60, 80 ] [ 71, 72 ] (Just 75) |> Expect.equal (Just 80)
+                        , \_ -> Select.settle [ 60, 80 ] [] Nothing |> Expect.equal (Just 60)
+                        , \_ -> Select.settle [] [ 71 ] (Just 71) |> Expect.equal (Just 71)
+                        , \_ -> Select.settle [] [] Nothing |> Expect.equal Nothing
+                        ]
+                        ()
+            , test "the last row: down from it asks for more" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Select.atLast rows { pick = Just (Thread 9), message = Just 91 } |> Expect.equal True
+                        , \_ -> Select.atLast rows { pick = Just (Thread 7), message = Just 71 } |> Expect.equal False
+                        , \_ -> Select.atLast [] { pick = Nothing, message = Nothing } |> Expect.equal False
                         ]
                         ()
             , test "the row gone: the first row and its first message; no rows, nothing" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Select.keep rows { pick = Just (Thread 4), message = Just 41 } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
-                        , \_ -> Select.keep rows { pick = Nothing, message = Nothing } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
-                        , \_ -> Select.keep [] { pick = Just (Thread 7), message = Just 71 } |> Expect.equal { pick = Nothing, message = Nothing }
+                        [ \_ -> Select.keep True rows { pick = Just (Thread 4), message = Just 41 } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
+                        , \_ -> Select.keep True rows { pick = Nothing, message = Nothing } |> Expect.equal { pick = Just (Thread 7), message = Just 71 }
+                        , \_ -> Select.keep True [] { pick = Just (Thread 7), message = Just 71 } |> Expect.equal { pick = Nothing, message = Nothing }
                         ]
                         ()
             , test "up and down go a row at a time and stop at the ends" <|
@@ -300,33 +339,38 @@ suite =
                             { pick = Nothing, message = Nothing }
                     in
                     Expect.all
-                        [ \_ -> Select.run rows [ Down, Down ] (Select.keep rows none) |> Expect.equal ( { pick = Just (Thread 9), message = Just 91 }, False )
-                        , \_ -> Select.run rows [ Down, Enter, Down ] (Select.keep rows none) |> Expect.equal ( { pick = Just (Doc "pictures"), message = Nothing }, True )
+                        [ \_ -> Select.run rows [ Down, Down ] (Select.keep True rows none) |> Expect.equal ( { pick = Just (Thread 9), message = Just 91 }, False )
+                        , \_ -> Select.run rows [ Down, Enter, Down ] (Select.keep True rows none) |> Expect.equal ( { pick = Just (Doc "pictures"), message = Nothing }, True )
                         , \_ -> Select.run [] [ Enter ] none |> Expect.equal ( none, False )
 
                         -- A step through a thread's matches is of the thread before: not taken.
-                        , \_ -> Select.run rows [ Right, Left ] (Select.keep rows none) |> Expect.equal ( { pick = Just (Thread 7), message = Just 71 }, False )
+                        , \_ -> Select.run rows [ Right, Left ] (Select.keep True rows none) |> Expect.equal ( { pick = Just (Thread 7), message = Just 71 }, False )
                         , \_ -> List.foldl Select.queue [] (List.repeat 20 Down) |> List.length |> Expect.equal 8
                         ]
                         ()
-            , test "whose a key is: the arrows up and down always; left and right only once the results are being moved through; Enter unless a control has it" <|
+            , test "whose a key is: up and down always; left and right the caret's in the box, the matches' once stepping or with the caret at the end" <|
                 \_ ->
                     Expect.all
-                        [ \_ -> Select.key { atEnd = False, browsing = False, on = "INPUT" } "ArrowDown" |> Expect.equal (Just Down)
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "INPUT" } "ArrowLeft" |> Expect.equal Nothing
-                        , \_ -> Select.key { atEnd = False, browsing = True, on = "INPUT" } "ArrowLeft" |> Expect.equal (Just Left)
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "INPUT" } "ArrowRight" |> Expect.equal Nothing
+                        [ \_ -> Select.key { atEnd = False, stepping = False, on = "INPUT" } "ArrowDown" |> Expect.equal (Just Down)
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "INPUT" } "ArrowLeft" |> Expect.equal Nothing
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "INPUT" } "ArrowRight" |> Expect.equal Nothing
 
-                        -- The caret after the last letter: right has nowhere to go in the box.
-                        , \_ -> Select.key { atEnd = True, browsing = False, on = "INPUT" } "ArrowRight" |> Expect.equal (Just Right)
-                        , \_ -> Select.key { atEnd = True, browsing = False, on = "INPUT" } "ArrowLeft" |> Expect.equal Nothing
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "DIV" } "ArrowRight" |> Expect.equal (Just Right)
-                        , \_ -> Select.key { atEnd = False, browsing = True, on = "SELECT" } "ArrowDown" |> Expect.equal Nothing
-                        , \_ -> Select.key { atEnd = False, browsing = True, on = "SELECT" } "ArrowRight" |> Expect.equal Nothing
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "INPUT" } "Enter" |> Expect.equal (Just Enter)
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "BUTTON" } "Enter" |> Expect.equal Nothing
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "A" } "Enter" |> Expect.equal Nothing
-                        , \_ -> Select.key { atEnd = False, browsing = False, on = "INPUT" } "a" |> Expect.equal Nothing
+                        -- The caret after the last letter: right has nowhere to go, so it is the next match.
+                        , \_ -> Select.key { atEnd = True, stepping = False, on = "INPUT" } "ArrowRight" |> Expect.equal (Just Right)
+
+                        -- Left there is the caret's (a typo is fixed by the arrows) ...
+                        , \_ -> Select.key { atEnd = True, stepping = False, on = "INPUT" } "ArrowLeft" |> Expect.equal Nothing
+
+                        -- ... unless the last key stepped: then both go on stepping.
+                        , \_ -> Select.key { atEnd = True, stepping = True, on = "INPUT" } "ArrowLeft" |> Expect.equal (Just Left)
+                        , \_ -> Select.key { atEnd = False, stepping = True, on = "INPUT" } "ArrowRight" |> Expect.equal (Just Right)
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "DIV" } "ArrowRight" |> Expect.equal (Just Right)
+                        , \_ -> Select.key { atEnd = False, stepping = True, on = "SELECT" } "ArrowDown" |> Expect.equal Nothing
+                        , \_ -> Select.key { atEnd = False, stepping = True, on = "SELECT" } "ArrowRight" |> Expect.equal Nothing
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "INPUT" } "Enter" |> Expect.equal (Just Enter)
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "BUTTON" } "Enter" |> Expect.equal Nothing
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "A" } "Enter" |> Expect.equal Nothing
+                        , \_ -> Select.key { atEnd = False, stepping = False, on = "INPUT" } "a" |> Expect.equal Nothing
                         ]
                         ()
             ]
@@ -441,7 +485,7 @@ suite =
                         , \_ -> view shown |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 3)
                         , \_ -> view shown |> Query.find [ id "av-desk-r-t7" ] |> Query.has [ class "is-sel", attribute (Html.Attributes.attribute "aria-selected" "true") ]
                         , \_ -> view shown |> Query.find [ id "av-desk-q" ] |> Query.has [ attribute (Html.Attributes.attribute "aria-activedescendant" "av-desk-r-t7") ]
-                        , \_ -> view shown |> Query.find [ id "av-desk-count" ] |> Query.has [ text "3 results, 9 messages among them. The words in order first, then titles, then the most matches, then the newest." ]
+                        , \_ -> view shown |> Query.find [ id "av-desk-count" ] |> Query.has [ text "3 results · 9 messages" ]
                         ]
                         ()
             , test "no flicker: the rows shown stay while the next search is typed and asked" <|
@@ -522,7 +566,7 @@ suite =
                         , \_ -> settled |> step (Got 2 (Ok fresh)) |> .waiting |> Expect.equal []
 
                         -- Enter typed ahead opens the first of the new rows, never the old one.
-                        , \_ -> shown |> step (Typed "box") |> step (Key Enter) |> (\m -> step (Settled m.typed) m) |> out (Got 2 (Ok fresh)) |> Expect.equal (OpenDoc "handles")
+                        , \_ -> shown |> step (Typed "box") |> step (Key Enter) |> (\m -> step (Settled m.typed) m) |> out (Got 2 (Ok fresh)) |> opensDoc |> Expect.equal (Just "handles")
                         , \_ -> shown |> step (Typed "box") |> out (Key Enter) |> Expect.equal None
 
                         -- The search not reached: the keys that waited are dropped.
@@ -565,7 +609,7 @@ suite =
                 \_ ->
                     Expect.all
                         [ \_ -> out (Key Enter) shown |> Expect.equal (OpenThread 7 (Just 71))
-                        , \_ -> shown |> step (Key Down) |> out (Key Enter) |> Expect.equal (OpenDoc "pictures")
+                        , \_ -> shown |> step (Key Down) |> out (Key Enter) |> Expect.equal (OpenDoc "pictures" [ "crop" ])
                         , \_ -> out Desk.Open shown |> Expect.equal (OpenThread 7 (Just 71))
                         , \_ -> out Escape shown |> Expect.equal Leave
                         , \_ -> out (Key Enter) (Desk.init |> arrive "") |> Expect.equal None
@@ -577,11 +621,20 @@ suite =
                         [ \_ -> shown |> step (Picked (Thread 9) Nothing) |> picked |> Expect.equal ( Just (Thread 9), Just 91 )
                         , \_ -> shown |> step (Picked (Thread 7) (Just 72)) |> picked |> Expect.equal ( Just (Thread 7), Just 72 )
                         , \_ -> shown |> step (Picked (Thread 7) (Just 72)) |> step (Picked (Thread 7) Nothing) |> picked |> Expect.equal ( Just (Thread 7), Just 72 )
-                        , \_ -> shown |> .reading |> Expect.equal False
-                        , \_ -> shown |> step (Picked (Doc "pictures") Nothing) |> .reading |> Expect.equal True
-                        , \_ -> shown |> step (Picked (Doc "pictures") Nothing) |> step Unread |> .reading |> Expect.equal False
-                        , \_ -> view shown |> Query.find [ id "av-desk-r-t9" ] |> Event.simulate Event.click |> Event.expect (Picked (Thread 9) Nothing)
-                        , \_ -> view shown |> Query.find [ id "av-desk-m-72" ] |> Event.simulate Event.click |> Event.expect (Picked (Thread 7) (Just 72))
+                        , \_ -> shown |> .address |> .reading |> Expect.equal False
+
+                        -- On a wide screen a row pressed is not a step: the entry is replaced.
+                        , \_ -> Desk.update ctx (Tapped (Doc "pictures") Nothing False) shown |> (\( m, _, o ) -> ( m.address.reading, o )) |> Expect.equal ( False, Replace "q=crop&doc=pictures" )
+
+                        -- On a narrow one it is the second step, with an entry of its own, so the browser's Back is the results.
+                        , \_ -> Desk.update ctx (Tapped (Doc "pictures") Nothing True) shown |> (\( m, _, o ) -> ( m.address.reading, m.pushed, o )) |> Expect.equal ( True, True, Push "q=crop&doc=pictures&pane=1" )
+                        , \_ -> shown |> step (Tapped (Doc "pictures") Nothing True) |> out Unread |> Expect.equal Back
+                        , \_ -> shown |> step (Tapped (Doc "pictures") Nothing True) |> arrive "q=crop&doc=pictures" |> (\m -> ( m.address.reading, m.pushed, picked m )) |> Expect.equal ( False, False, ( Just (Doc "pictures"), Nothing ) )
+
+                        -- Reloaded on the second step there is no entry to go back to: the address is replaced.
+                        , \_ -> Desk.init |> arrive "q=crop&doc=pictures&pane=1" |> step (Got 1 (Ok three)) |> (\m -> Desk.update ctx Unread m) |> (\( m, _, o ) -> ( m.address.reading, o )) |> Expect.equal ( False, Replace "q=crop&doc=pictures" )
+                        , \_ -> view shown |> Query.find [ id "av-desk-r-t9" ] |> Event.simulate Event.click |> Event.expect (Tapped (Thread 9) Nothing False)
+                        , \_ -> view shown |> Query.find [ id "av-desk-m-72" ] |> Event.simulate Event.click |> Event.expect (Tapped (Thread 7) (Just 72) False)
                         ]
                         ()
             ]
@@ -744,7 +797,7 @@ suite =
                         , \_ -> got three |> Query.hasNot [ class "av-desk-note" ]
                         , \_ -> got (answer []) |> Query.find [ id "av-desk-none" ] |> Query.has [ text "Nothing has “crop”", text "Start a thread about “crop”", text "Write a doc" ]
                         , \_ -> asked |> step (Got 1 (Ok (answer []))) |> out Start |> Expect.equal (StartThread "crop")
-                        , \_ -> got { three | count = 31 } |> Query.find [ id "av-desk-count" ] |> Query.has [ text "The best 3 of 31 results, 9 messages among them. The words in order first, then titles, then the most matches, then the newest." ]
+                        , \_ -> got { three | count = 31 } |> Query.find [ id "av-desk-count" ] |> Query.has [ text "3 of 31 results · 9 messages" ]
                         ]
                         ()
             , test "the first search of all has no rows to keep: a skeleton; before any words, how to search" <|
@@ -806,7 +859,7 @@ suite =
                 \_ ->
                     let
                         left =
-                            Desk.leave shown
+                            Desk.leave ctx shown |> Tuple.first
 
                         back query =
                             Desk.arrive ctx query left
@@ -818,7 +871,7 @@ suite =
 
                         -- From Docs: the same words, the docs alone, asked.
                         , \_ -> back "in=docs" |> (\( m, _, o ) -> ( ( m.address.q, m.address.kinds, m.address.pick ), Maybe.map .seq m.asked, o )) |> Expect.equal ( ( "crop", Docs, Nothing ), Just 2, Replace "q=crop&in=docs" )
-                        , \_ -> Desk.arrive ctx "in=threads" (Desk.leave (step Clear shown)) |> (\( m, _, _ ) -> ( m.address.q, m.address.kinds, m.asked )) |> Expect.equal ( "", Threads, Nothing )
+                        , \_ -> Desk.arrive ctx "in=threads" (Desk.leave ctx (step Clear shown) |> Tuple.first) |> (\( m, _, _ ) -> ( m.address.q, m.address.kinds, m.asked )) |> Expect.equal ( "", Threads, Nothing )
                         , \_ -> left.recent |> Expect.equal [ "crop" ]
                         ]
                         ()
@@ -992,9 +1045,287 @@ suite =
                                 |> Page.view
                                 |> Query.fromHtml
                                 |> Expect.all
-                                    [ Query.find [ id "av-docs-search" ] >> Query.has [ attribute (Html.Attributes.href "/workspace/search?in=docs"), text "Search docs" ]
+                                    [ Query.find [ id "av-docs-search" ] >> Query.has [ attribute (Html.Attributes.href "/workspace/search?in=docs"), attribute (Html.Attributes.attribute "aria-label" "Search docs") ]
                                     , Query.hasNot [ id "av-docs-q" ]
                                     ]
+
+                        -- Neither looks like something to type in: a magnifier, the key in its tip, no words.
+                        , \_ ->
+                            Page.init Config.defaults Route.Inbox
+                                |> Tuple.first
+                                |> Page.view
+                                |> Query.fromHtml
+                                |> Query.find [ id "av-threads-search" ]
+                                |> Expect.all
+                                    [ Query.has [ class "av-icon-btn", attribute (Html.Attributes.attribute "data-tip" "Search threads and messages ( / )") ]
+                                    , Query.hasNot [ text "Search threads and messages" ]
+                                    , Query.hasNot [ tag "input" ]
+                                    ]
+
+                        -- Docs filtered by a tag: the Desk is opened within it.
+                        , \_ -> DocsPane.searchQuery [ "runbook", "ops" ] |> Expect.equal "in=docs&tag=runbook"
+                        , \_ -> DocsPane.searchQuery [ "status:todo" ] |> Expect.equal "in=docs&tag=status%3Atodo"
+                        ]
+                        ()
+            ]
+        , describe "found in review"
+            [ test "new words with the same thread selected: its message is the row's for the new words, and Enter opens that one" <|
+                \_ ->
+                    let
+                        -- "crop" answered, thread 7 selected at 72 (stepped to).
+                        at72 =
+                            shown |> step (Tapped (Thread 7) (Just 72) False)
+
+                        typed =
+                            at72 |> step (Typed "crop box") |> (\m -> step (Settled m.typed) m)
+
+                        got =
+                            typed |> step (Got 2 (Ok (answer [ threadHit 7 [ 75 ], threadHit 9 [ 91 ] ])))
+                    in
+                    Expect.all
+                        [ \_ -> picked at72 |> Expect.equal ( Just (Thread 7), Just 72 )
+                        , \_ -> picked got |> Expect.equal ( Just (Thread 7), Just 75 )
+                        , \_ -> got.address |> Address.toQuery |> Expect.equal "q=crop%20box&thread=7&m=75"
+                        , \_ -> out (Key Enter) got |> Expect.equal (OpenThread 7 (Just 75))
+
+                        -- The same words again (a filter, the search asked again): the message stays.
+                        , \_ -> at72 |> step (SetState "open") |> step (Got 2 (Ok three)) |> picked |> Expect.equal ( Just (Thread 7), Just 72 )
+                        , \_ -> at72 |> step Again |> step (Got 2 (Ok three)) |> picked |> Expect.equal ( Just (Thread 7), Just 72 )
+
+                        -- Typed on and taken back while the answer came: the rows are the words' again, and so is the message.
+                        , \_ ->
+                            at72
+                                |> step (Typed "crop box")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Typed "crop boxes")
+                                |> step (Got 2 (Ok (answer [ threadHit 7 [ 75 ] ])))
+                                |> step (Typed "crop box")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> (\m -> ( picked m, m.asked ))
+                                |> Expect.equal ( ( Just (Thread 7), Just 75 ), Nothing )
+
+                        -- The thread's matches arrive: a message that is not one of them gives way to one that is.
+                        , \_ ->
+                            got
+                                |> step (GotMatches 7 (Address.searchKey got.address) (Ok { ids = [ 60, 75, 80 ], words = [ "crop", "box" ] }))
+                                |> picked
+                                |> Expect.equal ( Just (Thread 7), Just 75 )
+                        , \_ ->
+                            Desk.init
+                                |> arrive "q=crop&thread=7&m=500"
+                                |> step (Got 1 (Ok three))
+                                |> (\m -> step (GotMatches 7 (Address.searchKey m.address) (Ok { ids = [ 60, 72, 80 ], words = [ "crop" ] })) m)
+                                |> picked
+                                |> Expect.equal ( Just (Thread 7), Just 72 )
+                        ]
+                        ()
+            , test "left and right: the caret's until a step; then the matches' until something else is pressed" <|
+                \_ ->
+                    let
+                        matched =
+                            shown |> step (GotMatches 7 (Address.searchKey shown.address) (Ok { ids = [ 60, 71, 72, 80 ], words = [ "crop" ] }))
+                    in
+                    Expect.all
+                        [ \_ -> matched.stepping |> Expect.equal False
+                        , \_ -> matched |> step (Key Right) |> .stepping |> Expect.equal True
+                        , \_ -> matched |> step (Key Right) |> step (Key Down) |> .stepping |> Expect.equal False
+                        , \_ -> matched |> step (Key Right) |> step (Typed "crops") |> .stepping |> Expect.equal False
+                        , \_ -> matched |> step (Key Right) |> step Boxed |> .stepping |> Expect.equal False
+                        ]
+                        ()
+            , test "down on the last row reads more and goes on into them; a reload on a row past the first results keeps it" <|
+                \_ ->
+                    let
+                        first =
+                            asked |> step (Got 1 (Ok { three | count = 5, next = Just 3 })) |> step (Key Down) |> step (Key Down)
+
+                        key =
+                            Address.searchKey first.address
+
+                        page =
+                            { hits = [ threadHit 11 [ 111 ], threadHit 12 [ 121 ] ], matched = "all", count = 5, docs = 1, threads = 4, read = three.read, next = Nothing }
+
+                        reloaded =
+                            Desk.init |> arrive "q=crop&thread=12&m=121" |> step (Got 1 (Ok { three | count = 5, next = Just 3 }))
+                    in
+                    Expect.all
+                        [ \_ -> picked first |> Expect.equal ( Just (Thread 9), Just 91 )
+                        , \_ -> first |> step (Key Down) |> (\m -> ( m.moreAsked, m.waiting, picked m )) |> Expect.equal ( True, [ Down ], ( Just (Thread 9), Just 91 ) )
+                        , \_ -> first |> step (Key Down) |> step (GotMore key 3 (Ok page)) |> (\m -> ( m.waiting, picked m )) |> Expect.equal ( [], ( Just (Thread 11), Just 111 ) )
+
+                        -- With no more to read, down on the last row stays.
+                        , \_ -> shown |> step (Key Down) |> step (Key Down) |> step (Key Down) |> (\m -> ( m.moreAsked, picked m )) |> Expect.equal ( False, ( Just (Thread 9), Just 91 ) )
+
+                        -- The address's result is not among the first rows: kept, the next rows asked for, found there.
+                        , \_ -> ( reloaded.moreAsked, picked reloaded ) |> Expect.equal ( True, ( Just (Thread 12), Just 121 ) )
+                        , \_ -> reloaded |> step (GotMore key 3 (Ok page)) |> (\m -> ( picked m, m.seeking )) |> Expect.equal ( ( Just (Thread 12), Just 121 ), 0 )
+
+                        -- Not in the rest either: the first row.
+                        , \_ ->
+                            Desk.init
+                                |> arrive "q=crop&thread=44&m=1"
+                                |> step (Got 1 (Ok { three | count = 5, next = Just 3 }))
+                                |> step (GotMore key 3 (Ok page))
+                                |> picked
+                                |> Expect.equal ( Just (Thread 7), Just 71 )
+                        ]
+                        ()
+            , test "too many searches is said as that; a refusal in the server's words; a paste over 200 characters is cut and said" <|
+                \_ ->
+                    Expect.all
+                        [ \_ ->
+                            shown
+                                |> step (Typed "crop b")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Got 2 (Err (Http.ApiError { code = "search_limited", message = "240 searches a minute: wait a moment and search again." })))
+                                |> view
+                                |> Expect.all
+                                    [ Query.find [ id "av-desk-limited" ] >> Query.has [ text "Wait a moment" ]
+                                    , Query.hasNot [ id "av-desk-failed" ]
+                                    , Query.findAll [ class "av-desk-hit" ] >> Query.count (Expect.equal 3)
+                                    ]
+                        , \_ ->
+                            shown
+                                |> step (Typed "crop b")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Got 2 (Err (Http.ApiError { code = "validation_failed", message = "A search is 200 characters at most." })))
+                                |> view
+                                |> Query.find [ id "av-desk-refused" ]
+                                |> Query.has [ text "A search is 200 characters at most." ]
+                        , \_ ->
+                            Desk.init
+                                |> arrive ""
+                                |> step (Typed (String.repeat 250 "a"))
+                                |> Expect.all
+                                    [ .address >> .q >> String.length >> Expect.equal 200
+                                    , view >> Query.find [ id "av-desk-cut" ] >> Query.has [ text "200 characters at most" ]
+                                    ]
+                        , \_ -> shown |> view |> Query.hasNot [ id "av-desk-cut" ]
+                        ]
+                        ()
+            , test "what the words say of the kinds presses the chip; a tag is docs alone, a chip one tap takes off" <|
+                \_ ->
+                    let
+                        pressed model kind =
+                            view model |> Query.find [ id ("av-desk-in-" ++ kind) ] |> Query.has [ attribute (Html.Attributes.attribute "aria-pressed" "true") ]
+
+                        tagged =
+                            Desk.init |> arrive "q=crop&in=docs&tag=runbook"
+                    in
+                    Expect.all
+                        [ \_ -> Address.typed "crop in:docs" |> Expect.equal { kinds = Just Docs, tag = Nothing }
+                        , \_ -> Address.typed "IN:Threads crop tag:status:todo" |> Expect.equal { kinds = Just Threads, tag = Just "status:todo" }
+                        , \_ -> Address.typed "crop \"in:docs tag:x\" in:cards tag:Not_one" |> Expect.equal { kinds = Nothing, tag = Nothing }
+                        , \_ -> Address.kindsOf { empty | q = "crop in:docs", kinds = Threads } |> Expect.equal Docs
+                        , \_ -> Address.kindsOf { empty | q = "crop", kinds = Threads } |> Expect.equal Threads
+                        , \_ -> Address.kindsOf { empty | q = "crop tag:ops" } |> Expect.equal Docs
+                        , \_ -> Address.kindsOf { empty | q = "crop", tag = Just "ops", kinds = All } |> Expect.equal Docs
+                        , \_ -> pressed (shown |> step (Typed "crop in:docs")) "docs"
+                        , \_ -> pressed shown "all"
+
+                        -- A chip pressed is the filter: what the words said of it goes.
+                        , \_ -> shown |> step (Typed "crop in:docs") |> step (SetKinds Threads) |> (\m -> ( m.address.q, m.address.kinds )) |> Expect.equal ( "crop", Threads )
+
+                        -- The tag from the Docs page: in the address, asked, a chip.
+                        , \_ -> tagged.address |> (\a -> ( a.tag, Address.toQuery a )) |> Expect.equal ( Just "runbook", "q=crop&in=docs&tag=runbook" )
+                        , \_ -> Api.searchUrl "/api" tagged.address |> String.contains "&tag=runbook" |> Expect.equal True
+                        , \_ -> view tagged |> Query.find [ id "av-desk-tag" ] |> Query.has [ text "runbook" ]
+                        , \_ -> view tagged |> Query.hasNot [ id "av-desk-from" ]
+                        , \_ -> tagged |> step Untag |> (\m -> ( m.address.tag, Maybe.map .seq m.asked )) |> Expect.equal ( Nothing, Just 2 )
+                        , \_ -> tagged |> step (SetKinds All) |> .address |> .tag |> Expect.equal Nothing
+                        , \_ -> Address.sameSearch tagged.address { empty | q = "crop", kinds = Docs } |> Expect.equal False
+                        , \_ -> Address.fromQuery "q=x&tag=Not_one" |> .tag |> Expect.equal Nothing
+
+                        -- From Docs with a tag while the last search is kept: the same words, within the tag.
+                        , \_ ->
+                            Desk.arrive ctx "in=docs&tag=runbook" (Desk.leave ctx shown |> Tuple.first)
+                                |> (\( m, _, o ) -> ( m.address.tag, m.address.kinds, o ))
+                                |> Expect.equal ( Just "runbook", Docs, Replace "q=crop&in=docs&tag=runbook" )
+                        ]
+                        ()
+            , test "the same words under another filter are the same words; other words are not" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop ", kinds = Docs, state = Address.Open, from = Just "mara", tag = Just "ops" }) |> Expect.equal True
+                        , \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop box" }) |> Expect.equal False
+                        , \_ -> Address.sameWords (Address.searchKey { empty | q = "crop" }) (Address.searchKey { empty | q = "crop", exact = True }) |> Expect.equal False
+                        , \_ -> Address.sameWords "" (Address.searchKey { empty | q = "crop" }) |> Expect.equal False
+                        ]
+                        ()
+            , test "recent searches: the last eight, each once, the newest first; one removed, all cleared; read back as kept" <|
+                \_ ->
+                    let
+                        searched words model =
+                            model |> step (Typed words) |> (\m -> step (Settled m.typed) m) |> (\m -> step (Got m.seq (Ok three)) m) |> (\m -> Desk.leave ctx m |> Tuple.first) |> arrive ""
+
+                        many =
+                            List.foldl searched (Desk.init |> arrive "") [ "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "two" ]
+
+                        start model =
+                            model |> step Clear |> view
+                    in
+                    Expect.all
+                        [ \_ -> many.recent |> Expect.equal [ "two", "nine", "eight", "seven", "six", "five", "four", "three" ]
+                        , \_ -> many |> step (Forget "nine") |> .recent |> Expect.equal [ "two", "eight", "seven", "six", "five", "four", "three" ]
+                        , \_ -> many |> step ForgetAll |> .recent |> Expect.equal []
+                        , \_ -> start many |> Query.findAll [ class "av-desk-recent" ] |> Query.count (Expect.equal 8)
+                        , \_ -> start many |> Query.find [ id "av-desk-recent-x-1" ] |> Event.simulate Event.click |> Event.expect (Forget "nine")
+                        , \_ -> start many |> Query.find [ id "av-desk-recent-clear" ] |> Event.simulate Event.click |> Event.expect ForgetAll
+                        , \_ -> start (many |> step ForgetAll) |> Query.hasNot [ id "av-desk-recent-clear" ]
+                        , \_ -> Desk.recents (Just "[\"crop\",\" \",\"invite link\"]") Desk.init |> .recent |> Expect.equal [ "crop", "invite link" ]
+                        , \_ -> Desk.recents (Just "not a list") many |> .recent |> Expect.equal []
+                        , \_ -> Desk.recents Nothing many |> .recent |> Expect.equal []
+                        , \_ -> Desk.recentsKey "harbor-7j3d" |> Expect.equal "av-searches-harbor-7j3d-0"
+                        ]
+                        ()
+            , test "the pane pages: near its top the page before is read and goes in above, near its end the one after" <|
+                \_ ->
+                    let
+                        long =
+                            thread 7 "thread-7" |> (\t -> { t | lastMessageId = 90 })
+
+                        page =
+                            opened long [ message 40 7 "forty", message 41 7 "the crop box" ]
+
+                        paned =
+                            shown |> step (GotThread ( Thread 7, Just 71 ) (Ok { page | more = True, messages = [ message 70 7 "seventy", message 71 7 "the crop box" ] }))
+
+                        ids model =
+                            case model.pane of
+                                Just (Desk.ThreadPane p) ->
+                                    List.map .id p.messages
+
+                                _ ->
+                                    []
+
+                        top =
+                            paned |> step (PaneAt { top = 10, height = 4000, view = 600 })
+
+                        end =
+                            paned |> step (PaneAt { top = 3300, height = 4000, view = 600 })
+                    in
+                    Expect.all
+                        [ \_ -> ids paned |> Expect.equal [ 70, 71 ]
+                        , \_ -> top.paneMore |> Expect.equal (Just ( True, 70 ))
+
+                        -- Asked once: a second scroll while it is on its way asks nothing.
+                        , \_ -> top |> step (PaneAt { top = 3300, height = 4000, view = 600 }) |> .paneMore |> Expect.equal (Just ( True, 70 ))
+                        , \_ -> top |> step (GotPage True 7 70 (Ok { page | more = False })) |> (\m -> ( ids m, m.paneMore )) |> Expect.equal ( [ 40, 41, 70, 71 ], Nothing )
+                        , \_ -> end.paneMore |> Expect.equal (Just ( False, 71 ))
+                        , \_ -> end |> step (GotPage False 7 71 (Ok { page | messages = [ message 71 7 "again", message 80 7 "eighty" ] })) |> ids |> Expect.equal [ 70, 71, 80 ]
+
+                        -- An answer for another thread, or another edge, is dropped.
+                        , \_ -> end |> step (GotPage False 9 71 (Ok page)) |> ids |> Expect.equal [ 70, 71 ]
+                        , \_ -> end |> step (GotPage True 7 70 (Ok page)) |> ids |> Expect.equal [ 70, 71 ]
+
+                        -- The middle of the pane asks nothing; nor the end of a thread whose last message is here.
+                        , \_ -> paned |> step (PaneAt { top = 1500, height = 4000, view = 600 }) |> .paneMore |> Expect.equal Nothing
+                        , \_ ->
+                            shown
+                                |> step (GotThread ( Thread 7, Just 71 ) (Ok (opened (thread 7 "thread-7") [ message 1 7 "the crop box" ])))
+                                |> step (PaneAt { top = 0, height = 400, view = 600 })
+                                |> .paneMore
+                                |> Expect.equal Nothing
                         ]
                         ()
             ]

@@ -102,10 +102,13 @@ async function main() {
     const doc = (await agent("/docs", { title: "Pictures: upload and crop", body: "## Uploading\n\nAny picture up to 6 MB.\n\n## The crop\n\nEvery picture is cropped to a square. Drag the crop box to move it.\n", why: "For the team.", questions: ["How do I crop a picture?"] })).doc.slug;
     const long = await thread("long-thread-of-notes", "Note 0: nothing here.");
     let walrus = 0;
+    const notes = {};
     for (let i = 1; i <= 72; i++) {
       const m = await say(long, i === 2 ? "A walrus sat on the quay all morning." : `Note ${i}: the tide table for day ${i}.`);
       if (i === 2) walrus = m;
+      notes[i] = m;
     }
+    const plan = await thread("table-plan", "Who sits where.");
     const profile = await thread("profile-pictures", "Profile pictures are in.");
     await person(profile, "Can I crop mine? It cuts my head off.");
     const drafts = await thread("composer-drafts", "Keep what was typed in a thread.");
@@ -129,6 +132,8 @@ async function main() {
     const before = await page.evaluate(() => ({ top: document.getElementById("av-log").scrollTop, url: location.pathname }));
     check(before.top > 0, `the thread is scrolled up from its end (${before.top})`);
     check((await page.locator("#av-threads-q").count()) === 0 && (await page.locator("#av-threads-search").count()) === 1, "the thread list has no search box: a way to the Desk in its place");
+    const door = await page.locator("#av-threads-search").evaluate((e) => ({ w: e.getBoundingClientRect().width, words: e.innerText.trim(), tip: e.dataset.tip, head: !!e.closest(".av-col-head") }));
+    check(door.w <= 48 && door.words === "" && /\( \/ \)$/.test(door.tip) && door.head, `it is a magnifier in the list's head, nothing that looks typed into, the key in its tip (${door.w}px, "${door.tip}")`);
 
     // `/` with nothing being typed: the Desk, the cursor in its box.
     await page.locator("#av-log").click({ position: { x: 5, y: 5 } });
@@ -227,6 +232,37 @@ async function main() {
     check(true, "the rows arrive, and the key that waited lands on their second row");
     await page.unroute(/\/papi\/workspaces\/[^/]+\/search\?.*q=crop%20box/);
 
+    // Arrowing at a person's pace onto a long thread: the message found is
+    // in the pane's view every time, not left off the screen.
+    await page.fill("#av-desk-q", "table");
+    await until("table's rows", async () => (await desk(page)).rows.join(" ") === `av-desk-r-t${plan} av-desk-r-t${long}` && (await desk(page)).busy === "false");
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("ArrowDown");
+      await until(`the long thread's match in view (${i})`, async () => (await desk(page)).selected === `av-desk-r-t${long}` && (await desk(page)).found !== null && (await inView(page, "av-desk-pane")).seen);
+      // lint-ok: an absence: nothing takes the message out of view once it has been brought there.
+      await page.waitForTimeout(350);
+      check((await inView(page, "av-desk-pane")).seen, `down onto a long thread, pass ${i + 1}: the ringed message is in view, and stays`);
+      if (i < 3) {
+        await page.keyboard.press("ArrowUp");
+        await until("the first row again", async () => (await desk(page)).selected === `av-desk-r-t${plan}`);
+        await page.waitForTimeout(250);
+      }
+    }
+
+    // New words with the same thread selected: the ring, the place and the
+    // address are the new words' message, and Enter opens the thread there.
+    const old = (await desk(page)).found;
+    await page.keyboard.type(" 50", { delay: 25 });
+    await until("the message for the new words", async () => (await desk(page)).found === `av-m-${notes[50]}` && (await desk(page)).place === "1 of 1");
+    d = await desk(page);
+    check(old !== d.found && d.selected === `av-desk-r-t${long}` && new RegExp(`[?&]m=${notes[50]}(&|$)`).test(page.url()) && (await inView(page, "av-desk-pane")).seen, `the words changed under the same thread: the ring moved to their message, counted, in the address (${d.place})`);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#av-find");
+    await until("the thread at that message", async () => (await page.locator(`#av-log #av-m-${notes[50]}.is-found`).count()) === 1 && (await inView(page, "av-log")).seen, 15000);
+    check(true, "and Enter opens the thread at that message, not the one the old words found");
+    await page.goBack();
+    await page.waitForSelector("#av-desk");
+
     // The address is the state: a reload reads the same Desk.
     await page.fill("#av-desk-q", "crop");
     await until("crop's rows", async () => (await desk(page)).rows.length === 3 && (await desk(page)).busy === "false");
@@ -291,6 +327,8 @@ async function main() {
     await page.waitForSelector("#av-desk", { state: "detached" });
     const after = await page.evaluate(() => ({ top: document.getElementById("av-log").scrollTop, url: location.pathname, draft: document.getElementById("av-input").value }));
     check(after.url === `/w/${w.slug}/t/${logo}` && after.draft === "half a thought" && Math.abs(after.top - before.top) <= 2, `Escape is back exactly: the thread, its place (${after.top} of ${before.top}), the words in the composer`);
+    await until("the focus back in the composer", () => page.evaluate(() => document.activeElement?.id === "av-input"));
+    check(true, "and the cursor is back in the composer, where it was");
     await page.goForward();
     await page.waitForSelector("#av-desk");
     check((await desk(page)).q === "logo", "Forward is the Desk again, as it was left");
@@ -298,13 +336,38 @@ async function main() {
     await page.waitForSelector("#av-desk", { state: "detached" });
 
     // A message far back: the thread reads earlier pages until it has it.
+    // The words are typed in the same instant as the key, before the box
+    // has the focus: none is lost, none lands in the composer.
+    await page.focus("#av-input");
     await page.keyboard.press("ControlOrMeta+k");
-    await page.waitForSelector("#av-desk");
-    await until("the cursor in the box", async () => (await desk(page)).focus === "av-desk-q");
     await page.keyboard.type("walrus");
+    await page.waitForSelector("#av-desk");
+    await until("the words typed with the key", async () => (await desk(page)).q === "walrus" && (await desk(page)).focus === "av-desk-q");
+    check((await page.inputValue("#av-input")) === "half a thought", "typed in the same instant as Cmd or Ctrl-K: every letter is in the box, none in the composer");
     await until("the long thread found", async () => (await desk(page)).selected === `av-desk-r-t${long}`);
     await until("the pane around a message seventy back", async () => (await desk(page)).found === `av-m-${walrus}`);
     check((await inView(page, "av-desk-pane")).seen, "the pane reads the thread around the match, however far back");
+
+    // The pane pages: its end reads the messages after, and the keys
+    // scroll it while the cursor stays in the box.
+    const drawn = () => page.evaluate(() => document.querySelectorAll("#av-desk-pane [data-msg-id]").length);
+    const top = () => page.evaluate(() => document.getElementById("av-desk-pane").scrollTop);
+    const had = await drawn();
+    await page.evaluate(() => {
+      const el = document.getElementById("av-desk-pane");
+      el.scrollTop = el.scrollHeight;
+    });
+    await until("the page after", async () => (await drawn()) > had);
+    check(true, `scrolled to its end, the pane reads on (${had} messages, then ${await drawn()})`);
+    await page.focus("#av-desk-q");
+    const from0 = await top();
+    await page.keyboard.press("PageUp");
+    await until("the pane scrolled up", async () => (await top()) < from0);
+    const from1 = await top();
+    await page.keyboard.press("PageDown");
+    await until("the pane scrolled down", async () => (await top()) > from1);
+    check((await desk(page)).focus === "av-desk-q" && (await desk(page)).q === "walrus", "PageUp and PageDown scroll the pane; the cursor stays in the box");
+    await page.evaluate((id) => document.querySelector(`#av-desk-pane [data-msg-id="${id}"]`).scrollIntoView({ block: "center" }), walrus);
     await page.keyboard.press("Enter");
     await page.waitForSelector("#av-find");
     await until("the thread read back to it", async () => (await inView(page, "av-log")).seen, 15000);
@@ -347,7 +410,29 @@ async function main() {
     await page.click("#av-desk-again");
     await page.waitForSelector("#av-desk-failed", { state: "detached" });
     await until("the rows", async () => (await desk(page)).rows.length === 3);
-    check(true, "Try again asks again, and the rows are the search's");
+    await until("the cursor back in the box", async () => (await desk(page)).focus === "av-desk-q");
+    check(true, "Try again asks again, the rows are the search's, and the cursor is back in the box");
+
+    // Too many searches in a minute: said as that, not as unreachable.
+    await page.route(/\/papi\/workspaces\/[^/]+\/search\?/, (route) =>
+      route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ ok: false, error: { code: "search_limited", message: "240 searches a minute: wait a moment and search again.", retry_after_s: 5 } }) })
+    );
+    await page.fill("#av-desk-q", "crop b");
+    await page.waitForSelector("#av-desk-limited");
+    check((await page.locator("#av-desk-failed").count()) === 0 && /Wait a moment/.test(await page.locator("#av-desk-limited").innerText()), "too many searches in a minute: it says to wait, not that the search could not be reached");
+    await page.unroute(/\/papi\/workspaces\/[^/]+\/search\?/);
+
+    // A paste longer than a search may be: cut at 200, and said.
+    await page.fill("#av-desk-q", "crop ".repeat(60));
+    await page.waitForSelector("#av-desk-cut");
+    check((await page.inputValue("#av-desk-q")).length === 200, "a paste over 200 characters is cut there, and says so");
+
+    // What the words say of the kinds presses the chip.
+    await page.fill("#av-desk-q", "crop in:docs");
+    await until("docs alone, the chip pressed", async () => (await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true" && (await desk(page)).rows.join() === `av-desk-r-d-${doc}` && (await desk(page)).busy === "false");
+    check((await page.locator("#av-desk-cut").count()) === 0, "`in:docs` typed presses the Docs chip, and finds the docs alone");
+    await page.fill("#av-desk-q", "crop");
+    await until("the rows", async () => (await desk(page)).rows.length === 3 && (await desk(page)).busy === "false");
 
     // The kinds, and the two doors.
     await page.click("#av-desk-in-docs");
@@ -358,6 +443,19 @@ async function main() {
     await page.keyboard.press("Enter");
     await page.waitForSelector("#av-doc-by");
     check(new URL(page.url()).pathname === `/w/${w.slug}/docs/${doc}`, "Enter on a doc opens the doc");
+    await page.waitForSelector("#av-find");
+    const marked = () =>
+      page.evaluate(() => {
+        const box = document.getElementById("av-doc-page").getBoundingClientRect();
+        const ranges = [...(CSS.highlights.get("av-found") || [])].filter((r) => document.getElementById("av-doc-page").contains(r.startContainer));
+        return { marks: ranges.length, seen: ranges.some((r) => r.getBoundingClientRect().top >= box.top && r.getBoundingClientRect().bottom <= box.bottom) };
+      });
+    await until("the doc's words marked, one in view", async () => (await marked()).seen);
+    const docStrip = (await page.locator("#av-find").innerText()).replace(/\s+/g, " ");
+    check((await marked()).marks > 0 && /Search/.test(docStrip) && /crop/.test(docStrip), `the doc opens at the match, its words marked, with the strip (${(await marked()).marks} marks; ${docStrip})`);
+    await page.click("#av-find-back");
+    await page.waitForSelector("#av-desk");
+    check((await desk(page)).q === "crop" && (await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true", "the strip's Search is the Desk again, as it was");
     await page.goto(`${base}/w/${w.slug}/docs`);
     await page.waitForSelector("#av-docs-search");
     check((await page.locator("#av-docs-q").count()) === 0, "Docs has no search box: a way to the Desk in its place; the tag filter stays");
@@ -429,6 +527,25 @@ async function main() {
     await page.click("#av-desk-clear");
     await until("cleared", async () => (await desk(page)).q === "" && (await desk(page)).rows.length === 0);
     check(new URL(page.url()).search === "" && (await desk(page)).focus === "av-desk-q", "cleared: no words, no rows, the cursor in the box");
+
+    // The recent searches: kept on the device, each removable.
+    const recent = () => page.locator(".av-desk-recent .av-desk-row-name").allInnerTexts();
+    await until("the recent searches", async () => (await recent()).includes("crop"));
+    const kept0 = await recent();
+    check(kept0.length >= 2 && kept0.length <= 8 && new Set(kept0).size === kept0.length, `the empty Desk lists the recent searches, each once, eight at most (${kept0.join(" | ")})`);
+    await page.reload();
+    await page.waitForSelector("#av-desk");
+    await until("the recent searches after a reload", async () => (await recent()).join("|") === kept0.join("|"));
+    check(true, "they are kept on the device: a reload has them still");
+    await page.click("#av-desk-recent-x-0");
+    await until("one removed", async () => (await recent()).join("|") === kept0.slice(1).join("|"));
+    await page.click("#av-desk-recent-0");
+    await until("a recent search searched", async () => (await desk(page)).q === kept0[1] && (await desk(page)).focus === "av-desk-q");
+    await page.click("#av-desk-clear");
+    await page.waitForSelector("#av-desk-recent-clear");
+    await page.click("#av-desk-recent-clear");
+    await until("all cleared", async () => (await recent()).length === 0);
+    check((await page.locator("#av-desk-recent-clear").count()) === 0, "one is removed by its own button, pressed it is the search, and Clear all takes them away");
     check(owner.errors.length === 0, `no page errors (${owner.errors.join(" | ")})`);
     await owner.ctx.close();
 
@@ -455,14 +572,38 @@ async function main() {
       const wide = await p.evaluate(() => [...document.querySelectorAll("#av-desk *")].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).map((e) => `${e.tagName}.${e.className}#${e.id}`).slice(0, 4).join(" "));
       check(await fits(), `${width}: a result tapped is the second step: what it is, around the match (${wide})`);
       await shoot(p, `phone-${width}-02-pane`);
+      const small = await p.evaluate(() =>
+        [...document.querySelectorAll("#av-desk-unread, .av-desk-step, #av-desk-open")]
+          .filter((e) => e.getBoundingClientRect().width > 0)
+          .map((e) => [e.id, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)])
+          .filter(([, w0, h]) => w0 < 44 || h < 44),
+      );
+      check(small.length === 0, `${width}: the pane's back, its stepper arrows and Open are 44px to a finger (${JSON.stringify(small)})`);
+      const head = await p.evaluate(() => {
+        const t = document.getElementById("av-desk-title");
+        return { clipped: t.scrollHeight > t.clientHeight + 1 || t.scrollWidth > t.clientWidth + 1, tag: document.querySelector(".av-desk-head-tag").innerText };
+      });
+      check(!head.clipped, `${width}: the pane's title is whole (${head.tag})`);
+      // The browser's Back from the second step is the results, not out of the Desk.
+      await p.goBack();
+      await until("the first step", async () => (await listShown()) && !(await paneShown()));
+      check((await p.locator("#av-desk").count()) === 1 && (await p.inputValue("#av-desk-q")) === "crop", `${width}: the browser's Back from the pane is the results, as they were`);
+      const count = (await p.locator("#av-desk-count").innerText()).trim();
+      check(/^\d+ results? · \d+ messages?$/.test(count), `${width}: the count is one short line (${count})`);
+      const clear = await p.locator("#av-desk-clear").evaluate((e) => [e.getBoundingClientRect().width, e.getBoundingClientRect().height]);
+      check(clear[0] >= 44 && clear[1] >= 44, `${width}: the clear button is 44px to a finger`);
+      await p.locator(".av-desk-hit").first().click();
+      await until("the second step", async () => (await paneShown()) && !(await listShown()));
       await p.click("#av-desk-unread");
       await until("the first step", async () => (await listShown()) && !(await paneShown()));
-      check((await p.inputValue("#av-desk-q")) === "crop", `${width}: back is the results, as they were`);
+      check((await p.inputValue("#av-desk-q")) === "crop", `${width}: the pane's own back is the results too`);
       await p.locator(".av-desk-hit").first().click();
       await until("the second step", paneShown);
       await p.click("#av-desk-open");
       await p.waitForSelector("#av-find");
       check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}: Open thread is the thread, its strip within the screen`);
+      const strips = await p.evaluate(() => [...document.querySelectorAll("#av-find .av-find-step, #av-find .av-find-x")].map((e) => Math.min(e.getBoundingClientRect().width, e.getBoundingClientRect().height)));
+      check(strips.length > 0 && strips.every((n) => n >= 44), `${width}: the strip's buttons are 44px to a finger (${strips.join(", ")})`);
       await shoot(p, `phone-${width}-03-thread`);
       check(phone.errors.length === 0, `${width}: no page errors (${phone.errors.join(" | ")})`);
       await phone.ctx.close();

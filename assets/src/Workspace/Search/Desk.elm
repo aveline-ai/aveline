@@ -1,4 +1,4 @@
-module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, fresh, init, leave, selectedHit, update, view)
+module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, fresh, init, leave, marks, recents, recentsKey, selectedHit, update, view)
 
 {-| The Search Desk (docs/client.md, "The Search Desk"): one search of
 the docs, the threads and their messages. The results on the left, what
@@ -32,6 +32,7 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Html.Keyed as Keyed
 import Json.Decode as D
+import Json.Encode as Encode
 import Process
 import Task
 import Time
@@ -60,6 +61,14 @@ type alias Context =
     { config : Config
     , focus : String -> Cmd Msg
     , find : Find -> Cmd Msg
+
+    -- The pane's own moves (`workspaceDesk`): "pageup", "pagedown",
+    -- "halfup", "halfdown" scroll it; "hold" keeps what is on screen
+    -- where it is while older messages go in above.
+    , pane : String -> Cmd Msg
+
+    -- The recent searches, kept on the device.
+    , keep : { key : String, value : String } -> Cmd Msg
     }
 
 
@@ -72,6 +81,10 @@ type Trouble
     = Fine
     | Slow
     | Unreachable
+      -- too many searches in a minute
+    | Limited
+      -- refused, in the server's words
+    | Refused String
 
 
 type Banner
@@ -96,7 +109,16 @@ type alias Model =
     , answer : Maybe { key : String, answer : Api.Answer }
     , trouble : Trouble
     , waiting : List Press
-    , browsing : Bool
+
+    -- The last key stepped through a thread's matches (left or right).
+    , stepping : Bool
+
+    -- The search (its key) the selection was last settled on, how many
+    -- more pages to look through for a result the address names, and
+    -- whether the words typed were cut at 200 characters.
+    , settled : String
+    , seeking : Int
+    , cut : Bool
 
     -- the pane: what it shows, and what it waits for
     , pane : Maybe Pane
@@ -107,11 +129,16 @@ type alias Model =
     , banner : Banner
     , recent : List String
 
-    -- under 1024px: the pane is up (the second step)
-    , reading : Bool
+    -- The second step (under 1024px: the pane is up, `address.reading`)
+    -- was entered in this visit, with a history entry of its own.
+    , pushed : Bool
 
     -- The results after the ones shown are asked for.
     , moreAsked : Bool
+
+    -- The page of the pane's thread asked for: before its first message
+    -- (`True`) or after its last, and that message.
+    , paneMore : Maybe ( Bool, Int )
     }
 
 
@@ -131,6 +158,14 @@ type Msg
     | Key Press
     | Escape
     | Picked Pick (Maybe Int)
+      -- a row tapped: `True` when the screen is narrow (two steps)
+    | Tapped Pick (Maybe Int) Bool
+    | PaneAt { top : Float, height : Float, view : Float }
+    | PaneKey String
+    | GotPage Bool Int Int (Result Http.Error W.ThreadPage)
+    | Forget String
+    | ForgetAll
+    | Untag
     | StepMatch Int
     | Open
     | Unread
@@ -151,9 +186,14 @@ words.
 type Out
     = None
     | Replace String
+      -- a new history entry (the second step on a narrow screen)
+    | Push String
+      -- the browser's Back, one step
+    | Back
     | Leave
     | OpenThread Int (Maybe Int)
-    | OpenDoc String
+      -- a doc, and the words to mark in it
+    | OpenDoc String (List String)
     | StartThread String
 
 
@@ -168,7 +208,10 @@ init =
     , answer = Nothing
     , trouble = Fine
     , waiting = []
-    , browsing = False
+    , stepping = False
+    , settled = ""
+    , seeking = 0
+    , cut = False
     , pane = Nothing
     , paneAsked = Nothing
     , paneFailed = False
@@ -176,8 +219,9 @@ init =
     , finds = 0
     , banner = NoBanner
     , recent = []
-    , reading = False
+    , pushed = False
     , moreAsked = False
+    , paneMore = Nothing
     }
 
 
@@ -265,15 +309,18 @@ arrive ctx query model =
             kept =
                 model.address
 
+            named =
+                Address.fromQuery query
+
             address =
-                if query == "" || (Address.fromQuery query).kinds == kept.kinds then
-                    kept
+                if query == "" || (named.kinds == kept.kinds && named.tag == kept.tag) then
+                    { kept | reading = False }
 
                 else
-                    { kept | kinds = (Address.fromQuery query).kinds, pick = Nothing, message = Nothing, agentSearch = Nothing }
+                    { kept | kinds = named.kinds, tag = named.tag, pick = Nothing, message = Nothing, agentSearch = Nothing, reading = False }
 
             next =
-                { up | address = address, wrote = Address.toQuery address }
+                { up | address = address, wrote = Address.toQuery address, pushed = False }
 
             ( searched, cmd ) =
                 if fresh next then
@@ -297,8 +344,24 @@ arrive ctx query model =
                     | address = address
                     , wrote = query
                     , waiting = []
-                    , browsing = False
-                    , reading = up.reading && address.pick /= Nothing
+                    , stepping = False
+                    , pushed = up.pushed && address.reading
+
+                    -- What the address picks is the selection of its own
+                    -- search: kept as it is, and looked for past the
+                    -- first results when it is not among them.
+                    , settled =
+                        if address.pick /= Nothing then
+                            Address.searchKey address
+
+                        else
+                            up.settled
+                    , seeking =
+                        if address.pick /= Nothing then
+                            5
+
+                        else
+                            0
                 }
 
             ( searched, cmd ) =
@@ -314,27 +377,76 @@ arrive ctx query model =
             ( bannered, bannerCmd ) =
                 bannerFor ctx searched
         in
-        ( bannered, Cmd.batch [ focus, cmd, bannerCmd ], None )
+        ( bannered
+        , Cmd.batch
+            [ focus
+            , cmd
+            , bannerCmd
+            ]
+        , None
+        )
 
 
 {-| The address names another place: the Desk is put away as it is.
 -}
-leave : Model -> Model
-leave model =
-    { model | on = False, waiting = [], recent = remembered model }
+leave : Context -> Model -> ( Model, Cmd Msg )
+leave ctx model =
+    remember ctx { model | on = False, waiting = [] }
 
 
-remembered : Model -> List String
-remembered model =
+{-| The words searched are the newest of the recent searches (the last
+eight, each once), kept on the device.
+-}
+remember : Context -> Model -> ( Model, Cmd Msg )
+remember ctx model =
     let
         q =
             String.trim model.address.q
+
+        recent =
+            List.take 8 (q :: List.filter (\r -> r /= q) model.recent)
     in
-    if q == "" then
-        model.recent
+    if q == "" || recent == model.recent then
+        ( model, Cmd.none )
 
     else
-        List.take 6 (q :: List.filter (\r -> r /= q) model.recent)
+        ( { model | recent = recent }, keepRecent ctx recent )
+
+
+keepRecent : Context -> List String -> Cmd Msg
+keepRecent ctx recent =
+    ctx.keep
+        { key = recentsKey ctx.config.slug
+        , value =
+            if recent == [] then
+                ""
+
+            else
+                Encode.encode 0 (Encode.list Encode.string recent)
+        }
+
+
+{-| Where a workspace's recent searches are kept on the device.
+-}
+recentsKey : String -> String
+recentsKey slug =
+    "av-searches-" ++ slug ++ "-0"
+
+
+{-| The recent searches as the device kept them (text that is not a
+list of words: none).
+-}
+recents : Maybe String -> Model -> Model
+recents kept model =
+    { model
+        | recent =
+            kept
+                |> Maybe.andThen (D.decodeString (D.list D.string) >> Result.toMaybe)
+                |> Maybe.withDefault []
+                |> List.map String.trim
+                |> List.filter (\w -> w /= "" && String.length w <= 200)
+                |> List.take 8
+    }
 
 
 bannerFor : Context -> Model -> ( Model, Cmd Msg )
@@ -458,7 +570,7 @@ load ctx model =
                         ( model, Cmd.none )
 
                     else
-                        ( { counted | paneAsked = want }
+                        ( { counted | paneAsked = want, paneMore = Nothing }
                         , case message of
                             Just m ->
                                 W.fetchThreadAround ctx.config thread m (GotThread ( Thread thread, message ))
@@ -530,20 +642,25 @@ marks model =
         typed =
             model.address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
     in
-    case ( model.address.pick, model.matches ) of
-        ( Just (Thread id), Just held ) ->
-            if held.thread == id && held.matches.words /= [] then
-                held.matches.words
+    if not (fresh model) then
+        -- The rows are another search's: so are their words.
+        typed
 
-            else
-                fromHit
+    else
+        case ( model.address.pick, model.matches ) of
+            ( Just (Thread id), Just held ) ->
+                if held.thread == id && held.matches.words /= [] then
+                    held.matches.words
 
-        _ ->
-            if fromHit == [] then
-                typed
+                else
+                    fromHit
 
-            else
-                fromHit
+            _ ->
+                if fromHit == [] then
+                    typed
+
+                else
+                    fromHit
 
 
 rowId : Pick -> String
@@ -585,18 +702,24 @@ update ctx msg model =
             model.address
     in
     case msg of
-        Typed text ->
+        Typed all ->
             let
+                -- A search is 200 characters at most: a paste longer than
+                -- that is cut there, and said.
+                text =
+                    String.left 200 all
+
                 next =
                     { model
                         | address = { address | q = text, exact = False, agentSearch = Nothing }
                         , banner = NoBanner
                         , typed = model.typed + 1
-                        , browsing = False
+                        , stepping = False
+                        , cut = String.length all > 200
                     }
             in
             if String.trim text == "" then
-                said ( { next | answer = Nothing, asked = Nothing, trouble = Fine, waiting = [], pane = Nothing, paneAsked = Nothing, address = { address | q = text, exact = False, agentSearch = Nothing, pick = Nothing, message = Nothing } }, Cmd.none )
+                said ( { next | answer = Nothing, asked = Nothing, trouble = Fine, waiting = [], pane = Nothing, paneAsked = Nothing, address = { address | q = text, exact = False, agentSearch = Nothing, pick = Nothing, message = Nothing, reading = False } }, Cmd.none )
 
             else if Address.sameSearch next.address model.address then
                 ( next, Cmd.none, None )
@@ -605,8 +728,17 @@ update ctx msg model =
                 ( next, Task.perform (\_ -> Settled next.typed) (Process.sleep 160), None )
 
         Settled n ->
-            if n /= model.typed || fresh model || Address.isEmpty address then
+            if n /= model.typed || Address.isEmpty address then
                 said ( model, Cmd.none )
+
+            else if fresh model then
+                -- The words came back to the search shown (typed on, then
+                -- taken back): its rows are theirs again.
+                if model.settled == Address.searchKey address then
+                    said ( model, Cmd.none )
+
+                else
+                    finish ctx (settle ctx model)
 
             else
                 said (ask ctx model)
@@ -630,28 +762,31 @@ update ctx msg model =
                         ( { model | asked = Nothing, answer = Just { key = asked.key, answer = answer }, trouble = Fine }, Cmd.none, None )
 
                     else
-                        let
-                            rows =
-                                Api.rows answer.hits
+                        finish ctx (settle ctx { model | asked = Nothing, answer = Just { key = asked.key, answer = answer }, trouble = Fine })
 
-                            ( to, enter ) =
-                                Select.run rows model.waiting (Select.keep rows (selection model))
-
-                            ( selected, cmd ) =
-                                selectTo ctx to { model | asked = Nothing, answer = Just { key = asked.key, answer = answer }, trouble = Fine, waiting = [] }
-                        in
-                        if enter then
-                            opened ( selected, cmd )
-
-                        else
-                            said ( selected, cmd )
-
-                ( Just asked, Err _ ) ->
+                ( Just asked, Err error ) ->
                     if asked.seq /= seq then
                         ( model, Cmd.none, None )
 
                     else
-                        ( { model | asked = Nothing, trouble = Unreachable, waiting = [] }, Cmd.none, None )
+                        ( { model
+                            | asked = Nothing
+                            , waiting = []
+                            , trouble =
+                                case error of
+                                    Http.ApiError { code, message } ->
+                                        if code == "search_limited" then
+                                            Limited
+
+                                        else
+                                            Refused message
+
+                                    _ ->
+                                        Unreachable
+                          }
+                        , Cmd.none
+                        , None
+                        )
 
                 ( Nothing, _ ) ->
                     ( model, Cmd.none, None )
@@ -661,10 +796,30 @@ update ctx msg model =
                 ( model, Cmd.none, None )
 
             else
-                said (ask ctx model)
+                let
+                    ( asked, cmd ) =
+                        ask ctx model
+                in
+                said ( asked, Cmd.batch [ cmd, ctx.focus box ] )
 
         SetKinds kinds ->
-            changed ctx { address | kinds = kinds } model
+            -- The chip is the filter: what the words said of it (`in:`,
+            -- and a tag, which means docs alone) is taken out of them.
+            changed ctx
+                { address
+                    | kinds = kinds
+                    , q = without [ "in:", "tag:" ] address.q
+                    , tag =
+                        if kinds == Docs && address.tag /= Nothing && (Address.typed address.q).tag == Nothing then
+                            address.tag
+
+                        else
+                            Nothing
+                }
+                model
+
+        Untag ->
+            changed ctx { address | tag = Nothing, q = without [ "tag:" ] address.q } model
 
         SetState word ->
             changed ctx
@@ -702,17 +857,11 @@ update ctx msg model =
             changed ctx { address | q = String.join " " (words :: List.filter isForm (String.words address.q)), exact = False } model
 
         More ->
-            case ( model.answer, fresh model, model.moreAsked ) of
-                ( Just { key, answer }, True, False ) ->
-                    case answer.next of
-                        Just offset ->
-                            ( { model | moreAsked = True }, Api.more ctx.config address offset (GotMore key offset), None )
-
-                        Nothing ->
-                            ( model, Cmd.none, None )
-
-                _ ->
-                    ( model, Cmd.none, None )
+            let
+                ( asked, cmd ) =
+                    askMore ctx model
+            in
+            ( asked, Cmd.batch [ cmd, ctx.focus box ], None )
 
         GotMore key offset result ->
             case ( model.answer, result ) of
@@ -727,14 +876,23 @@ update ctx msg model =
 
                             added =
                                 List.filter (\hit -> not (List.member (Api.pickOf hit) have)) got.hits
+
+                            appended =
+                                { model | moreAsked = False, answer = Just { held | answer = { answer | hits = answer.hits ++ added, next = got.next } } }
                         in
-                        ( { model | moreAsked = False, answer = Just { held | answer = { answer | hits = answer.hits ++ added, next = got.next } } }, Cmd.none, None )
+                        if (model.seeking > 0 || model.waiting /= []) && fresh appended then
+                            -- A key waited for these rows (down from the last
+                            -- one), or the address's result is looked for.
+                            finish ctx (settle ctx { appended | seeking = max 0 (model.seeking - 1) })
+
+                        else
+                            ( appended, Cmd.none, None )
 
                     else
                         ( { model | moreAsked = False }, Cmd.none, None )
 
                 _ ->
-                    ( { model | moreAsked = False }, Cmd.none, None )
+                    ( { model | moreAsked = False, waiting = [], seeking = 0 }, Cmd.none, None )
 
         Key press ->
             if not (fresh model) then
@@ -749,24 +907,34 @@ update ctx msg model =
                     rows =
                         Api.rows (hits model)
 
-                    browsing =
-                        { model | browsing = True }
+                    among =
+                        { model | stepping = False }
                 in
                 case press of
                     Up ->
-                        moved ctx (Select.move -1 rows (selection model)) browsing
+                        moved ctx (Select.move -1 rows (selection model)) among
 
                     Down ->
-                        moved ctx (Select.move 1 rows (selection model)) browsing
+                        if Select.atLast rows (selection model) && (model.answer |> Maybe.andThen (.answer >> .next)) /= Nothing then
+                            -- Past the last row shown: the next ones are
+                            -- read, and the key goes on into them.
+                            let
+                                ( asked, cmd ) =
+                                    askMore ctx { among | waiting = [ Down ] }
+                            in
+                            ( asked, cmd, None )
+
+                        else
+                            moved ctx (Select.move 1 rows (selection model)) among
 
                     Left ->
-                        stepped ctx -1 browsing
+                        stepped ctx -1 { model | stepping = True }
 
                     Right ->
-                        stepped ctx 1 browsing
+                        stepped ctx 1 { model | stepping = True }
 
                     Enter ->
-                        opened ( model, Cmd.none )
+                        opened ctx ( model, Cmd.none )
 
         StepMatch by ->
             if fresh model then
@@ -779,6 +947,9 @@ update ctx msg model =
             ( model, Cmd.none, Leave )
 
         Picked pick message ->
+            update ctx (Tapped pick message False) model
+
+        Tapped pick message narrow ->
             if not (fresh model) then
                 ( model, Cmd.none, None )
 
@@ -793,18 +964,144 @@ update ctx msg model =
                                     selection model
 
                                 else
-                                    Select.keep (Api.rows (hits model)) { pick = Just pick, message = Nothing }
+                                    Select.keep False (Api.rows (hits model)) { pick = Just pick, message = Nothing }
 
                             _ ->
                                 { pick = Just pick, message = message }
+
+                    ( kept, keepCmd ) =
+                        remember ctx { model | stepping = False }
+
+                    ( selected, cmd ) =
+                        if to == selection kept then
+                            ( kept, Cmd.none )
+
+                        else
+                            selectTo ctx to kept
+
+                    cmds =
+                        Cmd.batch [ keepCmd, cmd ]
                 in
-                moved ctx to { model | reading = True, browsing = True, recent = remembered model }
+                if narrow && not address.reading then
+                    -- The second step: an entry of its own, so the
+                    -- browser's Back is the results.
+                    let
+                        there =
+                            selected.address
+
+                        read =
+                            { there | reading = True }
+                    in
+                    ( { selected | address = read, wrote = Address.toQuery read, pushed = True }, cmds, Push (Address.toQuery read) )
+
+                else
+                    said ( selected, cmds )
 
         Unread ->
-            ( { model | reading = False }, ctx.focus box, None )
+            if model.pushed then
+                ( model, Cmd.none, Back )
+
+            else
+                said ( { model | address = { address | reading = False } }, ctx.focus box )
 
         Open ->
-            opened ( model, Cmd.none )
+            opened ctx ( model, Cmd.none )
+
+        PaneKey how ->
+            ( model, ctx.pane how, None )
+
+        PaneAt at ->
+            case ( model.pane, model.paneMore ) of
+                ( Just (ThreadPane page), Nothing ) ->
+                    case ( List.head page.messages, List.head (List.reverse page.messages) ) of
+                        ( Just first, Just last ) ->
+                            if at.top < 600 && page.more then
+                                ( { model | paneMore = Just ( True, first.id ) }
+                                , W.fetchThread ctx.config page.thread.id (Just first.id) (GotPage True page.thread.id first.id)
+                                , None
+                                )
+
+                            else if at.height - at.top - at.view < 600 && last.id < page.thread.lastMessageId then
+                                ( { model | paneMore = Just ( False, last.id ) }
+                                , W.fetchThreadAfter ctx.config page.thread.id last.id (GotPage False page.thread.id last.id)
+                                , None
+                                )
+
+                            else
+                                ( model, Cmd.none, None )
+
+                        _ ->
+                            ( model, Cmd.none, None )
+
+                _ ->
+                    ( model, Cmd.none, None )
+
+        GotPage older thread edge result ->
+            case ( model.pane, result ) of
+                ( Just (ThreadPane page), Ok got ) ->
+                    if page.thread.id /= thread || model.paneMore /= Just ( older, edge ) then
+                        ( model, Cmd.none, None )
+
+                    else
+                        let
+                            have =
+                                List.map .id page.messages
+
+                            new =
+                                List.filter (\m -> not (List.member m.id have)) got.messages
+
+                            next =
+                                { model
+                                    | paneMore = Nothing
+                                    , pane =
+                                        Just
+                                            (ThreadPane
+                                                (if older then
+                                                    { page | messages = new ++ page.messages, more = got.more, docEvents = got.docEvents ++ page.docEvents }
+
+                                                 else
+                                                    { page
+                                                        | messages = page.messages ++ new
+
+                                                        -- Nothing came: these are the last.
+                                                        , thread =
+                                                            if new == [] then
+                                                                let
+                                                                    t =
+                                                                        page.thread
+                                                                in
+                                                                { t | lastMessageId = edge }
+
+                                                            else
+                                                                page.thread
+                                                        , docEvents = page.docEvents ++ got.docEvents
+                                                    }
+                                                )
+                                            )
+                                }
+                        in
+                        ( next
+                        , if older then
+                            -- What is on screen stays where it is.
+                            ctx.pane "hold"
+
+                          else
+                            Cmd.none
+                        , None
+                        )
+
+                _ ->
+                    ( { model | paneMore = Nothing }, Cmd.none, None )
+
+        Forget words ->
+            let
+                recent =
+                    List.filter (\r -> r /= words) model.recent
+            in
+            ( { model | recent = recent }, keepRecent ctx recent, None )
+
+        ForgetAll ->
+            ( { model | recent = [] }, Cmd.batch [ keepRecent ctx [], ctx.focus box ], None )
 
         Clear ->
             said
@@ -818,8 +1115,8 @@ update ctx msg model =
                     , paneAsked = Nothing
                     , matches = Nothing
                     , banner = NoBanner
-                    , reading = False
-                    , browsing = False
+                    , stepping = False
+                    , cut = False
                   }
                 , ctx.focus box
                 )
@@ -832,10 +1129,14 @@ update ctx msg model =
             ( next, Cmd.batch [ cmd, ctx.focus box ], out )
 
         Start ->
-            ( { model | recent = remembered model }, Cmd.none, StartThread (String.trim address.q) )
+            let
+                ( kept, cmd ) =
+                    remember ctx model
+            in
+            ( kept, cmd, StartThread (String.trim address.q) )
 
         Boxed ->
-            ( { model | browsing = False }, Cmd.none, None )
+            ( { model | stepping = False }, Cmd.none, None )
 
         GotThread want result ->
             if model.paneAsked /= Just want then
@@ -876,9 +1177,27 @@ update ctx msg model =
                         let
                             next =
                                 { model | matches = Just { thread = thread, key = key, matches = got } }
+
+                            shown =
+                                case selectedHit model of
+                                    Just (ThreadHit t) ->
+                                        List.map .id t.messages
+
+                                    _ ->
+                                        []
+
+                            message =
+                                Select.settle got.ids shown address.message
                         in
-                        -- The marks as the server has them; nothing moves.
-                        ( next, refind ctx next, None )
+                        if message /= address.message then
+                            -- The message picked is not one that matches
+                            -- (the row showed none, or an old one): the
+                            -- nearest that does, so Enter opens a match.
+                            said (selectTo ctx { pick = address.pick, message = message } next)
+
+                        else
+                            -- The marks as the server has them; nothing moves.
+                            ( next, refind ctx next, None )
 
                     else
                         ( model, Cmd.none, None )
@@ -898,6 +1217,109 @@ update ctx msg model =
                     -- An id that names nothing: the plain search.
                     Err _ ->
                         ( { model | banner = NoBanner }, Cmd.none, None )
+
+
+{-| The rows shown are the typed search's own: the selection is settled
+on them. It stays on its row (`Select.keep`), the keys that waited run,
+and the pane reads what is then selected; `True` when Enter was among
+the keys. A result the address names that is not among the rows yet
+(a reload on a row past the first twenty) is kept and looked for in the
+results after these, a few pages at most.
+-}
+settle : Context -> Model -> ( Model, Cmd Msg, Bool )
+settle ctx model =
+    let
+        key =
+            Address.searchKey model.address
+
+        rows =
+            Api.rows (hits model)
+
+        now =
+            selection model
+
+        missing =
+            now.pick /= Nothing && (now.pick |> Maybe.andThen (\p -> Select.at p rows)) == Nothing
+
+        next =
+            model.answer |> Maybe.andThen (.answer >> .next)
+    in
+    if missing && model.seeking > 0 && next /= Nothing then
+        let
+            ( paned, paneCmd ) =
+                load ctx { model | settled = key }
+
+            ( asked, moreCmd ) =
+                askMore ctx paned
+        in
+        ( asked, Cmd.batch [ paneCmd, moreCmd ], False )
+
+    else
+        let
+            ( to, enter ) =
+                Select.run rows model.waiting (Select.keep (Address.sameWords model.settled key) rows now)
+
+            ( selected, cmd ) =
+                selectTo ctx to { model | settled = key, waiting = [], seeking = 0 }
+        in
+        ( selected, cmd, enter )
+
+
+finish : Context -> ( Model, Cmd Msg, Bool ) -> ( Model, Cmd Msg, Out )
+finish ctx ( model, cmd, enter ) =
+    if enter then
+        opened ctx ( model, cmd )
+
+    else
+        said ( model, cmd )
+
+
+{-| The results after the ones shown, asked for once.
+-}
+askMore : Context -> Model -> ( Model, Cmd Msg )
+askMore ctx model =
+    case ( model.answer, fresh model, model.moreAsked ) of
+        ( Just { key, answer }, True, False ) ->
+            case answer.next of
+                Just offset ->
+                    ( { model | moreAsked = True }, Api.more ctx.config model.address offset (GotMore key offset) )
+
+                Nothing ->
+                    ( { model | waiting = [] }, Cmd.none )
+
+        _ ->
+            ( model, Cmd.none )
+
+
+{-| The words without the forms that begin with one of `forms`
+(`in:`, `tag:`), outside quotes.
+-}
+without : List String -> String -> String
+without forms q =
+    String.words q
+        |> List.foldl
+            (\word ( inQuote, kept ) ->
+                let
+                    quotes =
+                        String.length (String.filter (\c -> c == '"') word)
+
+                    closes =
+                        if modBy 2 quotes == 1 then
+                            not inQuote
+
+                        else
+                            inQuote
+                in
+                if not inQuote && quotes == 0 && List.any (\f -> String.startsWith f (String.toLower word)) forms then
+                    ( closes, kept )
+
+                else
+                    ( closes, word :: kept )
+            )
+            ( False, [] )
+        |> Tuple.second
+        |> List.reverse
+        |> String.join " "
 
 
 moved : Context -> Select.Selection -> Model -> ( Model, Cmd Msg, Out )
@@ -928,18 +1350,21 @@ stepped ctx by model =
 
 {-| Enter: what is selected, for real.
 -}
-opened : ( Model, Cmd Msg ) -> ( Model, Cmd Msg, Out )
-opened ( model, cmd ) =
+opened : Context -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg, Out )
+opened ctx ( model, cmd ) =
     let
+        ( kept, keepCmd ) =
+            remember ctx model
+
         ( told, cmds, _ ) =
-            said ( { model | recent = remembered model }, cmd )
+            said ( kept, Cmd.batch [ cmd, keepCmd ] )
     in
     case model.address.pick of
         Just (Thread id) ->
             ( told, cmds, OpenThread id model.address.message )
 
         Just (Doc slug) ->
-            ( told, cmds, OpenDoc slug )
+            ( told, cmds, OpenDoc slug (marks model) )
 
         Nothing ->
             said ( model, cmd )
@@ -976,7 +1401,7 @@ view v model =
         Html.div
             [ class "av-desk"
             , id "av-desk"
-            , classList [ ( "is-reading", model.reading && model.address.pick /= Nothing ) ]
+            , classList [ ( "is-reading", model.address.reading && model.address.pick /= Nothing ) ]
             , E.preventDefaultOn "keydown" (D.map (\m -> ( v.toMsg m, True )) (keys model))
             ]
             [ Html.div [ class "av-desk-col" ]
@@ -993,16 +1418,35 @@ view v model =
 -}
 keys : Model -> D.Decoder Msg
 keys model =
-    D.map5
-        (\name on atEnd composing held ->
+    D.map6
+        (\name on atEnd composing held alt ->
             if composing || held then
                 Nothing
+
+            else if alt then
+                -- Alt with up or down: the pane, half a screen.
+                case name of
+                    "ArrowUp" ->
+                        Just (PaneKey "halfup")
+
+                    "ArrowDown" ->
+                        Just (PaneKey "halfdown")
+
+                    _ ->
+                        Nothing
 
             else if name == "Escape" then
                 Just Escape
 
+            else if name == "PageUp" then
+                -- The pane's, with the caret still in the box.
+                Just (PaneKey "pageup")
+
+            else if name == "PageDown" then
+                Just (PaneKey "pagedown")
+
             else
-                Select.key { browsing = model.browsing, on = on, atEnd = atEnd } name |> Maybe.map Key
+                Select.key { stepping = model.stepping, on = on, atEnd = atEnd } name |> Maybe.map Key
         )
         (D.field "key" D.string)
         (D.oneOf [ D.at [ "target", "tagName" ] D.string, D.succeed "" ])
@@ -1016,12 +1460,12 @@ keys model =
             ]
         )
         (D.oneOf [ D.field "isComposing" D.bool, D.succeed False ])
-        (D.map4 (\a b c d -> a || b || c || d)
+        (D.map3 (\a b c -> a || b || c)
             (D.field "metaKey" D.bool)
             (D.field "ctrlKey" D.bool)
-            (D.field "altKey" D.bool)
             (D.field "shiftKey" D.bool)
         )
+        (D.field "altKey" D.bool)
         |> D.andThen
             (\found ->
                 case found of
@@ -1055,14 +1499,19 @@ topView v model =
                 ( Just { answer }, Docs ) ->
                     Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.docs) ]
 
+        -- The kinds searched: what the words say (`in:docs`) presses the
+        -- chip as the chip itself does.
+        searched =
+            Address.kindsOf a
+
         chip kinds label =
             Html.button
                 [ A.type_ "button"
                 , class "av-desk-chip"
                 , id ("av-desk-in-" ++ Address.kindsWord kinds)
-                , classList [ ( "is-on", a.kinds == kinds ) ]
+                , classList [ ( "is-on", searched == kinds ) ]
                 , A.attribute "aria-pressed"
-                    (if a.kinds == kinds then
+                    (if searched == kinds then
                         "true"
 
                      else
@@ -1123,7 +1572,16 @@ topView v model =
             [ chip All "All"
             , chip Threads "Threads"
             , chip Docs "Docs"
-            , if a.kinds == Docs then
+            , case a.tag of
+                Just tag ->
+                    -- The Docs page's tag filter, carried here: one tap
+                    -- takes it off.
+                    Html.button [ A.type_ "button", class "av-desk-chip is-on av-desk-tag", id "av-desk-tag", A.attribute "aria-label" ("Tagged " ++ tag ++ ": remove the tag"), E.onClick Untag ]
+                        [ Icon.icon "tag" Icon.S12, Html.text tag, Icon.icon "x-mark" Icon.S12 ]
+
+                Nothing ->
+                    Html.text ""
+            , if searched == Docs then
                 Html.text ""
 
               else
@@ -1133,7 +1591,7 @@ topView v model =
                     , option "open" "Open" (Address.stateWord a.state)
                     , option "archived" "Archived" (Address.stateWord a.state)
                     ]
-            , if a.kinds == Docs then
+            , if searched == Docs then
                 Html.text ""
 
               else
@@ -1234,9 +1692,26 @@ noticeView model =
                         ]
                     ]
 
+                Limited ->
+                    [ Html.p [ class "av-desk-note is-error", id "av-desk-limited", A.attribute "role" "alert" ]
+                        [ Html.text "That was a lot of searches in one minute. Wait a moment, then "
+                        , Html.button [ A.type_ "button", class "av-desk-link", id "av-desk-again", E.onClick Again ] [ Html.text "search again" ]
+                        , Html.text ". These are the last results."
+                        ]
+                    ]
+
+                Refused why ->
+                    [ Html.p [ class "av-desk-note is-error", id "av-desk-refused", A.attribute "role" "alert" ] [ Html.text why ] ]
+
                 Fine ->
                     []
             )
+                ++ (if model.cut then
+                        [ Html.p [ class "av-desk-note", id "av-desk-cut", A.attribute "role" "status" ] [ Html.text "A search is 200 characters at most: what was pasted is cut there." ] ]
+
+                    else
+                        []
+                   )
                 ++ (case ( fresh model, model.answer ) of
                         ( True, Just { answer } ) ->
                             (case ( answer.matched, answer.read.near ) of
@@ -1324,7 +1799,7 @@ listView v model =
             else
                 -- The first search of all: there are no rows to keep.
                 Html.div [ class "av-desk-list", id "av-desk-list", A.attribute "aria-busy" "true" ]
-                    (if model.trouble == Unreachable then
+                    (if List.member model.trouble [ Fine, Slow ] |> not then
                         []
 
                      else
@@ -1405,18 +1880,17 @@ countWords answer =
                    )
     in
     (if answer.count > shown then
-        "The best " ++ String.fromInt shown ++ " of " ++ plural answer.count "result" "results"
+        String.fromInt shown ++ " of " ++ plural answer.count "result" "results"
 
      else
         plural answer.count "result" "results"
     )
         ++ (if messages > 0 then
-                ", " ++ plural messages "message" "messages" ++ " among them"
+                " · " ++ plural messages "message" "messages"
 
             else
                 ""
            )
-        ++ ". The words in order first, then titles, then the most matches, then the newest."
 
 
 hitView : View msg -> Model -> Hit -> Html msg
@@ -1440,7 +1914,7 @@ hitView v model hit =
                  else
                     "false"
                 )
-            , E.onClick (v.toMsg (Picked pick Nothing))
+            , E.on "click" (D.map (\narrow -> v.toMsg (Tapped pick Nothing narrow)) narrowScreen)
             ]
     in
     case hit of
@@ -1487,7 +1961,7 @@ hitView v model hit =
                                                 [ class "av-desk-msg"
                                                 , id ("av-desk-m-" ++ String.fromInt m.id)
                                                 , classList [ ( "is-sel", selected && model.address.message == Just m.id ) ]
-                                                , E.stopPropagationOn "click" (D.succeed ( v.toMsg (Picked pick (Just m.id)), True ))
+                                                , E.stopPropagationOn "click" (D.map (\narrow -> ( v.toMsg (Tapped pick (Just m.id) narrow), True )) narrowScreen)
                                                 ]
                                                 [ v.head m.author
                                                 , Html.span [ class "av-desk-msg-body" ]
@@ -1554,8 +2028,16 @@ hitView v model hit =
                 ]
 
 
-{-| No words yet: the searches of this visit, and the threads to jump
-back into.
+{-| The screen is narrow (under 1024px: the Desk is two steps), read
+off the click itself.
+-}
+narrowScreen : D.Decoder Bool
+narrowScreen =
+    D.oneOf [ D.map (\w -> w < 1024) (D.at [ "view", "innerWidth" ] D.float), D.succeed False ]
+
+
+{-| No words yet: the recent searches (the last eight, kept on the
+device, each one removable), and the threads to jump back into.
 -}
 startView : View msg -> Model -> Html msg
 startView v model =
@@ -1564,11 +2046,24 @@ startView v model =
             []
 
           else
-            Html.p [ class "av-desk-label" ] [ Html.text "Recent searches" ]
+            Html.div [ class "av-desk-label-row" ]
+                [ Html.p [ class "av-desk-label" ] [ Html.text "Recent searches" ]
+                , Html.button [ A.type_ "button", class "av-desk-link", id "av-desk-recent-clear", E.onClick (v.toMsg ForgetAll) ] [ Html.text "Clear all" ]
+                ]
                 :: List.indexedMap
                     (\i words ->
-                        Html.button [ A.type_ "button", class "av-desk-row", id ("av-desk-recent-" ++ String.fromInt i), E.onClick (v.toMsg (Recent words)) ]
-                            [ Icon.icon "magnifying-glass" Icon.S16, Html.span [ class "av-desk-row-name is-plain" ] [ Html.text words ] ]
+                        Html.div [ class "av-desk-recent" ]
+                            [ Html.button [ A.type_ "button", class "av-desk-row", id ("av-desk-recent-" ++ String.fromInt i), E.onClick (v.toMsg (Recent words)) ]
+                                [ Icon.icon "magnifying-glass" Icon.S16, Html.span [ class "av-desk-row-name is-plain" ] [ Html.text words ] ]
+                            , Html.button
+                                [ A.type_ "button"
+                                , class "av-desk-x"
+                                , id ("av-desk-recent-x-" ++ String.fromInt i)
+                                , A.attribute "aria-label" ("Remove “" ++ words ++ "” from the recent searches")
+                                , E.onClick (v.toMsg (Forget words))
+                                ]
+                                [ Icon.icon "x-mark" Icon.S16 ]
+                            ]
                     )
                     model.recent
          )
@@ -1645,6 +2140,7 @@ paneView v model =
             Html.div [ class "av-desk-foot", A.attribute "aria-hidden" "true" ]
                 [ Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "↑" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "↓" ], Html.text "results" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "←" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "→" ], Html.text "matches in this thread" ]
+                , Html.span [ class "av-desk-foot-scroll" ] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "PgUp" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "PgDn" ], Html.text "scroll" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "Enter" ], Html.text "open it" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "Esc" ], Html.text "back to where you were" ]
                 ]
@@ -1689,27 +2185,28 @@ paneView v model =
                     , Html.div [ class "av-desk-head-words" ]
                         [ Html.h2 [ class "av-desk-head-title", id "av-desk-title" ] [ Html.text page.thread.title ]
                         , Html.span [ class "av-desk-head-tag" ]
-                            [ Html.text
-                                ("Thread · "
-                                    ++ (if page.thread.archived then
-                                            "Archived"
+                            -- A narrow phone reads "Archived · 11".
+                            ([ Html.span [ class "av-desk-tag-more" ] [ Html.text "Thread · " ]
+                             , Html.text
+                                (if page.thread.archived then
+                                    "Archived"
 
-                                        else
-                                            "Open"
-                                       )
-                                    ++ (case page.record of
-                                            Just record ->
-                                                if record.messages > 0 then
-                                                    " · " ++ String.fromInt record.messages ++ " messages"
-
-                                                else
-                                                    ""
-
-                                            Nothing ->
-                                                ""
-                                       )
+                                 else
+                                    "Open"
                                 )
-                            ]
+                             ]
+                                ++ (case page.record of
+                                        Just record ->
+                                            if record.messages > 0 then
+                                                [ Html.text (" · " ++ String.fromInt record.messages), Html.span [ class "av-desk-tag-more" ] [ Html.text " messages" ] ]
+
+                                            else
+                                                []
+
+                                        Nothing ->
+                                            []
+                                   )
+                            )
                         ]
                     , case place of
                         Just ( i, n ) ->
@@ -1723,7 +2220,27 @@ paneView v model =
                             Html.text ""
                     , open " thread"
                     ]
-                , Html.div [ class "av-desk-read", id paneId, A.tabindex -1 ]
+                , Html.div
+                    [ class "av-desk-read"
+                    , id paneId
+                    , A.tabindex -1
+
+                    -- Near either end: the page before or after is read.
+                    , E.on "scroll"
+                        (D.map3 (\top height view_ -> { top = top, height = height, view = view_ })
+                            (D.at [ "target", "scrollTop" ] D.float)
+                            (D.at [ "target", "scrollHeight" ] D.float)
+                            (D.at [ "target", "clientHeight" ] D.float)
+                            |> D.andThen
+                                (\at ->
+                                    if at.top < 600 || at.height - at.top - at.view < 600 then
+                                        D.succeed (v.toMsg (PaneAt at))
+
+                                    else
+                                        D.fail "not near an end"
+                                )
+                        )
+                    ]
                     [ Keyed.node "div" [ class "av-rows", A.attribute "inert" "" ] (v.thread page model.address.message) ]
                 , foot
                 ]

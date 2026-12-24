@@ -47,6 +47,7 @@ module Workspace.Api exposing
     , fetchAll
     , fetchArchived
     , fetchThread
+    , fetchThreadAfter
     , fetchThreadAround
     , fetchThreads
     , formDecoder
@@ -1056,6 +1057,14 @@ up to it and the twenty-five after), for the Search Desk's pane.
 fetchThreadAround : Config -> Int -> Int -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
 fetchThreadAround config id message =
     fetchThreadAt config id ("?around=" ++ String.fromInt message)
+
+
+{-| The page of a thread after one message (`?after=`: the fifty after
+it, oldest first).
+-}
+fetchThreadAfter : Config -> Int -> Int -> (Result Api.Error ThreadPage -> msg) -> Cmd msg
+fetchThreadAfter config id message =
+    fetchThreadAt config id ("?after=" ++ String.fromInt message)
 
 
 fetchThreadAt : Config -> Int -> String -> (Result Api.Error ThreadPage -> msg) -> Cmd msg

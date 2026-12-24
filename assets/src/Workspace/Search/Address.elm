@@ -1,15 +1,18 @@
-module Workspace.Search.Address exposing (Address, Kinds(..), Pick(..), State(..), empty, fromQuery, isEmpty, kindsWord, sameSearch, searchKey, stateWord, toQuery)
+module Workspace.Search.Address exposing (Address, Kinds(..), Pick(..), State(..), empty, fromQuery, isEmpty, kindsOf, kindsWord, sameSearch, sameWords, searchKey, stateWord, tagOf, toQuery, typed)
 
 {-| The Search Desk's address (docs/client.md, "The Search Desk"):
 
     <base>/search?q=<words>&in=<threads|docs>&state=<open|archived>&from=<name>
-        &thread=<id>&m=<message id>&doc=<slug>&exact=1&agent_search=<id>
+        &tag=<tag>&thread=<id>&m=<message id>&doc=<slug>&pane=1&exact=1&agent_search=<id>
 
 Every part is optional, and a part with a value the Desk does not know
 is as if it were absent. `q` the words (percent-encoded; `+` is a
 space); `in` which kinds (absent: all); `state` which threads (absent:
-open and archived); `from` whose messages; `thread` (with `m`, the
-message in it) or `doc`, the result picked; `exact`, the words as typed
+open and archived); `from` whose messages; `tag` the one tag the docs
+found carry (docs alone then); `thread` (with `m`, the message in it)
+or `doc`, the result picked; `pane`, on a narrow screen, that the
+result is being read (the second step, with a history entry of its own
+so the browser's Back is the results); `exact`, the words as typed
 and not their nearest; `agent_search`, the agent's search this one was
 opened from (the Desk reads its door for the banner and trusts nothing
 else of the address about it).
@@ -45,16 +48,18 @@ type alias Address =
     , kinds : Kinds
     , state : State
     , from : Maybe String
+    , tag : Maybe String
     , pick : Maybe Pick
     , message : Maybe Int
     , exact : Bool
     , agentSearch : Maybe Int
+    , reading : Bool
     }
 
 
 empty : Address
 empty =
-    { q = "", kinds = All, state = Any, from = Nothing, pick = Nothing, message = Nothing, exact = False, agentSearch = Nothing }
+    { q = "", kinds = All, state = Any, from = Nothing, tag = Nothing, pick = Nothing, message = Nothing, exact = False, agentSearch = Nothing, reading = False }
 
 
 {-| No words: nothing to search for.
@@ -100,12 +105,30 @@ searchKey a =
         , kindsWord a.kinds
         , stateWord a.state
         , Maybe.withDefault "" a.from
+        , Maybe.withDefault "" a.tag
         , if a.exact then
             "1"
 
           else
             ""
         ]
+
+
+{-| Two searches (their keys) are of the same words, read the same way:
+they differ by a filter at most.
+-}
+sameWords : String -> String -> Bool
+sameWords a b =
+    let
+        words key =
+            case String.split "\u{0000}" key of
+                q :: rest ->
+                    ( q, rest |> List.reverse |> List.head )
+
+                [] ->
+                    ( "", Nothing )
+    in
+    words a == words b
 
 
 sameSearch : Address -> Address -> Bool
@@ -141,6 +164,7 @@ toQuery a =
       else
         text "state" (stateWord a.state)
     , a.from |> Maybe.andThen (text "from")
+    , a.tag |> Maybe.andThen (text "tag")
     , case a.pick of
         Just (Thread id) ->
             number "thread" (Just id)
@@ -156,6 +180,11 @@ toQuery a =
 
         _ ->
             Nothing
+    , if a.reading && a.pick /= Nothing then
+        Just "pane=1"
+
+      else
+        Nothing
     , if a.exact then
         Just "exact=1"
 
@@ -247,6 +276,7 @@ fromQuery query =
                     else
                         Just f
                 )
+    , tag = get "tag" |> Maybe.map (String.trim >> String.toLower) |> Maybe.andThen tagOf
     , pick = pick
     , message =
         case pick of
@@ -257,7 +287,111 @@ fromQuery query =
                 Nothing
     , exact = get "exact" == Just "1"
     , agentSearch = positive "agent_search"
+    , reading = get "pane" == Just "1" && pick /= Nothing
     }
+
+
+{-| A tag as tags are written (`runbook`, `status:todo`), or nothing.
+-}
+tagOf : String -> Maybe String
+tagOf s =
+    let
+        part p =
+            p /= "" && String.length p <= 32 && String.all (\c -> Char.isLower c || Char.isDigit c || c == '-') p && not (String.startsWith "-" p)
+    in
+    case String.split ":" s of
+        [ a ] ->
+            if part a then
+                Just s
+
+            else
+                Nothing
+
+        [ a, b ] ->
+            if part a && part b then
+                Just s
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| What the words themselves say, as the server reads them (a form
+typed among the words, outside quotes, wins over the Desk's own
+filters): `in:docs`, `in:threads`, `in:all`, and `tag:x` (docs alone).
+The last one typed of each is the one.
+-}
+typed : String -> { kinds : Maybe Kinds, tag : Maybe String }
+typed q =
+    let
+        read word ( inQuote, found ) =
+            let
+                quotes =
+                    String.length (String.filter (\c -> c == '"') word)
+
+                closes =
+                    if modBy 2 quotes == 1 then
+                        not inQuote
+
+                    else
+                        inQuote
+
+                low =
+                    String.toLower word
+            in
+            if inQuote || quotes > 0 then
+                ( closes, found )
+
+            else if String.startsWith "tag:" low then
+                case tagOf (String.dropLeft 4 low) of
+                    Just t ->
+                        ( closes, { found | tag = Just t } )
+
+                    Nothing ->
+                        ( closes, found )
+
+            else
+                case low of
+                    "in:docs" ->
+                        ( closes, { found | kinds = Just Docs } )
+
+                    "in:doc" ->
+                        ( closes, { found | kinds = Just Docs } )
+
+                    "in:threads" ->
+                        ( closes, { found | kinds = Just Threads } )
+
+                    "in:thread" ->
+                        ( closes, { found | kinds = Just Threads } )
+
+                    "in:messages" ->
+                        ( closes, { found | kinds = Just Threads } )
+
+                    "in:all" ->
+                        ( closes, { found | kinds = Just All } )
+
+                    _ ->
+                        ( closes, found )
+    in
+    String.words q |> List.foldl read ( False, { kinds = Nothing, tag = Nothing } ) |> Tuple.second
+
+
+{-| The kinds the search is of: what the words say, else the Desk's own
+filter; docs alone with a tag (a thread has none).
+-}
+kindsOf : Address -> Kinds
+kindsOf a =
+    let
+        said =
+            typed a.q
+    in
+    if a.tag /= Nothing || said.tag /= Nothing then
+        Docs
+
+    else
+        Maybe.withDefault a.kinds said.kinds
 
 
 slugOf : String -> Maybe String

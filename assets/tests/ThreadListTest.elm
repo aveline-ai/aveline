@@ -193,13 +193,13 @@ suite =
                             ]
             ]
         , describe "on the page"
-            [ test "the head is the view's menu button and New thread; under it the way to the Search Desk, set to threads; no box, no switch" <|
+            [ test "the head is the view's menu button, the way to the Search Desk (a magnifier, set to threads) and New thread; no box, no switch" <|
                 \_ ->
                     html page
                         |> Expect.all
                             [ Query.find [ id "av-threads-view" ] >> Query.has [ text "Open threads", attribute (Html.Attributes.attribute "aria-expanded" "false"), attribute (Html.Attributes.attribute "aria-haspopup" "menu") ]
                             , Query.has [ id "av-new" ]
-                            , Query.find [ id "av-threads-search" ] >> Query.has [ tag "a", attribute (Html.Attributes.href "/workspace/search?in=threads"), text "Search threads and messages" ]
+                            , Query.find [ id "av-threads-search" ] >> Query.has [ tag "a", class "av-icon-btn", attribute (Html.Attributes.href "/workspace/search?in=threads"), attribute (Html.Attributes.attribute "aria-label" "Search threads and messages") ]
                             , Query.hasNot [ id "av-threads-q" ]
                             , Query.hasNot [ tag "input" ]
                             , Query.hasNot [ id "av-archived" ]

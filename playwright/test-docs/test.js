@@ -521,6 +521,23 @@ async function filters(browser, width) {
   check(await page.locator("#av-on").evaluate((e) => [e, ...e.querySelectorAll("*")].every((x) => x.scrollWidth <= x.clientWidth + 1 || getComputedStyle(x).overflowX !== "auto")), "and nothing there scrolls sideways");
   await shoot(page, `${tag}-13-filter-on-scrolled`);
 
+  // A search inside the filter: the Search Desk, opened from here, is
+  // within the tag (a chip there), and one tap takes the tag off.
+  await page.click("#av-docs-search");
+  await page.waitForSelector("#av-desk-tag");
+  check((await page.locator("#av-desk-tag").innerText()).trim() === "decision" && (await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true", "the Desk opened from a filtered list carries the tag, as a chip");
+  await page.fill("#av-desk-q", "tiles");
+  const deskFound = async () => Number(((await page.locator("#av-desk-count").innerText().catch(() => "")).match(/(\d+) results?/) || [])[1] || 0);
+  await until("the search inside the tag", async () => (await deskFound()) === 36);
+  check(/[?&]tag=decision/.test(page.url()), `a search inside the filter: the docs with the tag alone (${await page.locator("#av-desk-count").innerText()})`);
+  await page.click("#av-desk-tag");
+  await page.locator("#av-desk-tag").waitFor({ state: "detached" });
+  await until("every doc with the words", async () => (await deskFound()) > 36);
+  check(!/[?&]tag=/.test(page.url()), `the chip pressed takes the tag off the search (${await page.locator("#av-desk-count").innerText()})`);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-desk", { state: "detached" });
+  check((await chips()) === "decision", "back on Docs the list's own filter is as it was");
+
   // Clear takes the tag off.
   await page.click("#av-on-clear");
   await page.locator("#av-on").waitFor({ state: "detached" });

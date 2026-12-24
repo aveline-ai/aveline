@@ -25,6 +25,7 @@ module Workspace.DocsPane exposing
     , pinHeard
     , pinRefused
     , pressDecoder
+    , searchQuery
     , show
     , unsaved
     , update
@@ -70,6 +71,7 @@ import Process
 import Task
 import Ui.Person as Person
 import Ui.Pin as Pin
+import Url
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.DocsMenus as Menus exposing (Menu(..))
@@ -2287,6 +2289,37 @@ title model =
                 V.current model.views slug |> Maybe.map .name |> Maybe.withDefault "View"
 
 
+{-| The way to the Search Desk (docs/client.md, "The Search Desk"), set
+to the docs (All is one step from there): a magnifier in the head, the
+key in its tip. A tag the list is filtered by goes with it (the first,
+when there are several: the Desk searches within one tag), as a chip
+there that one tap takes off.
+-}
+searchDoor : Context -> Model -> Html Msg
+searchDoor ctx model =
+    Html.a
+        [ class "av-icon-btn av-search-door"
+        , id "av-docs-search"
+        , A.href (Route.toPath ctx.config.pageBase (Route.Search (searchQuery model.filter)))
+        , A.attribute "aria-label" "Search docs"
+        , A.attribute "data-tip" "Search docs ( / )"
+        ]
+        [ Icon.icon "magnifying-glass" Icon.S20 ]
+
+
+{-| The Desk's address for the docs, within the list's first tag when it
+is filtered.
+-}
+searchQuery : List String -> String
+searchQuery filter =
+    case filter of
+        tag :: _ ->
+            "in=docs&tag=" ++ Url.percentEncode tag
+
+        [] ->
+            "in=docs"
+
+
 newDoc : Context -> Html Msg
 newDoc ctx =
     Html.a [ class "av-btn-primary av-new", id "av-doc-new", A.attribute "aria-label" "New doc", A.href (Route.toPath ctx.config.pageBase (Route.Docs DocNew)) ]
@@ -2390,7 +2423,7 @@ columnView ctx model =
         ]
 
     else
-        [ Html.div [ class "av-col-head av-docs-head" ] [ named model, newDoc ctx ]
+        [ Html.div [ class "av-col-head av-docs-head" ] [ named model, searchDoor ctx model, newDoc ctx ]
         , docsTop ctx model
         , body " av-docs-log" (docsColumn ctx model)
         ]
@@ -2615,15 +2648,7 @@ docsTop ctx model =
     in
     Html.div [ class "av-docs-top" ]
         [ Html.div [ class "av-docs-bar" ]
-            -- Where the docs' search box was: the way to the Search Desk
-            -- (docs/client.md, "The Search Desk"), set to the docs; All is
-            -- one step from there.
-            [ Html.a [ class "av-search-door", id "av-docs-search", A.href (Route.toPath ctx.config.pageBase (Route.Search "in=docs")) ]
-                [ Icon.icon "magnifying-glass" Icon.S16
-                , Html.span [ class "av-search-door-words" ] [ Html.text "Search docs" ]
-                , Html.kbd [ class "av-desk-kbd", A.attribute "aria-hidden" "true" ] [ Html.text "/" ]
-                ]
-            , Menus.filterButton
+            [ Menus.filterButton
                 { on = List.length model.filter
                 , open = filterOpen
                 , press =

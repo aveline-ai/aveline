@@ -263,6 +263,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
                "maybe" => nil,
                "in" => "all",
                "state" => "all",
+               "tag" => nil,
                "from" => nil
              }
     end
@@ -536,6 +537,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
                "maybe" => nil,
                "in" => "all",
                "state" => "open",
+               "tag" => nil,
                "from" => nil
              }
     end
@@ -607,6 +609,36 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
           ] do
         assert search(owner, q).status in [200, 422], q
       end
+    end
+
+    test "tag: the docs that carry the tag, typed or as a parameter; no thread" do
+      owner = account("owner")
+      t = thread(token(), "walrus-notes")
+      say(owner, t, "the walrus")
+
+      agent_post("/doc-tags", %{"slug" => "runbook", "description" => "How to."}) |> ok!()
+
+      agent_post("/docs", %{
+        "title" => "Walrus care",
+        "body" => "Feed the walrus.",
+        "why" => "A start.",
+        "tags" => ["runbook"]
+      })
+      |> ok!()
+
+      doc("Zoo", "A walrus is here.")
+
+      assert length(found(owner, "walrus")["results"]) == 3
+
+      for conn <- [search(owner, "walrus tag:runbook"), person_get(owner, "/search?q=walrus&tag=runbook&in=threads")] do
+        answer = ok!(conn)
+        assert kinds(answer) == [{"doc", "walrus-care"}]
+        assert answer["read"]["tag"] == "runbook" and answer["read"]["in"] == "docs"
+        assert answer["counts"] == %{"docs" => 1, "threads" => 0}
+      end
+
+      assert found(owner, "walrus tag:nothing-has-it")["count"] == 0
+      assert found(owner, "walrus")["read"]["tag"] == nil
     end
 
     test "a minute of its own, not the thread list's" do

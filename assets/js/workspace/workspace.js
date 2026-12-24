@@ -506,7 +506,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       return "";
     }
   };
-  const stashOk = (key) => typeof key === "string" && /^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
+  const stashOk = (key) => typeof key === "string" && /^av-(form|review|searches)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key);
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
@@ -552,6 +552,59 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // does; the browser's own use of the key is stopped here, which Elm's
   // own key events cannot do.
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  // The Desk was asked for by a key: what had the focus then gets it back
+  // when the Desk goes and the page under it is still the same one
+  // (Escape: the composer, the editor); and until the Desk's box has the
+  // focus, the letters typed are kept for it, so a word typed in the same
+  // instant as the key is not lost.
+  let deskReturn = null;
+  let deskWaiting = null;
+  const deskBox = () => document.getElementById("av-desk-q");
+  const deskAsked = () => {
+    // Up already, or the photo viewer is over the page (the key is not
+    // the page's then): nothing to wait for.
+    if (document.getElementById("av-desk") || document.querySelector(".av-viewer")) return;
+    const el = document.activeElement;
+    deskReturn = el instanceof HTMLElement && el !== document.body && el.id ? { id: el.id, path: location.pathname } : null;
+    deskWaiting = { keys: "", until: Date.now() + 1500 };
+  };
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!deskWaiting) return;
+      if (Date.now() > deskWaiting.until || document.activeElement === deskBox()) return void (deskWaiting = null);
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || ["Escape", "Tab", "Shift"].includes(e.key)) return;
+      // Not the page's under the Desk either (Enter would send what is in
+      // the composer): a letter waits for the box, anything else is dropped.
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key.length === 1) deskWaiting.keys += e.key;
+    },
+    true,
+  );
+  // The letters that waited, typed into the box now that it has the focus
+  // (over the last search, which is selected there).
+  const deskTyped = (el) => {
+    const keys = deskWaiting?.keys;
+    deskWaiting = null;
+    if (!keys) return;
+    el.setRangeText(keys, el.selectionStart, el.selectionEnd, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  let deskUp = false;
+  new MutationObserver(() => {
+    const up = !!document.getElementById("av-desk");
+    if (up === deskUp) return;
+    deskUp = up;
+    if (up || !deskReturn) return;
+    const { id, path } = deskReturn;
+    deskReturn = null;
+    if (path !== location.pathname) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) document.getElementById(id)?.focus({ preventScroll: true });
+    });
+  }).observe(document.body, { childList: true, subtree: true });
   const typing = (el) => el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing || !document.getElementById("workspace")) return;
@@ -560,6 +613,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     const bare = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e.target);
     if (chord || (bare && e.key === "/")) {
       e.preventDefault();
+      deskAsked();
       send({ type: "key", payload: "search" });
     } else if (bare && !e.shiftKey && k === "j" && document.getElementById("av-find-result")) {
       e.preventDefault();
@@ -611,30 +665,60 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   const bring = (root, find, tries) => {
     const el = document.getElementById(root);
     const target = el && (find.message ? el.querySelector(`[data-msg-id="${find.message}"]`) : null);
-    if (!el || (find.message && !target)) {
+    const again = () => {
       if (tries > 0) setTimeout(() => finds.get(root) === find && bring(root, find, tries - 1), 50);
-      return;
-    }
+    };
+    if (!el || (find.message && !target)) return again();
     markAll();
     const box = el.getBoundingClientRect();
     if (target) {
       const r = target.getBoundingClientRect();
       el.scrollTop += r.top - box.top - Math.max(16, (box.height - r.height) / 2);
+      find.brought = true;
     } else if (find.first && find.first.startContainer.isConnected) {
       el.scrollTop += find.first.getBoundingClientRect().top - box.top - box.height / 4;
+      find.brought = true;
     } else {
-      el.scrollTop = 0;
+      // No mark yet (the text is still being read): from the top, once,
+      // and looked for again while it may still come.
+      if (!find.topped) el.scrollTop = 0;
+      find.topped = true;
+      again();
     }
   };
   app.ports.workspaceFind?.subscribe(({ root, words, message, n, row }) => {
     const before = finds.get(root);
-    const find = { words: new Set(words.flatMap((w) => w.toLowerCase().match(wordRe) || [])), message, n, first: null };
+    // The same asking again (the marks as the server has them, a page of
+    // messages more) only marks, once what it asked for was brought into
+    // view: one that was still waiting for its message to be drawn goes
+    // on waiting, for the same message.
+    const same = before && before.n === n && before.message === message;
+    const find = { words: new Set(words.flatMap((w) => w.toLowerCase().match(wordRe) || [])), message, n, first: null, brought: same && before.brought, topped: same && before.topped };
     if (find.words.size || message) finds.set(root, find);
     else finds.delete(root);
     markSoon();
     if (row) requestAnimationFrame(() => document.getElementById(row)?.scrollIntoView({ block: "nearest" }));
-    // A new asking alone moves the pane; the same one again only marks.
-    if (!before || before.n !== n) requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => finds.get(root) === find && bring(root, find, 60))));
+    if (!find.brought && finds.get(root) === find) requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => finds.get(root) === find && bring(root, find, 60))));
+  });
+
+  // The Search Desk's pane: scrolled by the keys while the caret stays in
+  // the box, and held where it is while older messages are drawn above
+  // (browsers do that themselves, `overflow-anchor`, but not Safari).
+  app.ports.workspaceDesk?.subscribe((how) => {
+    const el = document.getElementById("av-desk-pane");
+    if (!el) return;
+    if (how === "hold") {
+      const before = { height: el.scrollHeight, top: el.scrollTop };
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const now = document.getElementById("av-desk-pane");
+          if (now === el && Math.abs(now.scrollTop - before.top) < 2) now.scrollTop = before.top + (now.scrollHeight - before.height);
+        }),
+      );
+      return;
+    }
+    const by = { pageup: -0.85, pagedown: 0.85, halfup: -0.5, halfdown: 0.5 }[how];
+    if (by) el.scrollTop += by * el.clientHeight;
   });
 
   app.ports.workspaceFocus?.subscribe((id) => {
@@ -647,6 +731,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // The Search Desk's box: the last search is in it, selected, so the
       // next key starts a new one and an arrow keeps it.
       if (id === "av-desk-q" && el.value) el.select();
+      if (id === "av-desk-q") deskTyped(el);
       // A form's step: its chip all the way into the chips row's view.
       const chip = el.closest(".av-form")?.querySelector(".av-form-chip.is-on");
       if (chip) chip.scrollIntoView({ block: "nearest", inline: "nearest" });

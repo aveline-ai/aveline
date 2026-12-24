@@ -542,7 +542,18 @@ two Search buttons where the boxes were, and that the views' menu and
 the tag filter stay; an agent's search's banner, its door doubled in
 the page (`page.route`: the door is another pull request's), and an id
 that names nothing; the Search tab; then a phone's two steps at 390 and
-320, nothing wider than the screen, 16px inputs.
+320, nothing wider than the screen, 16px inputs. And what a review
+found: arrowing at a person's pace onto a long thread leaves the ringed
+message in view every time; new words under the same thread move the
+ring, the count and the address to their message, and Enter opens
+there; the pane reads on at its end and PageUp/PageDown scroll it from
+the box; letters typed with Cmd or Ctrl-K are not lost; Escape gives
+the composer its focus back; too many searches says to wait; a long
+paste is cut and said; `in:docs` presses the chip; a doc opens at its
+match with marks and the strip; the recent searches are kept over a
+reload, removed one by one and all; on a phone the browser's Back from
+the pane is the results, the title is whole and the buttons are 44px.
+`test-docs` holds the search inside a tag filter (the Desk's tag chip).
 
 A new smoke is a folder `playwright/test-<name>/test.js` that requires
 `../lib/browser` first, and a row in `playwright/lanes.txt`; if it should

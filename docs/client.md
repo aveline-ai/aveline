@@ -432,7 +432,7 @@ section's items and the **content** beside it.
   rule in the sheet (05-workspace, "The frame's heads"); neither says its
   own, so the two lines are one line across the page. A head is never
   taller than that: a title and its status line both sit inside it, and a
-  second row (Docs' Search button and filters, a thread's pinned line) goes under
+  second row (Docs' filters, a thread's pinned line) goes under
   the line. A content with no head (nothing picked, Team's history, a list
   still loading) gets a blank head from the frame, so the line crosses the
   page there too. Under 1024px, one pane at a time, there is no line to
@@ -457,9 +457,10 @@ On it:
 - **Docs** (`Workspace.DocsPane`, `Views`, `Found`, `Chart`, the lifted
   modules reshaped onto the frame): the rail's head is titled by what the
   list shows, All docs or a saved view, and the title is the views' menu;
-  beside it New doc. Under the line, outside the list's scroller, the
-  Search button (`#av-docs-search`, a link to `<base>/search?in=docs`:
-  the Search Desk set to docs; Docs has no search box of its own) and
+  beside it the magnifier (`#av-docs-search`, a link to
+  `<base>/search?in=docs`, with `&tag=` the list's first tag when it is
+  filtered: the Search Desk set to docs; Docs has no search box of its
+  own) and New doc. Under the line, outside the list's scroller,
   Filter, then what is on ("What filters the docs", below); the
   rows are the docs, the reader's pinned ones first ("Pins", below), then
   the orientation ("Agents read this first"). The content: the doc
@@ -837,7 +838,10 @@ One search for the workspace, in one place (the owner: "one good smooth
 central search with easy ways to get there and removing the search
 bar"). It searches docs, threads and every message (docs/api.md,
 "Searching everything"). The thread list's and Docs' own search boxes
-are gone; each has a Search button that opens the Desk set to its kind.
+are gone; each has a magnifier in its head, beside New thread and New
+doc, that opens the Desk set to its kind (`#av-threads-search`,
+`#av-docs-search`: an icon button with the key in its tip, so nothing
+there looks like a box to type in).
 
 **The modules.** Pure rules, each with tests (`tests/SearchDeskTest.elm`):
 `Search.Address` (the address), `Search.Select` (what is selected, the
@@ -849,16 +853,18 @@ what Enter opens.
 **The address** is the Desk's whole state, so a reload, Back, Forward
 and a link all work. Simple and stable; other pages build it by hand:
 
-    <base>/search?q=<words>&in=<all|threads|docs>&state=<open|archived>&from=<name>
-                 &thread=<id>&m=<message id>&doc=<slug>&exact=1&agent_search=<id>
+    <base>/search?q=<words>&in=<all|threads|docs>&state=<open|archived>&from=<name>&tag=<tag>
+                 &thread=<id>&m=<message id>&doc=<slug>&pane=1&exact=1&agent_search=<id>
 
 | parameter | means | left out |
 |---|---|---|
-| `q` | the words, percent-encoded (`+` is read as a space too); typed forms (`from:mara`, `in:docs`, `is:open`) may stand among them | no search: the last one is kept |
+| `q` | the words, percent-encoded (`+` is read as a space too); typed forms (`from:mara`, `in:docs`, `is:open`, `tag:runbook`) may stand among them | no search: the last one is kept |
 | `in` | `threads` (and their messages), `docs`, `all` | all |
 | `state` | `open` or `archived` threads | both |
 | `from` | whose messages: a username, `agent`, `deployer` | anyone's |
+| `tag` | one tag: the docs that carry it, and so docs alone (Docs' Search button sends the list's first tag) | any |
 | `thread` and `m`, or `doc` | the result selected, and in a thread the message | the first result |
+| `pane=1` | under 1024px: the result is being read (the second step) | the results |
 | `exact=1` | the words as typed, never their nearest | the server may read a mistyped word as its nearest |
 | `agent_search` | the id of an agent's search this was opened from (below) | none |
 
@@ -867,9 +873,19 @@ ignored, a value it does not know is the default, `q` is cut at 200
 characters. `Address.toQuery` writes them in the order above and leaves
 out every default, so one search has one address. `<base>/search` alone
 opens the Desk with the last search of this page's life, or empty; with
-`in=` and no words it keeps the last words and sets the kind (the two
-Search buttons). What is typed and selected **rewrites** the Desk's one
-history entry (`Nav.replaceUrl`): Back never walks through each search.
+`in=` (and `tag=`) and no words it keeps the last words and sets the
+kind and the tag (the two Search buttons). What is typed and selected
+**rewrites** the Desk's one history entry (`Nav.replaceUrl`): Back
+never walks through each search. One thing adds an entry: under 1024px,
+a result tapped (the second step, `pane=1`), so the browser's Back is
+the results again and not out of the Desk.
+
+**What the words say** (`Address.typed`, `Address.kindsOf`): a form
+among the words wins over the Desk's own filter, as it does at the
+server, so `in:docs` typed presses the Docs chip; a chip pressed takes
+the form out of the words. `tag:x` (or the `tag` parameter, which is a
+chip, `#av-desk-tag`, that one tap takes off) searches the docs that
+carry the tag, docs alone.
 
 **Ways there.** The top bar's Search tab (`#nav-search`; under 1024px a
 magnifier in the slim bar, `#slim-search`); `/` from any page when
@@ -886,7 +902,9 @@ one order, a thread with its best two messages and how many more), the
 pane right (`#av-desk-pane`): for a thread the conversation around the
 message that matched, drawn by the thread's own rows, ringed, the words
 marked, "i of n" and arrows through the thread's matches; for a doc the
-doc itself, at its first marked word. All, Threads, Docs
+doc itself, at its first marked word. The pane pages: scrolled near
+its top it reads the page before (`before=`, what is on screen held
+where it is), near its end the page after (`after=`). All, Threads, Docs
 (`#av-desk-in-*`, with the counts), Open or Archived (`#av-desk-state`),
 whose messages (`#av-desk-from`). The marks are the browser's own
 highlights over the text (`::highlight(av-found)`, port
@@ -894,18 +912,30 @@ highlights over the text (`::highlight(av-found)`, port
 them; a browser without them shows the ring and no marks.
 
 **The keys** (on the Desk's root, `Select.key`): Up and Down through
-the results, always, the pane following; Left and Right through the
-matches of the thread selected (in the box only once the results have
-been moved through, or Right with the caret after the last letter:
-while typing they are the caret's); Enter opens the thread at that
-message, or the doc; Escape goes back. A menu keeps its own arrows.
+the results, always, the pane following (Down on the last row reads
+the next results and goes on into them); Left and Right through the
+matches of the thread selected, except in the box, where they are the
+caret's so a typo is fixed with the arrows: there Right steps only with
+the caret after the last letter, and once a step was taken both step
+until something else is pressed; PageUp and PageDown scroll the pane a
+screen, Alt-Up and Alt-Down half of one, the caret staying in the box;
+Enter opens the thread at that message, or the doc; Escape goes back. A
+menu keeps its own arrows. Letters typed in the same instant as `/` or
+Cmd/Ctrl-K, before the box has the focus, wait for it (`workspace.js`)
+and are typed into it: none is lost and none lands in the page under.
+With the photo viewer up the keys are not the page's.
 
 **Enter** opens the thread for real at that message (`?around=`, then
 earlier pages until the message is there), with a strip above it
 (`#av-find`): back to the search, the words, "i of n in this thread"
 with arrows, "Result i of n", `J` for the next result, and a close. The
 strip is this page's memory, not the thread's address: a reload shows
-the thread without it.
+the thread without it. A doc opens the same way: at its first marked
+word, its words marked, with the strip (back to the search, the words,
+"Result i of n", `J`). The message found is ringed whatever it is drawn
+as (a bubble, a card, a handover, the archive card, a quiet line), and a
+form that is answered or withdrawn says under it what it asked, since
+the words found are in its questions.
 
 **Escape** (`Back.escape`) goes back to exactly where the reader was.
 The Desk is drawn over the page (`Ui.TwoPane`'s `covered`), which stays
@@ -914,7 +944,10 @@ an edit not saved. While it is covered the page counts as not looked
 at, so a message that arrives is unread when the reader comes back.
 Opened in this visit, Escape is the browser's Back; opened cold (a
 link, a reload), it goes to the thread of the agent's search it was
-opened from, else to Chat.
+opened from, else to Chat. When a key opened the Desk, what had the
+focus then (the composer, the editor) has it again once the Desk is
+gone and the page is the same one. Inside the Desk the focus goes back
+to the box after Try again and More results.
 
 **Smooth.** Typing is searched once it rests 160 ms, each search
 numbered: an answer to a search that is no longer the newest is
@@ -922,11 +955,27 @@ dropped. The rows shown stay until the next arrive (dimmed after 1.5 s
 with "Still searching", and with "Try again" when the server was not
 reached), and the pane keeps what it shows until what is selected next
 is read. The selection survives new results when its row is still
-among them (`Select.keep`), else it is the first. A key pressed while
+among them (`Select.keep`), else it is the first. Its message survives
+only while the words are the same (a filter, more results, the search
+again): with other words it is the row's first message for those words,
+and once the thread's matches arrive it is one of them
+(`Select.settle`), so the ring, "i of n", the address and what Enter
+opens always agree. A result the address names that is not among the
+first twenty (a reload on a row further down) is kept and looked for in
+the results after, five pages at most. The script brings the ringed
+message into the pane's view once per asking, and an asking repeated
+before its message was drawn goes on waiting for it (`workspaceFind`). A key pressed while
 the rows are not the search's own waits (`Select.queue`, eight at most)
 and runs on the rows that arrive, so fast keys never act on a stale
 row. Under 1024px it is two steps: the results, then (a result tapped)
-the pane with a way back; nothing is wider than 320px.
+the pane with a way back; nothing is wider than 320px, the pane's title
+is whole (two lines at most, the stepper under it below 480px), and
+what a finger presses is 44px.
+
+**The empty Desk** lists the recent searches (the last eight, each
+once, newest first; kept on the device in `localStorage` under
+`av-searches-<slug>-0`; each with a button that removes it, and Clear
+all), then the threads to jump back into.
 
 **Live.** The Desk does not listen: a message that arrives and matches
 the open search does not appear by itself. The next search (a key, a
@@ -941,7 +990,12 @@ hold every word, "Did you mean X?" (`#av-desk-suggest`). A name nobody
 has, and nothing at all (with ways on: the other kinds, a new thread, a
 new doc). A thread whose messages hold only some of the words says so
 ("+N more with some of the words"). Past the first twenty, "More
-results" (`#av-desk-more`) reads the next (`offset`).
+results" (`#av-desk-more`) reads the next (`offset`). Too many
+searches in a minute says to wait (`#av-desk-limited`), not that the
+search could not be reached; another refusal is said in the server's
+words; a paste over 200 characters is cut there and says so
+(`#av-desk-cut`). The count is one short line ("6 results · 15
+messages").
 
 **An agent's search** ("An agent's searches": a line in a thread links
 here as `<base>/search?q=<words>&in=<threads|docs>&agent_search=<id>`).
@@ -1442,8 +1496,8 @@ consistency"). `Workspace.ThreadList` holds the rules and the rows;
   brought back leaves Archived; a record rewritten has them read again
   (the lobby's `archived`). The open thread's own record, when the
   thread is on the page, wins over the list's copy.
-- **No search box.** The list is not searched here: beside the title a
-  small Search button (`#av-threads-search`, a link to
+- **No search box.** The list is not searched here: in the head, beside
+  New thread, a magnifier (`#av-threads-search`, a link to
   `<base>/search?in=threads`) opens the Search Desk set to threads and
   their messages ("The Search Desk"). The server's `GET threads?q=`
   stays for agents and the CLI; the page no longer asks it.
@@ -1589,7 +1643,8 @@ sent again.
 | `photoIn : (Value -> msg) -> Sub msg` | a file chosen, opened, refused, cut | `Photo` |
 | `zoneSeen : (Value -> msg) -> Sub msg` | the tab is looked at: this browser's time zone, and when | `Zone` |
 | `workspaceNews : (List String -> msg) -> Sub msg` | the workspaces to look again at (none: all; it began to listen) | `News.Live` |
-| `workspaceFind : { root, words, message, n, row } -> Cmd msg` | mark a search's words in a pane (`root`: its element's id) and bring a message into view, once for each `n` | `Workspace.Page` (the Search Desk, and a thread opened from it) |
+| `workspaceFind : { root, words, message, n, row } -> Cmd msg` | mark a search's words in a pane (`root`: its element's id) and bring a message (else the first mark) into view, once for each `n`: an asking repeated before that was done goes on waiting | `Workspace.Page` (the Search Desk, and a thread or a doc opened from it) |
+| `workspaceDesk : String -> Cmd msg` | the Search Desk's pane: `pageup`, `pagedown`, `halfup`, `halfdown` scroll it; `hold` keeps what is on its screen where it is while older messages are drawn above | `Workspace.Page` (the Search Desk) |
 | `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 
 `app.js` installs them: `installPhoto(app)`, and `installWorkspace(app, csrf, { Socket })`, with

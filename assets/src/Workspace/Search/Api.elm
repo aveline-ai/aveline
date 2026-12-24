@@ -208,6 +208,13 @@ searchUrl apiBase a =
                 Nothing ->
                     ""
            )
+        ++ (case a.tag of
+                Just tag ->
+                    "&tag=" ++ Url.percentEncode tag
+
+                Nothing ->
+                    ""
+           )
         ++ (if a.exact then
                 "&exact=1"
 
