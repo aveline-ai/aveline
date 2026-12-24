@@ -1,0 +1,80 @@
+defmodule Aveline.SearchHintTest do
+  use ExUnit.Case, async: true
+
+  alias Aveline.Search.Hint
+
+  describe "text/2" do
+    test "a good answer has no hint, wherever it searched" do
+      for place <- [:threads, :docs, :questions], which <- [:open, :archived, :all] do
+        assert Hint.text(place, %{matched: "all", found: 3, which: which}) == nil
+      end
+
+      assert Hint.text(:docs, %{matched: "all", found: 1}) == nil
+    end
+
+    test "results that hold only some of the words are leads" do
+      for place <- [:threads, :docs, :questions] do
+        hint = Hint.text(place, %{matched: "any", found: 2, which: :all})
+        assert hint =~ "hold only some"
+        assert hint =~ "leads"
+        assert hint =~ "the words the doc or the code would use"
+      end
+    end
+
+    test "the nearest words are leads too" do
+      hint = Hint.text(:docs, %{matched: "near", found: 1})
+      assert hint =~ "nearest words"
+      assert hint =~ "leads"
+    end
+
+    test "nothing found says to try other words, whatever matched says" do
+      for matched <- ["all", "any", "near"], place <- [:docs, :questions] do
+        hint = Hint.text(place, %{matched: matched, found: 0})
+        assert hint =~ "Nothing matched."
+        assert hint =~ "the words the doc or the code would use"
+        refute hint =~ "archived"
+      end
+    end
+
+    test "nothing in the open threads says the archived ones were not searched" do
+      hint = Hint.text(:threads, %{matched: "all", found: 0, which: :open})
+      assert hint =~ "archived threads were not searched"
+      assert hint =~ "--all"
+      assert hint =~ "the words the doc or the code would use"
+    end
+
+    test "nothing in all the threads, or in the archived, says nothing of --all" do
+      for which <- [:all, :archived] do
+        hint = Hint.text(:threads, %{matched: "all", found: 0, which: which})
+        assert hint =~ "Nothing matched."
+        refute hint =~ "--all"
+      end
+    end
+
+    test "open threads that hold some of the words: leads, and nothing of --all" do
+      hint = Hint.text(:threads, %{matched: "any", found: 1, which: :open})
+      assert hint =~ "leads"
+      refute hint =~ "--all"
+    end
+
+    test "a hint is one line, short, and plain words" do
+      for place <- [:threads, :docs, :questions],
+          matched <- ["all", "any", "near"],
+          found <- [0, 2],
+          which <- [:open, :archived, :all],
+          hint = Hint.text(place, %{matched: matched, found: found, which: which}) do
+        assert String.length(hint) <= 240
+        refute hint =~ "\n"
+        refute hint =~ ~r/[<>{}]/
+      end
+    end
+  end
+
+  describe "field/2" do
+    test "a field when there is a hint, nothing when there is none" do
+      assert [{"hint", hint}] = Hint.field(:questions, %{matched: "any", found: 1})
+      assert is_binary(hint)
+      assert Hint.field(:questions, %{matched: "all", found: 1}) == []
+    end
+  end
+end

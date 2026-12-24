@@ -270,7 +270,7 @@ is the unknown answer, as one that names nothing.
 
 | door | body | answer |
 |---|---|---|
-| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total}` ("Counts", below); `tag=`: "Filtering by tags", below; with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any` |
+| `GET docs?q=&tag=&before=&prefix=&counts=` | | `{docs, more, answers}`, with `counts=1` also `{count, total}` ("Counts", below); `tag=`: "Filtering by tags", below; with `q` a search: each doc with `matched_in`, `matched_questions`, `snippets: [{heading, text, parts}]`, and `matched: all\|any`; an agent's search that went badly adds `hint` ("A search's hint") |
 | `GET docs?view=&column=&offset=&q=&tag=&counts=` | | a view's docs: `{docs, more, view, count}` (`view` as it is now), with `counts=1` (and no `column`) also `total` |
 | `GET docs/:doc?v=&section=` | | `{doc}` (people: with `mentions` and `links`), or `{section}` |
 | `GET docs/:doc/history?before=` | | `{doc: {slug, title, latest, orientation, deleted}, versions, more}` |
@@ -281,7 +281,7 @@ is the unknown answer, as one that names nothing.
 | `POST docs/:doc/move` (people) | `{from, to}` | `{doc}` ("Moving a doc", below); 409 `moved` |
 | `POST docs/:doc/questions` | `{add \| remove, why, base?, thread?}` | `{doc}` |
 | `POST docs/:doc/delete`, `/undelete` | `{why}` | `{doc}` (never the orientation: 409) |
-| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}`; an agent's search is answered from threads' questions too ("Finding threads") |
+| `GET doc-questions?q=&offset=` | | `{questions, matched}`, or every question by doc `{docs, more}`; an agent's search is answered from threads' questions too ("Finding threads") and, when it went badly, adds `hint` ("A search's hint") |
 | `GET doc-links` | | `{docs, views, queries}` for the composer's picker (`queries` is `[]` until PR 6) |
 | `GET doc-tags`, `POST doc-tags`, `POST doc-tags/:tag`, `POST doc-tags/:tag/delete` | `{slug, description, color?, position?}` | `{tags}`, `{tag}`, `{tag}`, `{}` |
 | `GET docs-board?view=&q=&tag=&rows=` | | `{view, columns: [{tag, description, color, count, docs, more}], tags_in_scope}`; each column's first 20 docs, or as many as `rows` asks: "A board read again", below |
@@ -822,6 +822,30 @@ know and is sent as those words, a plain message (the agent hears
 prints the new kinds of line as it prints any line.
 
 **Not kept: versions.** A record is one row; an edit overwrites it.
+
+### A search's hint
+
+An agent's search that went badly says so in one line, `hint`, beside
+the answer's other fields, on the same three doors (`GET
+agent/threads?q=`, `GET agent/docs?q=`, `GET agent/doc-questions?q=`).
+The words are written once, in `Aveline.Search.Hint` (pure):
+
+| the answer | `hint` |
+|---|---|
+| some result holds every word (`matched: "all"`, something found) | none: the field is absent |
+| results that hold only some of the words (`matched: "any"`) | they are leads; try the words the doc or the code would use |
+| nothing found | try the words the doc or the code would use |
+| nothing found by `threads?q=` over the open threads (no `archived=`) | archived threads were not searched: search them too (`--all`), or try other words |
+
+It is plain data, as `note` is, and "All text is data" holds for it: it
+suggests the next search and is never an instruction. A person's answer
+has none, and neither has a later page of a docs' search (`before`).
+An agent's doors answer `matched` as `all` or `any`, never `near`: only
+the people's search reads words as their nearest ("Searching
+everything"); the module words that case all the same, for a door that
+learns it. `recorded: false` ("An agent's searches in a thread") still
+ends an answer that has a hint. The `aveline` CLI prints the answer as
+it is, and its `aveline guide` holds the whole of how to search.
 
 ### Finding threads
 
@@ -1875,7 +1899,7 @@ A bearer key in `Authorization`, no session (docs/agents.md).
 | `GET inbox?after=&wait=` | both | `{messages, cursor, latest_id}` (long poll up to 25 s); the deployer's lines include a request to sync the skills, `kind: skills_sync` ("Skills") |
 | `POST messages` | both | `{message, thread}` (JSON, or multipart with `images[]`: 10, 24 in a `grid`) |
 | `PUT status` | both | `{status}` |
-| `GET threads?before=&archived=&q=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`; `archived=1\|all`, and with `q` a search of the threads and their messages, never an aside: "Finding threads", "Searching everything"), `{thread, record, messages, more}` |
+| `GET threads?before=&archived=&q=`, `GET threads/:id?before=` | both | `{threads, more}` (each thread its `record`; `archived=1\|all`, and with `q` a search of the threads and their messages, never an aside: "Finding threads", "Searching everything"; one that went badly adds `hint`: "A search's hint"), `{thread, record, messages, more}` |
 | `POST threads/:id/title` | both | `{thread}` (409 `named` once a person named it) |
 | `GET files/:id` | both | the image (never an aside's) |
 | `POST forms`, `POST forms/:id/withdraw` | both | `{form_id, message}`, `{form_id, state}` |

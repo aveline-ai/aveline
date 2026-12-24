@@ -62,6 +62,13 @@ defmodule Aveline.Docs do
   defp note({:agent, _}), do: [{"note", Docs.note()}]
   defp note(_), do: []
 
+  # An agent's search that went badly says so in one line
+  # (`Aveline.Search.Hint`); a later page of one says nothing.
+  defp hint({:agent, _}, place, matched, found, nil),
+    do: Aveline.Search.Hint.field(place, %{matched: matched, found: found})
+
+  defp hint(_who, _place, _matched, _found, _cursor), do: []
+
   # A write's limits: a person's minute of acts before it; every writer's
   # day of doc versions inside the write (`cap/1`, counted in Postgres).
   defp may_write({:person, user_id, _}), do: acting(user_id)
@@ -145,7 +152,9 @@ defmodule Aveline.Docs do
              {"more", nil},
              {"answers", Json.answers(results)},
              {"matched", matched}
-           ] ++ pinned_docs(scope, who, list.cursor == nil) ++ Json.counts(tally)
+           ] ++
+           hint(who, :docs, matched, count, list.cursor) ++
+           pinned_docs(scope, who, list.cursor == nil) ++ Json.counts(tally)
        )}
     end
   end
@@ -264,7 +273,12 @@ defmodule Aveline.Docs do
 
     with {:ok, docs} <- searched(Search.questions(scope, q, prefix)),
          {:ok, %{matched: matched, questions: qs}} <- with_threads(scope, who, q, prefix, docs) do
-      {:ok, ok(note(who) ++ [{"questions", Enum.map(qs, &Json.question/1)}, {"matched", matched}])}
+      {:ok,
+       ok(
+         note(who) ++
+           [{"questions", Enum.map(qs, &Json.question/1)}, {"matched", matched}] ++
+           hint(who, :questions, matched, length(qs), nil)
+       )}
     end
   end
 
