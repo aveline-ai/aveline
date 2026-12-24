@@ -58,3 +58,14 @@ key, its configuration in a temporary directory:
 - `aveline threads` lists open threads only, so an archived thread's
   record is read with `aveline thread ID` until the list can ask for
   archived ones.
+
+## Changed 2026-12-23
+
+- Points to `aveline guide` (aveline-ai/cli, pull request 18) for how a
+  record is found again and for writing it for the next searcher, and
+  says the limit: an agent cannot change an archived thread's summary
+  or questions (`aveline archive` on an archived thread is refused,
+  exit 5, as the run above found; no other agent door writes a record).
+  `aveline guide` is in the CLI only once that pull request is merged.
+- The last line of "Not verified" is out of date: `aveline threads
+  --archived` and `--all` list archived threads.

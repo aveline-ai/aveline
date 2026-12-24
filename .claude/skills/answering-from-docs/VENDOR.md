@@ -83,3 +83,23 @@ Corrected from these runs: `aveline tag add` takes a slug and
 - The search order (questions, then docs, the asker's words, then the
   doc's), "close the loop" and "keep it tidy" are the Workshop's
   practice. `docs/agents.md` does not require them.
+
+## Changed 2026-12-23: how to search moved to the CLI's guide
+
+The search order, judging from snippets, trying twice, `--thread` and
+"close the loop" were this skill's own text. They now live once, in
+`aveline guide` (aveline-ai/cli, pull request 18, branch `v2-guide`), so
+that a person with several workspaces need not copy a skill into each;
+this skill points to it and to `docs/agents.md`, "Search first". Kept
+here: how to read a `kind: "thread"` hit, and opening the whole doc
+before relying on it. Added: an agent cannot change an archived
+thread's summary or questions (no agent door edits a record:
+`lib/aveline_web/router.ex`; `docs/agents.md`, "The archive card").
+
+Run against this branch on a local port with the CLI built from that
+branch: `aveline guide`, `aveline guide search` and `aveline guide
+tend` print plain text; `questions --q`, `docs --q` and `threads --q`
+answer the fields `docs/agents.md`, "Search first", names.
+
+Not verified: `aveline guide` is in the CLI only once that pull request
+is merged; until then the installed CLI has no such command.

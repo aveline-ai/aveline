@@ -549,8 +549,10 @@ defmodule Aveline.Chat.AgentDoors do
   `GET threads?q=&archived=`: the threads a search finds among those
   (none said: the open ones), best first, twenty at most, in one page:
   `{threads, more: null, matched, count, in}`, each with what matched
-  (`Wire.found_json/2`). Over titles, summaries and questions, never a
-  message's words; only threads the agent may read. Bounded as the docs
+  (`Wire.found_json/2`, `Aveline.Search.thread_json/3`), and a `hint`
+  when the search went badly (`Aveline.Search.Hint`). Over titles,
+  summaries, questions and the messages an agent reads (never an
+  aside); only threads the agent may read. Bounded as the docs
   search is (429 `search_limited`, `search_slow`, `search_busy`).
   """
   @spec threads_json(Scope.t(), Agent.t(), map(), integer()) :: answer()
@@ -615,18 +617,20 @@ defmodule Aveline.Chat.AgentDoors do
              end)
            ) do
       {:ok,
-       ok([
-         {"threads",
-          Enum.map(result.found, fn thread ->
-            Aveline.Search.thread_json(thread, :agent, fn row, record ->
-              Wire.listed_json(row, now_ms, false, card_facts: deployer?, record: record)
-            end)
-          end)},
-         {"more", nil},
-         {"matched", result.matched},
-         {"count", result.count},
-         {"in", Atom.to_string(asked.which)}
-       ])}
+       ok(
+         [
+           {"threads",
+            Enum.map(result.found, fn thread ->
+              Aveline.Search.thread_json(thread, :agent, fn row, record ->
+                Wire.listed_json(row, now_ms, false, card_facts: deployer?, record: record)
+              end)
+            end)},
+           {"more", nil},
+           {"matched", result.matched},
+           {"count", result.count},
+           {"in", Atom.to_string(asked.which)}
+         ] ++ Aveline.Search.Hint.field(:threads, %{matched: result.matched, found: result.count, which: asked.which})
+       )}
     end
   end
 
