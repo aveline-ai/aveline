@@ -1046,7 +1046,8 @@ async function main() {
     // Its own page from an old address: no strip over a skill that is not there.
     await page.goto(`${base}/w/${w.slug}/skills/mooring-lines?found=${encodeURIComponent("q=kelp&skill=mooring-lines")}`);
     await page.waitForSelector("#av-skill-missing");
-    await page.waitForTimeout(400); // lint-ok: the strip's results would have arrived by now; its absence is what is checked
+    // lint-ok: the strip's results would have arrived by now; its absence is what is checked
+    await page.waitForTimeout(400);
     check((await page.locator("#av-find").count()) === 0, "a removed skill's page says it is not there, with no strip of results over it");
     // A found that cannot be read is the plain page.
     const plain = await page.goto(`${base}/w/${w.slug}/skills/tide-tables?found=%00%ff`);
