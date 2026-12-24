@@ -303,7 +303,8 @@
 .av-find.is-doc .av-find-result { display: inline-flex; flex: none; }
 .av-find.is-doc .av-find-result > .av-find-quiet { display: inline; }
 @media (max-width: 720px) { .av-find.is-doc .av-desk-kbd { display: none; } }
-@media (max-width: 420px) { .av-find.is-doc .av-find-in { gap: 6px; padding: 0 6px; } }
+/* (At 320 the words would be cut to a letter: they are marked in the doc.) */
+@media (max-width: 420px) { .av-find.is-doc .av-find-in { gap: 6px; padding: 0 6px; } .av-find.is-doc .av-find-q { display: none; } }
 /* Under 360px the list's head has no room for its own magnifier beside
    the view's name: the slim bar's is right above it. */
 @media (max-width: 359.98px) { .av-search-door { display: none; } }

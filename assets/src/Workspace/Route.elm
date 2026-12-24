@@ -130,7 +130,9 @@ strip above it is the address's, so a reload keeps it (docs/client.md,
 -}
 found : Url -> Maybe String
 found url =
-    url.query |> Maybe.andThen (param "found") |> Maybe.andThen Url.percentDecode
+    url.query
+        |> Maybe.andThen (param "found")
+        |> Maybe.andThen Url.percentDecode
         |> Maybe.andThen
             (\q ->
                 if q == "" then
