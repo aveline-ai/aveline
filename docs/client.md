@@ -962,7 +962,11 @@ and once the thread's matches arrive it is one of them
 (`Select.settle`), so the ring, "i of n", the address and what Enter
 opens always agree. A result the address names that is not among the
 first twenty (a reload on a row further down) is kept and looked for in
-the results after, five pages at most. The script brings the ringed
+the results after, five pages at most. What the pane already shows and was brought to is
+not brought again (matches arriving, a filter, a page more): a reader
+who scrolled away stays there. A Desk that is not up never writes the
+address, so an answer that arrives after Escape does not bring it back.
+The script brings the ringed
 message into the pane's view once per asking, and an asking repeated
 before its message was drawn goes on waiting for it (`workspaceFind`). A key pressed while
 the rows are not the search's own waits (`Select.queue`, eight at most)

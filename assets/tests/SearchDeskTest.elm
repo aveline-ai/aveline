@@ -1320,6 +1320,35 @@ suite =
 
                         -- The middle of the pane asks nothing; nor the end of a thread whose last message is here.
                         , \_ -> paned |> step (PaneAt { top = 1500, height = 4000, view = 600 }) |> .paneMore |> Expect.equal Nothing
+
+                        -- An answer that arrives after Escape does not write the address:
+                        -- the Desk is not brought back.
+                        , \_ ->
+                            let
+                                typing =
+                                    asked
+
+                                left =
+                                    Desk.leave ctx typing |> Tuple.first
+                            in
+                            ( out (Got left.seq (Ok three)) left, out (Got typing.seq (Ok three)) typing /= Desk.None )
+                                |> Expect.equal ( Desk.None, True )
+
+                        -- What the pane shows and was brought to is not brought again (the
+                        -- asking keeps its number): the thread's matches arriving, or a
+                        -- page more, never take a reader who scrolled away back to the
+                        -- message. Another message is another asking.
+                        , \_ ->
+                            paned
+                                |> step (GotMatches 7 (Address.searchKey paned.address) (Ok { ids = [ 70, 71 ], words = [ "crop" ] }))
+                                |> (\m -> ( m.finds == paned.finds, m.address.message ))
+                                |> Expect.equal ( True, Just 71 )
+                        , \_ ->
+                            paned
+                                |> step (GotMatches 7 (Address.searchKey paned.address) (Ok { ids = [ 70, 71 ], words = [ "crop" ] }))
+                                |> step (StepMatch -1)
+                                |> (\m -> ( m.finds > paned.finds, m.address.message ))
+                                |> Expect.equal ( True, Just 70 )
                         , \_ ->
                             shown
                                 |> step (GotThread ( Thread 7, Just 71 ) (Ok (opened (thread 7 "thread-7") [ message 1 7 "the crop box" ])))

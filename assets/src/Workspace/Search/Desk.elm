@@ -126,6 +126,7 @@ type alias Model =
     , paneFailed : Bool
     , matches : Maybe { thread : Int, key : String, matches : Api.Matches }
     , finds : Int
+    , brought : Maybe ( Pick, Maybe Int )
     , banner : Banner
     , recent : List String
 
@@ -217,6 +218,7 @@ init =
     , paneFailed = False
     , matches = Nothing
     , finds = 0
+    , brought = Nothing
     , banner = NoBanner
     , recent = []
     , pushed = False
@@ -514,7 +516,9 @@ said ( model, cmd ) =
         query =
             Address.toQuery model.address
     in
-    if query == model.wrote then
+    if query == model.wrote || not model.on then
+        -- A Desk that is not up says nothing of the address: an answer that
+        -- arrives after Escape must not bring the Desk back.
         ( model, cmd, None )
 
     else
@@ -543,10 +547,20 @@ load ctx model =
             Maybe.map (\p -> ( p, model.address.message )) model.address.pick
 
         counted =
-            { model | finds = model.finds + 1, paneFailed = False }
+            { model | finds = model.finds + 1, brought = want, paneFailed = False }
+
+        -- What the pane already shows and was brought to is only marked
+        -- again (the same asking): a reader who has scrolled away from the
+        -- message, or read on past the page, is not taken back to it.
+        again =
+            if model.brought == want then
+                { model | paneFailed = False }
+
+            else
+                counted
 
         shown =
-            ( { counted | paneAsked = Nothing }, findCmd ctx counted )
+            ( { again | paneAsked = Nothing }, findCmd ctx again )
     in
     case ( want, model.pane ) of
         ( Nothing, _ ) ->

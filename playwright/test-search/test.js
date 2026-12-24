@@ -352,6 +352,15 @@ async function main() {
     // scroll it while the cursor stays in the box.
     const drawn = () => page.evaluate(() => document.querySelectorAll("#av-desk-pane [data-msg-id]").length);
     const top = () => page.evaluate(() => document.getElementById("av-desk-pane").scrollTop);
+    // The pane has come to rest on the message (it is brought there a few
+    // frames after it is drawn) before it is scrolled by hand.
+    let rest = [-1, -2];
+    await until("the pane at rest", async () => {
+      rest = [rest[1], await top()];
+      await new Promise((r) => setTimeout(r, 150));
+      return rest[0] === rest[1];
+    });
+    await page.waitForTimeout(300);
     const had = await drawn();
     await page.evaluate(() => {
       const el = document.getElementById("av-desk-pane");
@@ -362,7 +371,9 @@ async function main() {
     await page.focus("#av-desk-q");
     const from0 = await top();
     await page.keyboard.press("PageUp");
-    await until("the pane scrolled up", async () => (await top()) < from0);
+    await until(`the pane scrolled up (from ${from0})`, async () => (await top()) < from0).catch(async (e) => {
+      throw new Error(`${e.message}; now ${await top()}, ${await drawn()} drawn, ${JSON.stringify(await desk(page))}`);
+    });
     const from1 = await top();
     await page.keyboard.press("PageDown");
     await until("the pane scrolled down", async () => (await top()) > from1);
@@ -521,8 +532,10 @@ async function main() {
     await page.waitForSelector("#av-desk-banner");
     await until("the cursor in the box", async () => (await desk(page)).focus === "av-desk-q");
     await page.keyboard.press("Escape");
+    await page.waitForSelector("#av-desk", { state: "detached" });
+    await until("the search's thread", async () => new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`);
     await page.waitForSelector("#av-log");
-    check(new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`, "opened cold from a link, Escape goes to the search's thread");
+    check(true, "opened cold from a link, Escape goes to the search's thread");
     // A second search folds the line: open, the fold is two stops, its rows
     // reached by the arrows, and Enter opens the row focused.
     await fetch(`${base}/api/workspaces/${w.slug}/agent/docs?q=picture&thread_id=${logo}`, { headers: { authorization: `Bearer ${key}` } });
