@@ -462,7 +462,8 @@ async function main() {
     check((await page.locator("#av-filter").count()) === 1, "the tag filter is still there");
     await page.click("#av-docs-search");
     await page.waitForSelector("#av-desk");
-    check((await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true" && (await desk(page)).focus === "av-desk-q", "it opens the Desk set to docs, the cursor in the box");
+    await until("the cursor in the box", async () => (await desk(page)).focus === "av-desk-q");
+    check((await page.getAttribute("#av-desk-in-docs", "aria-pressed")) === "true", "it opens the Desk set to docs, the cursor in the box");
     await page.keyboard.type("crop");
     await until("the docs with it", async () => (await desk(page)).rows.join() === `av-desk-r-d-${doc}`);
     await page.click("#av-desk-in-all");
@@ -518,6 +519,7 @@ async function main() {
     // Opened cold from the link: Escape goes to the search's thread.
     await page.goto(new URL(href, base).toString());
     await page.waitForSelector("#av-desk-banner");
+    await until("the cursor in the box", async () => (await desk(page)).focus === "av-desk-q");
     await page.keyboard.press("Escape");
     await page.waitForSelector("#av-log");
     check(new URL(page.url()).pathname === `/w/${w.slug}/t/${logo}`, "opened cold from a link, Escape goes to the search's thread");
