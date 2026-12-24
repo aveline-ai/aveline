@@ -475,7 +475,8 @@ back; its words), the words to mark in the doc, and the Desk's results
 in their order (for "next result").
 -}
 type alias DocFinding =
-    { slug : String
+    { -- the doc or the skill read
+      pick : Address.Pick
     , back : String
     , q : String
     , words : List String
@@ -854,16 +855,16 @@ open at model =
                     else
                         ( withDocs, Cmd.none )
 
-                -- A doc opened from the Desk keeps its marks and its strip
-                -- while it is the doc read.
+                -- A doc or a skill opened from the Desk keeps its marks
+                -- and its strip while it is the one read.
                 ( docFound, docFindCmd ) =
                     case found.docFinding of
                         Just f ->
-                            if at == Route.Docs (Route.DocPage f.slug) then
-                                ( found, workspaceFind { root = docRoot, words = f.words, message = Nothing, n = f.n, row = Nothing } )
+                            if Just at == pickRoute f.pick then
+                                ( found, workspaceFind { root = pickRoot f.pick, words = f.words, message = Nothing, n = f.n, row = Nothing } )
 
                             else
-                                ( { found | docFinding = Nothing }, workspaceFind { root = docRoot, words = [], message = Nothing, n = 0, row = Nothing } )
+                                ( { found | docFinding = Nothing }, workspaceFind { root = pickRoot f.pick, words = [], message = Nothing, n = 0, row = Nothing } )
 
                         Nothing ->
                             ( found, Cmd.none )
@@ -2851,9 +2852,16 @@ updatePage msg model =
                 Desk.OpenDoc slug words ->
                     let
                         ( found, findCmd ) =
-                            findDoc slug words next
+                            findDoc (Address.Doc slug) words next
                     in
                     ( found, Cmd.batch [ cmds, findCmd ], Go (foundPath found (Route.Docs (Route.DocPage slug))) )
+
+                Desk.OpenSkill name words ->
+                    let
+                        ( found, findCmd ) =
+                            findDoc (Address.Skill name) words next
+                    in
+                    ( found, Cmd.batch [ cmds, findCmd ], Go (foundPath found (Route.Skill name)) )
 
                 Desk.OpenThread id message ->
                     let
@@ -2905,11 +2913,11 @@ updatePage msg model =
 
         FindNext ->
             let
-                -- From the doc read, else from the thread shown.
+                -- From the doc or the skill read, else from the thread shown.
                 next =
-                    case ( model.docFinding, onDocs model ) of
+                    case ( model.docFinding, (model.docFinding |> Maybe.andThen (.pick >> pickRoute)) == Just model.at ) of
                         ( Just f, True ) ->
-                            nextResult (Address.Doc f.slug) f.results |> Maybe.map (Tuple.pair (String.words (String.toLower f.q)))
+                            nextResult f.pick f.results |> Maybe.map (Tuple.pair (String.words (String.toLower f.q)))
 
                         _ ->
                             model.finding |> Maybe.andThen (\f -> nextResult (Address.Thread f.thread) f.results |> Maybe.map (Tuple.pair (String.words (String.toLower f.q))))
@@ -2927,16 +2935,26 @@ updatePage msg model =
                         Address.Doc slug ->
                             let
                                 ( found, findCmd ) =
-                                    findDoc slug (List.filter (\w -> not (String.contains ":" w)) words) model
+                                    findDoc row.pick (List.filter (\w -> not (String.contains ":" w)) words) model
                             in
                             ( found, findCmd, Go (foundPath found (Route.Docs (Route.DocPage slug))) )
+
+                        Address.Skill name ->
+                            let
+                                ( found, findCmd ) =
+                                    findDoc row.pick (List.filter (\w -> not (String.contains ":" w)) words) model
+                            in
+                            ( found, findCmd, Go (foundPath found (Route.Skill name)) )
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
         FindClose ->
             ( { model | finding = Nothing, docFinding = Nothing }
-            , Cmd.batch [ unmark, workspaceFind { root = docRoot, words = [], message = Nothing, n = 0, row = Nothing } ]
+            , Cmd.batch
+                [ unmark
+                , workspaceFind { root = model.docFinding |> Maybe.map (.pick >> pickRoot) |> Maybe.withDefault docRoot, words = [], message = Nothing, n = 0, row = Nothing }
+                ]
             , -- The address no longer carries the search.
               if model.finding /= Nothing || model.docFinding /= Nothing then
                 Replace (pathTo model model.at)
@@ -2968,8 +2986,15 @@ updatePage msg model =
                                     (\hit ->
                                         case hit of
                                             SApi.DocHit d ->
-                                                if d.slug == f.slug then
-                                                    Just (SApi.words (List.map .parts d.snippets ++ d.questions))
+                                                if Address.Doc d.slug == f.pick then
+                                                    Just (SApi.hitWords hit)
+
+                                                else
+                                                    Nothing
+
+                                            SApi.SkillHit s ->
+                                                if Address.Skill s.name == f.pick then
+                                                    Just (SApi.hitWords hit)
 
                                                 else
                                                     Nothing
@@ -6727,7 +6752,14 @@ contentView model =
                 ( ( Nothing, Nothing ), _ ) ->
                     case model.skills of
                         Just skills ->
-                            Skills.contentView { now = model.now, pageBase = model.config.pageBase } skills |> List.map (Html.map SkillsMsg)
+                            -- A skill opened from the Search Desk: its
+                            -- strip under the head, as a doc's is.
+                            case Skills.contentView { now = model.now, pageBase = model.config.pageBase } skills |> List.map (Html.map SkillsMsg) of
+                                head :: rest ->
+                                    head :: docFindView model :: rest
+
+                                [] ->
+                                    []
 
                         Nothing ->
                             chatEmpty
@@ -7105,6 +7137,9 @@ foundPath model route =
             ( Route.Docs _, _, Just f ) ->
                 f.back
 
+            ( Route.Skill _, _, Just f ) ->
+                f.back
+
             _ ->
                 ""
         )
@@ -7155,32 +7190,68 @@ strip carried model =
                 )
 
         ( Just back, Route.Docs (Route.DocPage slug) ) ->
-            if Maybe.map .slug model.docFinding == Just slug then
-                ( model, Cmd.none )
+            stripOf (Address.Doc slug) back model
 
-            else
-                let
-                    address =
-                        Address.fromQuery back
-
-                    words =
-                        address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
-
-                    desk =
-                        model.desk
-
-                    n =
-                        desk.finds + 1
-                in
-                ( { model | docFinding = Just { slug = slug, back = back, q = address.q, words = words, results = [], n = n }, desk = { desk | finds = n } }
-                , Cmd.batch
-                    [ workspaceFind { root = docRoot, words = words, message = Nothing, n = n, row = Nothing }
-                    , SApi.search model.config address (GotFindResults back)
-                    ]
-                )
+        ( Just back, Route.Skill name ) ->
+            stripOf (Address.Skill name) back model
 
         _ ->
             ( model, Cmd.none )
+
+
+{-| A doc's or a skill's strip, read from the address.
+-}
+stripOf : Address.Pick -> String -> Model -> ( Model, Cmd Msg )
+stripOf pick back model =
+    if Maybe.map .pick model.docFinding == Just pick then
+        ( model, Cmd.none )
+
+    else
+        let
+            address =
+                Address.fromQuery back
+
+            words =
+                address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
+
+            desk =
+                model.desk
+
+            n =
+                desk.finds + 1
+        in
+        ( { model | docFinding = Just { pick = pick, back = back, q = address.q, words = words, results = [], n = n }, desk = { desk | finds = n } }
+        , Cmd.batch
+            [ workspaceFind { root = pickRoot pick, words = words, message = Nothing, n = n, row = Nothing }
+            , SApi.search model.config address (GotFindResults back)
+            ]
+        )
+
+
+{-| The page a doc or a skill found is read on, and what is marked and
+scrolls there (`DocsPane.docView`, `Skills.skillView`).
+-}
+pickRoute : Address.Pick -> Maybe Route.Route
+pickRoute pick =
+    case pick of
+        Address.Doc slug ->
+            Just (Route.Docs (Route.DocPage slug))
+
+        Address.Skill name ->
+            Just (Route.Skill name)
+
+        Address.Thread _ ->
+            Nothing
+
+
+pickRoot : Address.Pick -> String
+pickRoot pick =
+    case pick of
+        Address.Skill _ ->
+            "av-skill-page"
+
+        _ ->
+            docRoot
 
 
 {-| The Desk's result after this one, if any.
@@ -7211,13 +7282,13 @@ docRoot =
     "av-doc-page"
 
 
-{-| A doc opened from the Search Desk: its words marked where it is
+{-| A doc or a skill opened from the Search Desk: its words marked where it is
 read, the first of them brought into view, and the strip above it. The
 search and its results are the Desk's, or (from "next result") those of
 the strip the reader came from.
 -}
-findDoc : String -> List String -> Model -> ( Model, Cmd Msg )
-findDoc slug words model =
+findDoc : Address.Pick -> List String -> Model -> ( Model, Cmd Msg )
+findDoc pick words model =
     let
         desk =
             model.desk
@@ -7247,10 +7318,10 @@ findDoc slug words model =
                 from
     in
     ( { model
-        | docFinding = Just { slug = slug, back = backAt (Address.Doc slug) Nothing search.back, q = search.q, words = words, results = search.results, n = n }
+        | docFinding = Just { pick = pick, back = backAt pick Nothing search.back, q = search.q, words = words, results = search.results, n = n }
         , desk = { desk | finds = n }
       }
-    , workspaceFind { root = docRoot, words = words, message = Nothing, n = n, row = Nothing }
+    , workspaceFind { root = pickRoot pick, words = words, message = Nothing, n = n, row = Nothing }
     )
 
 
@@ -7261,7 +7332,7 @@ docFindView : Model -> Html Msg
 docFindView model =
     case model.docFinding of
         Just f ->
-            if model.at /= Route.Docs (Route.DocPage f.slug) then
+            if Just model.at /= pickRoute f.pick then
                 Html.text ""
 
             else
@@ -7269,11 +7340,23 @@ docFindView model =
                     result =
                         f.results
                             |> List.indexedMap Tuple.pair
-                            |> List.filter (\( _, r ) -> r.pick == Address.Doc f.slug)
+                            |> List.filter (\( _, r ) -> r.pick == f.pick)
                             |> List.head
                             |> Maybe.map (\( i, _ ) -> ( i + 1, List.length f.results ))
                 in
-                Html.div [ class "av-find is-doc", id "av-find", A.attribute "role" "search", A.attribute "aria-label" "The search this doc was opened from" ]
+                Html.div
+                    [ class "av-find is-doc"
+                    , id "av-find"
+                    , A.attribute "role" "search"
+                    , A.attribute "aria-label"
+                        (case f.pick of
+                            Address.Skill _ ->
+                                "The search this skill was opened from"
+
+                            _ ->
+                                "The search this doc was opened from"
+                        )
+                    ]
                     [ Html.div [ class "av-find-in" ]
                         [ Html.a [ class "av-find-link", id "av-find-back", A.href (pathTo model (Route.Search f.back)) ]
                             [ Icon.icon "chevron-left" Icon.S12, Html.text "Search" ]
@@ -7283,7 +7366,7 @@ docFindView model =
                             Just ( i, n ) ->
                                 Html.span [ class "av-find-result" ]
                                     [ Html.span [ class "av-find-quiet" ] [ Html.text ("Result " ++ String.fromInt i ++ " of " ++ String.fromInt n) ]
-                                    , if nextResult (Address.Doc f.slug) f.results == Nothing then
+                                    , if nextResult f.pick f.results == Nothing then
                                         Html.text ""
 
                                       else

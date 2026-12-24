@@ -255,7 +255,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
 
       assert answer["matched"] == "all"
       assert answer["count"] == 6
-      assert answer["counts"] == %{"docs" => 2, "threads" => 4}
+      assert answer["counts"] == %{"docs" => 2, "threads" => 4, "skills" => 0}
 
       assert answer["read"] == %{
                "q" => "walrus",
@@ -265,6 +265,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
                "state" => "all",
                "tags" => [],
                "tags_unknown" => [],
+               "skills_out" => nil,
                "from" => nil
              }
     end
@@ -344,7 +345,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       answer = found(owner, "walrus narwhal")
       assert answer["matched"] == "all"
       assert kinds(answer) == [{"thread", both}]
-      assert answer["counts"] == %{"docs" => 0, "threads" => 1}
+      assert answer["counts"] == %{"docs" => 0, "threads" => 1, "skills" => 0}
 
       answer = found(owner, "walrus ocelot narwhal")
       assert answer["matched"] == "any"
@@ -488,10 +489,10 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       answer = found(c.owner, "walrus", "&in=threads")
       assert Enum.sort(threads(answer)) == [c.open, c.closed]
       assert answer["count"] == 2
-      assert answer["counts"] == %{"docs" => 1, "threads" => 2}
+      assert answer["counts"] == %{"docs" => 1, "threads" => 2, "skills" => 0}
       answer = found(c.owner, "walrus", "&in=docs")
       assert kinds(answer) == [{"doc", "zoo"}]
-      assert answer["counts"] == %{"docs" => 1, "threads" => 2}
+      assert answer["counts"] == %{"docs" => 1, "threads" => 2, "skills" => 0}
     end
 
     test "state: open, archived, all (docs are neither)", c do
@@ -507,7 +508,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
       row = row(answer, c.open)
       assert row["message_count"] == 1
       assert [%{"author" => %{"name" => "Filtb"}}] = row["found_messages"]
-      assert answer["counts"] == %{"docs" => 0, "threads" => 1}
+      assert answer["counts"] == %{"docs" => 0, "threads" => 1, "skills" => 0}
       assert %{"kind" => "user", "name" => "Filtb", "written" => "filtb", "id" => id} = answer["read"]["from"]
       assert id == c.member.id
 
@@ -540,6 +541,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
                "state" => "open",
                "tags" => [],
                "tags_unknown" => [],
+               "skills_out" => nil,
                "from" => nil
              }
     end
@@ -637,7 +639,7 @@ defmodule AvelineWeb.Workshop.MessageSearchTest do
         assert kinds(answer) == [{"doc", "walrus-care"}]
         assert answer["read"]["tags"] == ["runbook"] and answer["read"]["in"] == "docs"
         assert answer["read"]["tags_unknown"] == []
-        assert answer["counts"] == %{"docs" => 1, "threads" => 0}
+        assert answer["counts"] == %{"docs" => 1, "threads" => 0, "skills" => 0}
       end
 
       # A tag the workspace does not have: nothing, and the answer says which.

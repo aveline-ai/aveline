@@ -288,7 +288,7 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
              "Runbook: image storage"
            ]
 
-    assert answer["counts"] == %{"docs" => 2, "threads" => 3}
+    assert answer["counts"] == %{"docs" => 2, "threads" => 3, "skills" => 0}
     logo = top(answer)
     assert logo["message_count"] == 5
     assert length(logo["found_messages"]) == 2
@@ -568,6 +568,81 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       assert %{"results" => [], "next" => nil} = person_get(c.mara, "/search?q=ocelot&offset=40") |> ok!()
       # Not a whole number from 0: the beginning.
       assert (person_get(c.mara, "/search?q=ocelot&offset=-3") |> ok!())["offset"] == 0
+    end
+  end
+
+  describe "skills, a third kind" do
+    setup do
+      skill = fn name, description, body ->
+        text = "---\nname: #{name}\ndescription: #{description}\n---\n\n#{body}\n"
+        %{"name" => name, "sha256" => Base.encode16(:crypto.hash(:sha256, text), case: :lower), "body" => text}
+      end
+
+      agent_post("/skills/sync", %{
+        "commit" => String.duplicate("c", 40),
+        "skills" => [
+          skill.(
+            "mocks-first",
+            "Use when a request changes how a screen looks, before any build is briefed.",
+            "# Mocks first\n\nA build costs a build agent's time; a mock costs minutes.\n\n## The grid\n\nOffer the stills in the thread as a grid, and read the review a person sends back."
+          ),
+          skill.(
+            "independent-review",
+            "Use when a change needs a second reader before merge. Covers who reviews and when a verdict makes it ready.",
+            "# Independent review\n\nA build agent reads its own diff through the reasons it wrote it.\n\n## The verdict\n\nReady, or the findings that block it."
+          )
+        ]
+      })
+      |> ok!()
+
+      :ok
+    end
+
+    defp kinds(answer), do: Enum.map(answer["results"], &{&1["kind"], &1["name"] || &1["title"]})
+
+    test "22. a skill by its name, as written or as words: that skill first", c do
+      for q <- ["mocks-first", "mocks first", "independent review"] do
+        answer = found(c.mara, q)
+        assert {"skill", _} = hd(kinds(answer)), q
+        assert answer["matched"] == "all", q
+      end
+
+      assert hd(kinds(found(c.mara, "mocks first"))) == {"skill", "mocks-first"}
+    end
+
+    test "23. words only in what a skill is for: the skill, its description marked", c do
+      answer = found(c.mara, "second reader")
+      assert kinds(answer) == [{"skill", "independent-review"}]
+      assert top(answer)["matched_in"] == ["description"]
+      assert marked(top(answer)["description_parts"]) =~ "needs a [second] [reader] before merge"
+    end
+
+    test "24. words in a skill's text: quoted under its heading", c do
+      answer = found(c.mara, "findings that block")
+      assert kinds(answer) == [{"skill", "independent-review"}]
+      assert [%{"heading" => "The verdict", "parts" => parts}] = top(answer)["snippets"]
+      assert marked(parts) =~ "[findings] that [block]"
+    end
+
+    test "25. a remembered phrase in a skill", c do
+      answer = found(c.mara, ~s("a mock costs minutes"))
+      assert kinds(answer) == [{"skill", "mocks-first"}]
+      assert answer["matched"] == "all"
+    end
+
+    test "26. a mistyped word only a skill holds: read as the nearest, and said so", c do
+      answer = found(c.mara, "verdcit")
+      assert answer["matched"] == "near"
+      assert answer["read"]["near"] == "verdict"
+      assert kinds(answer) == [{"skill", "independent-review"}]
+    end
+
+    test "27. a word skills and threads share: all of them, one list; in:skills keeps the skills", c do
+      answer = found(c.mara, "grid")
+      assert {"thread", "mock-grid-crop-marks"} in kinds(answer)
+      assert {"skill", "mocks-first"} in kinds(answer)
+      assert answer["counts"]["skills"] == 1
+      assert kinds(found(c.mara, "grid in:skills")) == [{"skill", "mocks-first"}]
     end
   end
 end

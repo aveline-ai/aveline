@@ -65,6 +65,7 @@ import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
+import Workspace.Icon as Icon
 import Workspace.Markdown as Markdown
 import Workspace.Route as Route
 import Workspace.Time as WTime
@@ -621,6 +622,15 @@ asking ctx model =
                     Html.p [ class "av-skills-said", A.attribute "role" "status" ] []
     in
     [ said
+    , -- The Search Desk, over the skills (`in=skills`).
+      Html.a
+        [ class "av-icon-btn av-search-door"
+        , id "av-skills-search"
+        , A.href (Route.toPath ctx.pageBase (Route.Search "in=skills"))
+        , A.attribute "aria-label" "Search skills"
+        , A.attribute "data-tip" "Search skills ( / )"
+        ]
+        [ Icon.icon "magnifying-glass" Icon.S20 ]
     , if waiting then
         Html.text ""
 

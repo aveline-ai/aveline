@@ -2,15 +2,15 @@ module Workspace.Search.Address exposing (Address, Kinds(..), Pick(..), State(..
 
 {-| The Search Desk's address (docs/client.md, "The Search Desk"):
 
-    <base>/search?q=<words>&in=<threads|docs>&state=<open|archived>&from=<name>
-        &tag=<tag>&thread=<id>&m=<message id>&doc=<slug>&pane=1&exact=1&agent_search=<id>
+    <base>/search?q=<words>&in=<threads|docs|skills>&state=<open|archived>&from=<name>
+        &tag=<tag>&thread=<id>&m=<message id>&doc=<slug>&skill=<name>&pane=1&exact=1&agent_search=<id>
 
 Every part is optional, and a part with a value the Desk does not know
 is as if it were absent. `q` the words (percent-encoded; `+` is a
 space); `in` which kinds (absent: all); `state` which threads (absent:
 open and archived); `from` whose messages; `tag` the one tag the docs
 found carry (docs alone then); `thread` (with `m`, the message in it)
-or `doc`, the result picked; `pane`, on a narrow screen, that the
+or `doc` or `skill`, the result picked; `pane`, on a narrow screen, that the
 result is being read (the second step, with a history entry of its own
 so the browser's Back is the results); `exact`, the words as typed
 and not their nearest; `agent_search`, the agent's search this one was
@@ -28,6 +28,7 @@ type Kinds
     = All
     | Threads
     | Docs
+    | Skills
 
 
 type State
@@ -36,11 +37,12 @@ type State
     | Archived
 
 
-{-| The result picked: a thread or a doc.
+{-| The result picked: a thread, a doc or a skill (by its name).
 -}
 type Pick
     = Thread Int
     | Doc String
+    | Skill String
 
 
 type alias Address =
@@ -80,6 +82,9 @@ kindsWord kinds =
 
         Docs ->
             "docs"
+
+        Skills ->
+            "skills"
 
 
 stateWord : State -> String
@@ -172,6 +177,9 @@ toQuery a =
         Just (Doc slug) ->
             text "doc" slug
 
+        Just (Skill name) ->
+            text "skill" name
+
         Nothing ->
             Nothing
     , case a.pick of
@@ -234,12 +242,15 @@ fromQuery query =
                     )
 
         pick =
-            case ( positive "thread", get "doc" |> Maybe.andThen slugOf ) of
-                ( Just id, _ ) ->
+            case ( positive "thread", get "doc" |> Maybe.andThen slugOf, get "skill" |> Maybe.andThen skillOf ) of
+                ( Just id, _, _ ) ->
                     Just (Thread id)
 
-                ( Nothing, Just s ) ->
+                ( Nothing, Just s, _ ) ->
                     Just (Doc s)
+
+                ( Nothing, Nothing, Just name ) ->
+                    Just (Skill name)
 
                 _ ->
                     Nothing
@@ -252,6 +263,9 @@ fromQuery query =
 
             Just "docs" ->
                 Docs
+
+            Just "skills" ->
+                Skills
 
             _ ->
                 All
@@ -348,8 +362,8 @@ tagOf s =
 
 {-| What the words themselves say, as the server reads them (a form
 typed among the words, outside quotes, wins over the Desk's own
-filters): `in:docs`, `in:threads`, `in:all` (the last one typed is the
-one), and `tag:x`, once for each tag (docs alone).
+filters): `in:docs`, `in:threads`, `in:skills`, `in:all` (the last one
+typed is the one), and `tag:x`, once for each tag (docs alone).
 -}
 typed : String -> { kinds : Maybe Kinds, tags : List String }
 typed q =
@@ -403,6 +417,12 @@ typed q =
                     "in:messages" ->
                         ( closes, { found | kinds = Just Threads } )
 
+                    "in:skills" ->
+                        ( closes, { found | kinds = Just Skills } )
+
+                    "in:skill" ->
+                        ( closes, { found | kinds = Just Skills } )
+
                     "in:all" ->
                         ( closes, { found | kinds = Just All } )
 
@@ -426,6 +446,18 @@ kindsOf a =
 
     else
         Maybe.withDefault a.kinds said.kinds
+
+
+{-| A skill's name as the server takes one: lowercase letters, digits
+and hyphens, a letter or a digit first, 64 at most.
+-}
+skillOf : String -> Maybe String
+skillOf s =
+    if s /= "" && String.length s <= 64 && String.all (\c -> Char.isLower c || Char.isDigit c || c == '-') s && not (String.startsWith "-" s) then
+        Just s
+
+    else
+        Nothing
 
 
 slugOf : String -> Maybe String

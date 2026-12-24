@@ -442,7 +442,8 @@ defmodule Aveline.Chat.Store.MessageSearch do
   The stems the workspace's texts hold that start with one of `letters`
   (a mistyped word's nearest is looked for among them:
   `Rules.near/2`): `[{stem, texts}]`, of the messages the view may read,
-  the threads' own words and the docs', plain stems only. Run it inside
+  the threads' own words, the docs' and (for people, who read them) the
+  skills', plain stems only. Run it inside
   `Slots.bounded/2`.
   """
   @spec vocabulary(Scope.t(), view(), [String.t()]) :: [{String.t(), non_neg_integer()}]
@@ -460,6 +461,7 @@ defmodule Aveline.Chat.Store.MessageSearch do
         SELECT s.words FROM thread_search s WHERE s.workspace_id = $W
         UNION ALL
         SELECT d.search FROM docs d WHERE d.workspace_id = $W AND NOT d.superseded AND d.deleted_at IS NULL
+        #{skills_words(view)}
       ) x
       CROSS JOIN LATERAL unnest(x.v) u
       WHERE left(u.lexeme, 1) = ANY($1::text[]) AND u.lexeme ~ '^[a-z0-9]+$'
@@ -470,6 +472,15 @@ defmodule Aveline.Chat.Store.MessageSearch do
     |> Map.fetch!(:rows)
     |> Enum.map(fn [stem, n] -> {stem, n} end)
   end
+
+  # A skill's words, parsed as the search runs (`Aveline.Skills.Search`:
+  # a handful of rows, nothing stored). An agent's search reads no skill.
+  defp skills_words(:people) do
+    "UNION ALL SELECT to_tsvector('#{@shared.lang}'::regconfig, k.name || ' ' || coalesce(k.description, '') || ' ' || k.body) " <>
+      "FROM skills k WHERE k.workspace_id = $W"
+  end
+
+  defp skills_words(_view), do: ""
 
   @doc """
   The stems of a search's plain words, in the search's own

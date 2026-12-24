@@ -75,6 +75,7 @@ type alias Context =
 type Pane
     = ThreadPane W.ThreadPage
     | DocPane { slug : String, title : String, body : String }
+    | SkillPane Api.Skill
 
 
 type Trouble
@@ -187,6 +188,7 @@ type Msg
     | Boxed
     | GotThread ( Pick, Maybe Int ) (Result Http.Error W.ThreadPage)
     | GotDoc ( Pick, Maybe Int ) (Result Http.Error { slug : String, title : String, body : String })
+    | GotSkill ( Pick, Maybe Int ) (Result Http.Error Api.Skill)
     | GotMatches Int String (Result Http.Error Api.Matches)
     | GotBanner Int (Result Http.Error Api.AgentSearch)
 
@@ -206,6 +208,7 @@ type Out
     | OpenThread Int (Maybe Int)
       -- a doc, and the words to mark in it
     | OpenDoc String (List String)
+    | OpenSkill String (List String)
     | StartThread String
 
 
@@ -694,6 +697,27 @@ load ctx model =
                 _ ->
                     readDoc ctx slug want counted
 
+        ( Just ( Skill name, _ ), pane ) ->
+            case pane of
+                Just (SkillPane skill) ->
+                    if skill.name == name then
+                        shown
+
+                    else
+                        readSkill ctx name want counted
+
+                _ ->
+                    readSkill ctx name want counted
+
+
+readSkill : Context -> String -> Maybe ( Pick, Maybe Int ) -> Model -> ( Model, Cmd Msg )
+readSkill ctx name want model =
+    if model.paneAsked == want then
+        ( model, Cmd.none )
+
+    else
+        ( { model | paneAsked = want }, Api.skill ctx.config name (GotSkill ( Skill name, Nothing )) )
+
 
 readDoc : Context -> String -> Maybe ( Pick, Maybe Int ) -> Model -> ( Model, Cmd Msg )
 readDoc ctx slug want model =
@@ -711,15 +735,7 @@ marks : Model -> List String
 marks model =
     let
         fromHit =
-            case selectedHit model of
-                Just (ThreadHit t) ->
-                    Api.words (t.found.title :: List.map .parts t.messages)
-
-                Just (DocHit d) ->
-                    Api.words (List.map .parts d.snippets ++ d.questions)
-
-                Nothing ->
-                    []
+            selectedHit model |> Maybe.map Api.hitWords |> Maybe.withDefault []
 
         typed =
             model.address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
@@ -753,6 +769,9 @@ rowId pick =
 
         Doc slug ->
             "av-desk-r-d-" ++ slug
+
+        Skill name ->
+            "av-desk-r-s-" ++ name
 
 
 findCmd : Context -> Model -> Cmd Msg
@@ -1275,6 +1294,22 @@ update ctx msg model =
                     Err _ ->
                         ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
 
+        GotSkill want result ->
+            if model.paneAsked /= Just want then
+                ( model, Cmd.none, None )
+
+            else
+                case result of
+                    Ok skill ->
+                        let
+                            next =
+                                { model | pane = Just (SkillPane skill), paneAsked = Nothing }
+                        in
+                        ( next, findCmd ctx next, None )
+
+                    Err _ ->
+                        ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
+
         GotMatches thread key result ->
             case result of
                 Ok got ->
@@ -1483,6 +1518,9 @@ opened ctx ( model, cmd ) =
         Just (Doc slug) ->
             ( told, cmds, OpenDoc slug (marks model) )
 
+        Just (Skill name) ->
+            ( told, cmds, OpenSkill name (marks model) )
+
         Nothing ->
             said ( model, cmd )
 
@@ -1614,13 +1652,16 @@ topView v model =
                     Html.text ""
 
                 ( Just { answer }, All ) ->
-                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt (answer.docs + answer.threads)) ]
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt (answer.docs + answer.threads + answer.skills)) ]
 
                 ( Just { answer }, Threads ) ->
                     Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.threads) ]
 
                 ( Just { answer }, Docs ) ->
                     Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.docs) ]
+
+                ( Just { answer }, Skills ) ->
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.skills) ]
 
         -- The kinds searched: what the words say (`in:docs`) presses the
         -- chip as the chip itself does.
@@ -1695,6 +1736,7 @@ topView v model =
             [ chip All "All"
             , chip Threads "Threads"
             , chip Docs "Docs"
+            , chip Skills "Skills"
             , -- The Docs page's tag filter, carried here: each tag a chip
               -- that one tap takes off.
               Html.span [ class "av-desk-tags" ]
@@ -1705,7 +1747,7 @@ topView v model =
                     )
                     a.tags
                 )
-            , if searched == Docs then
+            , if searched == Docs || searched == Skills then
                 Html.text ""
 
               else
@@ -1715,7 +1757,7 @@ topView v model =
                     , option "open" "Open" (Address.stateWord a.state)
                     , option "archived" "Archived" (Address.stateWord a.state)
                     ]
-            , if searched == Docs then
+            , if searched == Docs || searched == Skills then
                 Html.text ""
 
               else
@@ -1998,7 +2040,7 @@ countWords answer =
                             ThreadHit t ->
                                 t.messageCount
 
-                            DocHit _ ->
+                            _ ->
                                 0
                     )
                 |> List.sum
@@ -2161,6 +2203,38 @@ hitView v model hit =
                     )
                 ]
 
+        SkillHit s ->
+            Html.div (attrs "is-skill")
+                [ Html.span [ class "av-desk-kind" ] [ Icon.icon "command-line" Icon.S16 ]
+                , Html.div [ class "av-desk-hit-main" ]
+                    ([ Html.div [ class "av-desk-hit-top" ]
+                        [ Html.span [ class "av-desk-hit-title" ] (Found.parts (s.named |> Maybe.withDefault [ s.name ]))
+                        , Html.span [ class "av-desk-hit-meta" ] [ Html.span [ class "av-desk-kindword" ] [ Html.text "Skill" ] ]
+                        ]
+                     ]
+                        -- What it is for, when the words are there.
+                        ++ (case s.described of
+                                Just parts ->
+                                    [ Html.span [ class "av-desk-hit-q" ] (Found.parts parts) ]
+
+                                Nothing ->
+                                    []
+                           )
+                        ++ List.map
+                            (\snippet ->
+                                Html.span [ class "av-desk-hit-snip" ]
+                                    (case snippet.heading of
+                                        Just heading ->
+                                            Html.span [ class "av-doc-row-head" ] [ Html.text heading ] :: Found.parts snippet.parts
+
+                                        Nothing ->
+                                            Found.parts snippet.parts
+                                    )
+                            )
+                            (List.take 2 s.snippets)
+                    )
+                ]
+
 
 {-| The screen is narrow (under 1024px: the Desk is two steps), read
 off the click itself.
@@ -2231,7 +2305,37 @@ noneView v model answer =
 
             else
                 words
+
+        others =
+            answer.docs + answer.threads
     in
+    -- Under Skills, with nothing: what the other kinds hold says where
+    -- to look, and nothing else is offered.
+    if Address.kindsOf model.address == Skills && others > 0 then
+        Html.div [ class "av-desk-none", id "av-desk-none" ]
+            [ Html.h3 [] [ Html.text ("Nothing has “" ++ said_ ++ "”") ]
+            , Html.p [ id "av-desk-none-skill" ]
+                [ Html.text
+                    ("No skill has it. Threads and docs do: "
+                        ++ String.fromInt others
+                        ++ (if others == 1 then
+                                " result."
+
+                            else
+                                " results."
+                           )
+                    )
+                ]
+            , Html.button [ A.type_ "button", class "av-desk-act", id "av-desk-none-all", E.onClick (SetKinds All) ]
+                [ Icon.icon "magnifying-glass" Icon.S16, Html.text "Search everything" ]
+            ]
+
+    else
+        noneOf v model said_
+
+
+noneOf : View msg -> Model -> String -> Html Msg
+noneOf v model said_ =
     Html.div [ class "av-desk-none", id "av-desk-none" ]
         [ Html.h3 [] [ Html.text ("Nothing has “" ++ said_ ++ "”") ]
         , Html.p []
@@ -2240,7 +2344,7 @@ noneView v model answer =
                     "Not with these filters, in what you may read."
 
                  else
-                    "Not in a doc, a thread or a message you may read."
+                    "Not in a doc, a thread, a skill or a message you may read."
                 )
             ]
         , if model.address.kinds /= All then
@@ -2395,6 +2499,42 @@ paneView v model =
                 , foot
                 ]
 
+        ( Just (SkillPane skill), True ) ->
+            Html.section [ class "av-desk-pane", classList [ ( "is-loading", loading ) ], A.attribute "aria-label" "The skill at the match" ]
+                [ Html.div [ class "av-head av-desk-head" ]
+                    [ back
+                    , Html.span [ class "av-desk-kind is-skill" ] [ Icon.icon "command-line" Icon.S16 ]
+                    , Html.div [ class "av-desk-head-words" ]
+                        [ Html.h2 [ class "av-desk-head-title is-skill", id "av-desk-title" ] [ Html.text skill.name ]
+                        , Html.span [ class "av-desk-head-tag" ]
+                            [ Html.text
+                                (if skill.commit == "" then
+                                    "Skill"
+
+                                 else
+                                    "Skill · " ++ String.left 7 skill.commit
+                                )
+                            ]
+                        ]
+                    , open " in Skills"
+                    ]
+                , Html.div [ class "av-desk-read is-doc", id paneId, A.tabindex -1 ]
+                    [ Html.div [ class "av-md av-desk-doc", A.attribute "inert" "" ]
+                        ((case skill.description of
+                            Just description ->
+                                -- What it is for, first; its words are
+                                -- marked as the text's are, by the page.
+                                [ Html.p [ class "av-desk-lead", id "av-desk-lead" ] [ Html.text description ] ]
+
+                            Nothing ->
+                                []
+                         )
+                            ++ Markdown.view skill.body
+                        )
+                    ]
+                , foot
+                ]
+
         _ ->
             Html.section [ class "av-desk-pane is-blank", A.attribute "aria-label" "How to search" ]
                 [ if model.paneFailed then
@@ -2430,12 +2570,12 @@ tipsView v model =
                     "Search everything"
                 )
             ]
-        , Html.p [] [ Html.text "One search of the docs, the threads and every message in them. A few words are enough." ]
+        , Html.p [] [ Html.text "One search of the docs, the threads, every message in them, and the skills. A few words are enough." ]
         , Html.dl []
             (row "\"crop box\"" "the words together, in that order"
                 ++ row "-draft" "without this word"
                 ++ row "from:name" "what one person wrote (from:agent, from:deployer)"
-                ++ row "in:docs" "docs alone (in:threads)"
+                ++ row "in:docs" "docs alone (in:threads, in:skills)"
                 ++ row "is:archived" "archived threads alone (is:open)"
                 ++ row "v20" "what a release shipped"
             )

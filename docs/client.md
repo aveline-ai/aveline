@@ -843,14 +843,16 @@ and go with no reload.
 
 One search for the workspace, in one place (the owner: "one good smooth
 central search with easy ways to get there and removing the search
-bar"). It searches docs, threads and every message (docs/api.md,
-"Searching everything"). The thread list's and Docs' own search boxes
-are gone; each has a magnifier in its head, beside New thread and New
-doc, that opens the Desk set to its kind (`#av-threads-search`,
-`#av-docs-search`: an icon button with the key in its tip, so nothing
-there looks like a box to type in).
+bar"). It searches docs, threads, every message and the skills
+(docs/api.md, "Searching everything"). The thread list's and Docs' own
+search boxes are gone; each has a magnifier in its head, beside New
+thread and New doc, that opens the Desk set to its kind
+(`#av-threads-search`, `#av-docs-search`: an icon button with the key
+in its tip, so nothing there looks like a box to type in), and so has
+the Skills page, beside Sync (`#av-skills-search`, `in=skills`).
 
-**The modules.** Pure rules, each with tests (`tests/SearchDeskTest.elm`):
+**The modules.** Pure rules, each with tests (`tests/SearchDeskTest.elm`;
+skills, `tests/SearchSkillsTest.elm`):
 `Search.Address` (the address), `Search.Select` (what is selected, the
 keys, keys that wait), `Search.Back` (where Escape goes), `Search.Api`
 (the doors and their decoders), `Search.Desk` (the model, `update`,
@@ -860,17 +862,17 @@ what Enter opens.
 **The address** is the Desk's whole state, so a reload, Back, Forward
 and a link all work. Simple and stable; other pages build it by hand:
 
-    <base>/search?q=<words>&in=<all|threads|docs>&state=<open|archived>&from=<name>&tag=<tag>
-                 &thread=<id>&m=<message id>&doc=<slug>&pane=1&exact=1&agent_search=<id>
+    <base>/search?q=<words>&in=<all|threads|docs|skills>&state=<open|archived>&from=<name>&tag=<tag>
+                 &thread=<id>&m=<message id>&doc=<slug>&skill=<name>&pane=1&exact=1&agent_search=<id>
 
 | parameter | means | left out |
 |---|---|---|
 | `q` | the words, percent-encoded (`+` is read as a space too); typed forms (`from:mara`, `in:docs`, `is:open`, `tag:runbook`) may stand among them | no search: the last one is kept |
-| `in` | `threads` (and their messages), `docs`, `all` | all |
+| `in` | `threads` (and their messages), `docs`, `skills`, `all` | all |
 | `state` | `open` or `archived` threads | both |
 | `from` | whose messages: a username, `agent`, `deployer` | anyone's |
 | `tag` | tags, comma-separated as the docs' list takes them (`tag=a,b`): the docs they filter to, and so docs alone (Docs' Search button sends every tag of its filter) | any |
-| `thread` and `m`, or `doc` | the result selected, and in a thread the message | the first result |
+| `thread` and `m`, or `doc`, or `skill` | the result selected (a skill by its name), and in a thread the message | the first result |
 | `pane=1` | under 1024px: the result is being read (the second step) | the results |
 | `exact=1` | the words as typed, never their nearest | the server may read a mistyped word as its nearest |
 | `agent_search` | the id of an agent's search this was opened from (below) | none |
@@ -911,13 +913,14 @@ one order, a thread with its best two messages and how many more), the
 pane right (`#av-desk-pane`): for a thread the conversation around the
 message that matched, drawn by the thread's own rows, ringed, the words
 marked, "i of n" and arrows through the thread's matches; for a doc the
-doc itself, at its first marked word. The pane pages: scrolled near
+doc itself, at its first marked word; for a skill ("Skills, a third
+kind", below) the skill. The pane pages: scrolled near
 its top it reads the page before (`before=`), near its end the page
 after (`after=`). What is on screen is held where it is in the same
 frame the page above is drawn (`workspaceDesk` "hold": an observer on
 the pane, which runs after the patch and before the paint; the
 browser's own anchoring is off there, so the two never both move it),
-so no frame shows the pane somewhere else. All, Threads, Docs
+so no frame shows the pane somewhere else. All, Threads, Docs, Skills
 (`#av-desk-in-*`, with the counts), Open or Archived (`#av-desk-state`),
 whose messages (`#av-desk-from`). The marks are the browser's own
 highlights over the text (`::highlight(av-found)`, port
@@ -960,6 +963,44 @@ words, "Result i of n" at every width, `J`). The message found is ringed whateve
 as (a bubble, a card, a handover, the archive card, a quiet line), and a
 form that is answered or withdrawn says under it what it asked, since
 the words found are in its questions.
+
+**Skills, a third kind** (the owner: "it's just another kind of result,
+you can always filter down"). One list: a skill is a row among the docs
+and the threads, ranked with them.
+
+- **The row** (`#av-desk-r-s-<name>`, `is-skill`): the terminal icon
+  (`command-line`), its name in the mono face with the words found in
+  it marked (`name_parts`), "Skill"; what it is for
+  (`description_parts`) only when the words are there; up to two
+  snippets of its text, each under its heading, as a doc's.
+- **The chip**: Skills, after Docs, with its count (`in=skills`;
+  `in:skills` typed presses it). Under it there is no menu of which
+  threads or whose messages, as under Docs: neither says anything of a
+  skill. With `from:` typed (or a tag) the server leaves the skills out
+  and counts 0 (`read.skills_out`).
+- **The pane** (`Desk.SkillPane`, read from `GET skills/<name>`): the
+  head says the name (mono), "Skill · 9352866" (the commit of the sync
+  that last wrote it, seven characters) and **Open in Skills**; then
+  what it is for as a lead line over a rule (`#av-desk-lead`), then
+  `SKILL.md` from `body_line` on, drawn by the same Markdown as a doc
+  (`Api.skillBody`), all of it marked by the page's highlights.
+- **Enter** opens the skill's own page,
+  `<base>/skills/<name>?found=<the Desk's query>`, as a doc opens: its
+  words marked (`#av-skill-page`), the first of them brought into view
+  (a match only in what it is for is the lead line: the page stays at
+  its top), and the strip under its head (back to the search, the
+  words, "Result i of n", `J` for the next result, close). The strip is
+  the address's and a reload reads it again (`Page.strip`,
+  `Page.stripOf`: one finding for a doc or a skill, `DocFinding.pick`).
+  `J` from a skill may be a thread, a doc or another skill, and from
+  those a skill.
+- **Skills with nothing** (the chip at 0 while the other kinds hold the
+  words): "No skill has it. Threads and docs do: n results." and
+  **Search everything** alone (`#av-desk-none-skill`, `#av-desk-none-all`);
+  with nothing anywhere it is the empty state of any search.
+- Everything else is as it was: the keys, More results, the recent
+  searches, the agent-search banner (an agent's search does not read
+  skills), a phone's two steps and its Back.
 
 **Escape** (`Back.escape`) goes back to exactly where the reader was.
 The Desk is drawn over the page (`Ui.TwoPane`'s `covered`), which stays
@@ -1634,8 +1675,13 @@ hyphens, a letter or a digit first, 64 at most: `Route.skillName`);
 anything else is no address.
 
 - **The rail.** Its head (the frame's, no height of its own) is one box:
-  a line for what was said and the section's one action, **Sync** (the
-  quiet button, `av-btn-secondary`: the section is for reading). The
+  a line for what was said, a magnifier that opens the Search Desk over
+  the skills (`#av-skills-search`, `<base>/search?in=skills`; under
+  360px the slim bar's is the one), and the section's one action,
+  **Sync** (the quiet button, `av-btn-secondary`: the section is for
+  reading). A skill opened from the Desk has the search's strip under
+  its head and its words marked ("The Search Desk", "Skills, a third
+  kind"). The
   rows are the skills by name: the name (the folder's, in the mono face)
   and what its frontmatter says it is for, two lines at most ("No
   description" where it says none), links marked `data-rail-row`. Its

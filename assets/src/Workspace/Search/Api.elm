@@ -1,7 +1,8 @@
-module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundThread, Hit(..), Matches, Read, agentSearch, agentSearchDecoder, answerDecoder, doc, marked, matches, more, pickOf, rows, sameAsked, search, searchUrl, words)
+module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundSkill, FoundThread, Hit(..), Matches, Read, Skill, agentSearch, agentSearchDecoder, answerDecoder, doc, hitWords, marked, matches, more, pickOf, rows, sameAsked, search, searchUrl, skill, skillBody, words)
 
 {-| The Search Desk's doors (docs/api.md, "Searching everything"): the
-search of everything, a thread's matching messages, a doc to read, and
+search of everything, a thread's matching messages, a doc or a skill to
+read, and
 the agent's search a Desk was opened from (docs/api.md, "An agent's
 searches in a thread"). The decoders read the server's JSON as it is.
 -}
@@ -18,6 +19,7 @@ import Workspace.Search.Address as Address exposing (Address, Pick(..))
 type Hit
     = ThreadHit FoundThread
     | DocHit FoundDoc
+    | SkillHit FoundSkill
 
 
 {-| A thread found: its list row with what matched, how many of its
@@ -52,6 +54,30 @@ type alias FoundDoc =
     }
 
 
+{-| A skill found: its name, what it is for (`described`: the words
+around the match there, marked; none when it holds none), the commit of
+the sync that last wrote it, and snippets of its text.
+-}
+type alias FoundSkill =
+    { name : String
+
+    -- the name with its matching words marked, when it holds any
+    , named : Maybe (List String)
+    , description : Maybe String
+    , commit : String
+    , matchedIn : List String
+    , described : Maybe (List String)
+    , snippets : List Found.Snippet
+    }
+
+
+{-| A skill to read in the pane: what it is for, the commit it was
+synced from, and its text (`SKILL.md`, its frontmatter not drawn).
+-}
+type alias Skill =
+    { name : String, description : Maybe String, commit : String, body : String }
+
+
 {-| What the server read the search as: the words (`near`: the nearest
 ones it searched for instead, when the words as typed found nothing;
 `maybe`: another reading that holds every word, offered when the words
@@ -66,6 +92,10 @@ type alias Read =
 
     -- The tags asked for that the workspace does not have.
     , noTags : List String
+
+    -- Why no skill was searched ("from", "tag"), when a filter that
+    -- says nothing of a skill is set.
+    , skillsOut : Maybe String
     }
 
 
@@ -75,6 +105,7 @@ type alias Answer =
     , count : Int
     , docs : Int
     , threads : Int
+    , skills : Int
     , read : Read
 
     -- Where the results after these begin; `Nothing`: these are the last.
@@ -127,6 +158,25 @@ pickOf hit =
         DocHit d ->
             Doc d.slug
 
+        SkillHit s ->
+            Address.Skill s.name
+
+
+{-| The words a doc's or a skill's hit marks: what the pane, and the
+page it opens, mark in its text.
+-}
+hitWords : Hit -> List String
+hitWords hit =
+    case hit of
+        ThreadHit t ->
+            words (t.found.title :: List.map .parts t.messages)
+
+        DocHit d ->
+            words (List.map .parts d.snippets ++ d.questions)
+
+        SkillHit s ->
+            words (List.map .parts s.snippets ++ (s.described |> Maybe.map List.singleton |> Maybe.withDefault []))
+
 
 {-| The hits as the selection's rules read them (`Workspace.Search.Select`).
 -}
@@ -141,6 +191,9 @@ rows =
                         List.map .id t.messages
 
                     DocHit _ ->
+                        []
+
+                    SkillHit _ ->
                         []
             }
         )
@@ -256,15 +309,16 @@ more config address offset toMsg =
 
 answerDecoder : Decoder Answer
 answerDecoder =
-    D.map7 Answer
+    D.map8 Answer
         (D.field "results" (D.list hitDecoder))
         (D.oneOf [ D.field "matched" D.string, D.succeed "all" ])
         (D.oneOf [ D.field "count" D.int, D.succeed 0 ])
         (D.oneOf [ D.at [ "counts", "docs" ] D.int, D.succeed 0 ])
         (D.oneOf [ D.at [ "counts", "threads" ] D.int, D.succeed 0 ])
+        (D.oneOf [ D.at [ "counts", "skills" ] D.int, D.succeed 0 ])
         (D.oneOf
             [ D.field "read"
-                (D.map5 Read
+                (D.map6 Read
                     (D.oneOf [ D.field "q" D.string, D.succeed "" ])
                     (D.oneOf [ D.field "near" (D.nullable D.string), D.succeed Nothing ])
                     (D.oneOf [ D.field "maybe" (D.nullable D.string), D.succeed Nothing ])
@@ -280,8 +334,9 @@ answerDecoder =
                         ]
                     )
                     (D.oneOf [ D.field "tags_unknown" (D.list D.string), D.succeed [] ])
+                    (D.oneOf [ D.field "skills_out" (D.nullable D.string), D.succeed Nothing ])
                 )
-            , D.succeed { q = "", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] }
+            , D.succeed { q = "", near = Nothing, maybe = Nothing, from = Nothing, noTags = [], skillsOut = Nothing }
             ]
         )
         (D.oneOf [ D.field "next" (D.nullable D.int), D.succeed Nothing ])
@@ -301,6 +356,17 @@ hitDecoder =
                         Found.matchedQuestionsDecoder
                         Found.snippetsDecoder
                         |> D.map DocHit
+
+                else if kind == "skill" then
+                    D.map7 FoundSkill
+                        (D.field "name" D.string)
+                        (D.oneOf [ D.field "name_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
+                        (D.oneOf [ D.field "description" (D.nullable D.string), D.succeed Nothing ])
+                        (D.oneOf [ D.field "commit" D.string, D.succeed "" ])
+                        (D.oneOf [ D.field "matched_in" (D.list D.string), D.succeed [] ])
+                        (D.oneOf [ D.field "description_parts" (D.nullable (D.list D.string)), D.succeed Nothing ])
+                        Found.snippetsDecoder
+                        |> D.map SkillHit
 
                 else
                     D.map4 FoundThread
@@ -372,6 +438,41 @@ doc config slug toMsg =
             )
         )
         toMsg
+
+
+{-| A skill to read in the pane (`GET skills/<name>`).
+-}
+skill : Config -> String -> (Result Api.Error Skill -> msg) -> Cmd msg
+skill config name toMsg =
+    Api.get config
+        (config.apiBase ++ "/skills/" ++ name)
+        (D.field "skill"
+            (D.map5 (\n description commit text line -> { name = n, description = description, commit = commit, body = skillBody line text })
+                (D.field "name" D.string)
+                (D.oneOf [ D.at [ "frontmatter", "description" ] (D.nullable D.string), D.succeed Nothing ])
+                (D.oneOf [ D.at [ "sync", "commit" ] D.string, D.succeed "" ])
+                (D.field "text" D.string)
+                (D.oneOf [ D.field "body_line" D.int, D.succeed 1 ])
+            )
+        )
+        toMsg
+
+
+{-| A `SKILL.md` from the line its Markdown starts on (`body_line`: the
+line after its frontmatter), as the Skills page draws it.
+-}
+skillBody : Int -> String -> String
+skillBody line text =
+    String.lines text
+        |> List.drop (max 0 (line - 1))
+        |> String.join "\n"
+        |> (\drawn ->
+                if String.startsWith "\u{FEFF}" drawn then
+                    String.dropLeft 1 drawn
+
+                else
+                    drawn
+           )
 
 
 {-| The agent's search a Desk was opened from (`GET agent-searches/:id`).

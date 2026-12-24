@@ -60,7 +60,7 @@ keep sameWords rows selection =
                         ( Thread _, _, _ ) ->
                             List.head row.messages
 
-                        ( Doc _, _, _ ) ->
+                        _ ->
                             Nothing
             }
 

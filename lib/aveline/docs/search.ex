@@ -316,7 +316,13 @@ defmodule Aveline.Docs.Search do
     }
   end
 
-  defp snippets_of(pairs) do
+  @doc """
+  The snippets a search's statement answers (`[[heading, marked text]]`,
+  fragments parted by U+E002) as `[%{heading, parts}]`, two at most. The
+  skills' search cuts a body the same way (`Aveline.Skills.Search`).
+  """
+  @spec snippets_of([[String.t() | nil]]) :: [%{heading: String.t() | nil, parts: [String.t()]}]
+  def snippets_of(pairs) do
     pairs
     |> Enum.flat_map(fn [heading, text] ->
       h = if heading, do: Aveline.Docs.Sections.clean(heading)
