@@ -1,7 +1,8 @@
 # Vendor notes: using-aveline
 
 Not a Workshop skill and not written here. `SKILL.md` is written by
-the `aveline` CLI (aveline-ai/cli, branch `v2`, at 10218b8), by running
+the `aveline` CLI (aveline-ai/cli, branch `v2-skill-markdown`, at
+b993a94: skill version 2, the plain Markdown one), by running
 `aveline skill install` at this repository's root on 2026-12-24. Its
 text is the CLI's own: the same words as `aveline guide`, assembled
 from one source in the CLI, the same for every project that uses
@@ -34,7 +35,7 @@ file meets, in one place, which is the CLI's to change and not ours:
   (`lib/aveline/skills/frontmatter.ex`;
   `test/aveline/skills_frontmatter_test.exs` reads this very file).
 
-It does meet the rest: it is 200 lines, the name is the folder's, the description is one
+It does meet the rest: it is 201 lines, the name is the folder's, the description is one
 line of at most 400 characters that starts "Use when" and has no colon
 followed by a space, it is plain ASCII with LF line ends, it holds no
 address, no script and no symlink, and every command it names is the
@@ -43,10 +44,15 @@ CLI's (the CLI's own tests hold it to that).
 ## Checked against this repository
 
 - `aveline skill status` at this root: `repo.state` is `current`
-  (version 1).
+  (version 2). Installed over version 1, which the tool read as
+  `older` and replaced (`upgraded`).
 - `Aveline.Skills.Frontmatter.parse/1` on the file: name
   `using-aveline`, the description whole, 7 lines of frontmatter, so
   the page renders from `# Using Aveline`.
+- The Skills page, with this file synced to a local instance, at 1280
+  and 390 wide: version 2 uses only what the page's renderer knows
+  (fenced code, inline code, bold, lists of one level), so no command
+  joins its neighbour and every list is whole.
 - What it says of a search's fields and of `hint` is what
   `docs/agents.md`, "Search first", and `docs/api.md`, "A search's
   hint", say of this instance.
