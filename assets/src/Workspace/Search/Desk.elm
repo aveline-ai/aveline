@@ -1,4 +1,4 @@
-module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, fresh, init, leave, marks, recents, recentsKey, selectedHit, update, view)
+module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, fresh, init, leave, marks, recents, recentsKey, refinds, selectedHit, update, view)
 
 {-| The Search Desk (docs/client.md, "The Search Desk"): one search of
 the docs, the threads and their messages. The results on the left, what
@@ -128,6 +128,13 @@ type alias Model =
     , matches : Maybe { thread : Int, key : String, matches : Api.Matches }
     , finds : Int
     , brought : Maybe ( Pick, Maybe Int )
+
+    -- The search (its key) the pane was brought to its match for: other
+    -- words under the same doc or skill bring it to their match.
+    , broughtKey : String
+
+    -- A skill a sync removed while its row was shown: said, its row gone.
+    , gone : Maybe String
     , banner : Banner
     , recent : List String
 
@@ -179,6 +186,7 @@ type Msg
       -- A key that is not the Desk's: left and right are the caret's again.
     | Unstep
     | Untag String
+    | DropFrom
     | StepMatch Int
     | Open
     | Unread
@@ -233,6 +241,8 @@ init =
     , matches = Nothing
     , finds = 0
     , brought = Nothing
+    , broughtKey = ""
+    , gone = Nothing
     , banner = NoBanner
     , recent = []
     , recentAt = Nothing
@@ -555,7 +565,7 @@ ask ctx model =
         seq =
             model.seq + 1
     in
-    ( { model | seq = seq, asked = Just { seq = seq, key = Address.searchKey model.address }, trouble = Fine, moreAsked = False }
+    ( { model | seq = seq, asked = Just { seq = seq, key = Address.searchKey model.address }, trouble = Fine, moreAsked = False, gone = Nothing }
     , Cmd.batch
         [ Api.search ctx.config model.address (Got seq)
         , Task.perform (\_ -> Late seq) (Process.sleep 1500)
@@ -617,14 +627,29 @@ load ctx model =
         want =
             Maybe.map (\p -> ( p, model.address.message )) model.address.pick
 
+        key =
+            Address.searchKey model.address
+
         counted =
-            { model | finds = model.finds + 1, brought = want, paneFailed = False }
+            { model | finds = model.finds + 1, brought = want, broughtKey = key, paneFailed = False }
+
+        -- A doc or a skill is brought to its first match of the words:
+        -- with other words (the same one still selected) that is
+        -- another place. A thread's place is its message, which the
+        -- selection already names.
+        sameWords =
+            case model.address.pick of
+                Just (Thread _) ->
+                    True
+
+                _ ->
+                    Address.sameWords model.broughtKey key
 
         -- What the pane already shows and was brought to is only marked
         -- again (the same asking): a reader who has scrolled away from the
         -- message, or read on past the page, is not taken back to it.
         again =
-            if model.brought == want then
+            if model.brought == want && sameWords then
                 { model | paneFailed = False }
 
             else
@@ -663,9 +688,6 @@ load ctx model =
                             Nothing ->
                                 W.fetchThread ctx.config thread Nothing (GotThread ( Thread thread, message ))
                         )
-
-                key =
-                    Address.searchKey model.address
             in
             case ( model.matches |> Maybe.map (\m -> m.thread == thread && m.key == key), model.answer ) of
                 ( Just True, _ ) ->
@@ -700,7 +722,18 @@ load ctx model =
         ( Just ( Skill name, _ ), pane ) ->
             case pane of
                 Just (SkillPane skill) ->
-                    if skill.name == name then
+                    let
+                        -- The row is of another sync than the text read:
+                        -- the skill is read again.
+                        current =
+                            case selectedHit model of
+                                Just (SkillHit s) ->
+                                    s.commit == "" || skill.commit == "" || s.commit == skill.commit
+
+                                _ ->
+                                    True
+                    in
+                    if skill.name == name && current then
                         shown
 
                     else
@@ -738,7 +771,7 @@ marks model =
             selectedHit model |> Maybe.map Api.hitWords |> Maybe.withDefault []
 
         typed =
-            model.address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
+            Api.plainWords model.address.q
     in
     if not (fresh model) then
         -- The rows are another search's: so are their words.
@@ -750,15 +783,24 @@ marks model =
                 if held.thread == id && held.matches.words /= [] then
                     held.matches.words
 
+                else if fromHit == [] then
+                    typed
+
                 else
                     fromHit
 
-            _ ->
+            ( Just (Thread _), Nothing ) ->
                 if fromHit == [] then
                     typed
 
                 else
                     fromHit
+
+            _ ->
+                -- A doc or a skill: the words its row shows marked, and
+                -- every word of the search besides (a row shows two
+                -- snippets; the text may hold the others elsewhere).
+                Api.both fromHit typed
 
 
 rowId : Pick -> String
@@ -789,11 +831,22 @@ findCmd ctx model =
 -}
 refind : Context -> Model -> Cmd Msg
 refind ctx model =
-    if model.pane == Nothing then
-        Cmd.none
+    if refinds model then
+        findCmd ctx model
 
     else
-        findCmd ctx model
+        Cmd.none
+
+
+{-| Whether the pane may be marked again now. Not while it still shows
+the result before (`paneAsked`): the script would bring that one's
+first mark into view and count this asking as done, so the result
+selected would arrive with nothing brought (its answer asks again when
+it arrives).
+-}
+refinds : Model -> Bool
+refinds model =
+    model.pane /= Nothing && model.paneAsked == Nothing
 
 
 update : Context -> Msg -> Model -> ( Model, Cmd Msg, Out )
@@ -910,7 +963,24 @@ update ctx msg model =
             changed ctx
                 { address
                     | kinds = kinds
-                    , q = without [ "in:", "tag:" ] address.q
+
+                    -- Skills have no author: the chip drops whose
+                    -- messages as it drops a tag.
+                    , from =
+                        if kinds == Skills then
+                            Nothing
+
+                        else
+                            address.from
+                    , q =
+                        without
+                            (if kinds == Skills then
+                                [ "in:", "tag:", "from:" ]
+
+                             else
+                                [ "in:", "tag:" ]
+                            )
+                            address.q
                     , tags =
                         if kinds == Docs && (Address.typed address.q).tags == [] then
                             address.tags
@@ -919,6 +989,13 @@ update ctx msg model =
                             []
                 }
                 model
+
+        DropFrom ->
+            let
+                ( next, cmd, out_ ) =
+                    changed ctx { address | from = Nothing, q = without [ "from:" ] address.q } model
+            in
+            ( next, Cmd.batch [ cmd, ctx.focus box ], out_ )
 
         Untag tag ->
             -- The chip goes with its tag: the focus goes to the box, so the
@@ -1112,8 +1189,14 @@ update ctx msg model =
 
                         read =
                             { there | reading = True }
+
+                        -- The pane was not on screen until now: what was
+                        -- brought into its view there was brought nowhere.
+                        -- A new asking, for the pane as it opens.
+                        shownNow =
+                            { selected | address = read, wrote = Address.toQuery read, pushed = True, finds = selected.finds + 1 }
                     in
-                    ( { selected | address = read, wrote = Address.toQuery read, pushed = True }, cmds, Push (Address.toQuery read) )
+                    ( shownNow, Cmd.batch [ cmds, refind ctx shownNow ], Push (Address.toQuery read) )
 
                 else
                     said ( selected, cmds )
@@ -1307,8 +1390,26 @@ update ctx msg model =
                         in
                         ( next, findCmd ctx next, None )
 
-                    Err _ ->
-                        ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
+                    Err error ->
+                        case ( Http.errorCode error, want ) of
+                            ( "not_found", ( Skill name, _ ) ) ->
+                                -- A sync removed it since the search
+                                -- answered: said, its row taken away, the
+                                -- next result selected.
+                                finish ctx
+                                    (settle ctx
+                                        { model
+                                            | answer = model.answer |> Maybe.map (\held -> { held | answer = withoutSkill name held.answer })
+                                            , pane = Nothing
+                                            , paneAsked = Nothing
+                                            , brought = Nothing
+                                            , gone = Just name
+                                            , address = { address | pick = Nothing, message = Nothing }
+                                        }
+                                    )
+
+                            _ ->
+                                ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
 
         GotMatches thread key result ->
             case result of
@@ -1424,6 +1525,20 @@ finish ctx ( model, cmd, enter ) =
 
     else
         said ( model, cmd )
+
+
+{-| An answer without a skill that is no longer there.
+-}
+withoutSkill : String -> Api.Answer -> Api.Answer
+withoutSkill name answer =
+    let
+        kept =
+            List.filter (\hit -> Api.pickOf hit /= Skill name) answer.hits
+
+        dropped =
+            List.length answer.hits - List.length kept
+    in
+    { answer | hits = kept, count = max 0 (answer.count - dropped), skills = max 0 (answer.skills - dropped) }
 
 
 {-| The results after the ones shown, asked for once.
@@ -1910,6 +2025,15 @@ noticeView model =
                                 _ ->
                                     []
                             )
+                                ++ (case model.gone of
+                                        Just name ->
+                                            [ Html.p [ class "av-desk-note", id "av-desk-gone", A.attribute "role" "status" ]
+                                                [ Html.text "The skill ", Html.b [] [ Html.text name ], Html.text " is no longer here: a sync took it away." ]
+                                            ]
+
+                                        Nothing ->
+                                            []
+                                   )
                                 ++ (case answer.read.maybe of
                                         Just words ->
                                             [ Html.p [ class "av-desk-note", id "av-desk-maybe" ]
@@ -1999,7 +2123,7 @@ listView v model =
                             "true"
                         )
                     ]
-                    [ Html.p [ class "av-desk-count", id "av-desk-count", A.attribute "role" "status" ] [ Html.text (countWords answer) ]
+                    [ Html.p [ class "av-desk-count", id "av-desk-count", A.attribute "role" "status" ] [ Html.text (countWords (Address.kindsOf model.address == Skills) answer) ]
                     , Keyed.node "div"
                         [ class "av-desk-rows", A.attribute "role" "listbox", A.attribute "aria-label" "Results" ]
                         (List.map (\hit -> ( rowId (Api.pickOf hit), hitView v model hit )) answer.hits)
@@ -2026,8 +2150,8 @@ listView v model =
                     ]
 
 
-countWords : Api.Answer -> String
-countWords answer =
+countWords : Bool -> Api.Answer -> String
+countWords skills answer =
     let
         shown =
             List.length answer.hits
@@ -2054,12 +2178,19 @@ countWords answer =
                     else
                         many
                    )
+
+        ( one_, many_ ) =
+            if skills then
+                ( "skill", "skills" )
+
+            else
+                ( "result", "results" )
     in
     (if answer.count > shown then
-        String.fromInt shown ++ " of " ++ plural answer.count "result" "results"
+        String.fromInt shown ++ " of " ++ plural answer.count one_ many_
 
      else
-        plural answer.count "result" "results"
+        plural answer.count one_ many_
     )
         ++ (if messages > 0 then
                 " · " ++ plural messages "message" "messages"
@@ -2309,9 +2440,19 @@ noneView v model answer =
         others =
             answer.docs + answer.threads
     in
-    -- Under Skills, with nothing: what the other kinds hold says where
-    -- to look, and nothing else is offered.
-    if Address.kindsOf model.address == Skills && others > 0 then
+    if Address.kindsOf model.address == Skills && answer.read.skillsOut == Just "from" then
+        -- Whose messages was asked of the skills: they were not
+        -- searched, and saying "no skill has it" would not be true.
+        Html.div [ class "av-desk-none", id "av-desk-none" ]
+            [ Html.h3 [] [ Html.text "The skills were not searched" ]
+            , Html.p [ id "av-desk-none-from" ] [ Html.text "Skills have no author, so from: leaves them out." ]
+            , Html.button [ A.type_ "button", class "av-desk-act", id "av-desk-none-nofrom", E.onClick DropFrom ]
+                [ Icon.icon "magnifying-glass" Icon.S16, Html.text "Search skills without it" ]
+            ]
+
+    else if Address.kindsOf model.address == Skills && others > 0 then
+        -- Under Skills, with nothing: what the other kinds hold says
+        -- where to look, and nothing else is offered.
         Html.div [ class "av-desk-none", id "av-desk-none" ]
             [ Html.h3 [] [ Html.text ("Nothing has “" ++ said_ ++ "”") ]
             , Html.p [ id "av-desk-none-skill" ]
@@ -2374,14 +2515,23 @@ paneView v model =
             Html.button [ A.type_ "button", class "av-desk-open", id "av-desk-open", E.onClick (v.toMsg Open) ]
                 [ Html.text "Open", Html.span [ class "av-desk-open-what" ] [ Html.text label ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "Enter" ] ]
 
-        foot =
+        -- The keys: left and right are a thread's (its matches); a doc
+        -- and a skill have none to step through.
+        footOf thread =
             Html.div [ class "av-desk-foot", A.attribute "aria-hidden" "true" ]
                 [ Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "↑" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "↓" ], Html.text "results" ]
-                , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "←" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "→" ], Html.text "matches in this thread" ]
+                , if thread then
+                    Html.span [ id "av-desk-foot-matches" ] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "←" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "→" ], Html.text "matches in this thread" ]
+
+                  else
+                    Html.text ""
                 , Html.span [ class "av-desk-foot-scroll" ] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "PgUp" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "PgDn" ], Html.text "scroll" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "Enter" ], Html.text "open it" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "Esc" ], Html.text "back to where you were" ]
                 ]
+
+        foot =
+            footOf False
     in
     -- What the pane shows stays (dimmed) while what is selected now is
     -- read: it never blinks to nothing between two results.
@@ -2480,7 +2630,7 @@ paneView v model =
                         )
                     ]
                     [ Keyed.node "div" [ class "av-rows", A.attribute "inert" "" ] (v.thread page model.address.message) ]
-                , foot
+                , footOf True
                 ]
 
         ( Just (DocPane doc), True ) ->
@@ -2505,7 +2655,20 @@ paneView v model =
                     [ back
                     , Html.span [ class "av-desk-kind is-skill" ] [ Icon.icon "command-line" Icon.S16 ]
                     , Html.div [ class "av-desk-head-words" ]
-                        [ Html.h2 [ class "av-desk-head-title is-skill", id "av-desk-title" ] [ Html.text skill.name ]
+                        [ Html.h2 [ class "av-desk-head-title is-skill", id "av-desk-title" ]
+                            -- The words found in its name are marked here
+                            -- (the head is not the text the page marks).
+                            (case selectedHit model of
+                                Just (SkillHit s) ->
+                                    if s.name == skill.name then
+                                        Found.parts (s.named |> Maybe.withDefault [ skill.name ])
+
+                                    else
+                                        [ Html.text skill.name ]
+
+                                _ ->
+                                    [ Html.text skill.name ]
+                            )
                         , Html.span [ class "av-desk-head-tag" ]
                             [ Html.text
                                 (if skill.commit == "" then

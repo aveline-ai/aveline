@@ -790,7 +790,7 @@ async function main() {
     const skills = [
       {
         name: "tide-tables",
-        body: skillText("tide-tables", "Use when someone asks when the slip is dry. Covers reading the almanac and the kelp line.", `# Tide tables\n\nThe almanac says when the water is in.\n\n## Reading one\n\n${filler}\n\n## The neap\n\nCount the barnacle rows on the east pile: a neap leaves three dry.`),
+        body: skillText("tide-tables", "Use when someone asks when the slip is dry. Covers reading the almanac and the kelp line.", `# Tide tables\n\nThe almanac says when the water is in.\n\n## Reading one\n\n${filler}\n\n## The neap\n\nCount the barnacle rows on the east pile: a neap leaves three dry. A walrus hauled out on the slip means the water is far out.`),
       },
       { name: "mooring-lines", body: skillText("mooring-lines", "Use when a boat is tied up for the night.", "# Mooring lines\n\nTwo springs and a breast line.\n\n## Chafe\n\nWrap the line where it crosses the kelp on the pile.") },
     ];
@@ -838,6 +838,8 @@ async function main() {
     }));
     check(skillPane.tag === "skill · 0123456" && /^Open in Skills/.test(skillPane.open), `the pane's head: the name, "${skillPane.tag}", "${skillPane.open}"`);
     check(skillPane.first === "av-desk-lead" && /^Use when someone asks/.test(skillPane.lead) && /Tide tables/.test(skillPane.text) && !/description:/.test(skillPane.text) && skillPane.marks > 0, `the pane reads the skill: what it is for first, then its Markdown, no frontmatter, the words marked (${skillPane.marks})`);
+    const headed2 = await page.evaluate(() => ({ mark: document.querySelector("#av-desk-title mark")?.innerText, foot: !!document.getElementById("av-desk-foot-matches") }));
+    check(headed2.mark === "tide" && !headed2.foot, "the word found in its name is marked in the pane's head; the foot does not offer a thread's matches under a skill");
     await shoot(page, "20-skill-result");
 
     // The chip, and `in:skills` typed.
@@ -845,6 +847,7 @@ async function main() {
     await until("skills alone", async () => (await desk(page)).rows.join(" ") === "av-desk-r-s-tide-tables" && (await desk(page)).busy === "false");
     check(/[?&]in=skills/.test(page.url()) && (await page.getAttribute("#av-desk-in-skills", "aria-pressed")) === "true" && (await page.locator("#av-desk-state, #av-desk-from").count()) === 0, "Skills: the skills alone, said in the address; no menu of which threads or whose messages");
     check(JSON.stringify(await chips()) === JSON.stringify({ all: "2", threads: "1", docs: "0", skills: "1" }), "the chips still count every kind");
+    check((await page.locator("#av-desk-count").innerText()).trim() === "1 skill", "under Skills the count says skills (1 skill)");
     await page.click("#av-desk-in-all");
     await page.fill("#av-desk-q", "in:skills kelp");
     await until("in:skills typed", async () => (await desk(page)).rows.join(" ") === "av-desk-r-s-mooring-lines av-desk-r-s-tide-tables" || (await desk(page)).rows.join(" ") === "av-desk-r-s-tide-tables av-desk-r-s-mooring-lines");
@@ -918,6 +921,70 @@ async function main() {
     await until("no marks", async () => (await skillMarks()).marks === 0);
     check(!new URL(page.url()).search, "the strip closed: the skill as it is, the address without the search, nothing marked");
 
+    // ---- Arriving on a long result while the pane still shows the one
+    // before, which holds the same word: the match is on screen every
+    // time, for a thread, a doc and a skill, with the pane's answer latePane.
+    const planks = Array.from({ length: 40 }, (_, i) => `Plank ${i + 1}: sanded, oiled and left to dry in the shed.`).join("\n\n");
+    const hull = (await agent("/docs", { title: "Hull care", body: `## Planks\n\n${planks}\n\n## Below the waterline\n\nScrape the hull before the paint goes on, and mind the walrus if one is asleep on the slip.\n`, why: "For the yard.", questions: ["How do I look after the hull?"] })).doc.slug;
+    const latePane = /\/papi\/workspaces\/[^/]+\/(skills\/[^/?]+|docs\/[^/?]+|threads\/\d+)(\?[^/]*)?$/;
+    const slowPane = async (route) => {
+      if (route.request().method() === "GET" && latePane.test(route.request().url())) await new Promise((r) => setTimeout(r, 150));
+      await route.continue().catch(() => {});
+    };
+    await page.route("**/papi/workspaces/**", slowPane);
+    const matchSeen = () =>
+      page.evaluate(() => {
+        const pane = document.getElementById("av-desk-pane");
+        const box = pane.getBoundingClientRect();
+        const within = (r) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+        const ringed = pane.querySelector(".av-msg.is-found");
+        if (ringed) return within(ringed.getBoundingClientRect());
+        return [...(CSS.highlights.get("av-found") || [])].some((r) => pane.contains(r.startContainer) && within(r.getBoundingClientRect()));
+      });
+    await page.goto(`${base}/w/${w.slug}/search?q=walrus`);
+    const holders = [`av-desk-r-s-tide-tables`, `av-desk-r-d-${hull}`, `av-desk-r-t${long}`];
+    const holderTitles = { [holders[0]]: "tide-tables", [holders[1]]: "Hull care", [holders[2]]: "long-thread-of-notes" };
+    await until("the holders that hold it", async () => (await desk(page)).rows.slice().sort().join(" ") === holders.slice().sort().join(" ") && (await desk(page)).busy === "false");
+    let landings = 0;
+    for (const row of [holders[0], holders[1], holders[2], holders[1], holders[0], holders[2], holders[0], holders[1]]) {
+      await page.click(`#${row}`);
+      await until(`${row} in the pane`, async () => (await desk(page)).title === holderTitles[row] && (await page.locator(".av-desk-pane.is-loading").count()) === 0);
+      await until(`${row}: its match on screen`, matchSeen, 4000);
+      landings += 1;
+    }
+    // And by the arrows, at a person's pace.
+    await page.focus("#av-desk-q");
+    await page.click(`#${(await desk(page)).rows[0]}`);
+    await page.focus("#av-desk-q");
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "ArrowDown"]) {
+      const now = await desk(page);
+      const sel = now.rows[Math.max(0, Math.min(now.rows.length - 1, now.rows.indexOf(now.selected) + (key === "ArrowDown" ? 1 : -1)))];
+      await page.keyboard.press(key);
+      await until(`${sel} selected`, async () => (await desk(page)).selected === sel);
+      await until(`${sel} in the pane`, async () => (await desk(page)).title === holderTitles[sel] && (await page.locator(".av-desk-pane.is-loading").count()) === 0);
+      await until(`${sel}: its match on screen`, matchSeen, 4000);
+      landings += 1;
+    }
+    check(landings === 13, `with the pane's answer 150 ms late, every arrival on a long thread, doc and skill shows its match (${landings} of 13, clicks and arrows)`);
+    await page.unroute("**/papi/workspaces/**", slowPane);
+
+    // The same skill stays selected and the words change: the pane goes
+    // to the new words' match.
+    await page.click("#av-desk-in-skills");
+    await until("the skill alone", async () => (await desk(page)).rows.join(" ") === "av-desk-r-s-tide-tables" && (await desk(page)).busy === "false");
+    await until("at the walrus", matchSeen);
+    const paneTop = () => page.evaluate(() => document.getElementById("av-desk-pane").scrollTop);
+    const deepTop = await paneTop();
+    await page.fill("#av-desk-q", "almanac says");
+    await until("the new words' match on screen", async () => (await desk(page)).busy === "false" && (await desk(page)).selected === "av-desk-r-s-tide-tables" && (await paneTop()) < deepTop - 200 && (await matchSeen()));
+    check(true, `other words under the same skill: the pane moves to their match (from ${deepTop} to ${await paneTop()})`);
+    const bothMarked = await page.evaluate(() => {
+      const pane = document.getElementById("av-desk-pane");
+      return [...new Set([...(CSS.highlights.get("av-found") || [])].filter((r) => pane.contains(r.startContainer)).map((r) => r.toString().toLowerCase()))].sort().join(" ");
+    });
+    check(/almanac/.test(bothMarked) && /says/.test(bothMarked), `every word of the search is marked in the pane (${bothMarked})`);
+    await page.click("#av-desk-in-all");
+
     // The Skills chip with nothing under it.
     await page.goto(`${base}/w/${w.slug}/search?q=fathom&in=skills`);
     await page.waitForSelector("#av-desk-none-skill");
@@ -931,6 +998,24 @@ async function main() {
     await page.fill("#av-desk-q", "kelp from:agent");
     await page.waitForSelector("#av-desk-none");
     check((await desk(page)).rows.length === 0 && JSON.stringify(await chips()) === JSON.stringify({ all: "0", threads: "0", docs: "0", skills: "0" }), "from: asks whose messages: no skill is searched (no agent wrote the word, and two skills hold it)");
+
+    // Whose messages, from the menu, then the Skills chip: the chip drops
+    // it (a skill has no author), and the box and the address agree.
+    await page.fill("#av-desk-q", "kelp");
+    await until("kelp's rows", async () => (await desk(page)).rows.length === 3 && (await desk(page)).busy === "false");
+    await page.selectOption("#av-desk-from", "agent");
+    await until("whose messages asked", async () => /[?&]from=agent/.test(page.url()));
+    await page.click("#av-desk-in-skills");
+    await until("the skills, whoever", async () => (await desk(page)).rows.length === 2 && (await desk(page)).rows.every((r) => r.startsWith("av-desk-r-s-")) && (await desk(page)).busy === "false");
+    check(!/from=/.test(page.url()) && (await desk(page)).q === "kelp", `the Skills chip drops whose messages: the skills are found, and the address says so (${new URL(page.url()).search})`);
+    await page.fill("#av-desk-q", "in:skills from:agent kelp");
+    await page.waitForSelector("#av-desk-none-from");
+    const noFrom = (await page.locator("#av-desk-none").innerText()).replace(/\s+/g, " ").trim();
+    check(/Skills have no author, so from: leaves them out\./.test(noFrom) && !/No skill has it/.test(noFrom), `from: typed with in:skills: it says why no skill is shown (${noFrom})`);
+    await page.click("#av-desk-none-nofrom");
+    await until("without it", async () => (await desk(page)).rows.length === 2 && (await desk(page)).q === "in:skills kelp" && (await desk(page)).focus === "av-desk-q");
+    check(true, "Search skills without it: the form is taken out of the box, the skills found, the cursor in the box");
+    await page.click("#av-desk-in-all");
 
     // The Skills page's magnifier.
     await page.goto(`${base}/w/${w.slug}/skills`);
@@ -947,8 +1032,28 @@ async function main() {
     await page.waitForSelector(".av-desk-recent");
     check((await recent()).includes("kelp") && (await recent()).includes("barnacle"), `the recent searches hold a search that opened a skill as any other (${(await recent()).join(", ")})`);
 
-    // A sync replaces the skills: one it left out is found no more.
+    // A sync replaces the skills while the Desk is open on old rows: the
+    // removed skill's row, picked, says so and goes; nothing stale stays
+    // in the pane.
+    await page.fill("#av-desk-q", "kelp");
+    await until("kelp's rows", async () => (await desk(page)).rows.length === 3 && (await desk(page)).busy === "false" && (await desk(page)).title === "kelp-on-the-slip");
     await agent("/skills/sync", { commit: "1123456789abcdef0123456789abcdef01234567", skills: skills.slice(0, 1).map((k) => ({ name: k.name, sha256: crypto.createHash("sha256").update(k.body).digest("hex"), body: k.body })) });
+    await page.click("#av-desk-r-s-mooring-lines");
+    await page.waitForSelector("#av-desk-gone");
+    await until("its row gone", async () => (await desk(page)).rows.length === 2 && !(await desk(page)).rows.includes("av-desk-r-s-mooring-lines"));
+    await until("another result in the pane", async () => (await desk(page)).selected !== null && (await desk(page)).title === ((await desk(page)).selected.startsWith("av-desk-r-s-") ? "tide-tables" : "kelp-on-the-slip"));
+    check(/mooring-lines is no longer here/.test((await page.locator("#av-desk-gone").innerText()).replace(/\s+/g, " ")) && (await chips()).skills === "1", "a skill a sync removed, picked from rows that still showed it: said, its row and its count gone, the pane on a result that is there");
+    // Its own page from an old address: no strip over a skill that is not there.
+    await page.goto(`${base}/w/${w.slug}/skills/mooring-lines?found=${encodeURIComponent("q=kelp&skill=mooring-lines")}`);
+    await page.waitForSelector("#av-skill-missing");
+    await page.waitForTimeout(400); // lint-ok: the strip's results would have arrived by now; its absence is what is checked
+    check((await page.locator("#av-find").count()) === 0, "a removed skill's page says it is not there, with no strip of results over it");
+    // A found that cannot be read is the plain page.
+    const plain = await page.goto(`${base}/w/${w.slug}/skills/tide-tables?found=%00%ff`);
+    await page.waitForSelector("#av-skill-body");
+    check(plain.status() === 200 && (await page.locator("#av-find").count()) === 0, "an address whose found cannot be read is the skill's plain page, not the server's error page");
+    await page.goto(`${base}/w/${w.slug}/search`);
+    await page.waitForSelector("#av-desk");
     await page.fill("#av-desk-q", "mooring");
     await page.waitForSelector("#av-desk-none");
     check((await chips()).skills === "0", "after a sync without it, a removed skill is not found");
@@ -1084,6 +1189,33 @@ async function main() {
       await p.goBack();
       await until("the results", async () => (await listShown()) && !(await paneShown()));
       check(true, `${width}: Back from the skill is the Desk reading it; Back again, the results`);
+      // The first row is selected before it is tapped (its pane read
+      // while hidden): tapped, the pane opens at the match all the same.
+      for (const [kind, title] of [
+        ["skills", "tide-tables"],
+        ["docs", "Hull care"],
+        ["threads", "long-thread-of-notes"],
+      ]) {
+        await p.goto(`${base}/w/${w.slug}/search?q=walrus&in=${kind}`);
+        await p.waitForSelector(".av-desk-hit.is-sel");
+        await until(`${kind}: the pane read under the results`, async () => (await p.evaluate(() => document.getElementById("av-desk-title")?.textContent)) === title && (await p.locator(".av-desk-pane.is-loading").count()) === 0);
+        await p.locator(".av-desk-hit").first().click();
+        await until("the second step", paneShown);
+        await until(
+          `${width}: ${kind}: the match on screen`,
+          () =>
+            p.evaluate(() => {
+              const pane = document.getElementById("av-desk-pane");
+              const box = pane.getBoundingClientRect();
+              const within = (r) => r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+              const ringed = pane.querySelector(".av-msg.is-found");
+              if (ringed) return within(ringed.getBoundingClientRect());
+              return [...(CSS.highlights.get("av-found") || [])].some((r) => pane.contains(r.startContainer) && within(r.getBoundingClientRect()));
+            }),
+          4000,
+        );
+      }
+      check(true, `${width}: the first row tapped opens the pane at its match (a skill, a doc, a thread)`);
       check(phone.errors.length === 0, `${width}: no page errors (${phone.errors.join(" | ")})`);
       await phone.ctx.close();
     }

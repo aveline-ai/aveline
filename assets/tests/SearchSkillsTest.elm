@@ -276,7 +276,13 @@ suite =
                     Expect.all
                         [ \_ -> shown.paneAsked |> Expect.equal (Just ( Skill "archiving-threads", Nothing ))
                         , \_ -> paned.pane |> Expect.equal (Just (Desk.SkillPane read))
-                        , \_ -> view paned |> Query.find [ id "av-desk-title" ] |> Query.has [ text "archiving-threads", class "is-skill" ]
+                        , \_ -> view paned |> Query.find [ id "av-desk-title" ] |> Query.has [ text "archiving", text "-threads", class "is-skill" ]
+
+                        -- The words found in its name are marked in the head.
+                        , \_ -> view paned |> Query.find [ id "av-desk-title" ] |> Query.find [ class "av-found-mark" ] |> Query.has [ text "archiving" ]
+
+                        -- Left and right are a thread's keys: not said under a skill.
+                        , \_ -> view paned |> Query.hasNot [ id "av-desk-foot-matches" ]
                         , \_ -> view paned |> Query.find [ class "av-desk-head" ] |> Query.has [ text "Skill · 9352866", text " in Skills", class "av-ico-command-line" ]
                         , \_ -> view paned |> Query.find [ id "av-desk-lead" ] |> Query.has [ text "Use when a person pressed Archive." ]
                         , \_ -> view paned |> Query.find [ id "av-desk-pane" ] |> Query.has [ text "Archiving a thread", text "The thread is archived." ]
@@ -326,6 +332,133 @@ suite =
                         , \_ -> view nowhere |> Query.has [ id "av-desk-none-all", id "av-desk-none-thread" ]
                         ]
                         ()
+            ]
+        , describe "found in review"
+            [ test "the pane is not marked or brought while it still shows the result before" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> shown |> step (Key Down) |> (\m -> ( m.paneAsked, m.brought )) |> Expect.equal ( Just ( Thread 7, Just 70 ), Just ( Thread 7, Just 70 ) )
+                        , \_ -> shown |> step (Key Down) |> Desk.refinds |> Expect.equal False
+                        , \_ -> shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Ok read)) |> Desk.refinds |> Expect.equal True
+                        , \_ -> Desk.init |> Desk.refinds |> Expect.equal False
+                        , \_ -> shown |> step (Key Down) |> .finds |> Expect.equal (shown.finds + 1)
+                        ]
+                        ()
+            , test "a phone's pane opening is a new asking, even on the row already selected" <|
+                \_ ->
+                    let
+                        paned =
+                            shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Ok read))
+                    in
+                    Expect.all
+                        [ \_ -> paned |> step (Tapped (Skill "archiving-threads") Nothing True) |> .finds |> Expect.equal (paned.finds + 1)
+
+                        -- A wide screen: the same row tapped asks nothing new.
+                        , \_ -> paned |> step (Tapped (Skill "archiving-threads") Nothing False) |> .finds |> Expect.equal paned.finds
+                        ]
+                        ()
+            , test "other words under the same skill are a new asking; a filter is not" <|
+                \_ ->
+                    let
+                        paned =
+                            shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Ok read))
+
+                        other =
+                            paned
+                                |> step (Typed "record")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Got 2 (Ok { three | read = { q = "record", near = Nothing, maybe = Nothing, from = Nothing, noTags = [], skillsOut = Nothing } }))
+
+                        filtered =
+                            paned |> step (SetState "open") |> step (Got 2 (Ok three))
+                    in
+                    Expect.all
+                        [ \_ -> other.address.pick |> Expect.equal (Just (Skill "archiving-threads"))
+                        , \_ -> other.finds |> Expect.equal (paned.finds + 1)
+                        , \_ -> filtered.finds |> Expect.equal paned.finds
+                        ]
+                        ()
+            , test "every word of the search is marked in a skill, not only those its row shows" <|
+                \_ ->
+                    shown
+                        |> step (Typed "archive \"short record\" -draft from:mara")
+                        |> (\m -> step (Settled m.typed) m)
+                        |> step (Got 2 (Ok three))
+                        |> out (Key Enter)
+                        |> Expect.equal (OpenSkill "archiving-threads" [ "archived", "archive", "short", "record" ])
+            , test "the Skills chip drops whose messages, as it drops a tag; typed with in:skills it is said, with the way out" <|
+                \_ ->
+                    let
+                        left =
+                            shown
+                                |> step (Typed "in:skills from:mara archive")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Got 2 (Ok { three | hits = [], count = 0, docs = 0, threads = 1, skills = 0, read = { q = "archive", near = Nothing, maybe = Nothing, from = Just { written = "mara", known = True }, noTags = [], skillsOut = Just "from" } }))
+                    in
+                    Expect.all
+                        [ \_ -> shown |> step (SetFrom "mara") |> step (SetKinds Skills) |> .address |> (\a -> ( a.from, a.kinds )) |> Expect.equal ( Nothing, Skills )
+                        , \_ -> shown |> step (Typed "archive from:mara") |> step (SetKinds Skills) |> .address |> .q |> Expect.equal "archive"
+                        , \_ -> shown |> step (SetFrom "mara") |> step (SetKinds Docs) |> .address |> .from |> Expect.equal (Just "mara")
+                        , \_ -> view left |> Query.find [ id "av-desk-none" ] |> Query.has [ text "Skills have no author, so from: leaves them out." ]
+                        , \_ -> view left |> Query.hasNot [ id "av-desk-none-skill" ]
+                        , \_ -> view left |> Query.find [ id "av-desk-none-nofrom" ] |> Event.simulate Event.click |> Event.expect DropFrom
+                        , \_ -> left |> step DropFrom |> .address |> (\a -> ( a.q, a.from )) |> Expect.equal ( "in:skills archive", Nothing )
+                        ]
+                        ()
+            , test "a skill a sync removed: its row goes, it is said, the next result is selected" <|
+                \_ ->
+                    let
+                        gone =
+                            shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Err (Http.ApiError { code = "not_found", message = "Not found." })))
+                    in
+                    Expect.all
+                        [ \_ -> gone.address.pick |> Expect.equal (Just (Thread 7))
+                        , \_ -> gone.pane |> Expect.equal Nothing
+                        , \_ -> view gone |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 2)
+                        , \_ -> view gone |> Query.hasNot [ id "av-desk-r-s-archiving-threads" ]
+                        , \_ -> view gone |> Query.find [ id "av-desk-gone" ] |> Query.has [ text "archiving-threads", text " is no longer here: a sync took it away." ]
+                        , \_ -> view gone |> Query.find [ id "av-desk-in-skills" ] |> Query.has [ text "1" ]
+                        , \_ -> out (Key Enter) gone |> Expect.equal (OpenThread 7 (Just 70))
+
+                        -- The next search says it no more.
+                        , \_ -> gone |> step (SetKinds Threads) |> step (Got 2 (Ok three)) |> view |> Query.hasNot [ id "av-desk-gone" ]
+
+                        -- Any other failure: said in the pane, the row kept.
+                        , \_ -> shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Err Http.NetworkError)) |> view |> Query.findAll [ class "av-desk-hit" ] |> Query.count (Expect.equal 3)
+                        ]
+                        ()
+            , test "a row of another sync than the text read: the skill is read again" <|
+                \_ ->
+                    let
+                        paned =
+                            shown |> step (GotSkill ( Skill "archiving-threads", Nothing ) (Ok read))
+
+                        synced =
+                            { three | hits = [ SkillHit { archiving | commit = "1111111" }, threadHit 7, SkillHit using ] }
+                    in
+                    Expect.all
+                        [ \_ -> paned |> step Again |> step (Got 2 (Ok synced)) |> .paneAsked |> Expect.equal (Just ( Skill "archiving-threads", Nothing ))
+                        , \_ -> paned |> step Again |> step (Got 2 (Ok three)) |> .paneAsked |> Expect.equal Nothing
+                        ]
+                        ()
+            , test "under Skills the count says skills" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> shown |> step (SetKinds Skills) |> step (Got 2 (Ok { three | hits = [ SkillHit archiving, SkillHit using ], count = 2 })) |> view |> Query.find [ id "av-desk-count" ] |> Query.has [ text "2 skills" ]
+                        , \_ -> shown |> step (SetKinds Skills) |> step (Got 2 (Ok { three | hits = [ SkillHit archiving ], count = 1 })) |> view |> Query.find [ id "av-desk-count" ] |> Query.has [ text "1 skill" ]
+                        ]
+                        ()
+            , test "no strip over a skill that is not there" <|
+                \_ ->
+                    Page.init Config.defaults (Route.Skill "archiving-threads")
+                        |> Tuple.first
+                        |> pageStep (Page.SkillsMsg (Skills.GotSkill "archiving-threads" (Err (Http.ApiError { code = "not_found", message = "Not found." }))))
+                        |> Page.strip (Just "q=archive&skill=archiving-threads")
+                        |> Tuple.first
+                        |> pageStep (Page.GotFindResults "q=archive&skill=archiving-threads" (Ok three))
+                        |> Page.view
+                        |> Query.fromHtml
+                        |> Expect.all [ Query.has [ id "av-skill-missing" ], Query.hasNot [ id "av-find" ] ]
             ]
         , describe "on the page"
             [ test "Enter: the skill's page, its address carrying the search; the strip under its head" <|

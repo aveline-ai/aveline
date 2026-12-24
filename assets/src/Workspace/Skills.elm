@@ -18,6 +18,7 @@ module Workspace.Skills exposing
     , init
     , listingDecoder
     , lost
+    , missing
     , pendingWords
     , railView
     , requestDecoder
@@ -240,6 +241,14 @@ heard event model =
       else
         fetchList model.config
     )
+
+
+{-| The skill picked is not there: its name names none, or a sync
+removed it.
+-}
+missing : Model -> Bool
+missing model =
+    model.skill == Missing
 
 
 {-| On a phone, a skill picked replaces the list.

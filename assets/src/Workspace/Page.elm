@@ -3003,15 +3003,11 @@ updatePage msg model =
                                                 Nothing
                                     )
                                 |> List.head
-                                |> Maybe.andThen
-                                    (\w ->
-                                        if w == [] then
-                                            Nothing
-
-                                        else
-                                            Just w
-                                    )
-                                |> Maybe.withDefault f.words
+                                |> Maybe.withDefault []
+                                -- And every word of the search besides: its
+                                -- row shows two snippets, the text may hold
+                                -- the other words elsewhere.
+                                |> (\w -> SApi.both w (SApi.plainWords (Address.fromQuery f.back).q))
 
                         docFound =
                             model.docFinding
@@ -7212,7 +7208,7 @@ stripOf pick back model =
                 Address.fromQuery back
 
             words =
-                address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
+                SApi.plainWords address.q
 
             desk =
                 model.desk
@@ -7332,7 +7328,9 @@ docFindView : Model -> Html Msg
 docFindView model =
     case model.docFinding of
         Just f ->
-            if Just model.at /= pickRoute f.pick then
+            if Just model.at /= pickRoute f.pick || (model.skills |> Maybe.map Skills.missing |> Maybe.withDefault False) then
+                -- Not the page it is of; or a skill that is not there
+                -- (a sync removed it): nothing was found in nothing.
                 Html.text ""
 
             else

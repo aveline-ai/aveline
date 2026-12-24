@@ -275,6 +275,22 @@ defmodule Aveline.SearchRulesTest do
     defp side(matched, items), do: %{matched: matched, count: length(items), found: items}
     defp item(name, titled, matches, at_ms), do: %{name: name, titled: titled, matches: matches, at_ms: at_ms}
     defp names(merged), do: Enum.map(merged.found, fn {kind, i} -> {kind, i.name} end)
+
+    test "a skill is counted by its name, then by what it is for, never by its prose" do
+      m = &Aveline.Skills.Search.matches/3
+      # Named for the words: as a title, at least 1.
+      assert m.(true, 2, 40) == 2
+      assert m.(true, 0, 40) == 1
+      # In what it is for: under 1, over any text alone.
+      assert m.(false, 1, 0) == 0.51
+      assert m.(false, 90, 0) == 0.99
+      # In its text alone: under 0.5, however often.
+      assert m.(false, 0, 3) == 0.03
+      assert m.(false, 0, 400) == 0.49
+      assert m.(false, 0, 400) < m.(false, 1, 0)
+      assert m.(false, 9, 0) < 1
+    end
+
     defp none, do: side("any", [])
 
     test "skills are a third side: ranked as docs are, after a doc alike and before a thread; kept by in" do

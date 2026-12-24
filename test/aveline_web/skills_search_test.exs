@@ -106,7 +106,10 @@ defmodule AvelineWeb.SkillsSearchTest do
       # From its start while the match is near it; else from a little before the match.
       assert marked(row["description_parts"]) =~ ~r/^Use at the start/
       assert [far] = found(c.ws, c.owner, "summary")["results"]
-      assert marked(far["description_parts"]) == "in a thread. Covers the check before saying ready and the [summary]."
+
+      assert marked(far["description_parts"]) ==
+               "… in a thread. Covers the check before saying ready and the [summary]."
+
       assert row["snippets"] == []
     end
 
@@ -121,7 +124,9 @@ defmodule AvelineWeb.SkillsSearchTest do
 
     test "a heading in a fence is no heading; a rule after the frontmatter does not end it again", c do
       answer = found(c.ws, c.owner, "walrus")
-      assert [%{"snippets" => [%{"heading" => "The check, before saying ready"}]}] = answer["results"]
+      assert [%{"snippets" => [%{"heading" => "The check, before saying ready", "text" => text}]}] = answer["results"]
+      # The fence's own lines are not quoted.
+      refute text =~ "```"
     end
 
     test "the frontmatter's own lines are not its text: `description` finds no skill", c do

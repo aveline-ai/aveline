@@ -645,4 +645,85 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       assert kinds(found(c.mara, "grid in:skills")) == [{"skill", "mocks-first"}]
     end
   end
+
+  describe "skills among an ordinary word's results" do
+    # A skill is long prose that says common words often; what it is for
+    # lists when to use it. Neither may crowd out the thread that says
+    # the word once (`Aveline.Skills.Search.matches/3`).
+    setup do
+      skill = fn name, description, body ->
+        text = "---\nname: #{name}\ndescription: #{description}\n---\n\n# #{name}\n\n#{body}\n"
+        %{"name" => name, "sha256" => Base.encode16(:crypto.hash(:sha256, text), case: :lower), "body" => text}
+      end
+
+      often = fn word, n -> Enum.map_join(1..n, " ", fn i -> "Rule #{i}: the #{word} comes first." end) end
+
+      agent_post("/skills/sync", %{
+        "commit" => String.duplicate("d", 40),
+        "skills" => [
+          skill.(
+            "unit-tests-first",
+            "Use when about to write, change or delete a test. Covers which tests to reach for.",
+            often.("tests", 9) <> " " <> often.("name", 6)
+          ),
+          skill.(
+            "pure-core",
+            "Use when a function wants the database in the middle of a decision. Shows how to keep tests fast.",
+            often.("tests", 7) <> " " <> often.("error", 8) <> " " <> often.("name", 5)
+          ),
+          skill.(
+            "shipping",
+            "Use when a pull request is ready to merge and a release is about to go live.",
+            often.("release", 9) <> " " <> often.("error", 4)
+          ),
+          skill.(
+            "accessibility",
+            "Use when building or reviewing controls, focus and contrast.",
+            often.("name", 12) <> " " <> often.("error", 6) <> " " <> often.("release", 3)
+          )
+        ]
+      })
+      |> ok!()
+
+      red = thread(token(), "ci-is-red")
+      text(red, nil, "The tests fail one run in five with a timeout error.")
+      notes = thread(token(), "notes-page")
+      text(notes, nil, "Each release lists its threads by name.")
+      :ok
+    end
+
+    defp order(answer), do: Enum.map(answer["results"], &(&1["name"] || &1["title"]))
+
+    test "28. tests: the skill named for them, then the thread, then skills that only mention them", c do
+      assert ["unit-tests-first", "ci-is-red", "pure-core"] = order(found(c.mara, "tests"))
+    end
+
+    test "29. error: the thread that says it before every skill that says it often", c do
+      assert ["ci-is-red", "pure-core", "accessibility", "shipping"] = order(found(c.mara, "error"))
+    end
+
+    test "30. release: the thread, then the skill that is for it, then one that mentions it", c do
+      answer = found(c.mara, "release")
+      mine = Enum.filter(order(answer), &(&1 in ["notes-page", "shipping", "accessibility"]))
+      assert mine == ["notes-page", "shipping", "accessibility"]
+      assert Enum.find_index(order(answer), &(&1 == "shipping")) > Enum.find_index(order(answer), &(&1 == "notes-page"))
+      # No skill comes before a thread or a doc.
+      kinds = Enum.map(answer["results"], & &1["kind"])
+      assert kinds == Enum.reject(kinds, &(&1 == "skill")) ++ Enum.filter(kinds, &(&1 == "skill"))
+    end
+
+    test "31. name: the thread first; the skills by how often they say it", c do
+      answer = found(c.mara, "name")
+      kinds = Enum.map(answer["results"], & &1["kind"])
+      assert kinds == Enum.reject(kinds, &(&1 == "skill")) ++ Enum.filter(kinds, &(&1 == "skill"))
+      assert "notes-page" in order(answer)
+      assert Enum.take(order(answer), -3) == ["accessibility", "unit-tests-first", "pure-core"]
+    end
+
+    test "32. shipping, accessibility: a skill's own name is a title, so the skill is first", c do
+      assert hd(order(found(c.mara, "shipping"))) == "shipping"
+      assert hd(order(found(c.mara, "accessibility"))) == "accessibility"
+      assert top(found(c.mara, "shipping"))["kind"] == "skill"
+    end
+  end
 end

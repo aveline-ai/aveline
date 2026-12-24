@@ -914,7 +914,15 @@ pane right (`#av-desk-pane`): for a thread the conversation around the
 message that matched, drawn by the thread's own rows, ringed, the words
 marked, "i of n" and arrows through the thread's matches; for a doc the
 doc itself, at its first marked word; for a skill ("Skills, a third
-kind", below) the skill. The pane pages: scrolled near
+kind", below) the skill. **Arriving is always at the match**: the pane
+is marked and brought only once it shows what is selected
+(`Desk.refinds`: not while the answer for it is awaited, when the pane
+still draws the result before, whose first mark the script would bring
+and count the asking done); a phone's pane opening is a new asking,
+since the first row's pane was read while hidden; and other words
+under the same doc or skill are a new asking (`broughtKey`), a filter
+is not. In a doc or a skill every word of the search is marked
+(`Api.plainWords`), not only those the row's snippets show. The pane pages: scrolled near
 its top it reads the page before (`before=`), near its end the page
 after (`after=`). What is on screen is held where it is in the same
 frame the page above is drawn (`workspaceDesk` "hold": an observer on
@@ -977,13 +985,28 @@ and the threads, ranked with them.
   `in:skills` typed presses it). Under it there is no menu of which
   threads or whose messages, as under Docs: neither says anything of a
   skill. With `from:` typed (or a tag) the server leaves the skills out
-  and counts 0 (`read.skills_out`).
+  and counts 0 (`read.skills_out`). So **the Skills chip drops whose
+  messages** (the address's `from` and a typed `from:`), as it drops a
+  tag; `from:x in:skills` typed says "Skills have no author, so from:
+  leaves them out." with **Search skills without it**
+  (`#av-desk-none-from`, `#av-desk-none-nofrom`, `Desk.DropFrom`), never
+  "No skill has it". Under the chip the count line says "3 skills".
 - **The pane** (`Desk.SkillPane`, read from `GET skills/<name>`): the
   head says the name (mono), "Skill · 9352866" (the commit of the sync
   that last wrote it, seven characters) and **Open in Skills**; then
   what it is for as a lead line over a rule (`#av-desk-lead`), then
   `SKILL.md` from `body_line` on, drawn by the same Markdown as a doc
-  (`Api.skillBody`), all of it marked by the page's highlights.
+  (`Api.skillBody`), all of it marked by the page's highlights; the
+  words found in its name are marked in the head (`name_parts`). The
+  foot offers left and right ("matches in this thread") under a thread
+  only.
+- **A skill a sync removed** while its row was shown: picked, its
+  `404` takes the row and its count away, says "The skill <name> is no
+  longer here: a sync took it away." (`#av-desk-gone`, until the next
+  search) and selects the result that is there; nothing of the result
+  before stays under its name. A row whose `commit` is not the one the
+  pane read is read again. Its own page from an old address says it is
+  not there, with no strip.
 - **Enter** opens the skill's own page,
   `<base>/skills/<name>?found=<the Desk's query>`, as a doc opens: its
   words marked (`#av-skill-page`), the first of them brought into view

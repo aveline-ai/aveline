@@ -995,7 +995,9 @@ statements `Aveline.Chat.Store.MessageSearch`, for docs
   after its frontmatter as a doc's body (the frontmatter's own lines
   are not searched: `description` finds no skill). Its other files are
   names and sizes and are not searched. People's search only: an
-  agent's search does not read skills.
+  agent's search does not read skills. A snippet never quotes a code
+  fence's own lines (the backticks), and what it is for, cut from its
+  middle to show the match, begins with an ellipsis.
 - A release: a search with a version among its words (`v28`, "what
   shipped in v30") also finds the threads that release lists, whatever
   the other words are, `matched_in: ["release"]`, among the first.
@@ -1037,7 +1039,8 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
   `from` (a skill has no author here, as a doc has none) and with a tag
   (a skill has no tags), no skill is searched, `counts.skills` is 0,
   and the answer says why: `read.skills_out` is `"from"` or `"tag"`
-  (null when they were searched). `in=skills` with `from` finds
+  (null when they were searched; the Desk's Skills chip drops `from`
+  as it drops a tag, and with both typed says why). `in=skills` with `from` finds
   nothing; with a tag it is docs alone, as any `in` is.
   `exact=1`: the words as typed, never their nearest ("A mistyped
   word").
@@ -1111,7 +1114,17 @@ name is its title):
    between them: a long chatty thread does not come before the thread
    whose one message says it;
 4. **the most matches** (how many times the words stand in the doc, or
-   in the thread's own words and its matching messages);
+   in the thread's own words and its matching messages). **A skill is
+   not counted by its prose**: a `SKILL.md` is thousands of words about
+   how to work and says "tests" or "error" twenty times, which would
+   put every skill before the one thread about the failing tests. A
+   skill named for the words counts as a title does (its name and what
+   it is for, at least 1); one that says them in what it is for counts
+   under 1 (0.5 to 0.99); one that says them only in its text counts
+   under 0.5 (`Aveline.Skills.Search.matches/3`). So, at the same
+   rank above, a doc or a thread that says the word once comes before
+   a skill that is not named for it, and skills keep their order among
+   themselves (named, then described, then by how often);
 5. **the newest** (a skill: the sync that last wrote it); of two
    alike, the doc, then the skill.
 

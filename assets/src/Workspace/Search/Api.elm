@@ -1,4 +1,4 @@
-module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundSkill, FoundThread, Hit(..), Matches, Read, Skill, agentSearch, agentSearchDecoder, answerDecoder, doc, hitWords, marked, matches, more, pickOf, rows, sameAsked, search, searchUrl, skill, skillBody, words)
+module Workspace.Search.Api exposing (AgentSearch, Answer, FoundDoc, FoundMessage, FoundSkill, FoundThread, Hit(..), Matches, Read, Skill, agentSearch, agentSearchDecoder, answerDecoder, both, doc, hitWords, marked, matches, more, pickOf, plainWords, rows, sameAsked, search, searchUrl, skill, skillBody, words)
 
 {-| The Search Desk's doors (docs/api.md, "Searching everything"): the
 search of everything, a thread's matching messages, a doc or a skill to
@@ -176,6 +176,37 @@ hitWords hit =
 
         SkillHit s ->
             words (List.map .parts s.snippets ++ (s.described |> Maybe.map List.singleton |> Maybe.withDefault []))
+
+
+{-| The plain words of a search, lowercase, each once: no typed form
+(`from:x`), no word left out (`-draft`), quotes taken off. What a page
+marks when it has nothing better, and besides what a row marks.
+-}
+plainWords : String -> List String
+plainWords q =
+    q
+        |> String.toLower
+        |> String.words
+        |> List.filter (\w -> not (String.contains ":" w) && not (String.startsWith "-" w))
+        |> List.map (String.filter (\c -> c /= '"'))
+        |> List.filter ((/=) "")
+        |> both []
+
+
+{-| Two lists of words as one, each word once, the first list's first.
+-}
+both : List String -> List String -> List String
+both first second =
+    List.foldl
+        (\w seen ->
+            if List.member w seen then
+                seen
+
+            else
+                seen ++ [ w ]
+        )
+        []
+        (first ++ second)
 
 
 {-| The hits as the selection's rules read them (`Workspace.Search.Select`).

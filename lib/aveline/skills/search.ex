@@ -20,7 +20,8 @@ defmodule Aveline.Skills.Search do
   a frontmatter in is searched whole.
 
   Ranked as a doc is among threads (`Aveline.Search.Rules.merge/6`):
-  every word in the name first, then the most matches, then the one
+  every word in the name first, then the most matches (`matches/3`: one
+  not named for the words counts for less than one match), then the one
   synced last. Marks travel as the docs search's do (never HTML).
   """
 
@@ -62,6 +63,8 @@ defmodule Aveline.Skills.Search do
       CASE WHEN h.vt @@ qs.mq THEN 3 WHEN h.vs @@ qs.mq THEN 2 WHEN h.vb @@ qs.mq THEN 1 ELSE 0 END AS tier,
       (SELECT coalesce(sum(cardinality(u.positions)), 0) FROM unnest(h.vt || h.vs || h.vb) u
         WHERE u.lexeme = ANY(qs.lx) OR ($3::text IS NOT NULL AND starts_with(u.lexeme, $3::text)))::int AS occ,
+      (SELECT coalesce(sum(cardinality(u.positions)), 0) FROM unnest(h.vt || h.vs) u
+        WHERE u.lexeme = ANY(qs.lx) OR ($3::text IS NOT NULL AND starts_with(u.lexeme, $3::text)))::int AS head,
       h.vt @@ qs.aq AS in_t, h.vs @@ qs.aq AS in_s, h.vb @@ qs.aq AS in_b
     FROM hits h CROSS JOIN qs
   ),
@@ -86,15 +89,16 @@ defmodule Aveline.Skills.Search do
         SELECT p.n, p.heading, p.text, ts_rank_cd(to_tsvector(qs.cfg, p.text), qs.mq) AS rank
         FROM (
           -- The body's sections, as the docs search cuts a doc's
-          -- (`Aveline.Docs.Search`): a heading line outside a fence starts one.
+          -- (`Aveline.Docs.Search`): a heading line outside a fence starts
+          -- one. A fence's own lines (its backticks) are no words of it.
           SELECT h.sec AS n, max(h.heading) AS heading,
-            string_agg(h.line, E'\n' ORDER BY h.ln) FILTER (WHERE NOT h.is_head) AS text
+            string_agg(h.line, E'\n' ORDER BY h.ln) FILTER (WHERE NOT h.is_head AND NOT h.fence) AS text
           FROM (
-            SELECT f.ln, f.line, f.is_head,
+            SELECT f.ln, f.line, f.is_head, f.fence,
               CASE WHEN f.is_head THEN substring(f.line from '^\#{1,6}[ \t]+(.*)$') END AS heading,
               sum(f.is_head::int) OVER (ORDER BY f.ln) AS sec
             FROM (
-              SELECT l.ln, l.line,
+              SELECT l.ln, l.line, l.fence,
                 l.line ~ '^\#{1,6}[ \t]' AND coalesce(sum(l.fence::int) OVER
                   (ORDER BY l.ln ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) % 2 = 0 AS is_head
               FROM (
@@ -109,7 +113,7 @@ defmodule Aveline.Skills.Search do
         ORDER BY rank DESC, p.n
         LIMIT 2
       ) s), '[]'::jsonb) ELSE '[]'::jsonb END,
-    t.tier, t.occ, t.matching
+    t.tier, t.occ, t.head, t.matching
   FROM top t CROSS JOIN qs
   ORDER BY (t.tier >= 3) DESC, t.occ DESC, t.updated_at DESC, t.id DESC
   """
@@ -143,7 +147,8 @@ defmodule Aveline.Skills.Search do
   @doc """
   What a skill is for, from where a result's row shows it: its start
   when the first marked word is near it, else from a word a little
-  before that word, so the row's two lines always hold a match.
+  before that word (an ellipsis says words were left out), so the
+  row's lines always hold a match.
   """
   @spec around(String.t()) :: String.t()
   def around(marked) do
@@ -160,7 +165,7 @@ defmodule Aveline.Skills.Search do
               [whole] -> whole
             end
 
-          kept <> <<0xE000::utf8>> <> rest
+          "… " <> kept <> <<0xE000::utf8>> <> rest
         end
 
       [_no_mark] ->
@@ -168,13 +173,31 @@ defmodule Aveline.Skills.Search do
     end
   end
 
+  @doc """
+  How many matches a skill counts for among docs and threads
+  (`Aveline.Search.Rules.merge/6`). One named for the words (`named?`:
+  every word is in its name) counts the times they stand in its name
+  and in what it is for, as a doc's title and summary count. Any other
+  counts for less than one match however often it says a word: a skill
+  is thousands of words of prose written to be matched (what it is for
+  lists when to use it), a message is a line. So a skill found in what
+  it is for, or only in its text, comes after any doc or thread that
+  says the word; among such skills one found in what it is for comes
+  before one found only in its text, and then the one that says it
+  most.
+  """
+  @spec matches(boolean(), non_neg_integer(), non_neg_integer()) :: number()
+  def matches(true, head, _occ), do: max(head, 1)
+  def matches(false, head, _occ) when head > 0, do: 0.5 + min(head, 49) / 100
+  def matches(false, 0, occ), do: min(occ, 49) / 100
+
   # Each row says last how many there are in all.
   defp found(matched, rows) do
     count = if rows == [], do: 0, else: rows |> hd() |> List.last()
     %{matched: matched, count: count, results: Enum.map(rows, &result/1)}
   end
 
-  defp result([name, description, commit, at_ms, in_t, in_s, in_b, named, described, snippets, tier, occ, _count]) do
+  defp result([name, description, commit, at_ms, in_t, in_s, in_b, named, described, snippets, tier, occ, head, _count]) do
     %{
       name: name,
       description: description,
@@ -185,7 +208,7 @@ defmodule Aveline.Skills.Search do
       description_parts: described && SearchRules.parts(around(described), @described),
       snippets: Search.snippets_of(snippets),
       titled: tier >= 3,
-      matches: occ
+      matches: matches(tier >= 3, head, occ)
     }
   end
 end

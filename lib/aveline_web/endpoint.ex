@@ -29,6 +29,8 @@ defmodule AvelineWeb.Endpoint do
   # A refusal's unread body: read away, or the connection closed.
   plug AvelineWeb.Plugs.BodyEnd
   plug AvelineWeb.Plugs.ForceSSL
+  # A page whose query cannot be read is the page without it.
+  plug AvelineWeb.Plugs.PlainQuery
 
   # The one socket: the session cookie names who it is (connect info).
   socket "/socket", AvelineWeb.UserSocket,
