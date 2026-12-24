@@ -276,10 +276,95 @@ defmodule Aveline.SearchRulesTest do
     defp item(name, titled, matches, at_ms), do: %{name: name, titled: titled, matches: matches, at_ms: at_ms}
     defp names(merged), do: Enum.map(merged.found, fn {kind, i} -> {kind, i.name} end)
 
+    test "a skill is counted by its name, then by what it is for, never by its prose" do
+      m = &Aveline.Skills.Search.matches/3
+      # Named for the words: as a title, at least 1.
+      assert m.(true, 2, 40) == 2
+      assert m.(true, 0, 40) == 1
+      # In what it is for: under 1, over any text alone.
+      assert m.(false, 1, 0) == 0.51
+      assert m.(false, 90, 0) == 0.99
+      # In its text alone: under 0.5, however often.
+      assert m.(false, 0, 3) == 0.03
+      assert m.(false, 0, 400) == 0.49
+      assert m.(false, 0, 400) < m.(false, 1, 0)
+      assert m.(false, 9, 0) < 1
+      # Two words or more, whole in its name and what it is for: 1.
+      m4 = &Aveline.Skills.Search.matches/4
+      assert m4.(false, true, 2, 0) == 1
+      assert m4.(false, false, 2, 0) == 0.52
+      assert m4.(true, true, 3, 0) == 3
+    end
+
+    test "a skill's long text does not make a search one of every word" do
+      doc = %{titled: false, matches: 2, at_ms: 5, slug: "d"}
+      thread = %{titled: false, matches: 1, at_ms: 9, id: 1, whole: true}
+      body = %{titled: false, matches: 0.2, at_ms: 7, name: "long"}
+      other = %{titled: false, matches: 0.6, at_ms: 7, name: "described"}
+      loose = %{matched: "any", count: 2, found: [other, body]}
+      weak = %{matched: "all", count: 1, found: [body], strong: false, loose: loose}
+
+      # A doc and a thread hold some of the words: they stay, the skills beside them.
+      merged = Rules.merge(side("any", [doc]), side("any", [thread]), weak, :all)
+      assert merged.matched == "any"
+      assert merged.counts == %{docs: 1, threads: 1, skills: 2}
+      assert Enum.map(merged.found, &elem(&1, 0)) == [:doc, :thread, :skill, :skill]
+
+      # A thread holds every word: the search is of every word, and the
+      # skill that holds them in its text is still one of its results.
+      merged = Rules.merge(side("any", [doc]), side("all", [thread]), weak, :all)
+      assert merged.matched == "all"
+      assert merged.counts == %{docs: 0, threads: 1, skills: 1}
+
+      # Nothing else holds any word: the skill is the answer, every word.
+      merged = Rules.merge(none(), none(), weak, :all)
+      assert merged.matched == "all"
+      assert merged.counts == %{docs: 0, threads: 0, skills: 1}
+
+      # A skill that holds them in its name and what it is for: as before.
+      merged = Rules.merge(side("any", [doc]), side("any", [thread]), %{weak | strong: true, loose: nil}, :all)
+      assert merged.matched == "all"
+      assert merged.counts == %{docs: 0, threads: 0, skills: 1}
+    end
+
+    defp none, do: side("any", [])
+
+    test "skills are a third side: ranked as docs are, after a doc alike and before a thread; kept by in" do
+      docs = side("all", [item("d", false, 2, 7)])
+      threads = side("all", [item("t", false, 2, 7)])
+      skills = side("all", [item("s-name", true, 1, 1), item("s", false, 2, 7)])
+      merged = Rules.merge(docs, threads, skills, :all)
+      assert names(merged) == [{:skill, "s-name"}, {:doc, "d"}, {:skill, "s"}, {:thread, "t"}]
+      assert merged.count == 4 and merged.counts == %{docs: 1, threads: 1, skills: 2}
+
+      only = Rules.merge(docs, threads, skills, :skills)
+      assert names(only) == [{:skill, "s-name"}, {:skill, "s"}]
+      assert only.count == 2 and only.counts == %{docs: 1, threads: 1, skills: 2}
+      assert names(Rules.merge(docs, threads, skills, :docs)) == [{:doc, "d"}]
+
+      # A skill that holds only some of the words is left out when another side holds all.
+      some = Rules.merge(docs, threads, side("any", [item("s", false, 9, 9)]), :all)
+      assert some.counts.skills == 0 and {:skill, "s"} not in names(some)
+      # And a skill that holds every word leaves the others out.
+      every = Rules.merge(side("any", [item("d", false, 2, 7)]), none(), skills, :all)
+      assert every.matched == "all" and every.counts == %{docs: 0, threads: 0, skills: 2}
+    end
+
+    test "skills are read unless the search asks whose messages or which tags" do
+      asked = fn params -> Rules.parse(params) |> elem(1) end
+      assert Rules.skills_out(asked.(%{"q" => "crop"})) == nil
+      assert Rules.skills_out(asked.(%{"q" => "crop is:archived"})) == nil
+      assert Rules.skills_out(asked.(%{"q" => "crop from:mara"})) == :from
+      assert Rules.skills_out(asked.(%{"q" => "crop", "tag" => "runbook"})) == :tag
+      assert asked.(%{"q" => "in:skills crop"}).kinds == :skills
+      assert asked.(%{"q" => "crop", "in" => "skill"}).kinds == :skills
+      assert asked.(%{"q" => "in:skills tag:runbook crop"}).kinds == :docs
+    end
+
     test "a title first, then the most matches, then the newest; of two alike, the doc" do
       docs = side("all", [item("d-title", true, 1, 5), item("d-body", false, 9, 5), item("d-tie", false, 2, 7)])
       threads = side("all", [item("t-title", true, 4, 1), item("t-new", false, 2, 9), item("t-tie", false, 2, 7)])
-      merged = Rules.merge(docs, threads, :all)
+      merged = Rules.merge(docs, threads, none(), :all)
 
       assert names(merged) == [
                {:thread, "t-title"},
@@ -292,30 +377,33 @@ defmodule Aveline.SearchRulesTest do
 
       assert merged.matched == "all"
       assert merged.count == 6
-      assert merged.counts == %{docs: 3, threads: 3}
+      assert merged.counts == %{docs: 3, threads: 3, skills: 0}
     end
 
     test "one kind kept: the counts are still both sides'" do
       docs = side("all", [item("d", false, 1, 1)])
       threads = side("all", [item("t", false, 1, 1), item("t2", false, 1, 0)])
-      assert %{count: 1, counts: %{docs: 1, threads: 2}} = merged = Rules.merge(docs, threads, :docs)
+      assert %{count: 1, counts: %{docs: 1, threads: 2}} = merged = Rules.merge(docs, threads, none(), :docs)
       assert names(merged) == [{:doc, "d"}]
-      assert %{count: 2} = merged = Rules.merge(docs, threads, :threads)
+      assert %{count: 2} = merged = Rules.merge(docs, threads, none(), :threads)
       assert names(merged) == [{:thread, "t"}, {:thread, "t2"}]
     end
 
     test "a side that fell back to any word is left out, and counts nothing, when the other holds every word" do
       docs = side("any", [item("d", true, 9, 9)])
       threads = side("all", [item("t", false, 1, 1)])
-      assert %{matched: "all", count: 1, counts: %{docs: 0, threads: 1}} = merged = Rules.merge(docs, threads, :all)
+
+      assert %{matched: "all", count: 1, counts: %{docs: 0, threads: 1}} =
+               merged = Rules.merge(docs, threads, none(), :all)
+
       assert names(merged) == [{:thread, "t"}]
-      assert %{matched: "any", count: 2} = Rules.merge(docs, side("any", [item("t", false, 1, 1)]), :all)
+      assert %{matched: "any", count: 2} = Rules.merge(docs, side("any", [item("t", false, 1, 1)]), none(), :all)
     end
 
     test "at most the limit" do
       docs = side("all", for(n <- 1..15, do: item("d#{n}", false, n, 0)))
       threads = side("all", for(n <- 1..15, do: item("t#{n}", false, n, 0)))
-      merged = Rules.merge(docs, threads, :all)
+      merged = Rules.merge(docs, threads, none(), :all)
       assert length(merged.found) == 20
       assert merged.count == 30
       assert hd(names(merged)) == {:doc, "d15"}
@@ -323,7 +411,7 @@ defmodule Aveline.SearchRulesTest do
 
     test "in order as typed first, then a title, then every word in one place, then the most matches" do
       order = fn items ->
-        Rules.merge(side("all", []), side("all", items), :all) |> names() |> Enum.map(&elem(&1, 1))
+        Rules.merge(side("all", []), side("all", items), none(), :all) |> names() |> Enum.map(&elem(&1, 1))
       end
 
       spread = Map.merge(item("spread", false, 90, 9), %{whole: false})
@@ -332,18 +420,18 @@ defmodule Aveline.SearchRulesTest do
       said = Map.merge(item("said", false, 1, 1), %{whole: true, in_order: true})
       assert order.([spread, whole, titled, said]) == ["said", "titled", "whole", "spread"]
       # A doc says nothing of either: it holds every word in one place.
-      merged = Rules.merge(side("all", [item("doc", false, 1, 1)]), side("all", [spread]), :all)
+      merged = Rules.merge(side("all", [item("doc", false, 1, 1)]), side("all", [spread]), none(), :all)
       assert names(merged) == [{:doc, "doc"}, {:thread, "spread"}]
     end
 
     test "offset passes over the best; the count is still all of them" do
       docs = side("all", for(n <- 1..15, do: item("d#{n}", false, n, 1)))
       threads = side("all", for(n <- 1..15, do: item("t#{n}", false, n, 0)))
-      first = Rules.merge(docs, threads, :all, 20, 0)
-      rest = Rules.merge(docs, threads, :all, 20, 20)
+      first = Rules.merge(docs, threads, none(), :all, 20, 0)
+      rest = Rules.merge(docs, threads, none(), :all, 20, 20)
       assert length(rest.found) == 10 and rest.count == 30
-      assert names(first) ++ names(rest) == names(Rules.merge(docs, threads, :all, 30, 0))
-      assert Rules.merge(docs, threads, :all, 20, 30).found == []
+      assert names(first) ++ names(rest) == names(Rules.merge(docs, threads, none(), :all, 30, 0))
+      assert Rules.merge(docs, threads, none(), :all, 20, 30).found == []
     end
   end
 

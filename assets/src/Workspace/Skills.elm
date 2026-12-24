@@ -1,5 +1,6 @@
 module Workspace.Skills exposing
-    ( File
+    ( Context
+    , File
     , Listed
     , Listing
     , Load(..)
@@ -18,6 +19,8 @@ module Workspace.Skills exposing
     , init
     , listingDecoder
     , lost
+    , missing
+    , nameParts
     , pendingWords
     , railView
     , requestDecoder
@@ -65,6 +68,7 @@ import Ui.TwoPane as TwoPane
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
 import Workspace.Http as Api
+import Workspace.Icon as Icon
 import Workspace.Markdown as Markdown
 import Workspace.Route as Route
 import Workspace.Time as WTime
@@ -239,6 +243,14 @@ heard event model =
       else
         fetchList model.config
     )
+
+
+{-| The skill picked is not there: its name names none, or a sync
+removed it.
+-}
+missing : Model -> Bool
+missing model =
+    model.skill == Missing
 
 
 {-| On a phone, a skill picked replaces the list.
@@ -538,6 +550,11 @@ body skill =
 type alias Context =
     { now : Int
     , pageBase : String
+
+    -- The words a search it was opened from found (lowercase): those
+    -- of its name are marked in the head, which is not the text the
+    -- page's highlights mark.
+    , marked : List String
     }
 
 
@@ -621,6 +638,15 @@ asking ctx model =
                     Html.p [ class "av-skills-said", A.attribute "role" "status" ] []
     in
     [ said
+    , -- The Search Desk, over the skills (`in=skills`).
+      Html.a
+        [ class "av-icon-btn av-search-door"
+        , id "av-skills-search"
+        , A.href (Route.toPath ctx.pageBase (Route.Search "in=skills"))
+        , A.attribute "aria-label" "Search skills"
+        , A.attribute "data-tip" "Search skills ( / )"
+        ]
+        [ Icon.icon "magnifying-glass" Icon.S20 ]
     , if waiting then
         Html.text ""
 
@@ -711,6 +737,27 @@ contentView ctx model =
                     []
 
 
+{-| A skill's name, the words of it that a search found marked: a name
+is words joined by hyphens.
+-}
+nameParts : List String -> String -> List (Html msg)
+nameParts marked name =
+    if marked == [] then
+        [ Html.text name ]
+
+    else
+        String.split "-" name
+            |> List.map
+                (\word ->
+                    if List.member (String.toLower word) marked then
+                        Html.mark [ class "av-found-mark" ] [ Html.text word ]
+
+                    else
+                        Html.text word
+                )
+            |> List.intersperse (Html.text "-")
+
+
 {-| A skill's head: its name, and under it the sync that last wrote it.
 -}
 head : Context -> String -> String -> Html Msg
@@ -725,7 +772,7 @@ head ctx name line =
             ]
             [ Html.span [ class "av-ico av-ico-chevron-left is-20", A.attribute "aria-hidden" "true" ] [] ]
         , Html.div [ class "av-head-main" ]
-            [ Html.h2 [ class "av-head-title av-skill-title", id "av-skill-name" ] [ Html.text name ]
+            [ Html.h2 [ class "av-head-title av-skill-title", id "av-skill-name" ] (nameParts ctx.marked name)
             , Html.div [ class "av-head-status" ] [ Html.span [ class "av-head-quiet", id "av-skill-synced" ] [ Html.text line ] ]
             ]
         ]

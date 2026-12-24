@@ -1,13 +1,13 @@
 defmodule Aveline.Search do
   @moduledoc """
-  The one search over docs, threads and messages (docs/api.md,
+  The one search over docs, threads, messages and skills (docs/api.md,
   "Searching everything"), and what a page needs to open a thread at a
   message it found. Each door is parse, load, decide, render: the rules
   are `Aveline.Search.Rules` (pure), the statements
-  `Aveline.Chat.Store.MessageSearch`, `Aveline.Chat.Store.ThreadSearch`
-  and `Aveline.Docs.Search`.
+  `Aveline.Chat.Store.MessageSearch`, `Aveline.Chat.Store.ThreadSearch`,
+  `Aveline.Docs.Search` and `Aveline.Skills.Search`.
 
-      GET search?q=&in=&state=&from=&prefix=&exact=&offset=   people: docs and threads together
+      GET search?q=&in=&state=&from=&prefix=&exact=&offset=   people: docs, threads and skills together
       GET threads/:id/matches?q=&from=&prefix=    people: a thread's matching messages, in order
 
   The agent's `GET agent/threads?q=` finds threads by their messages the
@@ -31,9 +31,9 @@ defmodule Aveline.Search do
 
   @doc """
   `GET search?q=&in=&state=&from=&prefix=&exact=&offset=`: `{results,
-  matched, count, counts: {docs, threads}, offset, next, read}`.
-  `results`, twenty at most from `offset`, best first, docs and threads
-  together (`Rules.merge/5`: the words in order as typed, a title or a
+  matched, count, counts: {docs, threads, skills}, offset, next, read}`.
+  `results`, twenty at most from `offset`, best first, docs, threads and
+  skills together (`Rules.merge/6`: the words in order as typed, a title or a
   question, every word in one place, the most matches, the newest);
   `next`, the offset of the page after, or null. A thread is its list
   row with what matched (`Wire.found_json/2`), `kind: "thread"`,
@@ -42,7 +42,16 @@ defmodule Aveline.Search do
   `found_messages`, its best two (`{id, author, at_ms, aside, text,
   parts}`: the words around the match, `parts` plain, marked, plain,
   ...; never HTML). A doc is what the docs search answers, with `kind:
-  "doc"`. `matched`: `all` (every word), `any` (no result held every
+  "doc"`. A skill (`kind: "skill"`) is its `name`, `description`, the
+  `commit` of the sync that last wrote it, `matched_in` (`name`,
+  `description`, `body`), `name_parts` (the name with its matching
+  words marked; null when it holds none), `description_parts` (the words around the
+  match in what it is for; null when it holds none) and `snippets` of
+  its text, each under its heading. Skills are read by whoever may
+  read the Skills page (`Aveline.Skills.Rules.may/2`: any member), and
+  left out of a search that asks whose messages (`from`) or which tags:
+  `read.skills_out` says which (`from`, `tag`), null when they were
+  read. `matched`: `all` (every word), `any` (no result held every
   word) or `near` (the words as typed found nothing: they were read as
   the nearest ones the workspace's texts hold; `exact=1` asks for the
   words as typed, never the nearest). `read` says what was searched:
@@ -58,41 +67,43 @@ defmodule Aveline.Search do
          :ok <- if(asked.q, do: :ok, else: {:error, {:search, :empty}}),
          :ok <- may_search(user_id) do
       {from, people} = whose(scope, asked.from, Store.role_holders(scope))
-      sides = fn q, prefix -> sides(scope, user_id, q, %{asked | prefix: prefix}, from, people) end
+      # The skills are read by whoever may read the Skills page.
+      skills? = Aveline.Skills.Rules.may(role, :read) == :ok and Rules.skills_out(asked) == nil
+      sides = fn q, prefix -> sides(scope, user_id, q, %{asked | prefix: prefix}, from, people, skills?) end
       owner? = role == :owner
 
-      render = fn docs, threads ->
-        merged = Rules.merge(docs, threads, asked.kinds, Rules.results(), asked.offset)
+      render = fn docs, threads, skills ->
+        merged = Rules.merge(docs, threads, skills, asked.kinds, Rules.results(), asked.offset)
 
         results =
           Enum.map(merged.found, fn
             {:doc, doc} -> doc_json(doc)
+            {:skill, skill} -> skill_json(skill)
             {:thread, thread} -> thread_json(thread, :people, &Wire.listed_json(&1, now_ms, owner?, record: &2))
           end)
 
         {merged, results}
       end
 
-      with {:ok, {docs, threads}} <- sides.(asked.q, asked.prefix),
+      with {:ok, {docs, threads, skills}} <- sides.(asked.q, asked.prefix),
            {:ok, read} <-
              or_near(
                scope,
                asked.q,
-               docs,
-               threads,
+               {docs, threads, skills},
                sides,
                if(params["exact"] in ["1", "true"], do: :exact, else: people)
              ) do
         {q, nearest, maybe, {merged, results}} =
           case read do
             :typed ->
-              {asked.q, nil, nil, render.(docs, threads)}
+              {asked.q, nil, nil, render.(docs, threads, skills)}
 
-            {:near, q, nearest, d, t} ->
-              {q, nearest, nil, render.(d, t)}
+            {:near, q, nearest, {d, t, s}} ->
+              {q, nearest, nil, render.(d, t, s)}
 
-            {:maybe, nearest, d, t} ->
-              {asked.q, nil, near_words(nearest, elem(render.(d, t), 1)), render.(docs, threads)}
+            {:maybe, nearest, {d, t, s}} ->
+              {asked.q, nil, near_words(nearest, elem(render.(d, t, s), 1)), render.(docs, threads, skills)}
           end
 
         {:ok,
@@ -100,7 +111,12 @@ defmodule Aveline.Search do
            {"results", results},
            {"matched", if(nearest, do: "near", else: merged.matched)},
            {"count", merged.count},
-           {"counts", object([{"docs", merged.counts.docs}, {"threads", merged.counts.threads}])},
+           {"counts",
+            object([
+              {"docs", merged.counts.docs},
+              {"threads", merged.counts.threads},
+              {"skills", merged.counts.skills}
+            ])},
            {"offset", asked.offset},
            {"next",
             if(merged.count > asked.offset + length(results) and results != [], do: asked.offset + length(results))},
@@ -144,10 +160,10 @@ defmodule Aveline.Search do
     end
   end
 
-  # Both sides of one search. A search of one author's messages reads no
-  # doc (a doc is not something a person said); one of a name no one
-  # here has finds nothing.
-  defp sides(scope, user_id, q, asked, from, people) do
+  # The sides of one search. A search of one author's messages reads no
+  # doc and no skill (neither is something a person said); one of a name
+  # no one here has finds nothing. `skills?`: the skills are read.
+  defp sides(scope, user_id, q, asked, from, people, skills?) do
     none = %{matched: "any", count: 0, found: []}
 
     with {:ok, threads} <-
@@ -186,8 +202,56 @@ defmodule Aveline.Search do
                  error ->
                    error
                end
+           ),
+         {:ok, skills} <-
+           if(skills?,
+             do:
+               scope
+               |> Aveline.Skills.Search.run(q, prefix: asked.prefix, limit: asked.offset + Rules.results())
+               |> People.searched()
+               |> case do
+                 {:ok, s} ->
+                   # A skill found by every word holds them in one place.
+                   side = fn s ->
+                     found =
+                       s.results
+                       |> named_in_order(q, asked.prefix)
+                       # In the any-word answer, one that holds them all in its
+                       # text stands above what holds some of them. Not one
+                       # that is there for its name: a name that holds one word
+                       # adds nothing to a text that holds them all, and the
+                       # thread titled for three of the words comes first.
+                       |> Enum.map(&Map.put(&1, :whole, &1.every and (s.matched == "all" or not &1.titled)))
+
+                     %{matched: s.matched, count: s.count, found: found}
+                   end
+
+                   # `strong`: one of them holds every word in its name and what
+                   # it is for; when none does, `loose` is the any-word answer
+                   # (`Rules.merge/6`).
+                   {:ok, s |> side.() |> Map.merge(%{strong: s.strong, loose: s[:loose] && side.(s.loose)})}
+
+                 error ->
+                   error
+               end,
+             else: {:ok, none}
            ) do
-      {:ok, {docs, threads}}
+      {:ok, {docs, threads, skills}}
+    end
+  end
+
+  # A skill's name is its title: `archiving-threads` holds "archiving
+  # threads" in order.
+  defp named_in_order(skills, q, prefix) do
+    case Rules.in_order(q, prefix) do
+      nil ->
+        skills
+
+      words ->
+        Enum.map(
+          skills,
+          &Map.put(&1, :in_order, String.contains?(Rules.plain(String.replace(&1.name, "-", " ")), words))
+        )
     end
   end
 
@@ -210,11 +274,11 @@ defmodule Aveline.Search do
   # something): `:typed`, or `{:maybe, ...}` when the other reading
   # holds every word, for the answer to offer. Only when the words as
   # typed found nothing at all is the other reading the answer:
-  # `{:near, q, nearest, docs, threads}`.
-  defp or_near(_scope, _q, _docs, _threads, _sides, :exact), do: {:ok, :typed}
+  # `{:near, q, nearest, {docs, threads, skills}}`.
+  defp or_near(_scope, _q, _found, _sides, :exact), do: {:ok, :typed}
 
-  defp or_near(scope, q, docs, threads, sides, people) do
-    if every?(docs) or every?(threads) or String.match?(q, ~r/"|(^|\s)-/u) do
+  defp or_near(scope, q, {docs, threads, skills}, sides, people) do
+    if every?(docs) or every?(threads) or every?(skills) or String.match?(q, ~r/"|(^|\s)-/u) do
       {:ok, :typed}
     else
       names = MapSet.new(people, fn {_id, username} -> String.downcase(username) end)
@@ -235,16 +299,16 @@ defmodule Aveline.Search do
           # Nothing as typed: no result, or none but by a person's name
           # (every other word is one no text holds).
           nothing? =
-            (docs.count == 0 and threads.count == 0) or
+            (docs.count == 0 and threads.count == 0 and skills.count == 0) or
               Enum.all?(Enum.zip(stems, nearest), fn {{_word, stem}, {_w, near}} -> stem == "" or near != nil end)
 
-          with {:ok, {near_docs, near_threads}} <- sides.(read, false) do
+          with {:ok, {near_docs, near_threads, near_skills} = near} <- sides.(read, false) do
             cond do
-              nothing? and (near_docs.count > 0 or near_threads.count > 0) ->
-                {:ok, {:near, read, nearest, near_docs, near_threads}}
+              nothing? and (near_docs.count > 0 or near_threads.count > 0 or near_skills.count > 0) ->
+                {:ok, {:near, read, nearest, near}}
 
-              not nothing? and (every?(near_docs) or every?(near_threads)) ->
-                {:ok, {:maybe, nearest, near_docs, near_threads}}
+              not nothing? and (every?(near_docs) or every?(near_threads) or every?(near_skills)) ->
+                {:ok, {:maybe, nearest, near}}
 
               true ->
                 {:ok, :typed}
@@ -343,6 +407,11 @@ defmodule Aveline.Search do
     )
   end
 
+  defp skill_json(skill) do
+    %Jason.OrderedObject{values: values} = Aveline.Skills.Json.found_json(skill)
+    object([{"kind", "skill"} | values])
+  end
+
   defp doc_json(doc) do
     %Jason.OrderedObject{values: values} = Aveline.Docs.Json.found(doc)
     object([{"kind", "doc"} | values])
@@ -365,6 +434,7 @@ defmodule Aveline.Search do
       {"state", Atom.to_string(asked.which)},
       {"tags", asked.tags},
       {"tags_unknown", tags_unknown},
+      {"skills_out", (out = Rules.skills_out(asked)) && Atom.to_string(out)},
       {"from",
        case from do
          nil ->

@@ -118,7 +118,7 @@ with the prefix `/papi/workspaces/<slug>` where the Workshop had
 | `POST /threads` | `{text, title?, client_ref?}` or multipart with `images[]` (4) | `{message, thread}` |
 | `GET /threads/:id?before=&around=&after=` | | `{role, me, thread, shortcuts, messages, doc_events, more, newer, people, reactions, pinned, search_events, record}` (`thread.unread`: how many of it the reader has not read, as its list row counts them; reading the page reads nothing; `record`: "The archive card"; null when nothing was kept; `around`, `after`, `newer`: "Searching everything", a thread opened at a message; `search_events`: "An agent's searches in a thread") |
 | `GET /agent-searches/:id` | | `{search}`: one agent's search, as its thread shows it ("An agent's searches in a thread") |
-| `GET /search?q=&in=&state=&from=&tag=&prefix=&exact=&offset=` | | docs, threads and messages in one search: `{results, matched, count, counts, offset, next, read}` ("Searching everything") |
+| `GET /search?q=&in=&state=&from=&tag=&prefix=&exact=&offset=` | | docs, threads, messages and skills in one search: `{results, matched, count, counts, offset, next, read}` ("Searching everything") |
 | `GET /threads/:id/matches?q=&from=&prefix=` | | a thread's messages a search matches, oldest first: `{thread_id, ids, matched, words}` ("Searching everything") |
 | `POST /threads/:id/messages` | as a new thread | `{message, thread}` |
 | `POST /threads/:id/title` | `{title}` | `{thread}` (the thread's maker or an owner) |
@@ -167,7 +167,10 @@ door, and at every door, and under `/papi` outside a workspace, for a
 body of a type nothing there reads: `application/octet-stream`,
 `text/plain`, an image as it is; a person's photo alone is sent so,
 "Photos", and the skills sync says its own). Pages under `/w/<slug>` do the same with the unknown
-page.
+page. **A page's query that cannot be read** (bytes that are not UTF-8,
+`?found=%00%ff`) is the page without it, not a `400`
+(`AvelineWeb.Plugs.PlainQuery`: `GET` and `HEAD`, never `/papi`,
+`/api` or `/socket`, however their first segment is escaped).
 
 **How long a body may be** (`AvelineWeb.BodyLimits`; the lengths are
 ours, not the web library's defaults, which change):
@@ -969,11 +972,11 @@ instance is answered with the list and says so (`search_unknown`).
 
 ### Searching everything
 
-One search over the workspace's docs, its threads and every message in
-them: `GET /search?q=` (people; any member). The rules are
-`Aveline.Search.Rules` (pure), the door `Aveline.Search`, the
-statements `Aveline.Chat.Store.MessageSearch` and, for docs,
-`Aveline.Docs.Search`.
+One search over the workspace's docs, its threads, every message in
+them and its skills: `GET /search?q=` (people; any member). The rules
+are `Aveline.Search.Rules` (pure), the door `Aveline.Search`, the
+statements `Aveline.Chat.Store.MessageSearch`, for docs
+`Aveline.Docs.Search` and for skills `Aveline.Skills.Search`.
 
 **What is searched.**
 
@@ -990,11 +993,23 @@ statements `Aveline.Chat.Store.MessageSearch` and, for docs,
   record says, which is searched as the thread's own). A card with no
   summary keeps its message: what a card that is not ready lists as
   still open is found, and so is the "Archive?" a person asked with.
+- A skill ("Skills"): its name as a doc's title, what its frontmatter
+  says it is for (`description`) as a doc's summary, and `SKILL.md`
+  after its frontmatter as a doc's body (the frontmatter's own lines
+  are not searched: `description` finds no skill). Its other files are
+  names and sizes and are not searched. People's search only: an
+  agent's search does not read skills. A snippet never quotes a code
+  fence's own lines (the backticks), and what it is for, cut from its
+  middle to show the match, begins with an ellipsis.
 - A release: a search with a version among its words (`v28`, "what
   shipped in v30") also finds the threads that release lists, whatever
   the other words are, `matched_in: ["release"]`, among the first.
 
-**Who is given what.** A person reads every message here, asides too
+**Who is given what.** Any member reads every skill, as on the Skills
+page: the search asks that page's own rule
+(`Aveline.Skills.Rules.may(role, :read)`), and its statement carries
+the workspace, so nobody of another workspace and nobody signed out is
+given one. A person reads every message here, asides too
 (each found message says `aside`). An agent is never given an aside:
 not found by it, not counted, not quoted, and a thread whose only
 match is an aside is not in its answer; a builder is not given an
@@ -1006,12 +1021,14 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
 `prefix=1`), and then:
 
 - **Typed forms**, outside quotes, taken out of the words and winning
-  over the parameter of the same name: `in:docs`, `in:threads`
-  (`in:all`); `is:open`, `is:archived` (`is:all`); `from:mara`,
+  over the parameter of the same name: `in:docs`, `in:threads`,
+  `in:skills` (`in:all`); `is:open`, `is:archived` (`is:all`); `from:mara`,
   `from:@mara`, `from:agent`; `tag:runbook`, once for each tag. One
   with a value the search does not know stays a word.
-- **Parameters**: `in` (`all`, `threads`, `docs`; default all), `state`
-  (`open`, `archived`, `all`; default all; docs are neither),
+- **Parameters**: `in` (`all`, `threads`, `docs`, `skills`; default
+  all, which holds the skills too), `state`
+  (`open`, `archived`, `all`; default all; docs and skills are neither,
+  so it leaves them as they are),
   `from` (a username in any case; `agent` or `agents` for any agent,
   `deployer` for the deployer). With `from`, only that author's
   messages are searched: no thread by its own words, no doc. A name no
@@ -1021,6 +1038,13 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
   (`Aveline.Docs.TagFilter`), and so docs alone whatever `in` says,
   since a thread has no tags (`read.tags`, and `read.in` is `docs`).
   `read.tags_unknown` lists those the workspace does not have.
+  **A filter that says nothing of a skill leaves the skills out**: with
+  `from` (a skill has no author here, as a doc has none) and with a tag
+  (a skill has no tags), no skill is searched, `counts.skills` is 0,
+  and the answer says why: `read.skills_out` is `"from"` or `"tag"`
+  (null when they were searched; the Desk's Skills chip drops `from`
+  as it drops a tag, and with both typed says why). `in=skills` with `from` finds
+  nothing; with a tag it is docs alone, as any `in` is.
   `exact=1`: the words as typed, never their nearest ("A mistyped
   word").
 - **Code words.** A message's words are stored with `. / _ : @ < > &`
@@ -1077,9 +1101,10 @@ forms forgiven, `"a phrase"`, `-word`, the last word a prefix with
   read from the stored vectors of this workspace (the people's search
   only; an agent's search is not corrected).
 
-**The answer.** `{results, matched, count, counts: {docs, threads},
-offset, next, read}`. `results`: twenty at most, docs and threads
-together, best first:
+**The answer.** `{results, matched, count, counts: {docs, threads,
+skills}, offset, next, read}`. `results`: twenty at most, docs, threads
+and skills together, best first (a skill is ranked as a doc is: its
+name is its title):
 
 1. **the words in order as they were typed** (two words or more, plain),
    in a thread's title or in one of its messages, or in a doc's title:
@@ -1092,11 +1117,44 @@ together, best first:
    between them: a long chatty thread does not come before the thread
    whose one message says it;
 4. **the most matches** (how many times the words stand in the doc, or
-   in the thread's own words and its matching messages);
-5. **the newest**; of two alike, the doc.
+   in the thread's own words and its matching messages). **A skill is
+   not counted by its prose**: a `SKILL.md` is thousands of words about
+   how to work and says "tests" or "error" twenty times, which would
+   put every skill before the one thread about the failing tests. A
+   skill named for the words counts as a title does (its name and what
+   it is for, at least 1); one that says them in what it is for counts
+   under 1 (0.5 to 0.99); one that says them only in its text counts
+   under 0.5 (`Aveline.Skills.Search.matches/3`); a search of two
+   words or more that its name and what it is for hold whole counts 1,
+   as a message that says them (`matches/4`; the words are counted by
+   their stems, so one word typed with `prefix=1` is one word). In an
+   any-word answer a skill found by its name counts 1, not every time
+   what it is for says the word. So, at the same
+   rank above, a doc or a thread that says the word once comes before
+   a skill that is not named for it, and skills keep their order among
+   themselves (named, then described, then by how often);
+5. **the newest** (a skill: the sync that last wrote it); of two
+   alike, the doc, then the skill.
 
-`count` is every result of the kinds asked for; `counts` both kinds',
-whichever is shown. **Past the first twenty**: `offset=N` passes over
+`count` is every result of the kinds asked for; `counts` every kind's,
+whichever is shown. When one kind holds every word, the others'
+any-word results are left out and counted 0, skills as the rest.
+**A skill's long text does not make it so**: a `SKILL.md` of two
+thousand words holds most sets of three words somewhere, and would
+hide the thread or doc named for two of them. The skills make a search
+one of every word only when one of them holds every word in its name
+and what it is for (or the search is one quoted phrase and nothing
+else, found as typed; a quote around one word of several is no such
+thing). Otherwise, while a doc or a thread holds some of the words,
+`matched` is `"any"` and the skills are listed beside them by the same
+any-word reading. A skill there whose text holds every word says so
+(`every: true`) and stands above what holds only some of them and is
+not titled for any, unless it is there for its name (a name that holds
+one word adds nothing: the thread titled for three of the words comes
+first); when no doc and no thread holds any of the
+words, the skills that hold every word are the answer and `matched` is
+`"all"`. A long doc's body, and a thread whose messages hold the words
+only between them, still make a search one of every word. **Past the first twenty**: `offset=N` passes over
 the best N (a whole number from 0, 1,000 at most; anything else is 0);
 `next` is the `offset` of the following page, null when there is none.
 The search is run again for each page: a result that arrives between
@@ -1112,16 +1170,36 @@ two pages can move the rest by one.
                                         holds the words between its messages,
                                         or the search fell back to any word)
      found_messages: [{id, kind, author, at_ms, aside, text, parts}]}
+    {kind: "skill", name, description,  what it is for, whole (or null)
+     commit, at_ms,                     the sync that last wrote it
+     matched_in,                        of "name", "description", "body"
+     name_parts,                        the name, its matching words marked
+                                        (null when it holds none)
+     description_parts,                 what it is for around its first match
+                                        (160 characters; null when no match)
+     snippets: [{heading, text, parts}]}  up to two of its text, each under
+                                        the heading it stands under
 
 `found_messages` are its best two: the words around the first match
 (240 characters at most, an ellipsis where words are left out), `parts`
 alternating plain and matched, starting plain: text, never HTML.
-`read`: `{q, near, maybe, in, state, tags, tags_unknown, from: {written, kind: user | agent
+`read`: `{q, near, maybe, in, state, tags, tags_unknown, skills_out, from: {written, kind: user | agent
 | null, id, name} | null}`: what was searched after the typed forms
 were taken out; `near` and `maybe` as "A mistyped word" says (each null
 when it does not apply). `from` names a person who holds a role here,
 or one who wrote here and has since been removed: their messages are
 still found by their name.
+
+**Skills: nothing is stored for the search.** A skill's words are
+parsed as the search runs (`Aveline.Skills.Search`: no column, no
+index, no migration). A workspace holds a handful of skills, and a sync
+replaces them: the search reads the rows the last sync left, so it can
+never show a skill a sync removed or words a skill no longer has, and
+a mistyped word is never read as one only a removed skill held (the
+vocabulary of "A mistyped word" reads the skills' rows too). The cost
+is the parse on every search: nothing at the size a project's skills
+have; at the caps (200 skills of 256 KB) it would be slow, and a stored
+vector would be the remedy then.
 
 **A thread opened at a message.** `GET /threads/:id?around=ID` is the
 thread's page around message `ID`: the 25 up to and with it and the 25

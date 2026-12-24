@@ -46,6 +46,34 @@ defmodule Aveline.Skills.Json do
     ])
   end
 
+  @doc """
+  A skill a search found (`Aveline.Skills.Search`): its name, what it is
+  for, the commit of the sync that last wrote it, where the words sit
+  (`matched_in` of `name`, `description`, `body`), the words around the
+  match in what it is for (`description_parts`, null when it holds
+  none) and up to two snippets of its text, each under its heading.
+  Marks are `parts` (plain, marked, plain, ...), never HTML.
+  """
+  @spec found_json(map()) :: Jason.OrderedObject.t()
+  def found_json(r) do
+    object([
+      {"name", r.name},
+      {"description", r.description},
+      {"commit", r.commit},
+      {"at_ms", r.at_ms},
+      {"matched_in", r.matched_in},
+      # It holds every word of the search (true in an every-word answer;
+      # in an any-word one, the skill whose text holds them all).
+      {"every", r.every},
+      {"name_parts", r.name_parts},
+      {"description_parts", r.description_parts},
+      {"snippets",
+       Enum.map(r.snippets, fn s ->
+         object([{"heading", s.heading}, {"text", Enum.join(s.parts)}, {"parts", s.parts}])
+       end)}
+    ])
+  end
+
   @doc "A skill as the deployer compares its checkout with: its name, sha256 and manifest. No text."
   @spec held_json({String.t(), %{sha256: String.t(), files: [Entry.file()]}}) :: Jason.OrderedObject.t()
   def held_json({name, %{sha256: sha256, files: files}}),

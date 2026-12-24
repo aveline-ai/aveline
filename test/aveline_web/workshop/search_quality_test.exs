@@ -13,6 +13,20 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
 
   defp found(user, q), do: person_get(user, "/search?q=" <> URI.encode_www_form(q)) |> ok!()
 
+  # A search as the page sends it (`prefix=1`: the last word may be
+  # unfinished) and as typed whole: the same results in the same order,
+  # or the test fails. The skills' cases all ask both ways.
+  defp both(user, q, more \\ "") do
+    plain = person_get(user, "/search?q=" <> URI.encode_www_form(q) <> more) |> ok!()
+    typing = person_get(user, "/search?prefix=1&q=" <> URI.encode_www_form(q) <> more) |> ok!()
+    names = fn answer -> Enum.map(answer["results"], &{&1["kind"], &1["name"] || &1["title"]}) end
+
+    assert {typing["matched"], typing["counts"], names.(typing)} == {plain["matched"], plain["counts"], names.(plain)},
+           q
+
+    plain
+  end
+
   defp marked(parts) do
     parts
     |> Enum.with_index()
@@ -288,7 +302,7 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
              "Runbook: image storage"
            ]
 
-    assert answer["counts"] == %{"docs" => 2, "threads" => 3}
+    assert answer["counts"] == %{"docs" => 2, "threads" => 3, "skills" => 0}
     logo = top(answer)
     assert logo["message_count"] == 5
     assert length(logo["found_messages"]) == 2
@@ -568,6 +582,345 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       assert %{"results" => [], "next" => nil} = person_get(c.mara, "/search?q=ocelot&offset=40") |> ok!()
       # Not a whole number from 0: the beginning.
       assert (person_get(c.mara, "/search?q=ocelot&offset=-3") |> ok!())["offset"] == 0
+    end
+  end
+
+  describe "skills, a third kind" do
+    setup do
+      skill = fn name, description, body ->
+        text = "---\nname: #{name}\ndescription: #{description}\n---\n\n#{body}\n"
+        %{"name" => name, "sha256" => Base.encode16(:crypto.hash(:sha256, text), case: :lower), "body" => text}
+      end
+
+      agent_post("/skills/sync", %{
+        "commit" => String.duplicate("c", 40),
+        "skills" => [
+          skill.(
+            "mocks-first",
+            "Use when a request changes how a screen looks, before any build is briefed.",
+            "# Mocks first\n\nA build costs a build agent's time; a mock costs minutes.\n\n## The grid\n\nOffer the stills in the thread as a grid, and read the review a person sends back."
+          ),
+          skill.(
+            "independent-review",
+            "Use when a change needs a second reader before merge. Covers who reviews and when a verdict makes it ready.",
+            "# Independent review\n\nA build agent reads its own diff through the reasons it wrote it.\n\n## The verdict\n\nReady, or the findings that block it."
+          )
+        ]
+      })
+      |> ok!()
+
+      :ok
+    end
+
+    defp kinds(answer), do: Enum.map(answer["results"], &{&1["kind"], &1["name"] || &1["title"]})
+
+    test "22. a skill by its name, as written or as words: that skill first", c do
+      for q <- ["mocks-first", "mocks first", "independent review"] do
+        answer = both(c.mara, q)
+        assert {"skill", _} = hd(kinds(answer)), q
+        assert answer["matched"] == "all", q
+      end
+
+      assert hd(kinds(both(c.mara, "mocks first"))) == {"skill", "mocks-first"}
+    end
+
+    test "23. words only in what a skill is for: the skill, its description marked", c do
+      answer = both(c.mara, "second reader")
+      assert kinds(answer) == [{"skill", "independent-review"}]
+      assert top(answer)["matched_in"] == ["description"]
+      assert marked(top(answer)["description_parts"]) =~ "needs a [second] [reader] before merge"
+    end
+
+    test "24. words in a skill's text: quoted under its heading", c do
+      answer = both(c.mara, "findings that block")
+      assert kinds(answer) == [{"skill", "independent-review"}]
+      assert [%{"heading" => "The verdict", "parts" => parts}] = top(answer)["snippets"]
+      assert marked(parts) =~ "[findings] that [block]"
+    end
+
+    test "25. a remembered phrase in a skill", c do
+      answer = both(c.mara, ~s("a mock costs minutes"))
+      assert kinds(answer) == [{"skill", "mocks-first"}]
+      assert answer["matched"] == "all"
+    end
+
+    test "26. a mistyped word only a skill holds: read as the nearest, and said so", c do
+      answer = both(c.mara, "verdcit")
+      assert answer["matched"] == "near"
+      assert answer["read"]["near"] == "verdict"
+      assert kinds(answer) == [{"skill", "independent-review"}]
+    end
+
+    test "27. a word skills and threads share: all of them, one list; in:skills keeps the skills", c do
+      answer = both(c.mara, "grid")
+      assert {"thread", "mock-grid-crop-marks"} in kinds(answer)
+      assert {"skill", "mocks-first"} in kinds(answer)
+      assert answer["counts"]["skills"] == 1
+      assert kinds(both(c.mara, "grid in:skills")) == [{"skill", "mocks-first"}]
+    end
+  end
+
+  describe "skills among an ordinary word's results" do
+    # A skill is long prose that says common words often; what it is for
+    # lists when to use it. Neither may crowd out the thread that says
+    # the word once (`Aveline.Skills.Search.matches/3`).
+    setup do
+      skill = fn name, description, body ->
+        text = "---\nname: #{name}\ndescription: #{description}\n---\n\n# #{name}\n\n#{body}\n"
+        %{"name" => name, "sha256" => Base.encode16(:crypto.hash(:sha256, text), case: :lower), "body" => text}
+      end
+
+      often = fn word, n -> Enum.map_join(1..n, " ", fn i -> "Rule #{i}: the #{word} comes first." end) end
+
+      agent_post("/skills/sync", %{
+        "commit" => String.duplicate("d", 40),
+        "skills" => [
+          skill.(
+            "unit-tests-first",
+            "Use when about to write, change or delete a test. Covers which tests to reach for.",
+            often.("tests", 9) <> " " <> often.("name", 6)
+          ),
+          skill.(
+            "pure-core",
+            "Use when a function wants the database in the middle of a decision. Shows how to keep tests fast.",
+            often.("tests", 7) <> " " <> often.("error", 8) <> " " <> often.("name", 5)
+          ),
+          skill.(
+            "shipping",
+            "Use when a pull request is ready to merge and a release is about to go live.",
+            often.("release", 9) <> " " <> often.("error", 4)
+          ),
+          skill.(
+            "accessibility",
+            "Use when building or reviewing controls, focus and contrast.",
+            often.("name", 12) <> " " <> often.("error", 6) <> " " <> often.("release", 3)
+          )
+        ]
+      })
+      |> ok!()
+
+      red = thread(token(), "ci-is-red")
+      text(red, nil, "The tests fail one run in five with a timeout error.")
+      notes = thread(token(), "notes-page")
+      text(notes, nil, "Each release lists its threads by name.")
+      :ok
+    end
+
+    defp order(answer), do: Enum.map(answer["results"], &(&1["name"] || &1["title"]))
+
+    test "28. tests: the skill named for them, then the thread, then skills that only mention them", c do
+      assert ["unit-tests-first", "ci-is-red", "pure-core"] = order(both(c.mara, "tests"))
+    end
+
+    test "29. error: the thread that says it before every skill that says it often", c do
+      assert ["ci-is-red", "pure-core", "accessibility", "shipping"] = order(both(c.mara, "error"))
+    end
+
+    test "30. release: the thread, then the skill that is for it, then one that mentions it", c do
+      answer = both(c.mara, "release")
+      mine = Enum.filter(order(answer), &(&1 in ["notes-page", "shipping", "accessibility"]))
+      assert mine == ["notes-page", "shipping", "accessibility"]
+      assert Enum.find_index(order(answer), &(&1 == "shipping")) > Enum.find_index(order(answer), &(&1 == "notes-page"))
+      # No skill comes before a thread or a doc.
+      kinds = Enum.map(answer["results"], & &1["kind"])
+      assert kinds == Enum.reject(kinds, &(&1 == "skill")) ++ Enum.filter(kinds, &(&1 == "skill"))
+    end
+
+    test "31. name: the thread first; the skills by how often they say it", c do
+      answer = both(c.mara, "name")
+      kinds = Enum.map(answer["results"], & &1["kind"])
+      assert kinds == Enum.reject(kinds, &(&1 == "skill")) ++ Enum.filter(kinds, &(&1 == "skill"))
+      assert "notes-page" in order(answer)
+      assert Enum.take(order(answer), -3) == ["accessibility", "unit-tests-first", "pure-core"]
+    end
+
+    test "32. shipping, accessibility: a skill's own name is a title, so the skill is first", c do
+      assert hd(order(both(c.mara, "shipping"))) == "shipping"
+      assert hd(order(both(c.mara, "accessibility"))) == "accessibility"
+      assert top(both(c.mara, "shipping"))["kind"] == "skill"
+    end
+  end
+
+  describe "a skill's long text against the thread or doc named for the words" do
+    # A SKILL.md of two thousand words holds most sets of three words
+    # somewhere. That alone does not make the search one of every word
+    # (`Aveline.Search.Rules.merge/6`): the thread or doc named for two
+    # of the words is still found, and comes first.
+    setup do
+      skill = fn name, description, body ->
+        text = "---\nname: #{name}\ndescription: #{description}\n---\n\n# #{name}\n\n#{body}\n"
+        %{"name" => name, "sha256" => Base.encode16(:crypto.hash(:sha256, text), case: :lower), "body" => text}
+      end
+
+      agent_post("/skills/sync", %{
+        "commit" => String.duplicate("e", 40),
+        "skills" => [
+          skill.(
+            "accessibility",
+            "Use when building or reviewing controls, focus and contrast.",
+            "Every control is reached by the keyboard. Keep a list of the shortcuts a page adds. " <>
+              "A list of headings helps. The keyboard is the first test. Shortcuts never trap focus."
+          ),
+          skill.(
+            "postgres-migrations",
+            "Use when adding or changing a migration.",
+            "A change to a table takes a lock; set a lock timeout so a migration gives up with an error. " <>
+              "Plan each change. A pricing table is an example of one that needs a plan for every change."
+          ),
+          skill.(
+            "postgres-queries",
+            "Use when writing a query that reads a big table.",
+            "How a search works: an index, then filters. A migration that waits on a lock ends in a timeout error. " <>
+              "Filters that cannot use the index make the search slow. Explain how it works in the pull request."
+          ),
+          skill.(
+            "independent-review",
+            "Use when a change is ready for a second reader.",
+            "A review of a doc reads what the doc pins down. The pins in a review are the lines to check."
+          ),
+          skill.(
+            "mocks-first",
+            "Use when a screen is new. Draw the review before the doc.",
+            "The doc for a screen pins its states; a review of the mocks comes before any code."
+          ),
+          skill.(
+            "tide-tables",
+            "Use when someone asks when the slip is dry. Covers reading the almanac at low water.",
+            "Count the rows on the east pile."
+          )
+        ]
+      })
+      |> ok!()
+
+      for {title, line} <- [
+            {"keyboard-shortcuts", "Which keys should the keyboard shortcuts be?"},
+            {"pricing-plan", "The pricing plan moves to three tiers."},
+            {"migration-lock-timeout", "The migration hit its lock timeout on deploy."},
+            {"doc-pins", "Doc pins: a doc pinned to a thread."}
+          ] do
+        text(thread(token(), title), nil, line)
+      end
+
+      for {title, body} <- [
+            {"Keyboard shortcuts", "Slash opens the search. J and K move between threads."},
+            {"How search works", "One box, every kind of result, ranked together."}
+          ] do
+        agent_post("/docs", %{"title" => title, "body" => body, "why" => "For the team.", "questions" => [title <> "?"]})
+        |> ok!()
+      end
+
+      :ok
+    end
+
+    defp first_then_skill(user, q, firsts, skill, strict \\ false) do
+      answer = both(user, q)
+      names = order(answer)
+      assert answer["matched"] == "any", inspect({q, names})
+      for first <- firsts, do: assert(first in names, inspect({q, names}))
+      assert skill in names, inspect({q, names})
+      at = fn name -> Enum.find_index(names, &(&1 == name)) end
+      for first <- firsts, do: assert(at.(first) < at.(skill), inspect({q, names}))
+      # (`strict`: no skill before any thread or doc at all.)
+      kinds = Enum.map(answer["results"], & &1["kind"])
+
+      if strict do
+        assert kinds == Enum.reject(kinds, &(&1 == "skill")) ++ Enum.filter(kinds, &(&1 == "skill")),
+               inspect({q, names})
+      end
+
+      answer
+    end
+
+    test "33. keyboard shortcuts list: the thread and the doc of that name, then the skill whose text holds all three",
+         c do
+      answer =
+        first_then_skill(
+          c.mara,
+          "keyboard shortcuts list",
+          ["keyboard-shortcuts", "Keyboard shortcuts"],
+          "accessibility"
+        )
+
+      assert answer["counts"]["threads"] >= 1 and answer["counts"]["docs"] >= 1 and answer["counts"]["skills"] >= 1
+    end
+
+    test "34. pricing plan change: the thread, then the skill", c do
+      first_then_skill(c.mara, "pricing plan change", ["pricing-plan"], "postgres-migrations")
+    end
+
+    test "35. how search works filters: the doc, then the skill", c do
+      first_then_skill(c.mara, "how search works filters", ["How search works"], "postgres-queries")
+    end
+
+    test "36. migration lock timeout error: the thread, then the skills", c do
+      first_then_skill(c.mara, "migration lock timeout error", ["migration-lock-timeout"], "postgres-queries")
+    end
+
+    test "37. doc pins review: the thread, then the two skills", c do
+      # (`independent-review` is named for one of the words, as a doc
+      # titled "Review" would be: it comes before a thread that only
+      # says one of them, after the thread named for two.)
+      answer = first_then_skill(c.mara, "doc pins review", ["doc-pins"], "independent-review", false)
+      assert "mocks-first" in order(answer)
+      assert hd(order(answer)) == "doc-pins"
+    end
+
+    test "38. a skill whose name and what it is for hold every word: a search of every word, the skill alone", c do
+      answer = both(c.mara, "tide tables almanac")
+      assert answer["matched"] == "all"
+      assert order(answer) == ["tide-tables"]
+      assert answer["counts"] == %{"docs" => 0, "threads" => 0, "skills" => 1}
+
+      # Wholly in what it is for, two words: it counts as a message that
+      # says them, and the search is one of every word.
+      answer = both(c.mara, "slip almanac")
+      assert answer["matched"] == "all"
+      assert order(answer) == ["tide-tables"]
+    end
+
+    test "41. a quote around one word, or bare words beside a phrase, is no phrase search: the thread still first", c do
+      first_then_skill(
+        c.mara,
+        ~s("keyboard" shortcuts list),
+        ["keyboard-shortcuts", "Keyboard shortcuts"],
+        "accessibility"
+      )
+
+      first_then_skill(c.mara, ~s("migration" lock timeout error), ["migration-lock-timeout"], "postgres-queries")
+      answer = first_then_skill(c.mara, ~s("lock timeout" pricing plan), ["pricing-plan"], "postgres-migrations", false)
+      assert "migration-lock-timeout" in order(answer)
+      # One quoted phrase and nothing else: found as typed, the skill alone.
+      answer = both(c.mara, ~s("pricing table is an example"))
+      assert answer["matched"] == "all"
+      assert order(answer) == ["postgres-migrations"]
+    end
+
+    test "42. a skill named for one word does not stand before the thread titled for three", c do
+      answer = both(c.mara, "migration lock timeout error")
+      assert hd(order(answer)) == "migration-lock-timeout"
+      assert Enum.find_index(order(answer), &(&1 == "postgres-migrations")) > 0
+    end
+
+    test "43. a skill whose text holds every word stands above what holds one of them, and says so", c do
+      text(thread(token(), "harbour-notes"), nil, "The pile by the east wall needs paint.")
+      answer = both(c.mara, "east pile rows")
+      assert answer["matched"] == "any"
+      assert order(answer) == ["tide-tables", "harbour-notes"]
+      assert hd(answer["results"])["every"] == true
+    end
+
+    test "39. only a skill's text holds the words, and nothing else holds any: the skill, every word", c do
+      answer = both(c.mara, "east pile rows")
+      assert answer["matched"] == "all"
+      assert order(answer) == ["tide-tables"]
+    end
+
+    test "40. under the Skills chip the same skills are listed, and the chips count the same", c do
+      all = both(c.mara, "keyboard shortcuts list")
+      skills = both(c.mara, "keyboard shortcuts list", "&in=skills")
+      assert skills["counts"] == all["counts"]
+      assert "accessibility" in order(skills)
+      assert Enum.all?(skills["results"], &(&1["kind"] == "skill"))
     end
   end
 end

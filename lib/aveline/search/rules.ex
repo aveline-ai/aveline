@@ -1,7 +1,7 @@
 defmodule Aveline.Search.Rules do
   @moduledoc """
-  Pure: data in, data out. The one search over docs, threads and
-  messages (docs/api.md, "Searching everything"): what its parameters
+  Pure: data in, data out. The one search over docs, threads, messages
+  and skills (docs/api.md, "Searching everything"): what its parameters
   and the forms typed among its words ask, how a message's words are
   loosened, how a mark made in the loosened text is put back on the
   text itself, the order of docs and threads together, and the word a
@@ -16,8 +16,8 @@ defmodule Aveline.Search.Rules do
   defmodule Asked do
     @moduledoc """
     A search as asked. `q`: the words, the typed forms taken out (nil:
-    none left). `kinds`: everything, threads (and their messages) or
-    docs. `which`: open threads, archived ones, or all. `from`: whose
+    none left). `kinds`: everything, threads (and their messages),
+    docs or skills. `which`: open threads, archived ones, or all. `from`: whose
     messages, as written (nil: anyone's). `prefix`: the last word is
     unfinished. `offset`: how many of the best results to pass over.
     """
@@ -26,7 +26,7 @@ defmodule Aveline.Search.Rules do
 
     @type t :: %__MODULE__{
             q: String.t() | nil,
-            kinds: :all | :threads | :docs,
+            kinds: :all | :threads | :docs | :skills,
             which: :open | :archived | :all,
             from: String.t() | nil,
             prefix: boolean(),
@@ -61,7 +61,7 @@ defmodule Aveline.Search.Rules do
   @doc """
   `?q=&in=&state=&from=&prefix=` as asked. Among the words, outside
   quotes, a form says the same as a parameter and wins over it:
-  `in:docs`, `in:threads`, `in:all`; `is:open`, `is:archived`, `is:all`;
+  `in:docs`, `in:threads`, `in:skills`, `in:all`; `is:open`, `is:archived`, `is:all`;
   `from:NAME`; `tag:TAG`, once for each tag (or `tag=a,b`, as the docs'
   list takes it): the docs the tags filter to (`Aveline.Docs.TagFilter`),
   and so docs alone, whatever `in` says (a thread has no tags). A form
@@ -115,6 +115,7 @@ defmodule Aveline.Search.Rules do
 
   defp kinds(v) when v in ["docs", "doc"], do: :docs
   defp kinds(v) when v in ["threads", "thread", "messages"], do: :threads
+  defp kinds(v) when v in ["skills", "skill"], do: :skills
   defp kinds("all"), do: :all
   defp kinds(_), do: nil
 
@@ -500,44 +501,76 @@ defmodule Aveline.Search.Rules do
     |> Enum.uniq()
   end
 
-  # ---------- Docs and threads together ----------
+  # ---------- Docs, threads and skills together ----------
 
   @doc """
-  Docs and threads in one order, `limit` at most: each side is
+  Why a search leaves the skills out, or nil when it reads them: a
+  skill is nobody's message (`:from`, as a doc is left out) and carries
+  no tag (`:tag`, as a thread is left out). Which threads (`is:`) says
+  nothing about a skill, as it says nothing about a doc.
+  """
+  @spec skills_out(Asked.t()) :: nil | :from | :tag
+  def skills_out(%Asked{tags: [_ | _]}), do: :tag
+  def skills_out(%Asked{from: from}) when from != nil, do: :from
+  def skills_out(%Asked{}), do: nil
+
+  @doc """
+  Docs, threads and skills in one order, `limit` at most: each side is
   `%{matched: "all" | "any", count, found: [%{titled, matches, at_ms}]}`,
   best first. One that holds the words in order as they were typed
   first (`in_order`; a doc's title is all that is known of a doc), then
   a match in a title (or a question), then one that holds every word in
   one place (`whole`: one message, or the thread's own words; a doc
   always does) before one whose messages hold them between them, then
-  the most matches, then the newest; of two alike, the doc. `offset`
-  passes over that many of the best. When either side
+  the most matches, then the newest; of two alike, the doc, then the
+  skill (a skill is ranked as a doc is: its name is its title, and it
+  holds every word in one place). `offset`
+  passes over that many of the best. When any side
   holds every word, a side that fell back to any word is left out, and
-  counts nothing. `kinds` keeps one side's results; the counts are both
-  sides' whatever it keeps. `%{matched, count, counts: %{docs,
-  threads}, found: [{:doc | :thread, item}]}`.
+  counts nothing. **A skill's long text does not make that so**: the
+  skills count as holding every word only when one of them holds them
+  in its name and what it is for (`strong`; a `SKILL.md` of two
+  thousand words holds most sets of three somewhere, and would hide
+  the thread named for two of them). Otherwise, while a doc or a
+  thread holds some of the words, the skills are their any-word answer
+  too (`loose`), listed beside those and ranked as any skill is; with
+  no doc and no thread at all, the skills that hold every word are the
+  answer, and it is one of every word. `kinds` keeps one side's results; the counts are every
+  side's whatever it keeps. `%{matched, count, counts: %{docs,
+  threads, skills}, found: [{:doc | :thread | :skill, item}]}`.
   """
-  @spec merge(map(), map(), :all | :threads | :docs, pos_integer(), non_neg_integer()) :: map()
-  def merge(docs, threads, kinds, limit \\ @results, offset \\ 0) do
-    matched = if "all" in [docs.matched, threads.matched], do: "all", else: "any"
+  @spec merge(map(), map(), map(), :all | :threads | :docs | :skills, pos_integer(), non_neg_integer()) :: map()
+  def merge(docs, threads, skills, kinds, limit \\ @results, offset \\ 0) do
+    strong? = skills.matched == "all" and Map.get(skills, :strong, true)
+
+    {matched, skills} =
+      cond do
+        "all" in [docs.matched, threads.matched] or strong? -> {"all", skills}
+        skills.matched != "all" -> {"any", skills}
+        docs.count + threads.count == 0 -> {"all", skills}
+        true -> {"any", Map.get(skills, :loose) || %{skills | matched: "any"}}
+      end
+
     side = fn s -> if s.matched == matched, do: s, else: %{s | count: 0, found: []} end
     docs = side.(docs)
     threads = side.(threads)
+    skills = side.(skills)
 
     kept =
-      for {kind, s, n} <- [{:doc, docs, 0}, {:thread, threads, 1}],
-          kinds == :all or kinds == :docs == (kind == :doc),
+      for {kind, s, n, among} <- [{:doc, docs, 0, :docs}, {:skill, skills, 1, :skills}, {:thread, threads, 2, :threads}],
+          kinds in [:all, among],
           {item, i} <- Enum.with_index(s.found),
           do: {kind, item, n, i}
 
     %{
       matched: matched,
-      counts: %{docs: docs.count, threads: threads.count},
+      counts: %{docs: docs.count, threads: threads.count, skills: skills.count},
       count:
         case kinds do
-          :all -> docs.count + threads.count
+          :all -> docs.count + threads.count + skills.count
           :docs -> docs.count
           :threads -> threads.count
+          :skills -> skills.count
         end,
       found:
         kept

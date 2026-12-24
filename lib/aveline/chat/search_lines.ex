@@ -13,7 +13,8 @@ defmodule Aveline.Chat.SearchLines do
   #{Aveline.Chat.SearchLines.Rules.keep()} dropped) and say (the
   thread's channel alone). A search without `thread_id` is recorded
   nowhere; a thread the agent only reads runs the search and records
-  nothing (`recorded: false`); recording never breaks a search.
+  nothing (`recorded: false`); recording never breaks a search. A write
+  that found no connection is tried once more (`retrying/2`).
   """
 
   alias Aveline.Agents.Agent
@@ -90,7 +91,7 @@ defmodule Aveline.Chat.SearchLines do
       # A search answered. Words that cannot be kept (one character
       # longer than the table holds) leave no line: said, as any failure.
       with q when is_binary(q) <- Rules.words(params["q"]),
-           %{} = line <- record(scope, thread_id, agent, place, q, n, Rules.paged?(params)) do
+           %{} = line <- retrying(fn -> record(scope, thread_id, agent, place, q, n, Rules.paged?(params)) end) do
         Store.Broadcasts.announce(scope, {:thread, thread_id, "search_event", Wire.search_event_json(line)})
         :ok
       else
@@ -110,6 +111,29 @@ defmodule Aveline.Chat.SearchLines do
   end
 
   defp note(_scope, _agent, _thread_id, _place, _params, _refused), do: :none
+
+  # How long before a write that found no connection is tried again.
+  @pause_ms 150
+
+  @doc """
+  Run `write`, and once more after a short pause when it failed for
+  want of a connection (the pool's queue timed out, or the connection
+  dropped: `DBConnection.ConnectionError`), which a busy moment does
+  and the next moment does not. Anything else (a refusal by the
+  database, a bug) is not tried again; a second failure is the
+  caller's, as the first would have been. A line that was not written
+  is a search the people in the thread never see, so it is worth one
+  more try; the search's own answer has waited this long already.
+  """
+  @spec retrying((-> result), non_neg_integer()) :: result when result: term()
+  def retrying(write, pause_ms \\ @pause_ms) do
+    write.()
+  rescue
+    error in [DBConnection.ConnectionError] ->
+      Logger.warning("an agent's search is recorded again after: " <> Exception.message(error))
+      Process.sleep(pause_ms)
+      write.()
+  end
 
   @doc """
   Write one search of a thread and drop the thread's oldest past

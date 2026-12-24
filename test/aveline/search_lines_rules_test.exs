@@ -65,6 +65,54 @@ defmodule Aveline.SearchLinesRulesTest do
     assert Rules.found(:docs, [1]) == nil
   end
 
+  describe "a write that found no connection" do
+    import ExUnit.CaptureLog
+
+    defp counted(answers) do
+      {:ok, calls} = Agent.start_link(fn -> answers end)
+
+      {fn ->
+         case Agent.get_and_update(calls, fn [next | rest] -> {next, rest} end) do
+           {:raise, error} -> raise error
+           value -> value
+         end
+       end, fn -> length(Agent.get(calls, & &1)) end}
+    end
+
+    test "is tried once more after a pause, and its line is the answer" do
+      busy = %DBConnection.ConnectionError{
+        message: "connection not available and request was dropped from queue after 2000ms"
+      }
+
+      {write, left} = counted([{:raise, busy}, %{id: 1}, :never])
+
+      log = capture_log(fn -> assert Aveline.Chat.SearchLines.retrying(write, 0) == %{id: 1} end)
+      assert log =~ "is recorded again after"
+      assert left.() == 1
+    end
+
+    test "that fails twice fails: the second is not tried again" do
+      busy = %DBConnection.ConnectionError{message: "tcp recv: closed"}
+      {write, left} = counted([{:raise, busy}, {:raise, busy}, :never])
+
+      capture_log(fn ->
+        assert_raise DBConnection.ConnectionError, fn -> Aveline.Chat.SearchLines.retrying(write, 0) end
+      end)
+
+      assert left.() == 1
+    end
+
+    test "a refusal, or any other failure, is not tried again; a write that works is run once" do
+      {write, left} = counted([{:raise, %Postgrex.Error{message: "value too long"}}, :never])
+      assert_raise Postgrex.Error, fn -> Aveline.Chat.SearchLines.retrying(write, 0) end
+      assert left.() == 1
+
+      {write, left} = counted([nil, :never])
+      assert Aveline.Chat.SearchLines.retrying(write, 0) == nil
+      assert left.() == 1
+    end
+  end
+
   test "a thread keeps a hundred" do
     assert Rules.keep() == 100
   end

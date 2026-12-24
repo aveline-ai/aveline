@@ -557,6 +557,26 @@ paste is cut and said; `in:docs` presses the chip; a doc opens at its
 match with marks and the strip; the recent searches are kept over a
 reload, removed one by one and all; on a phone the browser's Back from
 the pane is the results, the title is whole and the buttons are 44px.
+Skills (two synced by the deployer's key in the run): one in the one
+list by its name, the chips' counts, the pane (the lead, the Markdown,
+no frontmatter), the Skills chip and `in:skills`, a match in what a
+skill is for (its row's line; opened, the page from its top), Enter
+with `?found=`, the strip and a reload of it, a match deep in the text
+brought into view (and again after a reload), `J` to the next result,
+the strip closed, Skills with nothing, `from:` leaving the skills out,
+the Skills page's magnifier, a removed skill gone after a sync, and on
+a phone the second step, Open in Skills, and Back twice. **Arriving at
+the match** is checked with the pane's answer routed 150 ms late
+(`GET threads/:id`, `docs/<slug>`, `skills/<name>`), over a long
+thread, a long doc and a long skill that share one word: thirteen
+arrivals by click and by arrow, each with its match inside the pane
+(the mark, or a thread's ringed message); other words under the same
+skill move the pane and are all marked; the Skills chip dropping
+`from`, and `from:` with `in:skills` saying why with its way out; a
+skill synced away under an open Desk (said, its row gone, no strip on
+its page); `?found=%00%ff` the plain page
+(`test/aveline_web/plain_query_test.exs`); and at 390 and 320 the
+first row tapped opening the pane at its match for each kind.
 A later review's: paging up in the pane leaves the message on screen
 where it is in every frame sampled; after Home, Right is the caret's;
 the strip survives a reload; an agent's search is not kept as the

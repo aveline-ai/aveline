@@ -1,4 +1,4 @@
-module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, fresh, init, leave, marks, recents, recentsKey, selectedHit, update, view)
+module Workspace.Search.Desk exposing (Context, Find, Model, Msg(..), Out(..), Pane(..), View, arrive, bannerThread, forget, fresh, init, leave, marks, recents, recentsKey, refinds, selectedHit, update, view)
 
 {-| The Search Desk (docs/client.md, "The Search Desk"): one search of
 the docs, the threads and their messages. The results on the left, what
@@ -75,6 +75,7 @@ type alias Context =
 type Pane
     = ThreadPane W.ThreadPage
     | DocPane { slug : String, title : String, body : String }
+    | SkillPane Api.Skill
 
 
 type Trouble
@@ -127,6 +128,13 @@ type alias Model =
     , matches : Maybe { thread : Int, key : String, matches : Api.Matches }
     , finds : Int
     , brought : Maybe ( Pick, Maybe Int )
+
+    -- The search (its key) the pane was brought to its match for: other
+    -- words under the same doc or skill bring it to their match.
+    , broughtKey : String
+
+    -- A skill a sync removed while its row was shown: said, its row gone.
+    , gone : Maybe String
     , banner : Banner
     , recent : List String
 
@@ -178,6 +186,7 @@ type Msg
       -- A key that is not the Desk's: left and right are the caret's again.
     | Unstep
     | Untag String
+    | DropFrom
     | StepMatch Int
     | Open
     | Unread
@@ -187,6 +196,7 @@ type Msg
     | Boxed
     | GotThread ( Pick, Maybe Int ) (Result Http.Error W.ThreadPage)
     | GotDoc ( Pick, Maybe Int ) (Result Http.Error { slug : String, title : String, body : String })
+    | GotSkill ( Pick, Maybe Int ) (Result Http.Error Api.Skill)
     | GotMatches Int String (Result Http.Error Api.Matches)
     | GotBanner Int (Result Http.Error Api.AgentSearch)
 
@@ -206,6 +216,7 @@ type Out
     | OpenThread Int (Maybe Int)
       -- a doc, and the words to mark in it
     | OpenDoc String (List String)
+    | OpenSkill String (List String)
     | StartThread String
 
 
@@ -230,6 +241,8 @@ init =
     , matches = Nothing
     , finds = 0
     , brought = Nothing
+    , broughtKey = ""
+    , gone = Nothing
     , banner = NoBanner
     , recent = []
     , recentAt = Nothing
@@ -552,7 +565,7 @@ ask ctx model =
         seq =
             model.seq + 1
     in
-    ( { model | seq = seq, asked = Just { seq = seq, key = Address.searchKey model.address }, trouble = Fine, moreAsked = False }
+    ( { model | seq = seq, asked = Just { seq = seq, key = Address.searchKey model.address }, trouble = Fine, moreAsked = False, gone = Nothing }
     , Cmd.batch
         [ Api.search ctx.config model.address (Got seq)
         , Task.perform (\_ -> Late seq) (Process.sleep 1500)
@@ -614,14 +627,29 @@ load ctx model =
         want =
             Maybe.map (\p -> ( p, model.address.message )) model.address.pick
 
+        key =
+            Address.searchKey model.address
+
         counted =
-            { model | finds = model.finds + 1, brought = want, paneFailed = False }
+            { model | finds = model.finds + 1, brought = want, broughtKey = key, paneFailed = False }
+
+        -- A doc or a skill is brought to its first match of the words:
+        -- with other words (the same one still selected) that is
+        -- another place. A thread's place is its message, which the
+        -- selection already names.
+        sameWords =
+            case model.address.pick of
+                Just (Thread _) ->
+                    True
+
+                _ ->
+                    Address.sameWords model.broughtKey key
 
         -- What the pane already shows and was brought to is only marked
         -- again (the same asking): a reader who has scrolled away from the
         -- message, or read on past the page, is not taken back to it.
         again =
-            if model.brought == want then
+            if model.brought == want && sameWords then
                 { model | paneFailed = False }
 
             else
@@ -660,9 +688,6 @@ load ctx model =
                             Nothing ->
                                 W.fetchThread ctx.config thread Nothing (GotThread ( Thread thread, message ))
                         )
-
-                key =
-                    Address.searchKey model.address
             in
             case ( model.matches |> Maybe.map (\m -> m.thread == thread && m.key == key), model.answer ) of
                 ( Just True, _ ) ->
@@ -694,6 +719,38 @@ load ctx model =
                 _ ->
                     readDoc ctx slug want counted
 
+        ( Just ( Skill name, _ ), pane ) ->
+            case pane of
+                Just (SkillPane skill) ->
+                    let
+                        -- The row is of another sync than the text read:
+                        -- the skill is read again.
+                        current =
+                            case selectedHit model of
+                                Just (SkillHit s) ->
+                                    s.commit == "" || skill.commit == "" || s.commit == skill.commit
+
+                                _ ->
+                                    True
+                    in
+                    if skill.name == name && current then
+                        shown
+
+                    else
+                        readSkill ctx name want counted
+
+                _ ->
+                    readSkill ctx name want counted
+
+
+readSkill : Context -> String -> Maybe ( Pick, Maybe Int ) -> Model -> ( Model, Cmd Msg )
+readSkill ctx name want model =
+    if model.paneAsked == want then
+        ( model, Cmd.none )
+
+    else
+        ( { model | paneAsked = want }, Api.skill ctx.config name (GotSkill ( Skill name, Nothing )) )
+
 
 readDoc : Context -> String -> Maybe ( Pick, Maybe Int ) -> Model -> ( Model, Cmd Msg )
 readDoc ctx slug want model =
@@ -711,18 +768,10 @@ marks : Model -> List String
 marks model =
     let
         fromHit =
-            case selectedHit model of
-                Just (ThreadHit t) ->
-                    Api.words (t.found.title :: List.map .parts t.messages)
-
-                Just (DocHit d) ->
-                    Api.words (List.map .parts d.snippets ++ d.questions)
-
-                Nothing ->
-                    []
+            selectedHit model |> Maybe.map Api.hitWords |> Maybe.withDefault []
 
         typed =
-            model.address.q |> String.toLower |> String.words |> List.filter (\w -> not (String.contains ":" w))
+            Api.plainWords model.address.q
     in
     if not (fresh model) then
         -- The rows are another search's: so are their words.
@@ -734,15 +783,24 @@ marks model =
                 if held.thread == id && held.matches.words /= [] then
                     held.matches.words
 
+                else if fromHit == [] then
+                    typed
+
                 else
                     fromHit
 
-            _ ->
+            ( Just (Thread _), Nothing ) ->
                 if fromHit == [] then
                     typed
 
                 else
                     fromHit
+
+            _ ->
+                -- A doc or a skill: the words its row shows marked, and
+                -- every word of the search besides (a row shows two
+                -- snippets; the text may hold the others elsewhere).
+                Api.both fromHit typed
 
 
 rowId : Pick -> String
@@ -753,6 +811,9 @@ rowId pick =
 
         Doc slug ->
             "av-desk-r-d-" ++ slug
+
+        Skill name ->
+            "av-desk-r-s-" ++ name
 
 
 findCmd : Context -> Model -> Cmd Msg
@@ -770,11 +831,22 @@ findCmd ctx model =
 -}
 refind : Context -> Model -> Cmd Msg
 refind ctx model =
-    if model.pane == Nothing then
-        Cmd.none
+    if refinds model then
+        findCmd ctx model
 
     else
-        findCmd ctx model
+        Cmd.none
+
+
+{-| Whether the pane may be marked again now. Not while it still shows
+the result before (`paneAsked`): the script would bring that one's
+first mark into view and count this asking as done, so the result
+selected would arrive with nothing brought (its answer asks again when
+it arrives).
+-}
+refinds : Model -> Bool
+refinds model =
+    model.pane /= Nothing && model.paneAsked == Nothing
 
 
 update : Context -> Msg -> Model -> ( Model, Cmd Msg, Out )
@@ -891,7 +963,24 @@ update ctx msg model =
             changed ctx
                 { address
                     | kinds = kinds
-                    , q = without [ "in:", "tag:" ] address.q
+
+                    -- Skills have no author: the chip drops whose
+                    -- messages as it drops a tag.
+                    , from =
+                        if kinds == Skills then
+                            Nothing
+
+                        else
+                            address.from
+                    , q =
+                        without
+                            (if kinds == Skills then
+                                [ "in:", "tag:", "from:" ]
+
+                             else
+                                [ "in:", "tag:" ]
+                            )
+                            address.q
                     , tags =
                         if kinds == Docs && (Address.typed address.q).tags == [] then
                             address.tags
@@ -900,6 +989,13 @@ update ctx msg model =
                             []
                 }
                 model
+
+        DropFrom ->
+            let
+                ( next, cmd, out_ ) =
+                    changed ctx { address | from = Nothing, q = without [ "from:" ] address.q } model
+            in
+            ( next, Cmd.batch [ cmd, ctx.focus box ], out_ )
 
         Untag tag ->
             -- The chip goes with its tag: the focus goes to the box, so the
@@ -1093,8 +1189,25 @@ update ctx msg model =
 
                         read =
                             { there | reading = True }
+
+                        -- The pane was not on screen until now: what was
+                        -- brought into its view there was brought nowhere.
+                        -- A new asking, for the pane as it opens.
+                        shownNow =
+                            { selected | address = read, wrote = Address.toQuery read, pushed = True, finds = selected.finds + 1 }
+
+                        -- A skill read while its pane was hidden may have
+                        -- been synced away since: it is read again as the
+                        -- pane opens (a 404 says it is gone).
+                        ( reread, readCmd ) =
+                            case ( read.pick, shownNow.pane ) of
+                                ( Just (Skill name), Just (SkillPane _) ) ->
+                                    readSkill ctx name (Just ( Skill name, Nothing )) shownNow
+
+                                _ ->
+                                    ( shownNow, Cmd.none )
                     in
-                    ( { selected | address = read, wrote = Address.toQuery read, pushed = True }, cmds, Push (Address.toQuery read) )
+                    ( reread, Cmd.batch [ cmds, readCmd, refind ctx reread ], Push (Address.toQuery read) )
 
                 else
                     said ( selected, cmds )
@@ -1275,6 +1388,35 @@ update ctx msg model =
                     Err _ ->
                         ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
 
+        GotSkill want result ->
+            if model.paneAsked /= Just want then
+                ( model, Cmd.none, None )
+
+            else
+                case result of
+                    Ok skill ->
+                        let
+                            next =
+                                { model | pane = Just (SkillPane skill), paneAsked = Nothing }
+                        in
+                        ( next, findCmd ctx next, None )
+
+                    Err error ->
+                        case ( Http.errorCode error, want ) of
+                            ( "not_found", ( Skill name, _ ) ) ->
+                                -- A sync removed it since the search
+                                -- answered: said, its row taken away, the
+                                -- next result selected.
+                                let
+                                    forgot =
+                                        forget name model
+                                in
+                                -- (On a phone the pane had opened for it: the results again.)
+                                finish ctx (settle ctx { forgot | paneAsked = Nothing, address = { address | pick = Nothing, message = Nothing, reading = False } })
+
+                            _ ->
+                                ( { model | paneAsked = Nothing, paneFailed = True }, Cmd.none, None )
+
         GotMatches thread key result ->
             case result of
                 Ok got ->
@@ -1391,6 +1533,44 @@ finish ctx ( model, cmd, enter ) =
         said ( model, cmd )
 
 
+{-| A skill that is no longer here (its pane or its page answered not
+there): taken from the results kept, and from the pane if it is the
+one drawn there; said until the next search.
+-}
+forget : String -> Model -> Model
+forget name model =
+    { model
+        | answer = model.answer |> Maybe.map (\held -> { held | answer = withoutSkill name held.answer })
+        , pane =
+            case model.pane of
+                Just (SkillPane skill) ->
+                    if skill.name == name then
+                        Nothing
+
+                    else
+                        model.pane
+
+                _ ->
+                    model.pane
+        , brought = Nothing
+        , gone = Just name
+    }
+
+
+{-| An answer without a skill that is no longer there.
+-}
+withoutSkill : String -> Api.Answer -> Api.Answer
+withoutSkill name answer =
+    let
+        kept =
+            List.filter (\hit -> Api.pickOf hit /= Skill name) answer.hits
+
+        dropped =
+            List.length answer.hits - List.length kept
+    in
+    { answer | hits = kept, count = max 0 (answer.count - dropped), skills = max 0 (answer.skills - dropped) }
+
+
 {-| The results after the ones shown, asked for once.
 -}
 askMore : Context -> Model -> ( Model, Cmd Msg )
@@ -1482,6 +1662,9 @@ opened ctx ( model, cmd ) =
 
         Just (Doc slug) ->
             ( told, cmds, OpenDoc slug (marks model) )
+
+        Just (Skill name) ->
+            ( told, cmds, OpenSkill name (marks model) )
 
         Nothing ->
             said ( model, cmd )
@@ -1614,13 +1797,16 @@ topView v model =
                     Html.text ""
 
                 ( Just { answer }, All ) ->
-                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt (answer.docs + answer.threads)) ]
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt (answer.docs + answer.threads + answer.skills)) ]
 
                 ( Just { answer }, Threads ) ->
                     Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.threads) ]
 
                 ( Just { answer }, Docs ) ->
                     Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.docs) ]
+
+                ( Just { answer }, Skills ) ->
+                    Html.span [ class "av-desk-chip-n" ] [ Html.text (String.fromInt answer.skills) ]
 
         -- The kinds searched: what the words say (`in:docs`) presses the
         -- chip as the chip itself does.
@@ -1695,6 +1881,7 @@ topView v model =
             [ chip All "All"
             , chip Threads "Threads"
             , chip Docs "Docs"
+            , chip Skills "Skills"
             , -- The Docs page's tag filter, carried here: each tag a chip
               -- that one tap takes off.
               Html.span [ class "av-desk-tags" ]
@@ -1705,7 +1892,7 @@ topView v model =
                     )
                     a.tags
                 )
-            , if searched == Docs then
+            , if searched == Docs || searched == Skills then
                 Html.text ""
 
               else
@@ -1715,7 +1902,7 @@ topView v model =
                     , option "open" "Open" (Address.stateWord a.state)
                     , option "archived" "Archived" (Address.stateWord a.state)
                     ]
-            , if searched == Docs then
+            , if searched == Docs || searched == Skills then
                 Html.text ""
 
               else
@@ -1856,7 +2043,24 @@ noticeView model =
                                     else
                                         [ Html.p [ class "av-desk-note", id "av-desk-any" ]
                                             [ Html.text
-                                                (if List.length (String.words answer.read.q) == 2 then
+                                                (if
+                                                    List.any
+                                                        (\hit ->
+                                                            case hit of
+                                                                SkillHit s ->
+                                                                    s.every
+
+                                                                _ ->
+                                                                    False
+                                                        )
+                                                        answer.hits
+                                                 then
+                                                    -- A skill listed holds them all in its
+                                                    -- long text (which does not make the
+                                                    -- search one of every word).
+                                                    "No doc or thread has every word. These have some of them."
+
+                                                 else if List.length (String.words answer.read.q) == 2 then
                                                     "Nothing has both words. These have one of them."
 
                                                  else
@@ -1868,6 +2072,15 @@ noticeView model =
                                 _ ->
                                     []
                             )
+                                ++ (case model.gone of
+                                        Just name ->
+                                            [ Html.p [ class "av-desk-note", id "av-desk-gone", A.attribute "role" "status" ]
+                                                [ Html.text "The skill ", Html.b [] [ Html.text name ], Html.text " is no longer here: a sync took it away." ]
+                                            ]
+
+                                        Nothing ->
+                                            []
+                                   )
                                 ++ (case answer.read.maybe of
                                         Just words ->
                                             [ Html.p [ class "av-desk-note", id "av-desk-maybe" ]
@@ -1957,7 +2170,7 @@ listView v model =
                             "true"
                         )
                     ]
-                    [ Html.p [ class "av-desk-count", id "av-desk-count", A.attribute "role" "status" ] [ Html.text (countWords answer) ]
+                    [ Html.p [ class "av-desk-count", id "av-desk-count", A.attribute "role" "status" ] [ Html.text (countWords (Address.kindsOf model.address == Skills) answer) ]
                     , Keyed.node "div"
                         [ class "av-desk-rows", A.attribute "role" "listbox", A.attribute "aria-label" "Results" ]
                         (List.map (\hit -> ( rowId (Api.pickOf hit), hitView v model hit )) answer.hits)
@@ -1984,8 +2197,8 @@ listView v model =
                     ]
 
 
-countWords : Api.Answer -> String
-countWords answer =
+countWords : Bool -> Api.Answer -> String
+countWords skills answer =
     let
         shown =
             List.length answer.hits
@@ -1998,7 +2211,7 @@ countWords answer =
                             ThreadHit t ->
                                 t.messageCount
 
-                            DocHit _ ->
+                            _ ->
                                 0
                     )
                 |> List.sum
@@ -2012,12 +2225,19 @@ countWords answer =
                     else
                         many
                    )
+
+        ( one_, many_ ) =
+            if skills then
+                ( "skill", "skills" )
+
+            else
+                ( "result", "results" )
     in
     (if answer.count > shown then
-        String.fromInt shown ++ " of " ++ plural answer.count "result" "results"
+        String.fromInt shown ++ " of " ++ plural answer.count one_ many_
 
      else
-        plural answer.count "result" "results"
+        plural answer.count one_ many_
     )
         ++ (if messages > 0 then
                 " · " ++ plural messages "message" "messages"
@@ -2161,6 +2381,38 @@ hitView v model hit =
                     )
                 ]
 
+        SkillHit s ->
+            Html.div (attrs "is-skill")
+                [ Html.span [ class "av-desk-kind" ] [ Icon.icon "command-line" Icon.S16 ]
+                , Html.div [ class "av-desk-hit-main" ]
+                    ([ Html.div [ class "av-desk-hit-top" ]
+                        [ Html.span [ class "av-desk-hit-title" ] (Found.parts (s.named |> Maybe.withDefault [ s.name ]))
+                        , Html.span [ class "av-desk-hit-meta" ] [ Html.span [ class "av-desk-kindword" ] [ Html.text "Skill" ] ]
+                        ]
+                     ]
+                        -- What it is for, when the words are there.
+                        ++ (case s.described of
+                                Just parts ->
+                                    [ Html.span [ class "av-desk-hit-q" ] (Found.parts parts) ]
+
+                                Nothing ->
+                                    []
+                           )
+                        ++ List.map
+                            (\snippet ->
+                                Html.span [ class "av-desk-hit-snip" ]
+                                    (case snippet.heading of
+                                        Just heading ->
+                                            Html.span [ class "av-doc-row-head" ] [ Html.text heading ] :: Found.parts snippet.parts
+
+                                        Nothing ->
+                                            Found.parts snippet.parts
+                                    )
+                            )
+                            (List.take 2 s.snippets)
+                    )
+                ]
+
 
 {-| The screen is narrow (under 1024px: the Desk is two steps), read
 off the click itself.
@@ -2231,7 +2483,47 @@ noneView v model answer =
 
             else
                 words
+
+        others =
+            answer.docs + answer.threads
     in
+    if Address.kindsOf model.address == Skills && answer.read.skillsOut == Just "from" then
+        -- Whose messages was asked of the skills: they were not
+        -- searched, and saying "no skill has it" would not be true.
+        Html.div [ class "av-desk-none", id "av-desk-none" ]
+            [ Html.h3 [] [ Html.text "The skills were not searched" ]
+            , Html.p [ id "av-desk-none-from" ] [ Html.text "Skills have no author, so from: leaves them out." ]
+            , Html.button [ A.type_ "button", class "av-desk-act", id "av-desk-none-nofrom", E.onClick DropFrom ]
+                [ Icon.icon "magnifying-glass" Icon.S16, Html.text "Search skills without it" ]
+            ]
+
+    else if Address.kindsOf model.address == Skills && others > 0 then
+        -- Under Skills, with nothing: what the other kinds hold says
+        -- where to look, and nothing else is offered.
+        Html.div [ class "av-desk-none", id "av-desk-none" ]
+            [ Html.h3 [] [ Html.text ("Nothing has “" ++ said_ ++ "”") ]
+            , Html.p [ id "av-desk-none-skill" ]
+                [ Html.text
+                    ("No skill has it. Threads and docs do: "
+                        ++ String.fromInt others
+                        ++ (if others == 1 then
+                                " result."
+
+                            else
+                                " results."
+                           )
+                    )
+                ]
+            , Html.button [ A.type_ "button", class "av-desk-act", id "av-desk-none-all", E.onClick (SetKinds All) ]
+                [ Icon.icon "magnifying-glass" Icon.S16, Html.text "Search everything" ]
+            ]
+
+    else
+        noneOf v model said_
+
+
+noneOf : View msg -> Model -> String -> Html Msg
+noneOf v model said_ =
     Html.div [ class "av-desk-none", id "av-desk-none" ]
         [ Html.h3 [] [ Html.text ("Nothing has “" ++ said_ ++ "”") ]
         , Html.p []
@@ -2240,7 +2532,7 @@ noneView v model answer =
                     "Not with these filters, in what you may read."
 
                  else
-                    "Not in a doc, a thread or a message you may read."
+                    "Not in a doc, a thread, a skill or a message you may read."
                 )
             ]
         , if model.address.kinds /= All then
@@ -2270,14 +2562,23 @@ paneView v model =
             Html.button [ A.type_ "button", class "av-desk-open", id "av-desk-open", E.onClick (v.toMsg Open) ]
                 [ Html.text "Open", Html.span [ class "av-desk-open-what" ] [ Html.text label ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "Enter" ] ]
 
-        foot =
+        -- The keys: left and right are a thread's (its matches); a doc
+        -- and a skill have none to step through.
+        footOf thread =
             Html.div [ class "av-desk-foot", A.attribute "aria-hidden" "true" ]
                 [ Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "↑" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "↓" ], Html.text "results" ]
-                , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "←" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "→" ], Html.text "matches in this thread" ]
+                , if thread then
+                    Html.span [ id "av-desk-foot-matches" ] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "←" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "→" ], Html.text "matches in this thread" ]
+
+                  else
+                    Html.text ""
                 , Html.span [ class "av-desk-foot-scroll" ] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "PgUp" ], Html.kbd [ class "av-desk-kbd" ] [ Html.text "PgDn" ], Html.text "scroll" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "Enter" ], Html.text "open it" ]
                 , Html.span [] [ Html.kbd [ class "av-desk-kbd" ] [ Html.text "Esc" ], Html.text "back to where you were" ]
                 ]
+
+        foot =
+            footOf False
     in
     -- What the pane shows stays (dimmed) while what is selected now is
     -- read: it never blinks to nothing between two results.
@@ -2376,7 +2677,7 @@ paneView v model =
                         )
                     ]
                     [ Keyed.node "div" [ class "av-rows", A.attribute "inert" "" ] (v.thread page model.address.message) ]
-                , foot
+                , footOf True
                 ]
 
         ( Just (DocPane doc), True ) ->
@@ -2392,6 +2693,55 @@ paneView v model =
                     ]
                 , Html.div [ class "av-desk-read is-doc", id paneId, A.tabindex -1 ]
                     [ Html.div [ class "av-md av-desk-doc", A.attribute "inert" "" ] (Markdown.view doc.body) ]
+                , foot
+                ]
+
+        ( Just (SkillPane skill), True ) ->
+            Html.section [ class "av-desk-pane", classList [ ( "is-loading", loading ) ], A.attribute "aria-label" "The skill at the match" ]
+                [ Html.div [ class "av-head av-desk-head" ]
+                    [ back
+                    , Html.span [ class "av-desk-kind is-skill" ] [ Icon.icon "command-line" Icon.S16 ]
+                    , Html.div [ class "av-desk-head-words" ]
+                        [ Html.h2 [ class "av-desk-head-title is-skill", id "av-desk-title" ]
+                            -- The words found in its name are marked here
+                            -- (the head is not the text the page marks).
+                            (case selectedHit model of
+                                Just (SkillHit s) ->
+                                    if s.name == skill.name then
+                                        Found.parts (s.named |> Maybe.withDefault [ skill.name ])
+
+                                    else
+                                        [ Html.text skill.name ]
+
+                                _ ->
+                                    [ Html.text skill.name ]
+                            )
+                        , Html.span [ class "av-desk-head-tag" ]
+                            [ Html.text
+                                (if skill.commit == "" then
+                                    "Skill"
+
+                                 else
+                                    "Skill · " ++ String.left 7 skill.commit
+                                )
+                            ]
+                        ]
+                    , open " in Skills"
+                    ]
+                , Html.div [ class "av-desk-read is-doc", id paneId, A.tabindex -1 ]
+                    [ Html.div [ class "av-md av-desk-doc", A.attribute "inert" "" ]
+                        ((case skill.description of
+                            Just description ->
+                                -- What it is for, first; its words are
+                                -- marked as the text's are, by the page.
+                                [ Html.p [ class "av-desk-lead", id "av-desk-lead" ] [ Html.text description ] ]
+
+                            Nothing ->
+                                []
+                         )
+                            ++ Markdown.view skill.body
+                        )
+                    ]
                 , foot
                 ]
 
@@ -2430,12 +2780,12 @@ tipsView v model =
                     "Search everything"
                 )
             ]
-        , Html.p [] [ Html.text "One search of the docs, the threads and every message in them. A few words are enough." ]
+        , Html.p [] [ Html.text "One search of the docs, the threads, every message in them, and the skills. A few words are enough." ]
         , Html.dl []
             (row "\"crop box\"" "the words together, in that order"
                 ++ row "-draft" "without this word"
                 ++ row "from:name" "what one person wrote (from:agent, from:deployer)"
-                ++ row "in:docs" "docs alone (in:threads)"
+                ++ row "in:docs" "docs alone (in:threads, in:skills)"
                 ++ row "is:archived" "archived threads alone (is:open)"
                 ++ row "v20" "what a release shipped"
             )

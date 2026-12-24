@@ -77,7 +77,7 @@ docHit slug =
 
 answer : List Hit -> Api.Answer
 answer found =
-    { hits = found, matched = "all", count = List.length found, docs = 1, threads = 2, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] }, next = Nothing }
+    { hits = found, matched = "all", count = List.length found, docs = 1, threads = 2, skills = 0, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing, noTags = [], skillsOut = Nothing }, next = Nothing }
 
 
 three : Api.Answer
@@ -412,7 +412,7 @@ suite =
                         |> Expect.equal
                             (Ok
                                 ( ( [ Doc "pictures", Thread 7 ], "near", ( 2, 1, 1 ) )
-                                , { q = "crpo", near = Just "crop", maybe = Nothing, from = Just { written = "zed", known = False }, noTags = [] }
+                                , { q = "crpo", near = Just "crop", maybe = Nothing, from = Just { written = "zed", known = False }, noTags = [], skillsOut = Nothing }
                                 , [ { pick = Doc "pictures", messages = [] }, { pick = Thread 7, messages = [ 71 ] } ]
                                 )
                             )
@@ -705,7 +705,7 @@ suite =
                                 |> arrive ""
                                 |> step (Typed "crpo")
                                 |> (\m -> step (Settled m.typed) m)
-                                |> step (Got 1 (Ok { three | matched = "near", read = { q = "crop", near = Just "crop", maybe = Nothing, from = Nothing, noTags = [] } }))
+                                |> step (Got 1 (Ok { three | matched = "near", read = { q = "crop", near = Just "crop", maybe = Nothing, from = Nothing, noTags = [], skillsOut = Nothing } }))
 
                         exact =
                             near |> step Exactly
@@ -739,7 +739,7 @@ suite =
                                 |> arrive ""
                                 |> step (Typed "logo uplaod from:mara")
                                 |> (\m -> step (Settled m.typed) m)
-                                |> step (Got 1 (Ok { three | matched = "any", read = { q = "logo uplaod", near = Nothing, maybe = Just "logo upload", from = Nothing, noTags = [] } }))
+                                |> step (Got 1 (Ok { three | matched = "any", read = { q = "logo uplaod", near = Nothing, maybe = Just "logo upload", from = Nothing, noTags = [], skillsOut = Nothing } }))
                     in
                     Expect.all
                         [ \_ -> view offered |> Query.find [ id "av-desk-maybe" ] |> Query.has [ text "Did you mean ", text "logo upload" ]
@@ -791,9 +791,9 @@ suite =
                             asked |> step (Got 1 (Ok a)) |> view
                     in
                     Expect.all
-                        [ \_ -> got { three | matched = "any", read = { q = "crop zebra", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has both words. These have one of them." ]
-                        , \_ -> got { three | matched = "any", read = { q = "a b c", near = Nothing, maybe = Nothing, from = Nothing, noTags = [] } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has every word. These have some of them." ]
-                        , \_ -> got { three | read = { q = "crop", near = Nothing, maybe = Nothing, from = Just { written = "zed", known = False }, noTags = [] } } |> Query.find [ id "av-desk-nobody" ] |> Query.has [ text "Nobody here is called “zed”." ]
+                        [ \_ -> got { three | matched = "any", read = { q = "crop zebra", near = Nothing, maybe = Nothing, from = Nothing, noTags = [], skillsOut = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has both words. These have one of them." ]
+                        , \_ -> got { three | matched = "any", read = { q = "a b c", near = Nothing, maybe = Nothing, from = Nothing, noTags = [], skillsOut = Nothing } } |> Query.find [ id "av-desk-any" ] |> Query.has [ text "Nothing has every word. These have some of them." ]
+                        , \_ -> got { three | read = { q = "crop", near = Nothing, maybe = Nothing, from = Just { written = "zed", known = False }, noTags = [], skillsOut = Nothing } } |> Query.find [ id "av-desk-nobody" ] |> Query.has [ text "Nobody here is called “zed”." ]
                         , \_ -> got three |> Query.hasNot [ class "av-desk-note" ]
                         , \_ -> got (answer []) |> Query.find [ id "av-desk-none" ] |> Query.has [ text "Nothing has “crop”", text "Start a thread about “crop”", text "Write a doc" ]
                         , \_ -> asked |> step (Got 1 (Ok (answer []))) |> out Start |> Expect.equal (StartThread "crop")
@@ -1266,7 +1266,7 @@ suite =
                             Address.searchKey first.address
 
                         page =
-                            { hits = [ threadHit 11 [ 111 ], threadHit 12 [ 121 ] ], matched = "all", count = 5, docs = 1, threads = 4, read = three.read, next = Nothing }
+                            { hits = [ threadHit 11 [ 111 ], threadHit 12 [ 121 ] ], matched = "all", count = 5, docs = 1, threads = 4, skills = 0, read = three.read, next = Nothing }
 
                         reloaded =
                             Desk.init |> arrive "q=crop&thread=12&m=121" |> step (Got 1 (Ok { three | count = 5, next = Just 3 }))
@@ -1372,7 +1372,7 @@ suite =
                             shown
                                 |> step (Typed "crop tag:nosuchtag")
                                 |> (\m -> step (Settled m.typed) m)
-                                |> (\m -> step (Got m.seq (Ok { three | hits = [], count = 0, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing, noTags = [ "nosuchtag" ] } })) m)
+                                |> (\m -> step (Got m.seq (Ok { three | hits = [], count = 0, read = { q = "crop", near = Nothing, maybe = Nothing, from = Nothing, noTags = [ "nosuchtag" ], skillsOut = Nothing } })) m)
                                 |> view
                                 |> Query.find [ id "av-desk-notag" ]
                                 |> Query.has [ text "No tag here is called “nosuchtag”." ]
