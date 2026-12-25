@@ -74,7 +74,7 @@ a person adds to a project with `aveline skill install` (an agent runs
 it only when asked: it writes into their repository). This section is what this instance's doors do, and the rules a
 search is under; the other sections point here.
 
-- **Three searches, in this order.** `aveline questions --q "their
+- **Three searches first, in this order.** `aveline questions --q "their
   words"` (the questions the docs and archived threads say they
   answer), then `aveline docs --q "..."`, then `aveline threads --q
   "..." --all`. Open only the hit its snippets point to: a section
@@ -233,7 +233,8 @@ the terminal.
   move by a status tag; briefs and tips carry a stage while unproven;
   feedback kept word for word).
 - **Search before acting, questions first**: "Search first" above says
-  the three searches, what each reads and what it answers.
+  the three searches and the skills, a fourth place: what each reads
+  and what it answers.
   Search sees this workspace's docs only.
 - **A why on every write**: every version says why (`--why`, one line:
   what changed and who asked, with the thread); the server refuses one
