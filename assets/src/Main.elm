@@ -464,7 +464,9 @@ updateApp msg model =
             ( model, Cmd.none )
 
         GotMe (Err _) ->
-            ( model, Cmd.none )
+            -- Not answered: a workspace missed (`NewsAnswered`) is missed
+            -- anew by the next answer without it, and this is asked again.
+            ( { model | missed = News.reasked False model.missed }, Cmd.none )
 
         ToggledMenu menu ->
             if model.menu == Just menu then
@@ -817,18 +819,19 @@ updateApp msg model =
         NewsAnswered n asked found ->
             -- An answer that leaves out a workspace it was asked about: the
             -- reader is no longer in it (left, or removed, elsewhere). Who
-            -- they are is asked again, once for each such set, and with the
-            -- answer the workspace goes from the switcher and the bar.
+            -- they are is asked again, once as each such workspace is first
+            -- missed, and with the answer it goes from the switcher and the
+            -- bar. (Only `/papi/me` is asked: never the news again.)
             let
                 missing =
                     found
-                        |> Maybe.map (\counts -> News.missing asked (List.map Tuple.first counts) (List.map .slug (Session.workspaces model.session)))
+                        |> Maybe.map (\counts -> News.missed asked (List.map Tuple.first counts) (List.map .slug (Session.workspaces model.session)) model.missed)
                         |> Maybe.withDefault model.missed
             in
             newsStep (News.Answered n found) { model | missed = missing }
                 |> andThen
                     (\m ->
-                        if missing /= [] && missing /= model.missed then
+                        if List.any (\slug -> not (List.member slug model.missed)) missing then
                             ( m, Auth.fetchMe m.session GotMe )
 
                         else
@@ -1062,7 +1065,20 @@ newsStep event model =
             Cmd.none
 
         News.Ask n slugs ->
-            Workspaces.news model.session slugs (Result.toMaybe >> NewsAnswered n slugs)
+            Workspaces.news model.session
+                slugs
+                (\answer ->
+                    case answer of
+                        Err (Api.ApiError refusal) ->
+                            if refusal.code == "rate_limited" then
+                                NewsEvent (News.Limited n)
+
+                            else
+                                NewsAnswered n slugs Nothing
+
+                        _ ->
+                            NewsAnswered n slugs (Result.toMaybe answer)
+                )
 
         News.Wait timer ms ->
             Process.sleep (toFloat ms) |> Task.perform (\_ -> NewsEvent (News.Due timer))

@@ -218,9 +218,13 @@ only opened 1 space ever". So, under 1024px:
   flag at the next load; removed at log-out with the rest, `Device.forget`).
   Two tabs: the last to write wins.
 - A workspace left (or the reader removed from it) elsewhere: when `News`
-  next answers without it (`News.missing`), `Main` asks who the reader is
-  again (`/papi/me`), and with the answer it goes from the switcher and
-  the bar, with no reload.
+  next answers without it (`News.missed`), `Main` asks who the reader is
+  again (`/papi/me`, once as a workspace is first missed: an answer about
+  other workspaces by name leaves it missed), and with the answer it goes
+  from the switcher and the bar, with no reload. Only `/papi/me` is asked
+  for this, never the news again; should that ask fail, the workspace is
+  missed anew by the next answer without it, and it is asked again
+  (`News.reasked`).
 - The switcher's dot, on a phone, is lit only for news in a workspace with
   no button: a button says its own.
 - Room: the name shortens first (an ellipsis); under 360px with two
@@ -292,7 +296,16 @@ stay under the door's twenty, and every sixth ask is for all (twenty
 seconds after the last, should it go quiet before): whatever is said, a
 number whose hint was missed is right again within a minute and a half,
 as long as asks are answered. Five busy pages of one account go over the
-twenty, are refused some, and slow down. A nudge
+twenty, are refused some, and slow down: a refusal (429, `News.Limited`)
+is not a failure, so the pause that doubles does not; the page waits the
+minute the server names and then asks about all, at the ordinary pace.
+Going from one workspace to another (the phone's bar's buttons, the
+switcher) while the last answer is cooling, or an ask is already due,
+asks nothing by itself: the timer that runs is kept and its ask is for
+all, so one who goes back and forth for a minute asks some six times, not
+once a hop, and sees meanwhile the counts held, the bell of the workspace
+gone from, and whatever a nudge brings (asked about within three seconds,
+as ever). A nudge
 stands until an ask sent after it has counted its workspace, so the last
 one is always asked about; when nothing could be counted the pause doubles,
 to about a minute and a half. (One workspace too slow to count, beside

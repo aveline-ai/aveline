@@ -620,61 +620,6 @@ async function main() {
       await owner.page.setViewportSize({ width, height: 700 });
       check(await barFits(), `${width}: the bar holds`);
     }
-
-    // One spot under the thumb goes there and back: the first button (the
-    // workspace last come from) is in one place whatever the length of the
-    // name beside it, and with one button or two. A long name and a short
-    // one, the same coordinates six times, at 390 and at 768.
-    const long = (await papi(owner, "POST", "/papi/workspaces", { name: `Northern Lighthouse Field Operations ${id}`, slug: `northern-${id}` })).json.workspace;
-    const firstSlot = () => owner.page.locator(".av-slim .av-hops .av-hop").first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), slug: e.dataset.slug }; });
-    const settled = async (slug) => {
-      await until(`the hop to land on ${slug} (at ${owner.page.url()})`, async () => new URL(owner.page.url()).pathname === `/w/${slug}`);
-      // lint-ok: the buttons take no tap for 400 ms after one; the next tap must come after it
-      await owner.page.waitForTimeout(500);
-      await owner.page.waitForSelector(".av-slim .av-hops:not(.is-held) .av-hop");
-    };
-    for (const width of [390, 768]) {
-      await owner.page.setViewportSize({ width, height: 700 });
-      await owner.page.goto(`${base}/w/${ws.slug}`);
-      await owner.page.waitForSelector(".av-slim .av-hop");
-      const oneButton = await firstSlot();
-      await owner.page.goto(`${base}/w/${long.slug}`);
-      await owner.page.waitForSelector(".av-slim .av-hop + .av-hop");
-      const spot = await firstSlot();
-      check(spot.slug === ws.slug && spot.x === oneButton.x, `${width}: the first button is where it was with one button, now there are two and the name is long (x ${oneButton.x}, ${spot.x})`);
-      const went = [];
-      const places = [];
-      for (let tap = 0; tap < 6; tap++) {
-        const expected = tap % 2 === 0 ? ws.slug : long.slug;
-        await owner.page.mouse.click(spot.x, spot.y);
-        await settled(expected);
-        went.push(new URL(owner.page.url()).pathname.split("/")[2]);
-        places.push((await firstSlot()).x);
-      }
-      check(went.join() === [ws.slug, long.slug, ws.slug, long.slug, ws.slug, long.slug].join(), `${width}: six taps on one spot go between the last two workspaces, there and back`);
-      check(places.every((x) => x === spot.x), `${width}: and the button never moved (${places.join()})`);
-      check(await barFits(), `${width}: the bar holds with two buttons and a long name`);
-      const targets = await owner.page.evaluate(() => {
-        const box = (e) => e.getBoundingClientRect();
-        const hops = [...document.querySelectorAll(".av-slim .av-hop")].map(box).sort((a, b) => a.left - b.left);
-        const badge = [...document.querySelectorAll(".av-slim .av-hop .av-count")].every((c) => box(c).right <= box(c.closest(".av-hop")).right && box(c).top >= box(c.closest(".av-hop")).top);
-        return { between: hops[1].left - hops[0].right, search: box(document.querySelector("#slim-search")).left - hops[1].right, badge };
-      });
-      check(targets.between >= 8 && targets.search >= 8 && targets.badge, `${width}: 8px between the buttons and before search, each count inside its button (${targets.between}, ${targets.search})`);
-    }
-    // A double tap is one switch: the second tap, on the button now under
-    // the same spot, is not taken.
-    const twice = await firstSlot();
-    const from = new URL(owner.page.url()).pathname.split("/")[2];
-    await owner.page.mouse.click(twice.x, twice.y);
-    await owner.page.mouse.click(twice.x, twice.y, { delay: 20 });
-    await settled(twice.slug);
-    // lint-ok: the held time must pass before saying no second switch came
-    await owner.page.waitForTimeout(600);
-    check(new URL(owner.page.url()).pathname.split("/")[2] === twice.slug && twice.slug !== from, "a double tap on a button is one switch, not there and back");
-    await owner.page.mouse.click(twice.x, twice.y);
-    await settled(from);
-    check(true, "and a tap after that goes back");
     await owner.page.setViewportSize({ width: 1280, height: 800 });
     await owner.page.goto(`${base}/w/${second.slug}`);
     await dot(owner.page, "#workspace-button").waitFor();
@@ -758,21 +703,51 @@ async function main() {
     await apart.setViewportSize({ width: 1280, height: 800 });
     const asksOf = [];
     apart.on("request", (r) => isNews(r) && asksOf.push(new URL(r.url()).search));
-    const heard = apart.waitForEvent("websocket").then((socket) => socket.waitForEvent("framereceived", (f) => /"me","phx_reply",\{"status":"ok"/.test(String(f.payload))));
+    // Every ask of this page about its reader, with its time: said if the
+    // step fails, so the cause can be read off.
+    const began = Date.now();
+    const timeline = [];
+    const note = (what) => timeline.push(`${Date.now() - began} ${what}`);
+    let firstAsked = 0;
+    let listening = 0;
+    apart.on("request", (r) => {
+      if (isNews(r) && !firstAsked) firstAsked = Date.now();
+      if (isNews(r) || new URL(r.url()).pathname === "/papi/me") note(`ask ${new URL(r.url()).pathname}${new URL(r.url()).search}`);
+    });
+    const heard = apart
+      .waitForEvent("websocket")
+      .then((socket) => socket.waitForEvent("framereceived", (f) => /"me","phx_reply",\{"status":"ok"/.test(String(f.payload))))
+      .then(() => {
+        listening = Date.now();
+        note("listening");
+      });
     const firstNews = apart.waitForResponse((r) => isNews(r.request()));
     await apart.goto(`${base}/w/${own.slug}`);
     await heard;
     await firstNews;
+    // The page asks about all its workspaces a second after it is come to,
+    // and its socket usually listens well before that. On a busy machine
+    // the socket may begin to listen only after that ask has gone: then
+    // the page asks about them all once more, rightly (a note that came
+    // between the two was not heard; News.step, `Nudged []`). That ask is
+    // the page's start, not the note's: it is waited for here, so that
+    // what is counted from `quiet` on is what the note alone made it ask.
+    if (listening > firstAsked - 300) {
+      note("listening came after the first ask: the ask about all is awaited");
+      await apart.waitForResponse((r) => isNews(r.request()), { timeout: 8000 }).catch(() => note("no second ask about all came"));
+    }
     const quiet = asksOf.length;
+    note(`quiet (${quiet} asked)`);
     const reading = await member.ctx.newPage();
     await reading.goto(`${base}/w/${ws.slug}`);
     await reading.waitForSelector("#av-inbox");
     const told = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/threads`, { text: `@${memberName} this is for you` })).json;
+    note("told (the owner's note is posted)");
     const since = Date.now();
     await dot(apart, "#workspace-button").waitFor({ timeout: 6000 });
     const took = Date.now() - since;
     check(took < 6000, `news in another workspace lights the dot by itself (${took} ms)`);
-    check(asksOf.slice(quiet).every((q) => q === `?workspace=${ws.slug}`), `only that workspace was asked about (${asksOf.slice(quiet).join(" ")})`);
+    check(asksOf.slice(quiet).every((q) => q === `?workspace=${ws.slug}`), `only that workspace was asked about (${asksOf.slice(quiet).join(" ")}) [${timeline.join(" | ")}]`);
     await apart.click("#workspace-button");
     check((await badge(apart, ws.slug).innerText()) === String((await bellOf(ws.slug, member)).unread), "and the badge is that workspace's bell");
     await apart.keyboard.press("Escape");
@@ -804,6 +779,117 @@ async function main() {
     });
     check((await member.page.locator(".av-hop").count()) === 0, "the dot goes by itself, and the workspace from the switcher (and the bar's buttons)");
     await member.page.keyboard.press("Escape");
+
+    // ---- Last, as it asks the most of the server: every page come to
+    // asks what the reader's other workspaces have, and an account is let
+    // twenty such asks a minute (docs/api.md, "News in your workspaces").
+    // These hops, done earlier, used that up for the steps about news
+    // after them, which then heard "That's a lot at once" (429) and
+    // waited a minute they did not have.
+    // One spot under the thumb goes there and back: the first button (the
+    // workspace last come from) is in one place whatever the length of the
+    // name beside it, and with one button or two. A long name and a short
+    // one, the same coordinates six times, at 390 and at 768.
+    const long = (await papi(owner, "POST", "/papi/workspaces", { name: `Northern Lighthouse Field Operations ${id}`, slug: `northern-${id}` })).json.workspace;
+    const firstSlot = () => owner.page.locator(".av-slim .av-hops .av-hop").first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), slug: e.dataset.slug }; });
+    const settled = async (slug) => {
+      await until(`the hop to land on ${slug} (at ${owner.page.url()})`, async () => new URL(owner.page.url()).pathname === `/w/${slug}`);
+      // lint-ok: the buttons take no tap for 400 ms after one; the next tap must come after it
+      await owner.page.waitForTimeout(500);
+      await owner.page.waitForSelector(".av-slim .av-hops:not(.is-held) .av-hop");
+    };
+    for (const width of [390, 768]) {
+      await owner.page.setViewportSize({ width, height: 700 });
+      await owner.page.goto(`${base}/w/${ws.slug}`);
+      await owner.page.waitForSelector(".av-slim .av-hop");
+      const oneButton = await firstSlot();
+      await owner.page.goto(`${base}/w/${long.slug}`);
+      await owner.page.waitForSelector(".av-slim .av-hop + .av-hop");
+      const spot = await firstSlot();
+      check(spot.slug === ws.slug && spot.x === oneButton.x, `${width}: the first button is where it was with one button, now there are two and the name is long (x ${oneButton.x}, ${spot.x})`);
+      const went = [];
+      const places = [];
+      for (let tap = 0; tap < 6; tap++) {
+        const expected = tap % 2 === 0 ? ws.slug : long.slug;
+        await owner.page.mouse.click(spot.x, spot.y);
+        await settled(expected);
+        went.push(new URL(owner.page.url()).pathname.split("/")[2]);
+        places.push((await firstSlot()).x);
+      }
+      check(went.join() === [ws.slug, long.slug, ws.slug, long.slug, ws.slug, long.slug].join(), `${width}: six taps on one spot go between the last two workspaces, there and back`);
+      check(places.every((x) => x === spot.x), `${width}: and the button never moved (${places.join()})`);
+      check(await barFits(), `${width}: the bar holds with two buttons and a long name`);
+      const targets = await owner.page.evaluate(() => {
+        const box = (e) => e.getBoundingClientRect();
+        const hops = [...document.querySelectorAll(".av-slim .av-hop")].map(box).sort((a, b) => a.left - b.left);
+        const badge = [...document.querySelectorAll(".av-slim .av-hop .av-count")].every((c) => box(c).right <= box(c.closest(".av-hop")).right && box(c).top >= box(c.closest(".av-hop")).top);
+        return { between: hops[1].left - hops[0].right, search: box(document.querySelector("#slim-search")).left - hops[1].right, badge };
+      });
+      check(targets.between >= 8 && targets.search >= 8 && targets.badge, `${width}: 8px between the buttons and before search, each count inside its button (${targets.between}, ${targets.search})`);
+    }
+    // A double tap is one switch: the second tap, on the button now under
+    // the same spot, is not taken.
+    const twice = await firstSlot();
+    const from = new URL(owner.page.url()).pathname.split("/")[2];
+    await owner.page.mouse.click(twice.x, twice.y);
+    await owner.page.mouse.click(twice.x, twice.y, { delay: 20 });
+    await settled(twice.slug);
+    // lint-ok: the held time must pass before saying no second switch came
+    await owner.page.waitForTimeout(600);
+    check(new URL(owner.page.url()).pathname.split("/")[2] === twice.slug && twice.slug !== from, "a double tap on a button is one switch, not there and back");
+    await owner.page.mouse.click(twice.x, twice.y);
+    await settled(from);
+    check(true, "and a tap after that goes back");
+
+    // Going back and forth for a while: twenty-five hops within a minute,
+    // by somebody new (the owner's asks of the last minute are the steps
+    // above, and an account has twenty). A hop does not ask what the other
+    // workspaces have: the answer held is kept while it cools, and all are
+    // asked about when its pause is over. So none is refused; and
+    // something new in the other workspace still shows on its button,
+    // while hopping and after.
+    const hopper = await contextFor(browser, 390);
+    await hopper.page.goto(`${base}/dev/login-as/${encodeURIComponent(`hopper-${id}@example.com`)}?to=/`);
+    await hopper.page.waitForSelector("#home");
+    await csrfOf(hopper);
+    const hopHome = (await papi(hopper, "POST", "/papi/workspaces", { name: `Hop ${id}`, slug: `hop-${id}` })).json.workspace;
+    const pass = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/invites`, {})).json;
+    check((await papi(hopper, "POST", `/papi/invites/${pass.token}/accept`, {})).status === 200, "somebody new, in a workspace of their own and the owner's");
+    const newsOf = [];
+    hopper.ctx.on("response", (r) => isNews(r.request()) && newsOf.push(r.status()));
+    await hopper.page.goto(`${base}/w/${hopHome.slug}`);
+    await hopper.page.waitForSelector("#av-inbox");
+    await hopper.page.goto(`${base}/w/${ws.slug}`);
+    await hopper.page.waitForSelector(`.av-slim .av-hops .av-hop[data-slug="${hopHome.slug}"]`);
+    const thumb = await hopper.page.locator(".av-slim .av-hops .av-hop").first().evaluate((e) => ({ x: Math.round(e.getBoundingClientRect().left + 22), y: Math.round(e.getBoundingClientRect().top + 22) }));
+    const unreadOn = async () => Number(((await hop(hopper.page, ws.slug).getAttribute("aria-label")) || "").match(/, (\d+) new$/)?.[1] || 0);
+    const shows = async (what) => {
+      const before = await unreadOn();
+      const since = Date.now();
+      await deployer("POST", "/messages", { title: what, text: "Something new." });
+      await until(`${what}: the count on the button to grow`, async () => (await unreadOn()) > before);
+      return Date.now() - since;
+    };
+    const hopsBegan = Date.now();
+    let during = 0;
+    for (let tap = 0; tap < 25; tap++) {
+      const to = tap % 2 === 0 ? hopHome.slug : ws.slug;
+      await hopper.page.mouse.click(thumb.x, thumb.y);
+      await until(`hop ${tap + 1} to land on ${to}`, async () => new URL(hopper.page.url()).pathname === `/w/${to}`);
+      // lint-ok: the buttons take no tap for 400 ms after one; the next tap must come after it
+      await hopper.page.waitForTimeout(500);
+      await hopper.page.waitForSelector(".av-slim .av-hops:not(.is-held) .av-hop");
+      if (tap === 12) during = await shows("While hopping");
+    }
+    const hopsTook = Date.now() - hopsBegan;
+    check(hopsTook < 60000, `twenty-five hops in a minute (${Math.round(hopsTook / 1000)} s)`);
+    check(!newsOf.includes(429) && newsOf.length <= 8, `and no ask about the other workspaces was refused: ${newsOf.length} asked, not one a hop (${newsOf.join(" ")})`);
+    check(during < 8000, `something new in the other workspace shows on its button while hopping (${during} ms)`);
+    const afterwards = await shows("After hopping");
+    check(afterwards < 8000 && !newsOf.includes(429), `and after (${afterwards} ms; ${newsOf.length} asked in all)`);
+    check(hopper.errors.length === 0, `no page errors for the one hopping (${hopper.errors.join("; ")})`);
+    await hopper.ctx.close();
+    await owner.page.setViewportSize({ width: 1280, height: 800 });
 
     for (const [w, name] of [[owner, "owner"], [member, "member"]]) {
       check(w.errors.length === 0, `no page errors for the ${name} (${w.errors.join("; ")})`);

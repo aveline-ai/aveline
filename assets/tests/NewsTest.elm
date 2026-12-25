@@ -172,13 +172,208 @@ counts nudges now names =
 suite : Test
 suite =
     describe "News"
-        [ describe "a workspace left elsewhere"
+        [ describe "going back and forth between workspaces"
+            (let
+                hops n =
+                    List.range 1 n
+                        |> List.map
+                            (\i ->
+                                At
+                                    (at
+                                        (Just
+                                            (if modBy 2 i == 1 then
+                                                "oskol"
+
+                                             else
+                                                "here"
+                                            )
+                                        )
+                                    )
+                            )
+
+                asksIn events =
+                    List.foldl (\event ( news, n ) -> News.step event news |> Tuple.mapSecond (\said -> n + boolToInt (asks said))) ( News.start { hidden = False }, 0 ) events
+                        |> Tuple.second
+
+                boolToInt b =
+                    if b then
+                        1
+
+                    else
+                        0
+             in
+             [ test "a hop while the last answer is cooling asks nothing, and starts no timer: the one that runs is kept" <|
+                \_ -> effect (told ++ hops 1) |> Expect.equal NoEffect
+             , test "twenty-five hops in the pause ask nothing; the pause over, all are asked about, once" <|
+                \_ ->
+                    ( asksIn (told ++ hops 25), effect (told ++ hops 25 ++ [ Due 3 ]) )
+                        |> Expect.equal ( 1, Ask 28 [] )
+             , test "a minute of hops, an answer after each ask: seven asks at the most, not one a hop" <|
+                \_ ->
+                    -- Each round: the pause ends (its timer), all are asked
+                    -- about and answered, and twenty-five more hops.
+                    let
+                        round ( news, n ) =
+                            let
+                                ( due, said ) =
+                                    News.step (Due news.timer) news
+
+                                ( answered, _ ) =
+                                    case said of
+                                        Ask number _ ->
+                                            News.step (Answered number (counted 0 3 0)) due
+
+                                        _ ->
+                                            ( due, NoEffect )
+
+                                hopped =
+                                    List.foldl (\event ( next, more ) -> News.step event next |> Tuple.mapSecond (\e -> more + boolToInt (asks e))) ( answered, 0 ) (hops 25)
+                            in
+                            ( Tuple.first hopped, n + boolToInt (asks said) + Tuple.second hopped )
+                    in
+                    List.foldl (\_ -> round) ( after (told ++ hops 25) |> Tuple.first, 0 ) (List.range 1 6)
+                        |> Tuple.second
+                        |> Expect.equal 6
+             , test "the hop is still known: the workspace come to says nothing of itself, the one left says what its bell did" <|
+                \_ -> says (told ++ [ Left "here" 5, At (at (Just "oskol")) ]) |> Expect.equal [ 5, 0, 0 ]
+             , test "a nudge between hops is asked about after a moment, by name or with the rest" <|
+                \_ ->
+                    case effect (told ++ hops 3 ++ [ Nudged [ "quiet" ] ]) of
+                        Wait _ ms ->
+                            ms |> Expect.equal (News.settle (Just "ann"))
+
+                        other ->
+                            Expect.fail (Debug.toString other)
+             , test "a hop when nothing is cooling (the long wait): asked a second after, as a page come to is" <|
+                \_ ->
+                    case effect (told ++ [ Due 3, At (at (Just "oskol")) ]) of
+                        Wait _ ms ->
+                            ms |> Expect.equal News.soon
+
+                        other ->
+                            Expect.fail (Debug.toString other)
+             , test "a hop goes through a moment at no workspace (the page is changed): the pause's timer still runs, and is kept" <|
+                \_ -> effect (told ++ [ At (at Nothing), At (at (Just "oskol")) ]) |> Expect.equal NoEffect
+             , test "and its ask comes when the pause is over" <|
+                \_ -> effect (told ++ [ At (at Nothing), At (at (Just "oskol")), Due 3 ]) |> asks |> Expect.equal True
+             , test "the pause over while at none (home), nothing was asked: come to a workspace, it is asked a second after" <|
+                \_ ->
+                    case effect (told ++ [ At (at Nothing), Due 3, At (at (Just "oskol")) ]) of
+                        Wait _ ms ->
+                            ms |> Expect.equal News.soon
+
+                        other ->
+                            Expect.fail (Debug.toString other)
+             , test "another reader is asked about a second after, whatever was cooling" <|
+                \_ ->
+                    case effect (told ++ [ At { who = Just "bo", here = Just "here", others = True } ]) of
+                        Wait _ ms ->
+                            ms |> Expect.equal News.soon
+
+                        other ->
+                            Expect.fail (Debug.toString other)
+             ]
+            )
+        , describe "an ask refused as one too many in the minute (429)"
+            [ test "it is not a failure: the wait is the minute it names, not the one that doubles" <|
+                \_ ->
+                    let
+                        ( news, said ) =
+                            after (told ++ [ At (at (Just "oskol")), Due 3, Limited 5 ])
+                    in
+                    ( news.failed, said ) |> Expect.equal ( 0, Wait news.timer (News.limitedFor (Just "ann")) )
+            , test "five in a row leave the next ask a minute away, not half an hour" <|
+                \_ ->
+                    let
+                        refused ( news, _ ) =
+                            let
+                                ( due, said ) =
+                                    News.step (Due news.timer) news
+                            in
+                            case said of
+                                Ask number _ ->
+                                    News.step (Limited number) due
+
+                                _ ->
+                                    ( due, said )
+
+                        ( last, effectOfLast ) =
+                            List.foldl (\_ -> refused) (after (told ++ [ At (at (Just "oskol")) ])) (List.range 1 5)
+                    in
+                    ( last.failed, effectOfLast ) |> Expect.equal ( 0, Wait last.timer (News.limitedFor (Just "ann")) )
+            , test "the minute over, all are asked about; answered, the ordinary pause follows" <|
+                \_ ->
+                    let
+                        ( limited, _ ) =
+                            after (told ++ [ At (at (Just "oskol")), Due 3, Limited 5 ])
+
+                        ( asking, said ) =
+                            News.step (Due limited.timer) limited
+                    in
+                    case said of
+                        Ask number names ->
+                            ( names, News.step (Answered number (counted 0 3 0)) asking |> Tuple.second )
+                                |> Expect.equal ( [], Wait (asking.timer + 1) (News.gap { who = Just "ann", failed = 0 }) )
+
+                        other ->
+                            Expect.fail (Debug.toString other)
+            , test "a nudge met by a refusal is not lost: it is in the ask after the minute" <|
+                \_ ->
+                    let
+                        ( limited, _ ) =
+                            after (told ++ [ Nudged [ "quiet" ], Due 4, Limited 6 ])
+                    in
+                    News.step (Due limited.timer) limited |> Tuple.second |> asks |> Expect.equal True
+            , test "hops during the minute do not cut it short" <|
+                \_ -> effect (told ++ [ At (at (Just "oskol")), Due 3, Limited 5, At (at (Just "here")), At (at (Just "oskol")) ]) |> Expect.equal NoEffect
+            ]
+        , describe "who the reader is, asked again for a workspace missed"
+            [ test "answered: what was missed stays so, and is not asked for again" <|
+                \_ -> News.reasked True [ "quay" ] |> Expect.equal [ "quay" ]
+            , test "not answered: nothing is missed, so the next answer without the workspace finds it anew" <|
+                \_ ->
+                    News.reasked False [ "quay" ]
+                        |> Expect.all [ Expect.equal [], News.missed [] [ "acme" ] [ "acme", "quay" ] >> Expect.equal [ "quay" ] ]
+            ]
+        , describe "a workspace left elsewhere"
             [ test "an answer about them all that leaves one out: it is missing" <|
                 \_ -> News.missing [] [ "acme", "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal [ "quay" ]
             , test "an answer about some says nothing of the others" <|
                 \_ -> News.missing [ "oskol" ] [ "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal []
             , test "one asked about by name and left out is missing" <|
                 \_ -> News.missing [ "oskol", "quay" ] [ "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal [ "quay" ]
+            , test "an answer about some others leaves one missed before as missed: the next about them all does not find it anew" <|
+                \_ ->
+                    [ "quay" ]
+                        |> News.missed [ "oskol" ] [ "oskol" ] [ "acme", "oskol", "quay" ]
+                        |> Expect.all [ Expect.equal [ "quay" ], News.missed [] [ "acme", "oskol" ] [ "acme", "oskol", "quay" ] >> Expect.equal [ "quay" ] ]
+            , test "one missed before and answered now is missed no longer; one no longer the reader's is dropped" <|
+                \_ ->
+                    ( News.missed [ "quay" ] [ "quay" ] [ "acme", "quay" ] [ "quay" ], News.missed [ "acme" ] [ "acme" ] [ "acme" ] [ "quay" ] )
+                        |> Expect.equal ( [], [] )
+            , test "the socket begins to listen after the first ask has gone: all are asked about once more (what came between was not heard), and a nudge after that asks by name" <|
+                \_ ->
+                    let
+                        asksOf events =
+                            List.foldl (\event ( news, effects ) -> News.step event news |> Tuple.mapSecond (\said -> effects ++ [ said ])) ( News.start { hidden = False }, [] ) events
+                                |> Tuple.second
+                                |> List.filterMap
+                                    (\said ->
+                                        case said of
+                                            News.Ask _ slugs ->
+                                                Just slugs
+
+                                            _ ->
+                                                Nothing
+                                    )
+
+                        arrived =
+                            News.At { who = Just "bo", here = Just "own", others = True }
+                    in
+                    ( asksOf [ arrived, News.Nudged [], News.Due 1, News.Answered 2 (Just [ ( "own", Just 0 ), ( "team", Just 0 ) ]), News.Nudged [ "team" ], News.Due 4 ]
+                    , asksOf [ arrived, News.Due 1, News.Answered 2 (Just [ ( "own", Just 0 ), ( "team", Just 0 ) ]), News.Nudged [], News.Due 4, News.Answered 5 (Just [ ( "own", Just 0 ), ( "team", Just 0 ) ]), News.Nudged [ "team" ], News.Due 7 ]
+                    )
+                        |> Expect.equal ( [ [], [ "team" ] ], [ [], [], [ "team" ] ] )
             , test "all named: none missing" <|
                 \_ -> News.missing [] [ "acme", "oskol" ] [ "acme", "oskol" ] |> Expect.equal []
             ]
