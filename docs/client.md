@@ -190,10 +190,26 @@ only opened 1 space ever". So, under 1024px:
   same number its row in the menu has, from `News`: no socket of its own).
   One tap goes to that workspace's threads, as a row of the menu does; the
   bar's tiles changing places is the confirmation. Its name is "Switch to
-  oskol, 3 unread" ("Switch to oskol" with none).
+  oskol, 3 new" ("Switch to oskol" with none; `Ui.Count.words`, the row's
+  word).
+- The buttons are held to the right, beside search (`.av-hops`), and the
+  first (the workspace last come from) is the one nearest search, the
+  second to its left. So the first is at one x whatever the length of the
+  name on screen, with one button or two, before and after a tap: the same
+  spot under the thumb goes between the last two workspaces, there and
+  back. (On the right because that end of the bar does not move: the name
+  on the left is as long as it is, and a second button, when there is
+  one, takes the room toward it.) In the page they are in order, most
+  recent first, which is the order a screen reader and Tab meet them.
+- A double tap is one switch: for 400 ms after a tap the buttons take none
+  (`Recents.Hold`: `Main` does not follow such a link while held, and
+  `.av-hops.is-held` lets no tap through), or the second tap would land on
+  the button now under the thumb and go straight back.
 - A workspace earns a button once this person has opened it on this
   device. `Recents` is the rule, pure: the kept list is `[{id, at}]` (the
-  workspace's id, when it was last opened), newest first, at most twelve;
+  workspace's id, when it was last opened), newest first, at most twelve
+  (a workspace opened now is stamped at least one past the newest kept, so
+  a clock once ahead does not pin old ones in front);
   `Recents.buttons` drops the one on screen and any the session no longer
   lists (left, or gone), and takes two. Opened only one ever: no button.
 - `Main` notes the workspace each time the one on screen changes
@@ -201,11 +217,16 @@ only opened 1 space ever". So, under 1024px:
   `av-opened-<the person's id>` (`Device.keep`; read back as the `opened`
   flag at the next load; removed at log-out with the rest, `Device.forget`).
   Two tabs: the last to write wins.
+- A workspace left (or the reader removed from it) elsewhere: when `News`
+  next answers without it (`News.missing`), `Main` asks who the reader is
+  again (`/papi/me`), and with the answer it goes from the switcher and
+  the bar, with no reload.
 - The switcher's dot, on a phone, is lit only for news in a workspace with
   no button: a button says its own.
 - Room: the name shortens first (an ellipsis); under 360px with two
   buttons it goes, leaving the tile and the caret. Search and the bell
-  never shrink.
+  never shrink. From 360px there are 8px between the buttons and before
+  search (2px and 4px under it); a count is drawn inside its button's box.
 
 The top bar (1024px and up) has no such buttons: its switcher is the
 rail's width, and the menu is one click.
@@ -220,9 +241,8 @@ and its buttons for the other workspaces (32px), home's cards (32px), the settin
 `/papi/workspaces/<slug>/logo/<version>`, `Session.logoUrl`), else
 (`Ui.Logo.tile`) the first letter of its name on one of the six people's
 colours, chosen by the workspace's id (`Ui.Person.hue`, `Ui.Person.initial`; its own class, `is-tint-N`: only `Ui.Person` marks a person),
-so two workspaces without a logo are told apart. The settings' panel,
-which is about the image itself, shows Aveline's mark (`/favicon.svg`)
-where there is none (`Ui.Logo.view`); the mark is also what an image that fails
+so two workspaces without a logo are told apart (the settings' panel
+too, which says the letter stands in). Aveline's mark (`/favicon.svg`) is what an image that fails
 to load becomes (`data-fallback`, a capture-phase `error` listener in
 `app.js`). The box is one fixed square per size with the mark's rounding
 and `object-fit: cover`, so nothing moves while an image loads or when
@@ -310,7 +330,9 @@ sizes: 18 in the thread list, 20 in the `@` picker and a doc's history
 (`Actor.writerSeen`), 24 in the chat and the bar, 32 in Team's list, 34 in
 the bell (whose note it is, the entry's `by`), 40 in the account menu, 96
 on a member's page, and as wide as their card. A rounded square holds their photo, else the first letter of their
-name now on one of six colours, picked by the account's id alone
+name now (`Person.initial`: the first character whole, so an emoji of
+several code points, a flag or a joined family, is one and never half;
+in capitals unless the capital is longer, as "ß" is) on one of six colours, picked by the account's id alone
 (`Person.hue`): the same in every workspace, whoever joins or leaves,
 whatever they are called. An agent keeps its round amber mark, so no
 picture passes for one. The box is hidden from a screen reader: the name

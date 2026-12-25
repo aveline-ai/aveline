@@ -6746,7 +6746,7 @@ contentView model =
         ( False, Nothing, False ) ->
             case ( ( model.settings, model.team ), ( onDocs model, model.docs ) ) of
                 ( ( Just panel, _ ), _ ) ->
-                    Settings.view { owner = isOwner model, slug = model.config.slug, username = model.config.reader.name, now = model.now, zone = model.zone } panel |> List.map (Html.map SettingsMsg)
+                    Settings.view { owner = isOwner model, slug = model.config.slug, id = model.config.workspaceId, name = model.config.workspaceName, username = model.config.reader.name, now = model.now, zone = model.zone } panel |> List.map (Html.map SettingsMsg)
 
                 ( ( Nothing, Just team ), _ ) ->
                     Team.contentView { owner = isOwner model, me = model.me, now = model.now, pageBase = model.config.pageBase, faces = faces model } team |> List.map (Html.map TeamMsg)

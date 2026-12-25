@@ -1,4 +1,4 @@
-module Recents exposing (Entry, Kept, buttons, cap, decode, encode, key, known, most, opened)
+module Recents exposing (Entry, Hold, Kept, buttons, cap, decode, encode, freed, holdFor, key, known, most, opened, rest, tapped)
 
 {-| The workspaces a person has opened on this device, newest first, and
 the ones the phone's bar offers to switch to in one tap (docs/client.md,
@@ -56,12 +56,61 @@ key readerId =
         Nothing
 
 
-{-| A workspace opened now: it is the newest, once.
+{-| A workspace opened now: it is the newest, once. Its moment is at least
+one past the newest kept, so a clock that was once ahead (and left a
+moment still to come) does not keep older ones in front of it.
 -}
 opened : String -> Int -> Kept -> Kept
 opened id at kept =
-    ({ id = id, at = at } :: List.filter (\e -> e.id /= id) kept)
+    let
+        newest =
+            List.map .at kept |> List.maximum |> Maybe.withDefault at
+    in
+    ({ id = id, at = max at (newest + 1) } :: List.filter (\e -> e.id /= id) kept)
         |> tidy
+
+
+{-| A double tap is one switch. A tap on a button takes the reader to the
+other workspace, where the button under the same thumb now leads back: so
+for `holdFor` milliseconds after a tap the buttons take no tap (`held`).
+`taps` numbers the taps, so only the last one's timer frees them.
+-}
+type alias Hold =
+    { taps : Int
+    , held : Bool
+    }
+
+
+rest : Hold
+rest =
+    { taps = 0, held = False }
+
+
+holdFor : Int
+holdFor =
+    400
+
+
+{-| A button tapped. At rest: it is taken, and the buttons are held until
+this tap's timer (its number is `taps`) says `freed`. Held: Nothing, the
+tap is not taken.
+-}
+tapped : Hold -> Maybe Hold
+tapped hold =
+    if hold.held then
+        Nothing
+
+    else
+        Just { taps = hold.taps + 1, held = True }
+
+
+freed : Int -> Hold -> Hold
+freed tap hold =
+    if tap == hold.taps then
+        { hold | held = False }
+
+    else
+        hold
 
 
 {-| Only the workspaces the person is still in: one they left, or that

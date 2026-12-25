@@ -48,21 +48,21 @@ owner =
 
 {-| The whole frame, as the shell draws it.
 -}
-frame : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
+frame : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int, held : Bool } -> Query.Single ()
 frame f =
     frameOf owner f
 
 
 {-| The frame of a workspace as given (its logo, whether it is the default).
 -}
-frameOf : Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
+frameOf : Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int, held : Bool } -> Query.Single ()
 frameOf held f =
     frameAmong [] (always 0) held f
 
 
 {-| The frame of a workspace among others, with what each has to read.
 -}
-frameAmong : List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
+frameAmong : List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int, held : Bool } -> Query.Single ()
 frameAmong others unread held f =
     frameWith [] others unread held f
 
@@ -70,7 +70,7 @@ frameAmong others unread held f =
 {-| The same, with the other workspaces opened on this device (the phone's
 bar's buttons).
 -}
-frameWith : List Session.Place -> List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int } -> Query.Single ()
+frameWith : List Session.Place -> List Session.Place -> (String -> Int) -> Session.Place -> { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int, held : Bool } -> Query.Single ()
 frameWith recent others unread held f =
     let
         place =
@@ -84,6 +84,7 @@ frameWith recent others unread held f =
                 { place = place
                 , places = place :: others
                 , recent = recent
+                , hopHeld = f.held
                 , unread = unread
                 , elsewhere = List.any (\p -> unread p.slug > 0) others
                 , pageBase = "/w/acme"
@@ -113,9 +114,9 @@ frameWith recent others unread held f =
         |> Query.fromHtml
 
 
-wide : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int }
+wide : { width : Int, role : Session.Role, at : Route.Route, open : Maybe Shell.Menu, drawer : Bool, photo : Maybe Int, held : Bool }
 wide =
-    { width = 1280, role = Session.Owner, at = Route.Inbox, open = Nothing, drawer = False, photo = Nothing }
+    { width = 1280, role = Session.Owner, at = Route.Inbox, open = Nothing, drawer = False, photo = Nothing, held = False }
 
 
 suite : Test
@@ -275,8 +276,8 @@ suite =
                 \_ ->
                     bar [ "oskol", "quay" ] [ "oskol", "quay", "shed" ] phone
                         |> Expect.all
-                            [ jump "oskol" >> Query.has [ class "av-logo", class "is-32", class "is-letter", text "O", class "av-count", text "3", attribute (Html.Attributes.attribute "aria-label" "Switch to oskol, 3 unread") ]
-                            , jump "quay" >> Query.has [ class "av-count", text "9+", attribute (Html.Attributes.attribute "aria-label" "Switch to quay, 120 unread") ]
+                            [ jump "oskol" >> Query.has [ class "av-logo", class "is-32", class "is-letter", text "O", class "av-count", text "3", attribute (Html.Attributes.attribute "aria-label" "Switch to oskol, 3 new") ]
+                            , jump "quay" >> Query.has [ class "av-count", text "9+", attribute (Html.Attributes.attribute "aria-label" "Switch to quay, 120 new") ]
                             ]
             , test "nothing unread: no count, and the name says only where it goes; a logo is the logo" <|
                 \_ ->
@@ -300,6 +301,15 @@ suite =
                         [ \_ -> bar [ "oskol", "quay" ] [ "oskol", "quay" ] phone |> Query.has [ class "av-slim-where", class "is-two", id "slim-search", class "av-bell" ]
                         , \_ -> bar [ "oskol" ] [ "oskol", "quay" ] phone |> Query.find [ class "av-slim-where" ] |> Query.hasNot [ class "is-two" ]
                         , \_ -> bar [] [] phone |> Query.has [ class "is-one", id "slim-search", class "av-bell" ]
+                        ]
+                        ()
+            , test "the buttons are a group of their own after the switcher (held to the right, the first nearest search); tapped, they take no tap for a moment" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> bar [ "quay", "oskol" ] [ "oskol", "quay" ] phone |> Query.find [ class "av-hops" ] |> Query.children [ class "av-hop" ] |> Query.count (Expect.equal 2)
+                        , \_ -> bar [ "quay", "oskol" ] [ "oskol", "quay" ] phone |> Query.find [ class "av-slim-where" ] |> Query.children [] |> Query.index 1 |> Query.has [ class "av-hops" ]
+                        , \_ -> bar [ "oskol" ] [ "oskol" ] phone |> Query.find [ class "av-hops" ] |> Query.hasNot [ class "is-held" ]
+                        , \_ -> bar [ "oskol" ] [ "oskol" ] { phone | held = True } |> Query.find [ class "av-hops" ] |> Query.has [ class "is-held" ]
                         ]
                         ()
             , test "a wide screen has the switcher as before and no button" <|
@@ -493,27 +503,34 @@ suite =
                         [ \_ -> Settings.visiblePanels True |> List.map .key |> Expect.equal [ "workspace", "agents", "invites", "connections", "account" ]
                         , \_ -> Settings.visiblePanels False |> List.map .key |> Expect.equal [ "agents", "connections", "account" ]
                         , \_ ->
-                            Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                            Settings.view { owner = False, slug = "acme", id = "1", name = "Acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                                 |> Html.div []
                                 |> Query.fromHtml
                                 |> Query.findAll [ id "settings-invites" ]
                                 |> Query.count (Expect.equal 0)
                         , \_ ->
-                            Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                            Settings.view { owner = False, slug = "acme", id = "1", name = "Acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                                 |> Html.div []
                                 |> Query.fromHtml
                                 |> Query.findAll [ id "logo-upload" ]
                                 |> Query.count (Expect.equal 0)
                         , \_ ->
-                            Settings.view { owner = True, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                            Settings.view { owner = True, slug = "acme", id = "1", name = "Acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                                 |> Html.div []
                                 |> Query.fromHtml
                                 |> Query.has [ id "settings-workspace", id "logo-upload", id "logo-current" ]
                         ]
                         ()
+            , test "the logo's panel shows what stands in for none: the workspace's letter" <|
+                \_ ->
+                    Settings.view { owner = True, slug = "acme", id = "1", name = "Acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                        |> Html.div []
+                        |> Query.fromHtml
+                        |> Query.find [ id "logo-current" ]
+                        |> Expect.all [ Query.has [ class "is-letter", class "is-64", text "A" ], Query.hasNot [ tag "img" ] ]
             , test "the account: Revoke my agent keys beside Log out everywhere, and a sentence that logging out never revokes them" <|
                 \_ ->
-                    Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = False, slug = "acme", id = "1", name = "Acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-account" ]
@@ -523,7 +540,7 @@ suite =
                             ]
             , test "an owner: the deployer's key to make or rotate" <|
                 \_ ->
-                    Settings.view { owner = True, slug = "acme", username = "ann", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = True, slug = "acme", id = "1", name = "Acme", username = "ann", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Expect.all
@@ -532,14 +549,14 @@ suite =
                             ]
             , test "a member: who manages the deployer, no key to make" <|
                 \_ ->
-                    Settings.view { owner = False, slug = "acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = False, slug = "acme", id = "1", name = "Acme", username = "bo", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-agents" ]
                         |> Expect.all [ Query.has [ id "av-connect-owner-only" ], Query.hasNot [ id "av-connect-mint" ] ]
             , test "Log out everywhere is the shell's to do" <|
                 \_ ->
-                    Settings.view { owner = True, slug = "acme", username = "ann", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
+                    Settings.view { owner = True, slug = "acme", id = "1", name = "Acme", username = "ann", now = 0, zone = Time.utc } (Settings.init Config.defaults |> Tuple.first)
                         |> Html.div []
                         |> Query.fromHtml
                         |> Query.find [ id "settings-logout-everywhere" ]

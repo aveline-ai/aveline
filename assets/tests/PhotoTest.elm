@@ -81,6 +81,18 @@ shown =
                         ]
         , test "the letter is the name's first, whatever it starts with" <|
             \_ -> List.map Person.initial [ "maya", " ann", "Élodie", "42", "" ] |> Expect.equal [ "M", "A", "É", "4", "" ]
+        , test "an emoji is taken whole: one of two units, a flag, a skin tone, a joined family, a keycap, one with a selector" <|
+            \_ ->
+                [ "🚀 Rockets", "🇨🇦 Canada", "👍🏽 ok", "👨\u{200D}👩\u{200D}👧 home", "1️⃣ first", "❤️ heart" ]
+                    |> List.map Person.initial
+                    |> Expect.equal [ "🚀", "🇨🇦", "👍🏽", "👨\u{200D}👩\u{200D}👧", "1️⃣", "❤️" ]
+        , test "a letter keeps its accent written apart; one regional indicator alone is itself; a joiner at the end is left out" <|
+            \_ ->
+                [ "élodie", "🇨anada", "👨\u{200D}" ]
+                    |> List.map Person.initial
+                    |> Expect.equal [ "É", "🇨", "👨" ]
+        , test "a capital that would be longer is not taken: the letter as written" <|
+            \_ -> List.map Person.initial [ "ßtraße", "ŉ", "ǆ" ] |> Expect.equal [ "ß", "ŉ", "Ǆ" ]
         , fuzz Fuzz.string "the colour is the account's alone, one of six" <|
             \some -> Person.hue some |> Expect.all [ Expect.atLeast 0, Expect.lessThan 6, Expect.equal (Person.hue some) ]
         , test "colours do not bunch: sixty ids use all six" <|

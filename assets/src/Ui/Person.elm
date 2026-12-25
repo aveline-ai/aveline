@@ -175,11 +175,108 @@ side size =
             240
 
 
-{-| The letter: the first of the name, in capitals.
+{-| The letter: the first of the name, in capitals. The first character
+whole, as a reader sees it: an emoji of several code points (a flag, a
+skin tone, a joined family, a keycap) or a letter with its accents is one,
+never half of one. A capital that would be longer ("ß" is "SS") is not
+taken: the letter stays as written.
 -}
 initial : String -> String
 initial name =
-    String.left 1 (String.trim name) |> String.toUpper
+    let
+        first =
+            grapheme (String.trim name)
+
+        upper =
+            String.toUpper first
+    in
+    if String.length upper == String.length first then
+        upper
+
+    else
+        first
+
+
+{-| The first character with all that belongs to it: a pair of regional
+indicators (a flag), and after any other, the marks, selectors, skin
+tones and tags that follow, and whatever a joiner ties on.
+-}
+grapheme : String -> String
+grapheme text =
+    case String.uncons text of
+        Nothing ->
+            ""
+
+        Just ( first, rest ) ->
+            if regional first then
+                case String.uncons rest of
+                    Just ( second, _ ) ->
+                        if regional second then
+                            String.fromList [ first, second ]
+
+                        else
+                            String.fromChar first
+
+                    Nothing ->
+                        String.fromChar first
+
+            else
+                String.cons first (trail rest)
+
+
+trail : String -> String
+trail text =
+    case String.uncons text of
+        Just ( c, rest ) ->
+            if Char.toCode c == 0x200D then
+                -- A joiner and what it joins; one with nothing after it is
+                -- left out.
+                case String.uncons rest of
+                    Just ( joined, after ) ->
+                        String.fromList [ c, joined ] ++ trail after
+
+                    Nothing ->
+                        ""
+
+            else if extends c then
+                String.cons c (trail rest)
+
+            else
+                ""
+
+        Nothing ->
+            ""
+
+
+regional : Char -> Bool
+regional c =
+    within 0x0001F1E6 0x0001F1FF (Char.toCode c)
+
+
+{-| What only ever follows: combining marks, variation selectors, the
+keycap, skin tones, tags.
+-}
+extends : Char -> Bool
+extends c =
+    let
+        code =
+            Char.toCode c
+    in
+    List.any (\( low, high ) -> within low high code)
+        [ ( 0x0300, 0x036F )
+        , ( 0x1AB0, 0x1AFF )
+        , ( 0x1DC0, 0x1DFF )
+        , ( 0x20D0, 0x20FF )
+        , ( 0xFE00, 0xFE0F )
+        , ( 0xFE20, 0xFE2F )
+        , ( 0x0001F3FB, 0x0001F3FF )
+        , ( 0x000E0020, 0x000E007F )
+        ]
+
+
+within : Int -> Int -> Int -> Bool
+within low high code =
+    code >= low && code <= high
 
 
 {-| One of the six colours, 0 to 5, by the account's id alone: the same in

@@ -31,8 +31,8 @@ suite =
                         |> Recents.opened "b" 20
                         |> Recents.opened "a" 30
                         |> Expect.equal [ { id = "a", at = 30 }, { id = "b", at = 20 } ]
-            , test "an older time than what is kept does not go first (another tab was later)" <|
-                \_ -> [ { id = "b", at = 50 } ] |> Recents.opened "a" 40 |> ids |> Expect.equal [ "b", "a" ]
+            , test "what is opened now goes first, even at an older time than what is kept" <|
+                \_ -> [ { id = "b", at = 50 } ] |> Recents.opened "a" 40 |> ids |> Expect.equal [ "a", "b" ]
             , test "twelve are kept: the thirteenth drops the oldest" <|
                 \_ ->
                     List.range 1 13
@@ -65,6 +65,46 @@ suite =
                         |> Expect.equal [ "b", "d" ]
             , test "the place comes back whole, as the session has it" <|
                 \_ -> Recents.buttons { here = "a", places = places, kept = [ { id = "b", at = 1 } ] } |> Expect.equal [ place "b" ]
+            ]
+        , describe "a clock that was once ahead"
+            [ test "a workspace opened now is the newest, though one kept says a later moment" <|
+                \_ ->
+                    [ { id = "a", at = 9000 }, { id = "b", at = 50 } ]
+                        |> Recents.opened "c" 100
+                        |> Expect.equal [ { id = "c", at = 9001 }, { id = "a", at = 9000 }, { id = "b", at = 50 } ]
+            , test "and so are the ones after it, in the order they were opened" <|
+                \_ ->
+                    [ { id = "a", at = 9000 } ]
+                        |> Recents.opened "b" 100
+                        |> Recents.opened "a" 101
+                        |> Recents.opened "c" 102
+                        |> ids
+                        |> Expect.equal [ "c", "a", "b" ]
+            , test "a clock that is right stamps its own moment" <|
+                \_ -> Recents.opened "b" 500 [ { id = "a", at = 100 } ] |> Expect.equal [ { id = "b", at = 500 }, { id = "a", at = 100 } ]
+            ]
+        , describe "a double tap is one switch"
+            [ test "at rest the buttons take a tap; tapped, they are held" <|
+                \_ -> ( Recents.rest.held, Recents.tapped Recents.rest |> Maybe.map .held ) |> Expect.equal ( False, Just True )
+            , test "held, a tap is not taken" <|
+                \_ -> Recents.tapped Recents.rest |> Maybe.andThen Recents.tapped |> Expect.equal Nothing
+            , test "the tap's own timer frees them, about 400 ms on" <|
+                \_ ->
+                    let
+                        held =
+                            Recents.tapped Recents.rest |> Maybe.withDefault Recents.rest
+                    in
+                    ( (Recents.freed held.taps held).held, Recents.holdFor ) |> Expect.equal ( False, 400 )
+            , test "an earlier tap's timer does not: a second tap holds for its own time" <|
+                \_ ->
+                    let
+                        first =
+                            Recents.tapped Recents.rest |> Maybe.withDefault Recents.rest
+
+                        second =
+                            Recents.tapped (Recents.freed first.taps first) |> Maybe.withDefault Recents.rest
+                    in
+                    ( (Recents.freed first.taps second).held, (Recents.freed second.taps second).held ) |> Expect.equal ( True, False )
             ]
         , describe "known"
             [ test "only the workspaces still the person's are kept" <|

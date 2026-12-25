@@ -158,9 +158,14 @@
 /* The phone's bar says where the reader is and takes them elsewhere:
    the switcher itself (44px high; its menu under the bar, within the
    screen), then a button for each of up to two other workspaces opened
-   on this device. The name gives way first (an ellipsis); with two
-   buttons on the narrowest screens it goes, leaving the tile and the
-   chevron. Search and the bell keep their places. */
+   on this device. The buttons are held to the right, beside search, and
+   drawn from there (the row is reversed): the first, the workspace last
+   come from, is in one place whatever the name's length and whether there
+   are one or two, so one spot under the thumb goes there and back. The
+   name gives way first (an ellipsis); with two buttons on the narrowest
+   screens it goes, leaving the tile and the chevron. Search and the bell
+   keep their places. For a moment after a tap the buttons take none
+   (is-held): a double tap is one switch. */
 .av-slim-where { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 2px; }
 .av-slim > .av-bar-btn, .av-slim > .av-bell { flex: none; }
 .av-slim-where.is-one { gap: 0; }
@@ -178,7 +183,13 @@
 .av-hop:active { background: var(--surface-press); }
 .av-hop:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .av-hop .av-logo { box-shadow: 0 0 0 1px var(--border-strong); }
-.av-hop-count { position: absolute; top: 0; right: -2px; box-shadow: 0 0 0 2px var(--surface-page-top); pointer-events: none; }
+.av-hops { flex: none; margin-left: auto; display: flex; flex-direction: row-reverse; gap: 2px; }
+.av-hops:empty { display: none; }
+.av-hops.is-held { pointer-events: none; }
+@media (min-width: 360px) {
+  .av-hops { gap: 8px; margin-right: 4px; }
+}
+.av-hop-count { position: absolute; top: 0; right: 0; box-shadow: 0 0 0 2px var(--surface-page-top); pointer-events: none; }
 @media (max-width: 359px) {
   .av-slim-where.is-two .av-switch-name { display: none; }
 }

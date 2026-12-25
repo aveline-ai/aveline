@@ -158,6 +158,12 @@ type alias Model =
     -- (`Recents`), and the workspace last noted as opened
     , opened : Dict String Recents.Kept
     , openedHere : Maybe ( String, String )
+
+    -- A button for another workspace was tapped a moment ago
+    , hop : Recents.Hold
+
+    -- The reader's workspaces an answer about them all last left out
+    , missed : List String
     }
 
 
@@ -184,6 +190,8 @@ type Msg
     | Trapped String
       -- A workspace come to, and when: the reader's key, its id, the moment
     | Opened String String Int
+    | HopFree Int
+    | NewsAnswered Int (List String) (Maybe (List ( String, Maybe Int )))
     | Resized Int
       -- A workspace's page and bell, and whose each message is
     | ChatMsg Workspace.Config.From Chat.Msg
@@ -239,6 +247,8 @@ init raw url key =
                 , zone = Zone.start { zone = flags.zone.zone, at = flags.zone.at, hidden = flags.hidden }
                 , opened = flags.opened
                 , openedHere = Nothing
+                , hop = Recents.rest
+                , missed = []
                 }
     in
     ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] ) |> andThen syncNews |> andThen syncOpened
@@ -364,7 +374,24 @@ updateApp : Msg -> Model -> ( Model, Cmd Msg )
 updateApp msg model =
     case msg of
         UrlRequested (Browser.Internal url) ->
-            ( { model | menu = Nothing }, Nav.pushUrl model.key (Url.toString url) )
+            if isHop model url then
+                -- A tap on one of the phone's bar's buttons (a link to
+                -- another workspace opened here): taken, unless one was a
+                -- moment ago (a double tap is one switch).
+                case Recents.tapped model.hop of
+                    Just hop ->
+                        ( { model | menu = Nothing, hop = hop }
+                        , Cmd.batch
+                            [ Nav.pushUrl model.key (Url.toString url)
+                            , Process.sleep (toFloat Recents.holdFor) |> Task.perform (\_ -> HopFree hop.taps)
+                            ]
+                        )
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
+            else
+                ( { model | menu = Nothing }, Nav.pushUrl model.key (Url.toString url) )
 
         UrlRequested (Browser.External href) ->
             ( model, Nav.load href )
@@ -787,6 +814,30 @@ updateApp msg model =
         NewsEvent event ->
             newsStep event model
 
+        NewsAnswered n asked found ->
+            -- An answer that leaves out a workspace it was asked about: the
+            -- reader is no longer in it (left, or removed, elsewhere). Who
+            -- they are is asked again, once for each such set, and with the
+            -- answer the workspace goes from the switcher and the bar.
+            let
+                missing =
+                    found
+                        |> Maybe.map (\counts -> News.missing asked (List.map Tuple.first counts) (List.map .slug (Session.workspaces model.session)))
+                        |> Maybe.withDefault model.missed
+            in
+            newsStep (News.Answered n found) { model | missed = missing }
+                |> andThen
+                    (\m ->
+                        if missing /= [] && missing /= model.missed then
+                            ( m, Auth.fetchMe m.session GotMe )
+
+                        else
+                            ( m, Cmd.none )
+                    )
+
+        HopFree tap ->
+            ( { model | hop = Recents.freed tap model.hop }, Cmd.none )
+
 
 {-| Where a sign-in's Continue goes: its `next`, and when that is only
 home, the reader's default workspace if they have one (a fresh load of
@@ -962,6 +1013,24 @@ openedKey model =
             Nothing
 
 
+{-| Whether a link followed is one of the phone's bar's buttons: on a
+narrow screen, the address of another workspace the bar offers.
+-}
+isHop : Model -> Url -> Bool
+isHop model url =
+    case model.route of
+        Route.Workspace slug _ ->
+            (model.width < Shell.narrowBelow)
+                && (placeOf model.session slug
+                        |> Maybe.map (recentPlaces model)
+                        |> Maybe.withDefault []
+                        |> List.any (\p -> url.path == "/w/" ++ p.slug)
+                   )
+
+        _ ->
+            False
+
+
 {-| The other workspaces the phone's bar offers, for the reader in the
 workspace `place`.
 -}
@@ -993,7 +1062,7 @@ newsStep event model =
             Cmd.none
 
         News.Ask n slugs ->
-            Workspaces.news model.session slugs (Result.toMaybe >> News.Answered n >> NewsEvent)
+            Workspaces.news model.session slugs (Result.toMaybe >> NewsAnswered n slugs)
 
         News.Wait timer ms ->
             Process.sleep (toFloat ms) |> Task.perform (\_ -> NewsEvent (News.Due timer))
@@ -1087,6 +1156,8 @@ workspaceConfig model place =
                     Session.Member ->
                         Workspace.Menu.Member
             }
+        , workspaceId = place.id
+        , workspaceName = place.name
         , readerId = session.me |> Maybe.andThen .id |> Maybe.withDefault ""
         , deployerName = Workspace.Config.deployerDefault
         , sections = Sections.shipped
@@ -1358,6 +1429,7 @@ workspaceFrame model slug at live =
                 { place = place
                 , places = Session.workspaces model.session
                 , recent = recentPlaces model place
+                , hopHeld = model.hop.held
                 , unread = News.unread model.news
                 , elsewhere = News.elsewhere model.news (List.map .slug (Session.workspaces model.session))
                 , pageBase = Route.workspaceBase slug

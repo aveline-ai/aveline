@@ -148,7 +148,7 @@ update msg model =
             ( { model | busy = False, error = Just (Api.errorMessage e) }, Cmd.none, Nothing )
 
 
-view : { now : Int, slug : String } -> Model -> List (Html Msg)
+view : { now : Int, slug : String, id : String, name : String } -> Model -> List (Html Msg)
 view who model =
     let
         logo =
@@ -162,7 +162,7 @@ view who model =
     [ Html.p [ class "av-agent-quiet" ]
         [ Html.text "The logo is the small square beside this workspace's name, so you can tell your workspaces apart at a glance. Everyone in the workspace sees it; nobody outside it can." ]
     , Html.div [ class "av-logo-panel" ]
-        [ Html.span [ id "logo-current" ] [ Ui.Logo.view Ui.Logo.Large { slug = who.slug, logo = logo } ]
+        [ Html.span [ id "logo-current" ] [ Ui.Logo.tile Ui.Logo.Large { slug = who.slug, logo = logo, id = who.id, name = who.name } ]
         , Html.div [ class "av-logo-panel-side" ]
             [ Html.p [ class "av-agent-quiet av-logo-panel-line", id "logo-facts" ] [ Html.text (factsLine who.now model.facts) ]
             , Html.div [ class "av-agent-token-row" ]
@@ -206,13 +206,18 @@ factsLine now load =
 
                 ( Nothing, Just change ) ->
                     if change.kind == "removed" then
-                        "No logo: removed by " ++ change.by ++ ", " ++ WTime.ago now change.at ++ ". Aveline's mark stands in."
+                        "No logo: removed by " ++ change.by ++ ", " ++ WTime.ago now change.at ++ ". " ++ standsIn
 
                     else
-                        "No logo yet: Aveline's mark stands in."
+                        "No logo yet. " ++ standsIn
 
                 _ ->
-                    "No logo yet: Aveline's mark stands in."
+                    "No logo yet. " ++ standsIn
+
+
+standsIn : String
+standsIn =
+    "The workspace's first letter, on a colour of its own, stands in."
 
 
 {-| What was asked to be changed and was not, and why, when this is that answer:

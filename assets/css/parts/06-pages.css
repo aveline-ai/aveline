@@ -62,7 +62,7 @@
    the people's six, by the workspace's id. */
 .av-logo.is-letter {
   display: inline-grid; place-items: center; background: var(--tile); color: var(--fg-on-person);
-  font-weight: var(--weight-semibold); line-height: 1; text-transform: uppercase; user-select: none;
+  font-weight: var(--weight-semibold); line-height: 1; user-select: none;
 }
 .av-logo.is-letter.is-20 { font-size: 12px; }
 .av-logo.is-letter.is-32 { font-size: 17px; }
