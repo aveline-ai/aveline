@@ -734,6 +734,25 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       assert Enum.take(order(answer), -3) == ["accessibility", "unit-tests-first", "pure-core"]
     end
 
+    test "44. an agent's search of the skills: the Desk's order under Skills, word for word", c do
+      # (Words no thread here holds beside a skill's: with a thread that
+      # holds some of them the Desk lists the any-word skills beside it,
+      # and an agent's search, which reads the skills alone, answers as
+      # the Desk does where no doc and no thread holds a word.)
+      for q <- ["tests", "error", "release", "name", "shipping", "accessibility", "tests error"] do
+        desk = both(c.mara, q, "&in=skills")
+        agent = agent_get("/skills?q=" <> URI.encode_www_form(q)) |> ok!()
+        typing = agent_get("/skills?prefix=1&q=" <> URI.encode_www_form(q)) |> ok!()
+
+        assert {Enum.map(agent["skills"], & &1["name"]), agent["matched"]} == {order(desk), desk["matched"]}, q
+        assert Enum.map(typing["skills"], & &1["name"]) == order(desk), q
+      end
+
+      # The skill named for the word first, then those that are for it, then those that mention it.
+      assert ["unit-tests-first", "pure-core" | _] =
+               Enum.map((agent_get("/skills?q=tests") |> ok!())["skills"], & &1["name"])
+    end
+
     test "32. shipping, accessibility: a skill's own name is a title, so the skill is first", c do
       assert hd(order(both(c.mara, "shipping"))) == "shipping"
       assert hd(order(both(c.mara, "accessibility"))) == "accessibility"
@@ -907,6 +926,26 @@ defmodule AvelineWeb.Workshop.SearchQualityTest do
       assert answer["matched"] == "any"
       assert order(answer) == ["tide-tables", "harbour-notes"]
       assert hd(answer["results"])["every"] == true
+    end
+
+    test "45. an agent's search of the skills: a skill whose text holds every word is found, every word", _c do
+      # Nothing but skills is searched, so the skills that hold every word are the answer.
+      for {q, first} <- [
+            {"keyboard shortcuts list", "accessibility"},
+            {"migration lock timeout error", "postgres-migrations"},
+            {"tide tables almanac", "tide-tables"},
+            {"slip almanac", "tide-tables"}
+          ] do
+        agent = agent_get("/skills?q=" <> URI.encode_www_form(q)) |> ok!()
+        assert agent["matched"] == "all", q
+        assert hd(agent["skills"])["name"] == first, q
+        refute Map.has_key?(agent, "hint"), q
+      end
+
+      some = agent_get("/skills?q=" <> URI.encode_www_form("almanac quetzal")) |> ok!()
+      assert some["matched"] == "any"
+      assert hd(some["skills"])["name"] == "tide-tables"
+      assert some["hint"] =~ "No result holds every word"
     end
 
     test "39. only a skill's text holds the words, and nothing else holds any: the skill, every word", c do

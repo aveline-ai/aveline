@@ -924,7 +924,7 @@ suite =
                                 |> (\( m, _, o ) -> ( m.address.agentSearch, Desk.bannerThread m, o ))
                                 |> Expect.equal ( Nothing, Nothing, Replace "q=somethingelse&in=threads" )
                         , \_ -> Desk.init |> arrive "q=crop&in=docs&agent_search=4" |> step (GotBanner 4 (Ok search)) |> view |> Query.hasNot [ id "av-desk-banner" ]
-                        , \_ -> [ Api.sameAsked search { empty | q = " crop ", kinds = Threads }, Api.sameAsked { search | place = "questions" } { empty | q = "crop", kinds = Docs }, Api.sameAsked search { empty | q = "crop" } ] |> Expect.equal [ True, True, False ]
+                        , \_ -> [ Api.sameAsked search { empty | q = " crop ", kinds = Threads }, Api.sameAsked { search | place = "questions" } { empty | q = "crop", kinds = Docs }, Api.sameAsked search { empty | q = "crop" }, Api.sameAsked { search | place = "skills" } { empty | q = "crop", kinds = Skills }, Api.sameAsked { search | place = "skills" } { empty | q = "crop", kinds = Docs } ] |> Expect.equal [ True, True, False, True, False ]
 
                         -- It is the agent's search, not the reader's: left, it is not among the recent
                         -- searches, and the Desk opens again with the reader's own last search.

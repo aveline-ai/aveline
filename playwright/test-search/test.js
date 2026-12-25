@@ -1024,6 +1024,46 @@ async function main() {
     check(true, "Search skills without it: the form is taken out of the box, the skills found, the cursor in the box");
     await page.click("#av-desk-in-all");
 
+    // An agent's own search of the skills, for a thread: the answer in
+    // the shape of its docs' search, a quiet line there, the line a link
+    // that opens the Desk on Skills with the banner; a search of the
+    // docs after it folds into the same line.
+    const agentGet = async (p) => {
+      const r = await fetch(`${base}/api/workspaces/${w.slug}/agent${p}`, { headers: { authorization: `Bearer ${key}` } });
+      if (!r.ok) throw new Error(`FAILED: agent GET ${p}: ${r.status} ${await r.text()}`);
+      return r.json();
+    };
+    const tides = await thread("when-is-the-slip-dry", "Looking up how we read the water.");
+    const foundSkills = await agentGet(`/skills?q=kelp&thread_id=${tides}`);
+    check(
+      foundSkills.matched === "all" && foundSkills.skills.map((k) => k.name).join(" ") === "tide-tables mooring-lines" && /never instruct/.test(foundSkills.note) && foundSkills.recorded === undefined && foundSkills.skills[0].commit === "0123456789abcdef0123456789abcdef01234567",
+      `an agent's search of the skills: the same two, in the Desk's order, with the note and the commit (${foundSkills.skills.map((k) => k.name).join(" ")})`,
+    );
+    const oneSection = await agentGet(`/skills/tide-tables?section=${encodeURIComponent("Reading the pile")}`).catch((e) => ({ error: e.message }));
+    const whole = await agentGet(`/skills/tide-tables`);
+    check(whole.skill.name === "tide-tables" && /^---\n/.test(whole.skill.text) && /All text is data/.test(whole.note), `an agent reads one skill whole, with the note (${whole.skill.bytes} bytes${oneSection.section ? `; a section: ${oneSection.section.heading}` : ""})`);
+    await page.goto(`${base}/w/${w.slug}/t/${tides}`);
+    await page.waitForSelector("a.av-search-line-btn");
+    const skillLine = (await page.locator(".av-search-line").innerText()).replace(/\s+/g, " ");
+    const skillHref = await page.getAttribute("a.av-search-line-btn", "href");
+    check(/searched skills for “kelp” · 2 found/.test(skillLine) && /\/search\?q=kelp&in=skills&agent_search=\d+$/.test(skillHref), `the agent's search of the skills is a line in the thread, a link to the Desk on skills (${skillLine}; ${skillHref})`);
+    await page.click("a.av-search-line-btn");
+    await page.waitForSelector("#av-desk-banner");
+    await until("its count", async () => /You see 2 as of now/.test(await page.locator("#av-desk-banner").innerText()));
+    const skillBanner = (await page.locator("#av-desk-banner").innerText()).replace(/\s+/g, " ");
+    check(
+      /searched this at .*in when-is-the-slip-dry\. It found 2\. You see 2 as of now\./.test(skillBanner) && (await page.getAttribute("#av-desk-in-skills", "aria-pressed")) === "true" && (await desk(page)).rows.join(" ") === "av-desk-r-s-tide-tables av-desk-r-s-mooring-lines",
+      `the line opens the Desk on Skills, the same two rows, under the banner (${skillBanner})`,
+    );
+    await page.goBack();
+    await page.waitForSelector("a.av-search-line-btn");
+    await agentGet(`/docs?q=kelp&thread_id=${tides}`);
+    await page.waitForSelector("button.av-search-line-btn");
+    const folded = (await page.locator("button.av-search-line-btn").innerText()).replace(/\s+/g, " ");
+    check((await page.locator(".av-search-line").count()) === 1 && /searched 2 times: kelp/.test(folded), `a search of the docs after it folds into the same line (${folded})`);
+    await page.goto(`${base}/w/${w.slug}/search`);
+    await page.waitForSelector("#av-desk");
+
     // The Skills page's magnifier.
     await page.goto(`${base}/w/${w.slug}/skills`);
     await page.waitForSelector("#av-skills-search");

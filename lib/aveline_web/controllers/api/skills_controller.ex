@@ -2,8 +2,9 @@ defmodule AvelineWeb.Api.SkillsController do
   @moduledoc """
   A workspace's skills (docs/api.md, "Skills"): people's doors under
   `/papi/workspaces/<slug>` (behind the workspace door, any member) and
-  the deployer's under `/api/workspaces/<slug>/agent` (behind the agent
-  door, which has turned a builder away already). Every decision is
+  agents' under `/api/workspaces/<slug>/agent` (behind the agent door:
+  the search and the read of one skill are both kinds', what is held
+  and the sync the deployer's, which the handlers ask again). Every decision is
   `Aveline.Skills`'; this hands it the workspace, who is asking, the
   path's name and the body. A sync's body is read no further than a
   sync's own length, with an upload slot held (`AvelineWeb.Plugs.ChatUploads`,
@@ -11,7 +12,7 @@ defmodule AvelineWeb.Api.SkillsController do
   """
   use AvelineWeb, :controller
 
-  import AvelineWeb.Chat.Reply, only: [reply: 2]
+  import AvelineWeb.Chat.Reply, only: [reply: 2, search_reply: 4]
 
   alias Aveline.Skills
   alias AvelineWeb.Chat.Conn
@@ -29,8 +30,19 @@ defmodule AvelineWeb.Api.SkillsController do
   def ask(conn, _params),
     do: answer(conn, Skills.ask_json(Conn.scope(conn), Conn.member(conn), DateTime.utc_now()))
 
+  # An agent's `GET skills`: with `q` a search (both kinds; with
+  # `thread_id` recorded against that thread, as its other searches
+  # are), without it what the instance holds (the deployer alone).
   @spec held(Plug.Conn.t(), map()) :: Plug.Conn.t()
-  def held(conn, _params), do: answer(conn, Skills.held_json(Conn.scope(conn), Conn.agent(conn)))
+  def held(conn, params),
+    do:
+      search_reply(conn, :skills, params, fn ->
+        Skills.Refusal.answer(Skills.search_json(Conn.scope(conn), Conn.agent(conn), params))
+      end)
+
+  @spec read(Plug.Conn.t(), map()) :: Plug.Conn.t()
+  def read(conn, %{"skill" => name} = params),
+    do: answer(conn, Skills.read_json(Conn.scope(conn), Conn.agent(conn), name, params["section"]))
 
   @spec sync(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def sync(conn, _params),

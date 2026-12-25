@@ -46,6 +46,18 @@ defmodule Aveline.Skills.Json do
     ])
   end
 
+  @doc "One section of a skill's Markdown (`?section=`), with the commit of the sync that last wrote it."
+  @spec section_json(Skill.t(), map()) :: Jason.OrderedObject.t()
+  def section_json(%Skill{} = skill, s) do
+    object([
+      {"name", skill.name},
+      {"commit", skill.sync.commit},
+      {"heading", s.heading},
+      {"level", s.level},
+      {"text", s.text}
+    ])
+  end
+
   @doc """
   A skill a search found (`Aveline.Skills.Search`): its name, what it is
   for, the commit of the sync that last wrote it, where the words sit

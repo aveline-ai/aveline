@@ -184,11 +184,12 @@ suite =
                         s =
                             search 1 1 "zoom" 0
                     in
-                    [ { s | place = "threads" }, { s | place = "questions" }, { s | place = "from-later" } ]
+                    [ { s | place = "threads" }, { s | place = "questions" }, { s | place = "skills" }, { s | place = "from-later" } ]
                         |> List.map (SearchLines.one >> SearchLines.sentence "Bo's agent")
                         |> Expect.equal
                             [ "Bo's agent searched threads for “zoom” · nothing found"
                             , "Bo's agent searched questions for “zoom” · nothing found"
+                            , "Bo's agent searched skills for “zoom” · nothing found"
                             , "Bo's agent searched docs for “zoom” · nothing found"
                             ]
             , test "a fold: how many times, its first three different words, then how many more" <|
@@ -226,12 +227,13 @@ suite =
                 \_ ->
                     SearchAddress.address "/w/harbor" { id = 12, q = "crop & \"44 px\"?", place = "docs" }
                         |> Expect.equal "/w/harbor/search?q=crop%20%26%20%2244%20px%22%3F&in=docs&agent_search=12"
-            , test "a search of the questions looks in the docs; of the threads, in the threads; a base with its slash" <|
+            , test "a search of the questions looks in the docs; of the threads, in the threads; of the skills, in the skills; a base with its slash" <|
                 \_ ->
                     [ SearchAddress.address "/w/harbor/" { id = 1, q = "a", place = "questions" }
                     , SearchAddress.address "/w/harbor" { id = 2, q = "a", place = "threads" }
+                    , SearchAddress.address "/w/harbor" { id = 3, q = "a", place = "skills" }
                     ]
-                        |> Expect.equal [ "/w/harbor/search?q=a&in=docs&agent_search=1", "/w/harbor/search?q=a&in=threads&agent_search=2" ]
+                        |> Expect.equal [ "/w/harbor/search?q=a&in=docs&agent_search=1", "/w/harbor/search?q=a&in=threads&agent_search=2", "/w/harbor/search?q=a&in=skills&agent_search=3" ]
             , test "a link, now the page has a Search Desk: the address is an address of the page" <|
                 \_ ->
                     Expect.all

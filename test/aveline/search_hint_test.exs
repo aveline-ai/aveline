@@ -5,7 +5,7 @@ defmodule Aveline.SearchHintTest do
 
   describe "text/2" do
     test "a good answer has no hint, wherever it searched" do
-      for place <- [:threads, :docs, :questions], which <- [:open, :archived, :all] do
+      for place <- [:threads, :docs, :questions, :skills], which <- [:open, :archived, :all] do
         assert Hint.text(place, %{matched: "all", found: 3, which: which}) == nil
       end
 
@@ -13,7 +13,7 @@ defmodule Aveline.SearchHintTest do
     end
 
     test "results that hold only some of the words are leads" do
-      for place <- [:threads, :docs, :questions] do
+      for place <- [:threads, :docs, :questions, :skills] do
         hint = Hint.text(place, %{matched: "any", found: 2, which: :all})
         assert hint =~ "hold only some"
         assert hint =~ "leads"
@@ -28,7 +28,7 @@ defmodule Aveline.SearchHintTest do
     end
 
     test "nothing found says to try other words, whatever matched says" do
-      for matched <- ["all", "any", "near"], place <- [:docs, :questions] do
+      for matched <- ["all", "any", "near"], place <- [:docs, :questions, :skills] do
         hint = Hint.text(place, %{matched: matched, found: 0})
         assert hint =~ "Nothing matched."
         assert hint =~ "the words the doc or the code would use"
@@ -71,7 +71,7 @@ defmodule Aveline.SearchHintTest do
     end
 
     test "a hint is one line, short, and plain words" do
-      for place <- [:threads, :docs, :questions],
+      for place <- [:threads, :docs, :questions, :skills],
           matched <- ["all", "any", "near"],
           found <- [0, 2],
           which <- [:open, :archived, :all],

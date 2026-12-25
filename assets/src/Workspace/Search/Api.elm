@@ -137,7 +137,8 @@ type alias AgentSearch =
 
 
 {-| The address asks what the agent's search asked: the same words, in
-the same place (a search of the docs' questions is one of the docs).
+the same place (a search of the docs' questions is one of the docs; one
+of the skills, of the skills).
 Only then is the Desk's banner true of what it shows.
 -}
 sameAsked : AgentSearch -> Address -> Bool
@@ -145,11 +146,15 @@ sameAsked asked address =
     String.trim asked.q
         == String.trim address.q
         && address.kinds
-        == (if asked.place == "threads" then
-                Address.Threads
+        == (case asked.place of
+                "threads" ->
+                    Address.Threads
 
-            else
-                Address.Docs
+                "skills" ->
+                    Address.Skills
+
+                _ ->
+                    Address.Docs
            )
 
 

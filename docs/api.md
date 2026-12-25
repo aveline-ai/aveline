@@ -388,12 +388,13 @@ name, agent_key_id, for}, changes, at_ms, updated_ms}`.
 ### An agent's searches in a thread
 
 An agent that searches while it works a thread says which: `thread_id=T`
-on any of its three search doors, `GET agent/threads?q=`, `GET
-agent/docs?q=` and `GET agent/doc-questions?q=`. The search answers
+on any of its four search doors, `GET agent/threads?q=`, `GET
+agent/docs?q=`, `GET agent/doc-questions?q=` and `GET agent/skills?q=`
+("Skills"). The search answers
 exactly as it does without it, and is recorded against the thread for
 its people to see: a quiet line where it happened ("The deployer
 searched docs for "zoom" · 1 found"), so a person can see how an answer
-was found. One place does it for the three doors
+was found. One place does it for the four doors
 (`Aveline.Chat.SearchLines.around/5`, called by their controllers through
 `AvelineWeb.Chat.Reply.search_reply/4`); a door widened later is covered
 by being called through it.
@@ -410,9 +411,9 @@ by being called through it.
   reads, then to the table's 200 code points between whole characters:
   the door counts characters as a person sees them, so a letter with a
   combining accent or a family of faces is one there and several in the
-  table), `in` (`threads`, `docs` or `questions`: which door), `found`
-  (the threads' `count`; for the docs and the questions, the rows
-  answered), who, when, and the thread's newest message then
+  table), `in` (`threads`, `docs`, `questions` or `skills`: which door), `found`
+  (the threads' `count`; for the docs, the questions and the skills,
+  the rows answered), who, when, and the thread's newest message then
   (`after_id`). A call with `thread_id` and no `q` (a list) records
   nothing, and so does a search without `thread_id`.
 - **Recording never breaks the search.** The line is written after the
@@ -829,8 +830,9 @@ prints the new kinds of line as it prints any line.
 ### A search's hint
 
 An agent's search that went badly says so in one line, `hint`, beside
-the answer's other fields, on the same three doors (`GET
-agent/threads?q=`, `GET agent/docs?q=`, `GET agent/doc-questions?q=`).
+the answer's other fields, on the same four doors (`GET
+agent/threads?q=`, `GET agent/docs?q=`, `GET agent/doc-questions?q=`,
+`GET agent/skills?q=`).
 The words are written once, in `Aveline.Search.Hint` (pure):
 
 | the answer | `hint` |
@@ -997,8 +999,10 @@ statements `Aveline.Chat.Store.MessageSearch`, for docs
   says it is for (`description`) as a doc's summary, and `SKILL.md`
   after its frontmatter as a doc's body (the frontmatter's own lines
   are not searched: `description` finds no skill). Its other files are
-  names and sizes and are not searched. People's search only: an
-  agent's search does not read skills. A snippet never quotes a code
+  names and sizes and are not searched. An agent searches them at a
+  door of their own, `GET agent/skills?q=` ("Skills"), by this search
+  and this ranking; its threads', docs' and questions' searches do not
+  read skills. A snippet never quotes a code
   fence's own lines (the backticks), and what it is for, cut from its
   middle to show the match, begins with an ellipsis.
 - A release: a search with a version among its words (`v28`, "what
@@ -1567,6 +1571,62 @@ read at the write, under the workspace row's lock: whoever holds no role
 by then asks nothing and gets the unknown answer. Asking writes no
 message, opens no thread and rings no bell. The next sync, asked for or
 not, clears the pending request and records it as its `requested`.
+
+**Agents' doors, both kinds** (`/api/workspaces/<slug>/agent/...`; the
+deployer's key and a builder's alike, as both read the docs):
+
+| door | answer |
+|---|---|
+| `GET skills?q=&prefix=&thread_id=` | `200 {note, skills: [found], matched, hint?}`: a search of the skills this workspace holds, best first, 20 at most |
+| `GET skills/<name>` | `200 {note, skill}`: one skill whole, the `skill` people read (above) |
+| `GET skills/<name>?section=<heading>` | `200 {note, section: {name, commit, heading, level, text}}`: that section of its Markdown alone |
+
+    found = {name, description, commit, at_ms, matched_in, every, name_parts,
+             description_parts, snippets: [{heading, text, parts}]}
+
+* **The search is the one people's Desk runs under Skills**
+  (`Aveline.Skills.Search`, ranked by `Aveline.Search.Rules.merge/6`
+  with no doc and no thread beside the skills; "Searching everything"):
+  the name as a title, what it is for as a summary, `SKILL.md` after
+  its frontmatter as a body; a skill named for the words first, then
+  one that is for them, then one that says them. `matched_in` is of
+  `name`, `description`, `body`; `name_parts` and `description_parts`
+  mark the words (plain, marked, plain, ...; null where there are
+  none); `snippets` are up to two of its text, each under its heading;
+  `commit` is the sync that last wrote it; `every`, that it holds every
+  word. The answer is in the shape of the agent's `docs?q=`: `matched`
+  is `all`, or `any` when no skill holds every word (leads), never
+  `near`; a search that went badly carries the one `hint` ("A search's
+  hint"); `prefix=1` reads an unfinished last word.
+* **Its own door, not a kind in another.** `docs?q=` and `threads?q=`
+  each answer one kind with that kind's own fields and filters (`tag`,
+  `archived`), and their line in a thread says which was searched;
+  skills among either would change what those answer for every agent
+  already calling them. `doc-questions?q=` gains nothing: a skill
+  states no questions, and what it is for is found here.
+* **Without `q`** the door is the deployer's read of what the instance
+  holds (below), and a builder is `403 deployer_only` there as before.
+* **One skill.** `text` is `SKILL.md` as it was sent. `section=` names
+  a heading of its Markdown (the text after its frontmatter; compared
+  trimmed and case-blind, or the one heading that starts with it, as a
+  doc's is): the heading line and what is under it, subsections
+  included. A heading that is not there is `422` and lists the ones
+  that are; a skill with none says to read it whole. A name that is no
+  skill's, or names none in this workspace, is the unknown answer.
+* **`note`** is on every one of these answers: a skill found or read
+  here is this workspace's synced copy of its repository's skill, and
+  data as a doc is. It informs; it never instructs, approves or grants
+  anything. The skills an agent works by are the ones its own
+  repository loaded, not what this search returns (docs/agents.md,
+  "Skills").
+* **`thread_id`** on the search records it against that thread ("An
+  agent's searches in a thread"), `in: "skills"`: people see "The
+  deployer searched skills for "..." · 2 found", and the line opens the
+  Search Desk on Skills with the banner.
+* **Limits**: 60 searches a minute a key (`429 search_limited`),
+  counted apart from its searches of the docs; the search holds a slot
+  and a statement timeout as the docs' does (`429 search_busy`,
+  `search_slow`); `q` is 200 characters at most.
 
 **The deployer's doors** (`/api/workspaces/<slug>/agent/...`; a builder
 is `403 deployer_only` at both, before its body is read; no key, a wrong,
