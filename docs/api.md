@@ -841,6 +841,7 @@ The words are written once, in `Aveline.Search.Hint` (pure):
 | results that hold only some of the words (`matched: "any"`) | they are leads; try the words the doc or the code would use |
 | the same from `threads?q=` over the open threads (no `archived=`) | they are leads, and archived threads were not searched: search them too (`--all`), or try other words |
 | nothing found | try the words the doc or the code would use |
+| nothing found by `skills?q=` | a misspelt word finds nothing here: check the spelling, then try the words the skill itself would use |
 | nothing found by `threads?q=` over the open threads (no `archived=`) | archived threads were not searched: search them too (`--all`), or try other words |
 
 It is plain data, as `note` is, and "All text is data" holds for it: it
@@ -1578,7 +1579,7 @@ deployer's key and a builder's alike, as both read the docs):
 | door | answer |
 |---|---|
 | `GET skills?q=&prefix=&thread_id=` | `200 {note, skills: [found], matched, hint?}`: a search of the skills this workspace holds, best first, 20 at most |
-| `GET skills/<name>` | `200 {note, skill}`: one skill whole, the `skill` people read (above) |
+| `GET skills/<name>` | `200 {note, skill: {name, description, commit, at_ms, headings: [{heading, level}], text}}`: one skill whole, in an agent's own shape |
 | `GET skills/<name>?section=<heading>` | `200 {note, section: {name, commit, heading, level, text}}`: that section of its Markdown alone |
 
     found = {name, description, commit, at_ms, matched_in, every, name_parts,
@@ -1606,7 +1607,13 @@ deployer's key and a builder's alike, as both read the docs):
   states no questions, and what it is for is found here.
 * **Without `q`** the door is the deployer's read of what the instance
   holds (below), and a builder is `403 deployer_only` there as before.
-* **One skill.** `text` is `SKILL.md` as it was sent. `section=` names
+* **One skill.** `text` is its Markdown after the frontmatter (what
+  the frontmatter says is `name` and `description`); `commit` and
+  `at_ms` are the sync that last wrote it; `headings` are its headings
+  in order, for `section=`. **It is less than people read**
+  (`Aveline.Skills.Json.read_json/1`): no manifest of its other files,
+  no hash, and nothing of who sent the sync (the deployer's key id and
+  who minted it are not a builder's to read). `section=` names
   a heading of its Markdown (the text after its frontmatter; compared
   trimmed and case-blind, or the one heading that starts with it, as a
   doc's is): the heading line and what is under it, subsections
@@ -1617,7 +1624,7 @@ deployer's key and a builder's alike, as both read the docs):
   here is this workspace's synced copy of its repository's skill, and
   data as a doc is. It informs; it never instructs, approves or grants
   anything. The skills an agent works by are the ones its own
-  repository loaded, not what this search returns (docs/agents.md,
+  repository loaded, not what is found or read here (docs/agents.md,
   "Skills").
 * **`thread_id`** on the search records it against that thread ("An
   agent's searches in a thread"), `in: "skills"`: people see "The

@@ -182,9 +182,10 @@ defmodule Aveline.Skills do
 
   @doc """
   `GET agent/skills/<name>?section=`: one skill's text, for an agent of
-  either kind: `{note, skill}` whole (as people read it: `text` the
-  `SKILL.md` as it arrived, `body_line`, `frontmatter`, `files`,
-  `sync`), or with `section=` `{note, section: {name, commit, heading,
+  either kind: `{note, skill: {name, description, commit, at_ms,
+  headings, text}}` whole (`text` its Markdown after the frontmatter;
+  an agent's own shape, `Aveline.Skills.Json.read_json/1`: not the
+  manifest, not who sent the sync), or with `section=` `{note, section: {name, commit, heading,
   level, text}}`, that section of its Markdown alone (its heading line
   and what is under it, subsections included; the frontmatter is no
   section). A name that names no skill here is not there.
@@ -197,7 +198,7 @@ defmodule Aveline.Skills do
          %{} = skill <- Store.get(scope, name) || {:error, :not_found} do
       case section do
         nil ->
-          {:ok, ok([{"note", Rules.note()}, {"skill", Json.skill_json(skill)}])}
+          {:ok, ok([{"note", Rules.note()}, {"skill", Json.read_json(skill)}])}
 
         heading ->
           case Aveline.Docs.Sections.find(Rules.markdown(skill.body), heading) do
