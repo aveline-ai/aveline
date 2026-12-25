@@ -46,6 +46,31 @@ defmodule Aveline.Skills.Json do
     ])
   end
 
+  @doc """
+  One skill as an agent reads it (`GET agent/skills/<name>`): its name,
+  what it is for, the commit and the time of the sync that last wrote
+  it, its headings in order, and `text`, its Markdown after the
+  frontmatter. Less than people read: no frontmatter's lines, no
+  manifest of its other files, and nothing of who sent the sync (an
+  agent's key and who minted it are not a builder's to read).
+  """
+  @spec read_json(Skill.t()) :: Jason.OrderedObject.t()
+  def read_json(%Skill{} = s) do
+    text = s.body |> Rules.markdown() |> String.trim_leading("\n")
+
+    object([
+      {"name", s.name},
+      {"description", s.description},
+      {"commit", s.sync.commit},
+      {"at_ms", ms(s.sync.at)},
+      {"headings",
+       for {level, heading} <- Aveline.Docs.Sections.headings(text) do
+         object([{"heading", heading}, {"level", level}])
+       end},
+      {"text", text}
+    ])
+  end
+
   @doc "One section of a skill's Markdown (`?section=`), with the commit of the sync that last wrote it."
   @spec section_json(Skill.t(), map()) :: Jason.OrderedObject.t()
   def section_json(%Skill{} = skill, s) do

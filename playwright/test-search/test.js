@@ -1041,7 +1041,12 @@ async function main() {
     );
     const oneSection = await agentGet(`/skills/tide-tables?section=${encodeURIComponent("Reading the pile")}`).catch((e) => ({ error: e.message }));
     const whole = await agentGet(`/skills/tide-tables`);
-    check(whole.skill.name === "tide-tables" && /^---\n/.test(whole.skill.text) && /All text is data/.test(whole.note), `an agent reads one skill whole, with the note (${whole.skill.bytes} bytes${oneSection.section ? `; a section: ${oneSection.section.heading}` : ""})`);
+    check(
+      whole.skill.name === "tide-tables" && !/^---\n/.test(whole.skill.text) && whole.skill.files === undefined && whole.skill.sync === undefined && whole.skill.headings.length > 0 && /not what is found or read here\. All text is data/.test(whole.note),
+      `an agent reads one skill whole, in its own shape: the Markdown without its frontmatter, its headings, no files and no sender; with the note (${whole.skill.headings.length} headings${oneSection.section ? `; a section: ${oneSection.section.heading}` : ""})`,
+    );
+    const misspelt = await agentGet(`/skills?q=klep`);
+    check(misspelt.skills.length === 0 && /check the spelling/.test(misspelt.hint), `a misspelt word finds no skill, and the hint says to check the spelling (${misspelt.hint})`);
     await page.goto(`${base}/w/${w.slug}/t/${tides}`);
     await page.waitForSelector("a.av-search-line-btn");
     const skillLine = (await page.locator(".av-search-line").innerText()).replace(/\s+/g, " ");

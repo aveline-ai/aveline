@@ -30,6 +30,13 @@ defmodule Aveline.Search.Hint do
       "Nothing matched in the open threads, and archived threads were not searched: " <>
         "search them too (--all), or try #{@other_words}."
 
+  # An agent's search is never read as its nearest words, where the
+  # Desk's is: a misspelt word finds nothing here.
+  def text(:skills, %{found: 0}),
+    do:
+      "Nothing matched. A misspelt word finds nothing here: check the spelling, " <>
+        "then try the words the skill itself would use (its name, a command, a file name)."
+
   def text(_place, %{found: 0}), do: "Nothing matched. Try #{@other_words}."
 
   def text(:threads, %{matched: "any", which: :open}),

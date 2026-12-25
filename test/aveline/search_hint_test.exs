@@ -28,11 +28,19 @@ defmodule Aveline.SearchHintTest do
     end
 
     test "nothing found says to try other words, whatever matched says" do
-      for matched <- ["all", "any", "near"], place <- [:docs, :questions, :skills] do
+      for matched <- ["all", "any", "near"], place <- [:docs, :questions] do
         hint = Hint.text(place, %{matched: matched, found: 0})
         assert hint =~ "Nothing matched."
         assert hint =~ "the words the doc or the code would use"
         refute hint =~ "archived"
+      end
+    end
+
+    test "nothing found among the skills says to check the spelling first: no nearest words are read there" do
+      for matched <- ["all", "any", "near"] do
+        assert Hint.text(:skills, %{matched: matched, found: 0}) ==
+                 "Nothing matched. A misspelt word finds nothing here: check the spelling, " <>
+                   "then try the words the skill itself would use (its name, a command, a file name)."
       end
     end
 
