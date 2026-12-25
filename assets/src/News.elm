@@ -1,4 +1,4 @@
-module News exposing (Effect(..), Event(..), News, Where, elsewhere, missing, settle, start, step, unread, wait)
+module News exposing (Effect(..), Event(..), News, Where, elsewhere, missed, missing, settle, start, step, unread, wait)
 
 {-| What there is to read in the reader's other workspaces: the switcher's
 badges and its dot (docs/client.md, "News in another workspace"). Pure:
@@ -421,6 +421,23 @@ missing : List String -> List String -> List String -> List String
 missing asked answered mine =
     mine
         |> List.filter (\slug -> (List.isEmpty asked || List.member slug asked) && not (List.member slug answered))
+
+
+{-| The same, kept from one answer to the next: an answer says nothing of
+a workspace it was not asked about, so one missing before stays missing
+(and is not found missing anew by the next answer about them all).
+-}
+missed : List String -> List String -> List String -> List String -> List String
+missed asked answered mine before =
+    mine
+        |> List.filter
+            (\slug ->
+                if List.isEmpty asked || List.member slug asked then
+                    not (List.member slug answered)
+
+                else
+                    List.member slug before
+            )
 
 
 {-| What a workspace's row says: nothing (0) of the one on screen, whose

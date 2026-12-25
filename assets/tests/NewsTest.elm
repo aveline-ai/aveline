@@ -179,6 +179,38 @@ suite =
                 \_ -> News.missing [ "oskol" ] [ "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal []
             , test "one asked about by name and left out is missing" <|
                 \_ -> News.missing [ "oskol", "quay" ] [ "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal [ "quay" ]
+            , test "an answer about some others leaves one missed before as missed: the next about them all does not find it anew" <|
+                \_ ->
+                    [ "quay" ]
+                        |> News.missed [ "oskol" ] [ "oskol" ] [ "acme", "oskol", "quay" ]
+                        |> Expect.all [ Expect.equal [ "quay" ], News.missed [] [ "acme", "oskol" ] [ "acme", "oskol", "quay" ] >> Expect.equal [ "quay" ] ]
+            , test "one missed before and answered now is missed no longer; one no longer the reader's is dropped" <|
+                \_ ->
+                    ( News.missed [ "quay" ] [ "quay" ] [ "acme", "quay" ] [ "quay" ], News.missed [ "acme" ] [ "acme" ] [ "acme" ] [ "quay" ] )
+                        |> Expect.equal ( [], [] )
+            , test "the socket begins to listen after the first ask has gone: all are asked about once more (what came between was not heard), and a nudge after that asks by name" <|
+                \_ ->
+                    let
+                        asksOf events =
+                            List.foldl (\event ( news, effects ) -> News.step event news |> Tuple.mapSecond (\said -> effects ++ [ said ])) ( News.start { hidden = False }, [] ) events
+                                |> Tuple.second
+                                |> List.filterMap
+                                    (\said ->
+                                        case said of
+                                            News.Ask _ slugs ->
+                                                Just slugs
+
+                                            _ ->
+                                                Nothing
+                                    )
+
+                        arrived =
+                            News.At { who = Just "bo", here = Just "own", others = True }
+                    in
+                    ( asksOf [ arrived, News.Nudged [], News.Due 1, News.Answered 2 (Just [ ( "own", Just 0 ), ( "team", Just 0 ) ]), News.Nudged [ "team" ], News.Due 4 ]
+                    , asksOf [ arrived, News.Due 1, News.Answered 2 (Just [ ( "own", Just 0 ), ( "team", Just 0 ) ]), News.Nudged [], News.Due 4, News.Answered 5 (Just [ ( "own", Just 0 ), ( "team", Just 0 ) ]), News.Nudged [ "team" ], News.Due 7 ]
+                    )
+                        |> Expect.equal ( [ [], [ "team" ] ], [ [], [], [ "team" ] ] )
             , test "all named: none missing" <|
                 \_ -> News.missing [] [ "acme", "oskol" ] [ "acme", "oskol" ] |> Expect.equal []
             ]

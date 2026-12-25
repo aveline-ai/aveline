@@ -218,9 +218,11 @@ only opened 1 space ever". So, under 1024px:
   flag at the next load; removed at log-out with the rest, `Device.forget`).
   Two tabs: the last to write wins.
 - A workspace left (or the reader removed from it) elsewhere: when `News`
-  next answers without it (`News.missing`), `Main` asks who the reader is
-  again (`/papi/me`), and with the answer it goes from the switcher and
-  the bar, with no reload.
+  next answers without it (`News.missed`), `Main` asks who the reader is
+  again (`/papi/me`, once as a workspace is first missed: an answer about
+  other workspaces by name leaves it missed), and with the answer it goes
+  from the switcher and the bar, with no reload. Only `/papi/me` is asked
+  for this, never the news again.
 - The switcher's dot, on a phone, is lit only for news in a workspace with
   no button: a button says its own.
 - Room: the name shortens first (an ellipsis); under 360px with two

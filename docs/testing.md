@@ -474,12 +474,23 @@ the plain name; the owner, with one workspace opened on the device, has
 the switcher and no button; the second opened from the bar's own list,
 the first has a button with its count ("Switch to <name>, 3 new"); one
 tap lands on its threads and the one left is the button; a reload keeps
-it; nothing runs past the screen at 390 or 320. Then, with a third
+it; nothing runs past the screen at 390 or 320. Last of all in the smoke
+(every page come to asks about the reader's other workspaces, and an
+account has twenty such asks a minute: done earlier, these hops left the
+steps about news after them a 429 and a minute's wait), with a third
 workspace of a long name, at 390 and at 768: the first button is at the
 x it had with one button; six taps on the same coordinates go between the
 last two workspaces, there and back, the button never moving; 8px between
 the buttons and before search, each count inside its button; and a double
 tap is one switch.
+
+Its step "only that workspace was asked about" counts a page's asks from
+when the page is quiet. A page asks about all its workspaces a second
+after it is come to; if its socket begins to listen only after that ask
+has gone (a busy machine), it rightly asks about them all once more
+(`News.step`, `Nudged []`: what came between was not heard). The step
+waits for that second ask before it counts, and on failure says every
+`/papi/me` and `/papi/me/news` ask of the page with its time.
 
 `test-team` (the fourth) is a workspace's people against the real
 server: the owner (1280) makes an invite link in Settings; a signed-out
