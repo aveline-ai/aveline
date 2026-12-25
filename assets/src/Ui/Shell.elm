@@ -1,4 +1,4 @@
-module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame, menuId, reader, view)
+module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame, drawerFirst, menuId, narrowBelow, reader, view)
 
 {-| The chrome every page sits in. Two frames:
 
@@ -14,11 +14,16 @@ module Ui.Shell exposing (Bell(..), Config, Frame(..), Menu(..), WorkspaceFrame,
     the bell and the account (its menu: Settings, Log out, Log out
     everywhere; over them the reader, and their photo to add, change or
     remove). Each section owns everything under the bar. Under 1024px
-    (a phone, and a narrow window: decision 17) a slim bar (the menu
-    button, the workspace's name, the bell) whose menu button opens the
-    drawer (`Ui.Drawer`): the switcher, the sections, Settings, the account;
-    focus kept inside it, Escape or a tap beside it closes it, choosing a
-    section closes it.
+    (a phone, and a narrow window: decision 17) a slim bar: the menu
+    button, the switcher itself (the tile, the name, the chevron; its
+    menu under it), up to two other workspaces the reader has opened on
+    this device, each a button that switches in one tap (its tile and
+    what is unread there; `Recents`), search and the bell. The menu
+    button opens the drawer (`Ui.Drawer`): the sections, Settings, the
+    account; focus kept inside it, Escape or a tap beside it closes it,
+    choosing a section closes it. A reader in one workspace has no
+    switcher in the bar (the plain name) and none of those buttons; the
+    drawer then holds the switcher, for New workspace and All workspaces.
 
 Which of the two a workspace draws is the shell's reading of the window's
 width (`narrow`, under 1024px: where a section is one pane at a time, so
@@ -75,6 +80,14 @@ width, whether the phone's drawer is open.
 type alias WorkspaceFrame msg =
     { place : Place
     , places : List Place
+
+    -- The other workspaces the reader opened on this device, newest
+    -- first, two at most (`Recents.buttons`): the phone's bar has a
+    -- button for each
+    , recent : List Place
+
+    -- A button was tapped a moment ago: none takes a tap (`Recents.Hold`)
+    , hopHeld : Bool
 
     -- What another workspace has to read, by slug (`News.unread`), and
     -- whether any has
@@ -230,14 +243,28 @@ narrow config frame content =
                 [ type_ "button"
                 , id "nav-open"
                 , class "av-bar-btn"
-                , attribute "aria-label" (elsewhereWords "Menu" frame)
+                , attribute "aria-label" "Menu"
                 , attribute "aria-controls" "drawer"
                 , attribute "aria-expanded" (boolWord frame.drawer)
                 , onClick (frame.onDrawer True)
                 ]
-                [ burger, Menu.dot frame.elsewhere ]
-            , Logo.view Logo.Small frame.place
-            , Html.span [ class "av-slim-name", id "slim-name" ] [ Html.text frame.place.name ]
+                [ burger ]
+            , Html.div [ class "av-slim-where", classList [ ( "is-one", alone frame ), ( "is-two", List.length frame.recent > 1 ) ] ]
+                (if alone frame then
+                    [ Logo.tile Logo.Small frame.place
+                    , Html.span [ class "av-slim-name", id "slim-name" ] [ Html.text frame.place.name ]
+                    ]
+
+                 else
+                    [ switcher config (beside frame) "av-menu-left"
+
+                    -- The first (the workspace last come from) is drawn
+                    -- nearest search, the second before it (the row is
+                    -- reversed), so the first is in one place whether there
+                    -- are one or two and whatever the name's length.
+                    , Html.div [ class "av-hops", classList [ ( "is-held", frame.hopHeld ) ] ] (List.map (jump frame) frame.recent)
+                    ]
+                )
 
             -- The Search Desk, one tap away (the top bar's Search tab on a
             -- wide screen).
@@ -263,10 +290,15 @@ narrow config frame content =
                     , onPick = frame.onPick
                     , settingsActive = frame.settingsActive
                     , onSettings = frame.onSettings
-                    , switcher = switcher config frame "av-drawer-menu"
+                    , switcher =
+                        if alone frame then
+                            switcher config frame "av-drawer-menu"
+
+                        else
+                            Html.text ""
                     , account = accountButton config frame "av-drawer-menu is-up"
                     }
-                , Focus.trap (frame.onTrap "workspace-button")
+                , Focus.trap (frame.onTrap (drawerFirst frame))
                 ]
 
           else
@@ -278,6 +310,61 @@ narrow config frame content =
             Html.text ""
         , scrim config
         , Html.main_ [ id "page", class "av-page is-chat" ] content
+        ]
+
+
+{-| Whether the reader is in this workspace alone: then there is nothing
+to switch to, and the phone's bar says the name plainly.
+-}
+alone : WorkspaceFrame msg -> Bool
+alone frame =
+    List.length frame.places < 2
+
+
+{-| The drawer's first control, where focus goes as it opens: the
+switcher when the drawer holds it (a reader in one workspace), else its
+first section.
+-}
+drawerFirst : { a | places : List Place, entries : List Sections.Entry } -> String
+drawerFirst frame =
+    case ( List.length frame.places < 2, frame.entries ) of
+        ( False, first :: _ ) ->
+            "nav-" ++ first.key
+
+        _ ->
+            "workspace-button"
+
+
+{-| The frame as the phone's switcher sees it: its dot is for the
+workspaces that have no button of their own beside it, since each button
+says its own.
+-}
+beside : WorkspaceFrame msg -> WorkspaceFrame msg
+beside frame =
+    { frame
+        | elsewhere =
+            frame.places
+                |> List.any (\p -> p.slug /= frame.place.slug && not (List.any (\r -> r.slug == p.slug) frame.recent) && frame.unread p.slug > 0)
+    }
+
+
+{-| One other workspace, a tap away: its tile, and what its own bell says
+if that is anything. A link, so it lands where the switcher's row does.
+-}
+jump : WorkspaceFrame msg -> Place -> Html msg
+jump frame place =
+    let
+        unread =
+            frame.unread place.slug
+    in
+    Html.a
+        [ href ("/w/" ++ place.slug)
+        , class "av-hop"
+        , attribute "data-slug" place.slug
+        , attribute "aria-label" (Count.words ("Switch to " ++ place.name) unread)
+        ]
+        [ Logo.tile Logo.Medium place
+        , Count.badge [ class "av-hop-count" ] unread
         ]
 
 
@@ -297,7 +384,7 @@ switcher config frame menuClass =
             , attribute "aria-label" (elsewhereWords ("Workspace: " ++ frame.place.name) frame)
             , onClick (config.onToggle Workspaces)
             ]
-            [ Logo.view Logo.Small frame.place
+            [ Logo.tile Logo.Small frame.place
             , Html.span [ id "workspace-current", class "av-switch-name" ] [ Html.text frame.place.name ]
             , Html.span [ class "av-switch-chev" ] [ chevron ]
             , Menu.dot frame.elsewhere
@@ -360,7 +447,7 @@ placeRow frame place =
               else
                 Html.text ""
             ]
-        , Logo.view Logo.Small place
+        , Logo.tile Logo.Small place
         , Html.span [ class "av-menu-grow av-menu-name" ] [ Html.text place.name ]
         , Html.span [ class "av-menu-count" ] [ Count.badge [] unread ]
         ]

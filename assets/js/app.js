@@ -15,6 +15,8 @@ const meta = (name) => document.querySelector(`meta[name='${name}']`)?.getAttrib
 
 const zoneNow = () => ({ zone: zoneHere(), at: Date.now() });
 
+const openedKey = (key) => typeof key === "string" && /^av-opened-[A-Za-z0-9-]{1,64}$/.test(key);
+
 const app = Elm.Main.init({
   flags: {
     csrf: meta("csrf-token") || "",
@@ -47,6 +49,17 @@ const app = Elm.Main.init({
     hidden: document.visibilityState === "hidden",
     // The time zone this browser is in, and when it was asked.
     ...zoneNow(),
+    // The workspaces opened on this device, by the person who opened
+    // them (`Recents`): Elm reads the list of whoever is signed in.
+    opened: (() => {
+      try {
+        return Object.keys(localStorage)
+          .filter(openedKey)
+          .map((key) => ({ key, value: String(localStorage.getItem(key) || "").slice(0, 4000) }));
+      } catch (_) {
+        return [];
+      }
+    })(),
   },
 });
 
@@ -55,13 +68,23 @@ const app = Elm.Main.init({
 installPhoto(app);
 
 // Logged out (`Device.forget`): what the browser kept for the person
-// outside the session (their recent searches) goes, so the next person
+// outside the session (their recent searches, the workspaces they
+// opened here) goes, so the next person
 // to sign in here does not see it.
 app.ports.deviceForget?.subscribe(() => {
   try {
     Object.keys(localStorage)
-      .filter((k) => k.startsWith("av-searches-"))
+      .filter((k) => k.startsWith("av-searches-") || k.startsWith("av-opened-"))
       .forEach((k) => localStorage.removeItem(k));
+  } catch (_) {}
+});
+
+// The workspaces a person opened on this device (`Device.keep`): one
+// short list a person, under their own key.
+app.ports.deviceKeep?.subscribe(({ key, value }) => {
+  if (!openedKey(key) || typeof value !== "string" || value.length > 4000) return;
+  try {
+    localStorage.setItem(key, value);
   } catch (_) {}
 });
 

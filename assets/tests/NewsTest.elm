@@ -172,7 +172,17 @@ counts nudges now names =
 suite : Test
 suite =
     describe "News"
-        [ describe "when it is asked for"
+        [ describe "a workspace left elsewhere"
+            [ test "an answer about them all that leaves one out: it is missing" <|
+                \_ -> News.missing [] [ "acme", "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal [ "quay" ]
+            , test "an answer about some says nothing of the others" <|
+                \_ -> News.missing [ "oskol" ] [ "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal []
+            , test "one asked about by name and left out is missing" <|
+                \_ -> News.missing [ "oskol", "quay" ] [ "oskol" ] [ "acme", "oskol", "quay" ] |> Expect.equal [ "quay" ]
+            , test "all named: none missing" <|
+                \_ -> News.missing [] [ "acme", "oskol" ] [ "acme", "oskol" ] |> Expect.equal []
+            ]
+        , describe "when it is asked for"
             [ test "a moment after a workspace is come to, not at once" <|
                 \_ -> ( effect [ At (at (Just "here")) ] |> waits, effect [ At (at (Just "here")), Due 1 ] |> asks ) |> Expect.equal ( Just 1000, True )
             , test "never outside a workspace, signed out, or with no other to switch to" <|

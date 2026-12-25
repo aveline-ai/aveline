@@ -56,6 +56,10 @@ type alias Config =
     , pageBase : String
     , topicPrefix : String
     , slug : String
+
+    -- The workspace's id and name, for its tile where it has no logo
+    , workspaceId : String
+    , workspaceName : String
     , origin : String
     , reader : Reader
 
@@ -144,6 +148,8 @@ defaults =
     , pageBase = "/workspace"
     , topicPrefix = "w:test"
     , slug = "demo"
+    , workspaceId = ""
+    , workspaceName = ""
     , origin = "http://localhost"
     , reader = { name = "", role = Member }
     , readerId = ""

@@ -468,6 +468,19 @@ list's door.
 this machine, so a connection may reach it. `bin/smokes-for` picks it when
 `lib/aveline/{docs,queries,skills}`, `lib/aveline_web/` or `assets/` change.
 
+`test-team` (the fourth) also walks the phone's bar at 390 (docs/client.md,
+"The phone's bar: the other workspaces"): a person in one workspace has
+the plain name; the owner, with one workspace opened on the device, has
+the switcher and no button; the second opened from the bar's own list,
+the first has a button with its count ("Switch to <name>, 3 new"); one
+tap lands on its threads and the one left is the button; a reload keeps
+it; nothing runs past the screen at 390 or 320. Then, with a third
+workspace of a long name, at 390 and at 768: the first button is at the
+x it had with one button; six taps on the same coordinates go between the
+last two workspaces, there and back, the button never moving; 8px between
+the buttons and before search, each count inside its button; and a double
+tap is one switch.
+
 `test-team` (the fourth) is a workspace's people against the real
 server: the owner (1280) makes an invite link in Settings; a signed-out
 browser (390) opens it, signs up there by the six-digit code (the start

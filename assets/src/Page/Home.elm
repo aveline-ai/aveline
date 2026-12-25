@@ -151,7 +151,7 @@ card : Model -> Place -> Html Msg
 card model place =
     Html.li [ class "av-place-item", classList [ ( "is-default", place.default ) ], attribute "data-slug" place.slug ]
         [ Html.a [ href ("/w/" ++ place.slug), class "av-place", attribute "data-slug" place.slug ]
-            [ Logo.view Logo.Medium place
+            [ Logo.tile Logo.Medium place
             , Html.span [ class "av-place-words" ]
                 [ Html.span [ class "av-place-name" ] [ Html.text place.name ]
                 , Html.span [ class "av-place-meta" ] [ Html.text ("/w/" ++ place.slug ++ " · " ++ Session.roleLabel place.role) ]

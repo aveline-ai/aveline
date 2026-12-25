@@ -229,7 +229,7 @@ update msg model =
             ( { model | revoke = RevokeFailed (Api.errorMessage e) }, Cmd.none, NoOut )
 
 
-view : { owner : Bool, slug : String, username : String, now : Int, zone : Time.Zone } -> Model -> List (Html Msg)
+view : { owner : Bool, slug : String, id : String, name : String, username : String, now : Int, zone : Time.Zone } -> Model -> List (Html Msg)
 view who model =
     [ Html.div [ class "av-settings", id "av-settings" ]
         (Html.h2 [ class "av-settings-h" ] [ Html.text "Settings" ]
@@ -245,11 +245,11 @@ view who model =
     ]
 
 
-panelView : { owner : Bool, slug : String, username : String, now : Int, zone : Time.Zone } -> Model -> Panel -> List (Html Msg)
+panelView : { owner : Bool, slug : String, id : String, name : String, username : String, now : Int, zone : Time.Zone } -> Model -> Panel -> List (Html Msg)
 panelView who model panel =
     case panel of
         Workspace ->
-            Logo.view { now = who.now, slug = who.slug } model.logo |> List.map (Html.map LogoMsg)
+            Logo.view { now = who.now, slug = who.slug, id = who.id, name = who.name } model.logo |> List.map (Html.map LogoMsg)
 
         Agents ->
             (Html.h4 [ class "av-agent-sub" ] [ Html.text "The deployer" ]

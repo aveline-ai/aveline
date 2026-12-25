@@ -72,9 +72,10 @@ async function box(page, selector) {
 }
 
 // Inside a workspace the switcher and the account are the top bar's; on a
-// phone they are in the drawer behind the slim bar's menu button.
+// phone the switcher is in the slim bar, or, for a reader in one
+// workspace, in the drawer behind the menu button.
 async function workspaceMenu(page) {
-  if (await page.locator("#nav-open").isVisible()) {
+  if (!(await page.locator("#workspace-button").isVisible()) && (await page.locator("#nav-open").isVisible())) {
     await page.click("#nav-open");
     await page.waitForSelector(".av-shell.is-drawer #workspace-button");
   }

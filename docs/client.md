@@ -160,25 +160,89 @@ before where the bell is with the longest account name).
 
 Under 1024px (a phone, and any narrower window: the owner uses a desktop
 and a phone, and a width between them gets the phone's bar, not a third
-design) a slim bar (the menu button `#nav-open`, the workspace's name,
-the bell; the menu button has the dot of "News in another workspace"), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
-`role="dialog"`): the switcher, the sections, Settings, the account. Focus
-moves to the switcher, is kept inside (an edge on either side sends it
+design) a slim bar (the menu button `#nav-open`, where the reader is and
+the other workspaces ("The phone's bar: the other workspaces", below),
+search, the bell), and the menu button opens the drawer (`Ui.Drawer`, `#drawer`,
+`role="dialog"`): the sections, Settings, the account (and the switcher,
+for a reader in one workspace only). Focus
+moves to its first control (`Ui.Shell.drawerFirst`), is kept inside (an edge on either side sends it
 round), and goes back to the menu button when Escape or a tap beside it
 closes it; choosing a section, or any move, closes it (`Ui.Chrome`, pure:
 a message in, the state and one effect out). Which of the two frames is
 drawn is Elm's reading of the window's width (the `width` flag and
 `onResize`), so every control is drawn once, under one id.
 
+### The phone's bar: the other workspaces (`Recents`)
+
+The owner: "I need to be able to switch workspaces without clicking the
+menu on mobile", and of the picked mock, "maybe with 2 other logos though
+ready to be quick opened ... and maybe just dont show anything if they've
+only opened 1 space ever". So, under 1024px:
+
+- A reader in two or more workspaces has the real switcher in the bar
+  (`#workspace-button`, `#workspace-menu`: the one switcher, the desktop's
+  keys and names, 44px high; its menu opens under the bar and keeps within
+  the screen), and the drawer holds none. A reader in one workspace has
+  the plain name with no caret (`#slim-name`), and the drawer keeps the
+  switcher, which is where New workspace and All workspaces are for them.
+- Beside it, up to two buttons (`a.av-hop[data-slug]`, 44px), each
+  another workspace's tile with its unread count (the bell's badge, the
+  same number its row in the menu has, from `News`: no socket of its own).
+  One tap goes to that workspace's threads, as a row of the menu does; the
+  bar's tiles changing places is the confirmation. Its name is "Switch to
+  oskol, 3 new" ("Switch to oskol" with none; `Ui.Count.words`, the row's
+  word).
+- The buttons are held to the right, beside search (`.av-hops`), and the
+  first (the workspace last come from) is the one nearest search, the
+  second to its left. So the first is at one x whatever the length of the
+  name on screen, with one button or two, before and after a tap: the same
+  spot under the thumb goes between the last two workspaces, there and
+  back. (On the right because that end of the bar does not move: the name
+  on the left is as long as it is, and a second button, when there is
+  one, takes the room toward it.) In the page they are in order, most
+  recent first, which is the order a screen reader and Tab meet them.
+- A double tap is one switch: for 400 ms after a tap the buttons take none
+  (`Recents.Hold`: `Main` does not follow such a link while held, and
+  `.av-hops.is-held` lets no tap through), or the second tap would land on
+  the button now under the thumb and go straight back.
+- A workspace earns a button once this person has opened it on this
+  device. `Recents` is the rule, pure: the kept list is `[{id, at}]` (the
+  workspace's id, when it was last opened), newest first, at most twelve
+  (a workspace opened now is stamped at least one past the newest kept, so
+  a clock once ahead does not pin old ones in front);
+  `Recents.buttons` drops the one on screen and any the session no longer
+  lists (left, or gone), and takes two. Opened only one ever: no button.
+- `Main` notes the workspace each time the one on screen changes
+  (`syncOpened`), and keeps the list in the browser under
+  `av-opened-<the person's id>` (`Device.keep`; read back as the `opened`
+  flag at the next load; removed at log-out with the rest, `Device.forget`).
+  Two tabs: the last to write wins.
+- A workspace left (or the reader removed from it) elsewhere: when `News`
+  next answers without it (`News.missing`), `Main` asks who the reader is
+  again (`/papi/me`), and with the answer it goes from the switcher and
+  the bar, with no reload.
+- The switcher's dot, on a phone, is lit only for news in a workspace with
+  no button: a button says its own.
+- Room: the name shortens first (an ellipsis); under 360px with two
+  buttons it goes, leaving the tile and the caret. Search and the bell
+  never shrink. From 360px there are 8px between the buttons and before
+  search (2px and 4px under it); a count is drawn inside its button's box.
+
+The top bar (1024px and up) has no such buttons: its switcher is the
+rail's width, and the menu is one click.
+
 ## A workspace's tile (`Ui.Logo`) and the default workspace
 
 Wherever a workspace is shown it has a small square tile: the switcher
 (20px, beside the name) and each row of its menu, the phone's slim bar
-and the drawer's switcher, home's cards (32px), the settings' panel
+and its buttons for the other workspaces (32px), home's cards (32px), the settings' panel
 (64px). The tile is the workspace's logo when its place carries one
 (`Session.Place.logo`, a version: the image is read at
 `/papi/workspaces/<slug>/logo/<version>`, `Session.logoUrl`), else
-Aveline's mark (`/favicon.svg`), which is also what an image that fails
+(`Ui.Logo.tile`) the first letter of its name on one of the six people's
+colours, chosen by the workspace's id (`Ui.Person.hue`, `Ui.Person.initial`; its own class, `is-tint-N`: only `Ui.Person` marks a person),
+so two workspaces without a logo are told apart (the settings' panel
+too, which says the letter stands in). Aveline's mark (`/favicon.svg`) is what an image that fails
 to load becomes (`data-fallback`, a capture-phase `error` listener in
 `app.js`). The box is one fixed square per size with the mark's rounding
 and `object-fit: cover`, so nothing moves while an image loads or when
@@ -208,7 +272,8 @@ right (`Ui.Count`: one look, one cap, "9+"; a screen reader hears "oskol,
 screen, whose bell says it. Closed, the switcher has a dot while any other
 workspace has something, with no number (`Workspace.Menu.dot`; its
 button's name ends "news in another workspace"). On a phone the switcher
-is in the drawer, so the menu button that opens it has the dot too.
+is in the bar and has the same dot, lit only for workspaces that have no
+button of their own there ("The phone's bar: the other workspaces").
 Nothing moves as they come and go: the dot is drawn over the button, and
 every row keeps the badge's room.
 
@@ -265,7 +330,9 @@ sizes: 18 in the thread list, 20 in the `@` picker and a doc's history
 (`Actor.writerSeen`), 24 in the chat and the bar, 32 in Team's list, 34 in
 the bell (whose note it is, the entry's `by`), 40 in the account menu, 96
 on a member's page, and as wide as their card. A rounded square holds their photo, else the first letter of their
-name now on one of six colours, picked by the account's id alone
+name now (`Person.initial`: the first character whole, so an emoji of
+several code points, a flag or a joined family, is one and never half;
+in capitals unless the capital is longer, as "ß" is) on one of six colours, picked by the account's id alone
 (`Person.hue`): the same in every workspace, whoever joins or leaves,
 whatever they are called. An agent keeps its round amber mark, so no
 picture passes for one. The box is hidden from a screen reader: the name
@@ -1849,7 +1916,8 @@ sent again.
 | `workspaceNews : (List String -> msg) -> Sub msg` | the workspaces to look again at (none: all; it began to listen) | `News.Live` |
 | `workspaceFind : { root, words, message, n, row } -> Cmd msg` | mark a search's words in a pane (`root`: its element's id) and bring a message (else the first mark) into view, once for each `n`: an asking repeated before that was done goes on waiting | `Workspace.Page` (the Search Desk, and a thread or a doc opened from it) |
 | `workspaceDesk : String -> Cmd msg` | the Search Desk's pane: `pageup`, `pagedown`, `halfup`, `halfdown` scroll it; `hold` keeps what is on its screen where it is, in the frame older messages are drawn above | `Workspace.Page` (the Search Desk) |
-| `deviceForget : () -> Cmd msg` | logged out: what the browser kept for the person outside the session (`av-searches-*`) is removed | `Device` (`Main`) |
+| `deviceForget : () -> Cmd msg` | logged out: what the browser kept for the person outside the session (`av-searches-*`, `av-opened-*`) is removed | `Device` (`Main`) |
+| `deviceKeep : { key : String, value : String } -> Cmd msg` | the workspaces this person has opened on this device, kept under `av-opened-<id>` (the only keys it writes) | `Device` (`Main`) |
 | `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 
 `app.js` installs them: `installPhoto(app)`, and `installWorkspace(app, csrf, { Socket })`, with

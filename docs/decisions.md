@@ -117,7 +117,9 @@ says where the work has since moved on from what a decision describes.
     Under 768px (*under 1024px since decision 17*) the bar is slim (menu
     button, workspace name, bell) and
     the menu button opens a drawer listing the sections, Settings and the
-    account. Sections stay data-driven in the one `Workspace.Sections`
+    account. (*Since: the slim bar holds the switcher itself and a button
+    for each of up to two other workspaces opened on the device;
+    docs/client.md, "The phone's bar: the other workspaces".*) Sections stay data-driven in the one `Workspace.Sections`
     list. Aveline v1's look (dense, quiet, dark) is the reference for
     feel only, not layout.
 15. **Dark only, and Chat is home** (the owner: "just do dark mode only

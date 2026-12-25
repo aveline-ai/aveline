@@ -369,15 +369,23 @@ async function main() {
     // ---- The workspace's logo: an owner uploads it in Settings; the
     // switcher shows it, the member's open page too (live), and the member
     // has no control; a stranger's fetch of it is the unknown answer;
-    // Remove brings Aveline's mark back.
+    // Remove brings the workspace's letter back.
+    const letter = async (page, box) => {
+      const tile = page.locator(`${box} .av-logo.is-letter`).first();
+      await tile.waitFor();
+      return (await tile.innerText()).trim();
+    };
+    const initial = ws.name.trim().slice(0, 1).toUpperCase();
     const tileSrc = (page, box) => page.getAttribute(`${box} .av-logo img`, "src");
     const drawn = (page, box) => page.evaluate((sel) => { const i = document.querySelector(`${sel} .av-logo img`); return !!i && i.complete && i.naturalWidth > 0; }, box);
     await member.page.goto(`${base}/w/${ws.slug}`);
     await member.page.waitForSelector("#av-inbox");
-    check((await tileSrc(member.page, ".av-slim")) === "/favicon.svg", "with no logo the phone's bar shows Aveline's mark");
+    check((await letter(member.page, ".av-slim")) === initial && (await member.page.locator(".av-slim .av-logo img").count()) === 0, `with no logo the phone's bar shows the workspace's letter on its colour (${initial})`);
+    // The phone's bar for a person in one workspace: the plain name, no caret, no button.
+    check((await member.page.locator(".av-slim .av-hop, .av-slim #workspace-button, .av-slim .av-switch-chev").count()) === 0 && (await member.page.textContent("#slim-name")) === ws.name, "a person in one workspace has the plain name: no caret and no button");
     await owner.page.goto(`${base}/w/${ws.slug}/settings`);
     await owner.page.waitForSelector("#logo-upload:not([disabled])");
-    check((await tileSrc(owner.page, "#workspace-button")) === "/favicon.svg", "and so does the owner's switcher");
+    check((await letter(owner.page, "#workspace-button")) === initial, "and so does the owner's switcher");
     check((await owner.page.locator("#logo-remove").count()) === 0, "with no logo there is nothing to remove");
     const [chooser] = await Promise.all([owner.page.waitForEvent("filechooser"), owner.page.click("#logo-upload")]);
     await chooser.setFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(onePixelPng, "base64") });
@@ -413,11 +421,11 @@ async function main() {
     check(members.status() === 200 && members.headers()["content-type"] === "image/png" && members.headers()["x-content-type-options"] === "nosniff", "a member's fetch is the image, as a PNG, never sniffed");
     await stranger.ctx.close();
     await owner.page.click("#logo-remove");
-    await until("the mark to come back", async () => (await tileSrc(owner.page, "#workspace-button")) === "/favicon.svg" && (await owner.page.locator("#logo-remove").count()) === 0);
-    check(/removed by/.test(await owner.page.textContent("#logo-facts")), "Remove brings Aveline's mark back, and says who removed it");
+    await until("the letter to come back", async () => (await owner.page.locator("#workspace-button .av-logo.is-letter").count()) === 1 && (await owner.page.locator("#logo-remove").count()) === 0);
+    check(/removed by/.test(await owner.page.textContent("#logo-facts")), "Remove brings the workspace's letter back, and says who removed it");
     await member.page.goto(`${base}/w/${ws.slug}`);
     await member.page.waitForSelector("#av-inbox");
-    check((await tileSrc(member.page, ".av-slim")) === "/favicon.svg", "for the member too");
+    check((await letter(member.page, ".av-slim")) === initial, "for the member too");
     const gone = await owner.page.request.get(`${base}${logoPath}`);
     check(gone.status() === unknown.status && (await gone.text()) === unknown.body, "the removed logo's address names nothing, even for the owner");
 
@@ -487,7 +495,9 @@ async function main() {
     check(owner.page.url() === `${base}/w/${ws.slug}`, "a fresh load of / opens the default workspace");
     await owner.page.click("#workspace-button");
     await owner.page.waitForSelector("#workspace-menu");
-    check((await owner.page.innerText(`#workspace-menu [data-slug="${ws.slug}"]`)).trim() === ws.name, "the switcher's menu says the workspace's name: no default, no role");
+    // (Its tile, a letter when there is no logo, is drawn and not said.)
+    const rowSays = await owner.page.locator(`#workspace-menu [data-slug="${ws.slug}"]`).evaluate((row) => [...row.children].filter((e) => !e.classList.contains("av-logo")).map((e) => e.textContent).join("").trim());
+    check(rowSays === ws.name, "the switcher's menu says the workspace's name: no default, no role");
     await owner.page.click("#workspace-all");
     await owner.page.waitForSelector("#home-workspaces");
     check(owner.page.url() === `${base}/` && (await owner.page.locator("#home-new").isVisible()), "going home inside the app still shows the list, and New workspace");
@@ -551,20 +561,120 @@ async function main() {
     check((await boxes(owner.page, parts)) === bare, "and nothing moved as they came");
     await shoot(owner.page, "14-owner-news-elsewhere");
 
-    // The phone: the menu button's dot, the same badge in the drawer.
+    // The phone: the switcher is in the bar, with its dot (or the other
+    // workspace's own button and count, once it was opened here); the
+    // same badge in its menu, which keeps within the screen.
     await owner.page.setViewportSize({ width: 390, height: 844 });
-    await dot(owner.page, "#nav-open").waitFor();
     await owner.page.keyboard.press("Escape");
-    await owner.page.click("#nav-open");
-    await owner.page.waitForSelector("#drawer");
-    if (!(await owner.page.locator("#workspace-menu").isVisible())) await owner.page.click("#workspace-button");
+    await owner.page.waitForSelector(".av-slim #workspace-button");
+    await until("the news in the phone's bar", async () => (await dot(owner.page, ".av-slim #workspace-button").count()) === 1 || (await owner.page.locator(`.av-slim .av-hop[data-slug="${ws.slug}"] .av-count`).count()) === 1);
+    check((await owner.page.locator("#nav-open .av-menu-dot").count()) === 0 && (await owner.page.getAttribute("#nav-open", "aria-label")) === "Menu", "a phone: the menu button has no dot of its own");
+    await owner.page.waitForSelector("#workspace-menu", { state: "detached" });
+    await owner.page.click("#workspace-button");
     await badge(owner.page, ws.slug).waitFor();
-    check((await badge(owner.page, ws.slug).innerText()) === "3", "a phone: the dot on the menu button, the badge in the drawer");
+    check((await badge(owner.page, ws.slug).innerText()) === "3", "a phone: the switcher in the bar, the badge in its menu");
     const right = async (selector) => owner.page.locator(selector).evaluate((e) => e.getBoundingClientRect().right);
-    const [count, menu, drawer] = [await right(`#workspace-menu [data-slug="${ws.slug}"] .av-count`), await right("#workspace-menu"), await right("#drawer")];
-    check(count < menu && menu < drawer, `and the menu keeps inside the drawer, a long name cut before its badge (${count} < ${menu} < ${drawer})`);
+    const [count, menu] = [await right(`#workspace-menu [data-slug="${ws.slug}"] .av-count`), await right("#workspace-menu")];
+    check(count < menu && menu <= 390 - 8, `and the menu keeps inside the screen, a long name cut before its badge (${count} < ${menu} <= 382)`);
     await shoot(owner.page, "15-owner-news-elsewhere-390");
     await owner.page.keyboard.press("Escape");
+
+    // ---- The phone's bar: the other workspaces opened on this device,
+    // one tap away (docs/client.md, "The phone's bar: the other
+    // workspaces"). Nothing kept yet: one workspace opened is no button.
+    const hop = (page, slug) => page.locator(`.av-slim .av-hop[data-slug="${slug}"]`);
+    const kept = () => owner.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-opened-")).map((k) => JSON.parse(localStorage.getItem(k)).length));
+    await owner.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-opened-")).forEach((k) => localStorage.removeItem(k)));
+    await owner.page.goto(`${base}/w/${ws.slug}`);
+    await owner.page.waitForSelector("#av-inbox");
+    await until("the workspace to be kept as opened", async () => (await kept()).join() === "1");
+    check((await owner.page.locator(".av-slim .av-hop").count()) === 0 && (await owner.page.locator(".av-slim #workspace-button .av-switch-chev").count()) === 1, "390: one workspace opened on this device: the switcher with its caret in the bar, and no button beside it");
+    // The second, by the bar's own list: now the first has a button.
+    await owner.page.click(".av-slim #workspace-button");
+    await owner.page.waitForSelector("#workspace-menu");
+    check((await owner.page.getAttribute("#workspace-button", "aria-expanded")) === "true" && (await owner.page.locator("#drawer").count()) === 0, "the name opens the list under the bar, with no drawer");
+    await owner.page.click(`#workspace-menu [data-slug="${second.slug}"]`);
+    await owner.page.waitForURL(new RegExp(`/w/${second.slug}$`));
+    await hop(owner.page, ws.slug).waitFor();
+    await until("its count", async () => (await hop(owner.page, ws.slug).locator(".av-count").count()) === 1);
+    const first = await hop(owner.page, ws.slug).evaluate((e) => ({ w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute("aria-label"), count: e.querySelector(".av-count").textContent, tag: e.tagName }));
+    check(first.w >= 44 && first.h >= 44 && first.name === `Switch to ${ws.name}, 3 new` && first.count === "3" && first.tag === "A", `the other workspace has a button in the bar: 44px, its count, "${first.name}"`);
+    check((await owner.page.locator(".av-slim .av-hop").count()) === 1 && (await dot(owner.page, ".av-slim #workspace-button").count()) === 0, "one button, and the switcher's dot is not lit: the button says it");
+    const barFits = () => owner.page.evaluate(() => {
+      const right = (sel) => document.querySelector(sel).getBoundingClientRect().right;
+      return document.documentElement.scrollWidth <= window.innerWidth && right(".av-slim .av-bell") <= window.innerWidth && right(".av-slim-where") <= document.querySelector("#slim-search").getBoundingClientRect().left;
+    });
+    check(await barFits(), "search and the bell keep their places, and nothing runs past the screen");
+    await shoot(owner.page, "15a-owner-390-other-workspace");
+    // One tap: the first workspace's threads; the second is the button now.
+    await hop(owner.page, ws.slug).click();
+    await owner.page.waitForURL(new RegExp(`/w/${ws.slug}$`));
+    await owner.page.waitForSelector("#av-inbox");
+    await hop(owner.page, second.slug).waitFor();
+    check((await owner.page.textContent("#workspace-current")) === ws.name && (await hop(owner.page, ws.slug).count()) === 0 && (await hop(owner.page, second.slug).getAttribute("aria-label")) === `Switch to ${second.name}`, "a tap lands on that workspace's threads; the bar names it, and the one left is the button, with nothing unread");
+    await owner.page.reload();
+    await owner.page.waitForSelector("#av-inbox");
+    await hop(owner.page, second.slug).waitFor();
+    check((await kept()).join() === "2", "kept on the device: a reload has the button still");
+    for (const width of [320, 390]) {
+      await owner.page.setViewportSize({ width, height: 700 });
+      check(await barFits(), `${width}: the bar holds`);
+    }
+
+    // One spot under the thumb goes there and back: the first button (the
+    // workspace last come from) is in one place whatever the length of the
+    // name beside it, and with one button or two. A long name and a short
+    // one, the same coordinates six times, at 390 and at 768.
+    const long = (await papi(owner, "POST", "/papi/workspaces", { name: `Northern Lighthouse Field Operations ${id}`, slug: `northern-${id}` })).json.workspace;
+    const firstSlot = () => owner.page.locator(".av-slim .av-hops .av-hop").first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), slug: e.dataset.slug }; });
+    const settled = async (slug) => {
+      await until(`the hop to land on ${slug} (at ${owner.page.url()})`, async () => new URL(owner.page.url()).pathname === `/w/${slug}`);
+      // lint-ok: the buttons take no tap for 400 ms after one; the next tap must come after it
+      await owner.page.waitForTimeout(500);
+      await owner.page.waitForSelector(".av-slim .av-hops:not(.is-held) .av-hop");
+    };
+    for (const width of [390, 768]) {
+      await owner.page.setViewportSize({ width, height: 700 });
+      await owner.page.goto(`${base}/w/${ws.slug}`);
+      await owner.page.waitForSelector(".av-slim .av-hop");
+      const oneButton = await firstSlot();
+      await owner.page.goto(`${base}/w/${long.slug}`);
+      await owner.page.waitForSelector(".av-slim .av-hop + .av-hop");
+      const spot = await firstSlot();
+      check(spot.slug === ws.slug && spot.x === oneButton.x, `${width}: the first button is where it was with one button, now there are two and the name is long (x ${oneButton.x}, ${spot.x})`);
+      const went = [];
+      const places = [];
+      for (let tap = 0; tap < 6; tap++) {
+        const expected = tap % 2 === 0 ? ws.slug : long.slug;
+        await owner.page.mouse.click(spot.x, spot.y);
+        await settled(expected);
+        went.push(new URL(owner.page.url()).pathname.split("/")[2]);
+        places.push((await firstSlot()).x);
+      }
+      check(went.join() === [ws.slug, long.slug, ws.slug, long.slug, ws.slug, long.slug].join(), `${width}: six taps on one spot go between the last two workspaces, there and back`);
+      check(places.every((x) => x === spot.x), `${width}: and the button never moved (${places.join()})`);
+      check(await barFits(), `${width}: the bar holds with two buttons and a long name`);
+      const targets = await owner.page.evaluate(() => {
+        const box = (e) => e.getBoundingClientRect();
+        const hops = [...document.querySelectorAll(".av-slim .av-hop")].map(box).sort((a, b) => a.left - b.left);
+        const badge = [...document.querySelectorAll(".av-slim .av-hop .av-count")].every((c) => box(c).right <= box(c.closest(".av-hop")).right && box(c).top >= box(c.closest(".av-hop")).top);
+        return { between: hops[1].left - hops[0].right, search: box(document.querySelector("#slim-search")).left - hops[1].right, badge };
+      });
+      check(targets.between >= 8 && targets.search >= 8 && targets.badge, `${width}: 8px between the buttons and before search, each count inside its button (${targets.between}, ${targets.search})`);
+    }
+    // A double tap is one switch: the second tap, on the button now under
+    // the same spot, is not taken.
+    const twice = await firstSlot();
+    const from = new URL(owner.page.url()).pathname.split("/")[2];
+    await owner.page.mouse.click(twice.x, twice.y);
+    await owner.page.mouse.click(twice.x, twice.y, { delay: 20 });
+    await settled(twice.slug);
+    // lint-ok: the held time must pass before saying no second switch came
+    await owner.page.waitForTimeout(600);
+    check(new URL(owner.page.url()).pathname.split("/")[2] === twice.slug && twice.slug !== from, "a double tap on a button is one switch, not there and back");
+    await owner.page.mouse.click(twice.x, twice.y);
+    await settled(from);
+    check(true, "and a tap after that goes back");
     await owner.page.setViewportSize({ width: 1280, height: 800 });
     await owner.page.goto(`${base}/w/${second.slug}`);
     await dot(owner.page, "#workspace-button").waitFor();
@@ -682,13 +792,18 @@ async function main() {
     await member.page.keyboard.press("Escape");
     const removed = await papi(owner, "DELETE", `/papi/workspaces/${ws.slug}/members/${memberId}`);
     check(removed.status === 200, "the owner removes them, their page of the other still open");
+    // The answer about their workspaces no longer names it: who they are
+    // is asked again, and it goes from the switcher, with no reload.
     await dot(member.page, "#workspace-button").waitFor({ state: "detached", timeout: 15000 });
-    await member.page.click("#workspace-button");
-    await member.page.waitForSelector("#workspace-menu");
-    check((await badge(member.page, ws.slug).count()) === 0, "the dot goes by itself, and the badge");
-    await member.page.click(`#workspace-menu [data-slug="${ws.slug}"]`);
-    await member.page.waitForSelector("#home-notice");
-    check(/no longer a member/.test(await member.page.textContent("#home-notice")), "its row, pressed, leads home with one line");
+    await until("the workspace to go from the switcher", async () => {
+      await member.page.keyboard.press("Escape");
+      if (!(await member.page.locator("#workspace-button").isVisible()) && (await member.page.locator("#nav-open").isVisible())) await member.page.click("#nav-open");
+      await member.page.click("#workspace-button");
+      await member.page.waitForSelector("#workspace-menu");
+      return (await member.page.locator(`#workspace-menu [data-slug="${ws.slug}"]`).count()) === 0;
+    });
+    check((await member.page.locator(".av-hop").count()) === 0, "the dot goes by itself, and the workspace from the switcher (and the bar's buttons)");
+    await member.page.keyboard.press("Escape");
 
     for (const [w, name] of [[owner, "owner"], [member, "member"]]) {
       check(w.errors.length === 0, `no page errors for the ${name} (${w.errors.join("; ")})`);

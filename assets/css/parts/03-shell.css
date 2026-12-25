@@ -155,6 +155,44 @@
   box-sizing: border-box; height: var(--slim-h); padding: 0 4px; background: var(--surface-page-top); border-bottom: 1px solid var(--border);
 }
 .av-slim-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); font-weight: var(--weight-medium); color: var(--fg-strong); }
+/* The phone's bar says where the reader is and takes them elsewhere:
+   the switcher itself (44px high; its menu under the bar, within the
+   screen), then a button for each of up to two other workspaces opened
+   on this device. The buttons are held to the right, beside search, and
+   drawn from there (the row is reversed): the first, the workspace last
+   come from, is in one place whatever the name's length and whether there
+   are one or two, so one spot under the thumb goes there and back. The
+   name gives way first (an ellipsis); with two buttons on the narrowest
+   screens it goes, leaving the tile and the chevron. Search and the bell
+   keep their places. For a moment after a tap the buttons take none
+   (is-held): a double tap is one switch. */
+.av-slim-where { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 2px; }
+.av-slim > .av-bar-btn, .av-slim > .av-bell { flex: none; }
+.av-slim-where.is-one { gap: 0; }
+.av-slim .av-switch { position: static; flex: 0 1 auto; min-width: 0; }
+.av-slim .av-switch-btn { width: 100%; height: 44px; padding: 0 8px 0 6px; }
+.av-slim .av-switch-name { max-width: none; font-size: var(--fs-lg); color: var(--fg-strong); }
+.av-slim .av-switch-btn .av-menu-dot { top: 9px; left: 21px; }
+.av-slim .av-menu-left { left: 8px; top: calc(100% + 4px); max-width: calc(100vw - 16px); }
+.av-slim .av-menu-row { min-height: 44px; }
+.av-hop {
+  position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--round-md);
+  text-decoration: none; -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) { .av-hop:hover { background: var(--surface-hover); } }
+.av-hop:active { background: var(--surface-press); }
+.av-hop:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.av-hop .av-logo { box-shadow: 0 0 0 1px var(--border-strong); }
+.av-hops { flex: none; margin-left: auto; display: flex; flex-direction: row-reverse; gap: 2px; }
+.av-hops:empty { display: none; }
+.av-hops.is-held { pointer-events: none; }
+@media (min-width: 360px) {
+  .av-hops { gap: 8px; margin-right: 4px; }
+}
+.av-hop-count { position: absolute; top: 0; right: 0; box-shadow: 0 0 0 2px var(--surface-page-top); pointer-events: none; }
+@media (max-width: 359px) {
+  .av-slim-where.is-two .av-switch-name { display: none; }
+}
 .av-drawer {
   position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--z-sheet); box-sizing: border-box; width: min(280px, 85vw); padding: 8px;
   overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
