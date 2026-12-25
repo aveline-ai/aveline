@@ -21,6 +21,12 @@ defmodule Aveline.Skills.Refusal do
           | Rules.too_many_files()
           | {:invalid, :sync, {:too_big, pos_integer()} | :too_dense}
           | :deployer_only
+          | {:invalid, :search, :too_long | :not_text | :nul | :unreadable}
+          | {:search_limited, pos_integer()}
+          | :search_slow
+          | :search_busy
+          | {:invalid, :section, :format | :no_headings | {:none, [String.t()]}}
+          | {:invalid, :search_thread, :format}
 
   @doc "The envelope's error for a reason."
   @spec render(t()) :: Json.error()
@@ -28,6 +34,23 @@ defmodule Aveline.Skills.Refusal do
   def render(:not_a_request), do: Refusal.render(:not_a_request)
   def render({:rate_limited, _} = reason), do: Refusal.render(reason)
   def render(:deployer_only), do: Aveline.Chat.Refusal.render(:deployer_only)
+
+  # A search of the skills is refused as a search of the docs is, in the
+  # docs' own words (one sentence for one refusal).
+  def render({:invalid, :search, _} = reason), do: Aveline.Docs.Refusal.render(reason)
+  def render({:search_limited, _} = reason), do: Aveline.Docs.Refusal.render(reason)
+  def render(:search_slow), do: Aveline.Docs.Refusal.render(:search_slow)
+  def render(:search_busy), do: Aveline.Docs.Refusal.render(:search_busy)
+
+  def render({:invalid, :section, :format}), do: Aveline.Docs.Refusal.render({:invalid, :section, :format})
+  def render({:invalid, :section, :no_headings}), do: Refusal.invalid("This skill has no headings: read it whole.")
+
+  def render({:invalid, :section, {:none, headings}}),
+    do:
+      Refusal.invalid(
+        "No one section of this skill is headed that. Its headings: " <>
+          (headings |> Enum.uniq() |> Enum.take(40) |> Enum.join("; "))
+      )
 
   def render({:invalid, :sync, {:too_big, bytes}}),
     do: {:invalid, "sync_too_big", "A sync is #{megabytes(bytes)} MB at most: send fewer changed skills at once."}

@@ -3,10 +3,11 @@ module Workspace.SearchAddress exposing (address, link)
 {-| Where an agent's search opens: the Search Desk's address for it
 (docs/client.md, "An agent's searches"):
 
-    <base>/search?q=<words>&in=<threads|docs>&agent_search=<id>
+    <base>/search?q=<words>&in=<threads|docs|skills>&agent_search=<id>
 
 `q` the words (percent-encoded), `in` where the Desk looks (a search of
-the docs' questions looks in the docs), `agent_search` the search's id:
+the docs' questions looks in the docs, one of the skills in the
+skills), `agent_search` the search's id:
 the Desk reads `GET agent-searches/<id>` for its banner (who searched,
 when, in which thread, how many it found then).
 
@@ -24,11 +25,15 @@ address base s =
         ++ "?q="
         ++ Url.percentEncode s.q
         ++ "&in="
-        ++ (if s.place == "threads" then
-                "threads"
+        ++ (case s.place of
+                "threads" ->
+                    "threads"
 
-            else
-                "docs"
+                "skills" ->
+                    "skills"
+
+                _ ->
+                    "docs"
            )
         ++ "&agent_search="
         ++ String.fromInt s.id

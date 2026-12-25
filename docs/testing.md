@@ -49,6 +49,17 @@ what ships). `bin/check --browser` is `--all` and then the browser smokes
   chat's pure rules (ported from the Workshop's rules tests).
 - `test/aveline_web/chat/sequence_test.exs`: the whole loop in one
   workspace through the doors.
+- `test/aveline_web/agent_skills_search_test.exs`: an agent's search of
+  the skills and its read of one (docs/api.md, "Skills"): the answer's
+  shape and note, a builder's key as the deployer's, the Desk's order
+  under Skills word for word, the hint, another workspace's skills
+  never found, the minute's limit counted apart from the docs', the
+  door without `q` still the deployer's; one skill whole and by
+  section, the headings listed when one is not there; with
+  `thread_id`, the line (`in: "skills"`), a builder in a thread it
+  only reads (`recorded: false`), a thread that is not there. The
+  quality cases 44 and 45 (`search_quality_test.exs`) hold its order
+  to the Desk's.
 - `test/aveline/skills_rules_test.exs`, `skills_frontmatter_test.exs`,
   `skills_refusal_test.exs`, `skills_migration_test.exs`,
   `test/aveline_web/skills_test.exs` and

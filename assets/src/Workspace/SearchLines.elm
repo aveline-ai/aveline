@@ -162,6 +162,9 @@ where_ place =
         "questions" ->
             "questions"
 
+        "skills" ->
+            "skills"
+
         _ ->
             "docs"
 

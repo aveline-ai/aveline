@@ -292,10 +292,13 @@ defmodule AvelineWeb.Router do
     post "/doc-views/:doc", DocsController, :update_view, private: %{agent_kinds: :both}
     post "/doc-views/:doc/delete", DocsController, :delete_view, private: %{agent_kinds: :both}
 
-    # Skills (docs/api.md, "Skills"): the deployer alone reads what the
-    # instance holds and syncs it. A sync's body is read no further than a
-    # sync's own length, with an upload slot held (`chat_files: :skills`).
-    get "/skills", SkillsController, :held, private: %{agent_kinds: :deployer}
+    # Skills (docs/api.md, "Skills"): both kinds search them (`?q=`) and
+    # read one; the deployer alone reads what the instance holds (no
+    # `q`: the handler refuses a builder) and syncs it. A sync's body is
+    # read no further than a sync's own length, with an upload slot held
+    # (`chat_files: :skills`).
+    get "/skills", SkillsController, :held, private: %{agent_kinds: :both}
+    get "/skills/:skill", SkillsController, :read, private: %{agent_kinds: :both}
     post "/skills/sync", SkillsController, :sync, private: %{chat_files: :skills, agent_kinds: :deployer}
 
     # Connections (names to use) and saved queries: both kinds.

@@ -59,6 +59,10 @@ defmodule Aveline.SearchLinesRulesTest do
     assert Rules.found(:docs, %{"matched" => "any", "count" => 90, "docs" => [1, 2, 3]}) == 3
     assert Rules.found(:questions, %{"matched" => "all", "questions" => []}) == 0
     assert Rules.found(:questions, %{"matched" => "all"}) == 0
+    assert Rules.found(:skills, %{"matched" => "all", "skills" => [1, 2]}) == 2
+    assert Rules.found(:skills, %{"matched" => "any", "skills" => []}) == 0
+    # The deployer's read of what the instance holds (no `q`) is no search.
+    assert Rules.found(:skills, %{"skills" => [1, 2], "caps" => %{}}) == nil
 
     assert Rules.found(:threads, %{"threads" => [1], "more" => nil}) == nil
     assert Rules.found(:docs, %{"docs" => [1]}) == nil

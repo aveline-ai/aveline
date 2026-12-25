@@ -69,6 +69,9 @@ defmodule Aveline.SkillsRefusalTest do
       {{:invalid, {:skill, "pdf"}, {:path, :skill_md}},
        invalid("pdf: SKILL.md is the skill itself: files lists the others.")},
       {{:invalid, :manifests, {:too_many, 5_000}}, invalid("A workspace's skills list 5,000 files at most in all.")},
+      {{:invalid, :section, :no_headings}, invalid("This skill has no headings: read it whole.")},
+      {{:invalid, :section, {:none, ["The check", "The tap"]}},
+       invalid("No one section of this skill is headed that. Its headings: The check; The tap")},
       {{:conflict, {:stale, ["a", "b-2"]}},
        {409,
         ~s({"ok":false,"error":{"code":"skills_stale","message":"The instance does not hold these skills ) <>

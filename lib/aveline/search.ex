@@ -205,38 +205,47 @@ defmodule Aveline.Search do
            ),
          {:ok, skills} <-
            if(skills?,
-             do:
-               scope
-               |> Aveline.Skills.Search.run(q, prefix: asked.prefix, limit: asked.offset + Rules.results())
-               |> People.searched()
-               |> case do
-                 {:ok, s} ->
-                   # A skill found by every word holds them in one place.
-                   side = fn s ->
-                     found =
-                       s.results
-                       |> named_in_order(q, asked.prefix)
-                       # In the any-word answer, one that holds them all in its
-                       # text stands above what holds some of them. Not one
-                       # that is there for its name: a name that holds one word
-                       # adds nothing to a text that holds them all, and the
-                       # thread titled for three of the words comes first.
-                       |> Enum.map(&Map.put(&1, :whole, &1.every and (s.matched == "all" or not &1.titled)))
-
-                     %{matched: s.matched, count: s.count, found: found}
-                   end
-
-                   # `strong`: one of them holds every word in its name and what
-                   # it is for; when none does, `loose` is the any-word answer
-                   # (`Rules.merge/6`).
-                   {:ok, s |> side.() |> Map.merge(%{strong: s.strong, loose: s[:loose] && side.(s.loose)})}
-
-                 error ->
-                   error
-               end,
+             do: scope |> skills_side(q, asked.prefix, asked.offset + Rules.results()) |> People.searched(),
              else: {:ok, none}
            ) do
       {:ok, {docs, threads, skills}}
+    end
+  end
+
+  @doc """
+  The skills' side of a search, as `Rules.merge/6` takes it: `{:ok,
+  %{matched, count, found, strong, loose}}`, or what a bounded search
+  answers when it cannot. People's search of everything and an agent's
+  search of the skills (`Aveline.Skills.search_json/3`) rank by the one
+  rule.
+  """
+  @spec skills_side(Scope.t(), String.t(), boolean(), pos_integer()) ::
+          {:ok, map()} | {:error, :busy | :slow | :unreadable}
+  def skills_side(%Scope{} = scope, q, prefix, limit) do
+    case Aveline.Skills.Search.run(scope, q, prefix: prefix, limit: limit) do
+      {:ok, s} ->
+        # A skill found by every word holds them in one place.
+        side = fn s ->
+          found =
+            s.results
+            |> named_in_order(q, prefix)
+            # In the any-word answer, one that holds them all in its
+            # text stands above what holds some of them. Not one
+            # that is there for its name: a name that holds one word
+            # adds nothing to a text that holds them all, and the
+            # thread titled for three of the words comes first.
+            |> Enum.map(&Map.put(&1, :whole, &1.every and (s.matched == "all" or not &1.titled)))
+
+          %{matched: s.matched, count: s.count, found: found}
+        end
+
+        # `strong`: one of them holds every word in its name and what
+        # it is for; when none does, `loose` is the any-word answer
+        # (`Rules.merge/6`).
+        {:ok, s |> side.() |> Map.merge(%{strong: s.strong, loose: s[:loose] && side.(s.loose)})}
+
+      error ->
+        error
     end
   end
 

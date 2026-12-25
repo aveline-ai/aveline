@@ -194,6 +194,9 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
     {"POST", "/doc-views/:view/delete", :both, %{}},
     # The skills: read first (the sync after it names none, which removes them).
     {"GET", "/skills", :deployer, nil},
+    # Searched and read by both kinds (the same door with `q`, and one skill).
+    {"GET", "/skills?q=skill", :both, nil},
+    {"GET", "/skills/:skill", :both, nil},
     {"POST", "/skills/sync", :deployer, %{"commit" => String.duplicate("c", 40), "skills" => []}},
     {"GET", "/connections", :both, nil},
     {"GET", "/queries", :both, nil},
@@ -575,7 +578,7 @@ defmodule AvelineWeb.Chat.DoorMatrixTest do
 
     # A's agents name B's thread: not there, and nothing is written.
     for key <- [ctx.a.key, ctx.a.builder],
-        door <- ["/threads?q=image", "/docs?q=plan", "/doc-questions?q=plan"] do
+        door <- ["/threads?q=image", "/docs?q=plan", "/doc-questions?q=plan", "/skills?q=plan"] do
       assert agent_get(ctx.a.ws, key, door <> "&thread_id=#{b.ids.thread}").status == 404, door
     end
 

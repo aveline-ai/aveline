@@ -9,8 +9,8 @@ defmodule Aveline.Chat.SearchLines.Rules do
   alias Aveline.Chat.Rules, as: ChatRules
   alias Aveline.Docs.SearchRules
 
-  @typedoc "Which door searched: the threads, the docs, or the docs' questions."
-  @type place :: :threads | :docs | :questions
+  @typedoc "Which door searched: the threads, the docs, the docs' questions, or the skills."
+  @type place :: :threads | :docs | :questions | :skills
 
   @keep 100
   @max_points 200

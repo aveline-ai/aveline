@@ -1110,7 +1110,8 @@ words; a paste over 200 characters is cut there and says so
 messages").
 
 **An agent's search** ("An agent's searches": a line in a thread links
-here as `<base>/search?q=<words>&in=<threads|docs>&agent_search=<id>`).
+here as `<base>/search?q=<words>&in=<threads|docs|skills>&agent_search=<id>`;
+a search of the skills opens the Desk on Skills).
 The banner (`#av-desk-banner`) never trusts the address: the Desk reads
 `GET agent-searches/<id>` and says whose search it was, when, in which
 thread, "It found N. You see M as of now", with a way back to that
@@ -1589,7 +1590,9 @@ button ("Archive without a summary") takes a row of its own.
 An agent that searches for a thread (docs/api.md, "An agent's searches
 in a thread") leaves a quiet centred line where it happened, between the
 messages, as a doc's change does (`Page.rowsWith`): "The deployer
-searched docs for “zoom” · 1 found". It is an event, not a message: no
+searched docs for “zoom” · 1 found" (the place is `threads`, `docs`,
+`questions` or `skills`: "searched skills for “archive” · 2 found").
+It is an event, not a message: no
 bubble, no author's head, nothing unread. The owner on the picked mock:
 "quiet, simple, not in the way, but easy to introspect if you want to
 see".

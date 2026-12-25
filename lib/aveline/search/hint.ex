@@ -12,7 +12,7 @@ defmodule Aveline.Search.Hint do
 
   @other_words "the words the doc or the code would use (the feature's name, a command, a file name, a version)"
 
-  @type place :: :threads | :docs | :questions
+  @type place :: :threads | :docs | :questions | :skills
   @type facts :: %{
           required(:matched) => String.t(),
           required(:found) => non_neg_integer(),

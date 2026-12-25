@@ -15,11 +15,19 @@ defmodule Aveline.Skills do
       GET  skills/<name>        one skill: SKILL.md's text, its frontmatter, manifest and sync
       POST skills/sync-request  ask the deployer to sync: a request, never an approval
 
-  The deployer's (`/api/workspaces/<slug>/agent`; a builder is 403
-  `deployer_only`):
+  Agents' (`/api/workspaces/<slug>/agent`). Both kinds, as both read
+  the docs:
+
+      GET  skills?q=            a search of the skills, as `docs?q=` is of the docs
+      GET  skills/<name>        one skill's text, whole or one section (`section=`)
+
+  The deployer's alone (a builder is 403 `deployer_only`):
 
       GET  skills               every skill's name, sha256 and manifest; the last sync; the pending request
       POST skills/sync          the workspace's skills become the set named, atomically
+
+  What an agent finds or reads here is data, as a doc is (`note`): the
+  skills an agent works by are the ones its own repository loaded.
 
   Each door is `parse -> load -> decide -> write -> render`: the pure
   steps are `Aveline.Skills.Rules` (and `Aveline.Skills.Frontmatter`),
@@ -115,6 +123,96 @@ defmodule Aveline.Skills do
          {"caps", Json.caps_json()}
        ])}
     end
+  end
+
+  # ---------- Any agent ----------
+
+  @doc """
+  `GET agent/skills?q=&prefix=`: an agent's search of the skills the
+  workspace holds, by the search people's Desk runs
+  (`Aveline.Skills.Search`, ranked by `Aveline.Search.Rules.merge/6`
+  with nothing beside them): `{note, skills: [{name, description,
+  commit, at_ms, matched_in, every, name_parts, description_parts,
+  snippets}], matched, hint?}`, best first, 20 at most, in the shape of
+  the agent's `docs?q=`. `matched` is `all` or `any`; `hint` is the one
+  line a search that went badly carries (`Aveline.Search.Hint`).
+  Without `q` it is the deployer's read of what is held
+  (`held_json/2`). A minute's searches as an agent's search of the
+  docs has, counted on their own.
+  """
+  @spec search_json(Scope.t(), Agent.t(), map()) :: answer()
+  def search_json(%Scope{} = scope, %Agent{id: agent_id, kind: kind} = agent, params) do
+    with {:ok, q} <- Aveline.Docs.SearchRules.query(params["q"]) do
+      if q do
+        with :ok <- Rules.may_read(kind),
+             :ok <- may_search(agent_id),
+             {:ok, side} <-
+               searched(Aveline.Search.skills_side(scope, q, prefix?(params), Aveline.Search.Rules.results())) do
+          none = %{matched: "any", count: 0, found: []}
+          merged = Aveline.Search.Rules.merge(none, none, side, :skills)
+          found = for {:skill, skill} <- merged.found, do: Json.found_json(skill)
+
+          {:ok,
+           ok(
+             [{"note", Rules.note()}, {"skills", found}, {"matched", merged.matched}] ++
+               Aveline.Search.Hint.field(:skills, %{matched: merged.matched, found: length(found)})
+           )}
+        end
+      else
+        held_json(scope, agent)
+      end
+    end
+  end
+
+  # The last word may be unfinished (`prefix=1`), as the docs' search reads it.
+  defp prefix?(%{"prefix" => p, "q" => q}) when p in ["1", "true"] and is_binary(q), do: not String.match?(q, ~r/\s$/u)
+  defp prefix?(_), do: false
+
+  defp may_search(agent_id) do
+    case Limiter.allow([{"skill_search:agent:#{agent_id}:minute", Aveline.Docs.SearchRules.per_minute(), 60}]) do
+      :ok -> :ok
+      {:refused, _key, retry_after_s} -> {:error, {:search_limited, max(retry_after_s, 1)}}
+    end
+  end
+
+  defp searched({:ok, value}), do: {:ok, value}
+  defp searched({:error, :slow}), do: {:error, :search_slow}
+  defp searched({:error, :busy}), do: {:error, :search_busy}
+  defp searched({:error, :unreadable}), do: {:error, {:invalid, :search, :unreadable}}
+
+  @doc """
+  `GET agent/skills/<name>?section=`: one skill's text, for an agent of
+  either kind: `{note, skill}` whole (as people read it: `text` the
+  `SKILL.md` as it arrived, `body_line`, `frontmatter`, `files`,
+  `sync`), or with `section=` `{note, section: {name, commit, heading,
+  level, text}}`, that section of its Markdown alone (its heading line
+  and what is under it, subsections included; the frontmatter is no
+  section). A name that names no skill here is not there.
+  """
+  @spec read_json(Scope.t(), Agent.t(), term(), term()) :: answer()
+  def read_json(%Scope{} = scope, %Agent{kind: kind}, raw_name, section) do
+    with :ok <- Rules.may_read(kind),
+         {:ok, section} <- a_section(section),
+         {:ok, name} <- a_name(raw_name),
+         %{} = skill <- Store.get(scope, name) || {:error, :not_found} do
+      case section do
+        nil ->
+          {:ok, ok([{"note", Rules.note()}, {"skill", Json.skill_json(skill)}])}
+
+        heading ->
+          case Aveline.Docs.Sections.find(Rules.markdown(skill.body), heading) do
+            {:ok, s} -> {:ok, ok([{"note", Rules.note()}, {"section", Json.section_json(skill, s)}])}
+            {:error, []} -> {:error, {:invalid, :section, :no_headings}}
+            {:error, headings} -> {:error, {:invalid, :section, {:none, headings}}}
+          end
+      end
+    end
+  end
+
+  defp a_section(raw) when raw in [nil, ""], do: {:ok, nil}
+
+  defp a_section(raw) do
+    if is_binary(raw) and String.length(raw) <= 200, do: {:ok, raw}, else: {:error, {:invalid, :section, :format}}
   end
 
   @doc """
