@@ -840,6 +840,55 @@ async function main() {
     await owner.page.mouse.click(twice.x, twice.y);
     await settled(from);
     check(true, "and a tap after that goes back");
+
+    // Going back and forth for a while: twenty-five hops within a minute,
+    // by somebody new (the owner's asks of the last minute are the steps
+    // above, and an account has twenty). A hop does not ask what the other
+    // workspaces have: the answer held is kept while it cools, and all are
+    // asked about when its pause is over. So none is refused; and
+    // something new in the other workspace still shows on its button,
+    // while hopping and after.
+    const hopper = await contextFor(browser, 390);
+    await hopper.page.goto(`${base}/dev/login-as/${encodeURIComponent(`hopper-${id}@example.com`)}?to=/`);
+    await hopper.page.waitForSelector("#home");
+    await csrfOf(hopper);
+    const hopHome = (await papi(hopper, "POST", "/papi/workspaces", { name: `Hop ${id}`, slug: `hop-${id}` })).json.workspace;
+    const pass = (await papi(owner, "POST", `/papi/workspaces/${ws.slug}/invites`, {})).json;
+    check((await papi(hopper, "POST", `/papi/invites/${pass.token}/accept`, {})).status === 200, "somebody new, in a workspace of their own and the owner's");
+    const newsOf = [];
+    hopper.ctx.on("response", (r) => isNews(r.request()) && newsOf.push(r.status()));
+    await hopper.page.goto(`${base}/w/${hopHome.slug}`);
+    await hopper.page.waitForSelector("#av-inbox");
+    await hopper.page.goto(`${base}/w/${ws.slug}`);
+    await hopper.page.waitForSelector(`.av-slim .av-hops .av-hop[data-slug="${hopHome.slug}"]`);
+    const thumb = await hopper.page.locator(".av-slim .av-hops .av-hop").first().evaluate((e) => ({ x: Math.round(e.getBoundingClientRect().left + 22), y: Math.round(e.getBoundingClientRect().top + 22) }));
+    const unreadOn = async () => Number(((await hop(hopper.page, ws.slug).getAttribute("aria-label")) || "").match(/, (\d+) new$/)?.[1] || 0);
+    const shows = async (what) => {
+      const before = await unreadOn();
+      const since = Date.now();
+      await deployer("POST", "/messages", { title: what, text: "Something new." });
+      await until(`${what}: the count on the button to grow`, async () => (await unreadOn()) > before);
+      return Date.now() - since;
+    };
+    const hopsBegan = Date.now();
+    let during = 0;
+    for (let tap = 0; tap < 25; tap++) {
+      const to = tap % 2 === 0 ? hopHome.slug : ws.slug;
+      await hopper.page.mouse.click(thumb.x, thumb.y);
+      await until(`hop ${tap + 1} to land on ${to}`, async () => new URL(hopper.page.url()).pathname === `/w/${to}`);
+      // lint-ok: the buttons take no tap for 400 ms after one; the next tap must come after it
+      await hopper.page.waitForTimeout(500);
+      await hopper.page.waitForSelector(".av-slim .av-hops:not(.is-held) .av-hop");
+      if (tap === 12) during = await shows("While hopping");
+    }
+    const hopsTook = Date.now() - hopsBegan;
+    check(hopsTook < 60000, `twenty-five hops in a minute (${Math.round(hopsTook / 1000)} s)`);
+    check(!newsOf.includes(429) && newsOf.length <= 8, `and no ask about the other workspaces was refused: ${newsOf.length} asked, not one a hop (${newsOf.join(" ")})`);
+    check(during < 8000, `something new in the other workspace shows on its button while hopping (${during} ms)`);
+    const afterwards = await shows("After hopping");
+    check(afterwards < 8000 && !newsOf.includes(429), `and after (${afterwards} ms; ${newsOf.length} asked in all)`);
+    check(hopper.errors.length === 0, `no page errors for the one hopping (${hopper.errors.join("; ")})`);
+    await hopper.ctx.close();
     await owner.page.setViewportSize({ width: 1280, height: 800 });
 
     for (const [w, name] of [[owner, "owner"], [member, "member"]]) {

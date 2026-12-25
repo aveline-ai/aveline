@@ -484,6 +484,12 @@ last two workspaces, there and back, the button never moving; 8px between
 the buttons and before search, each count inside its button; and a double
 tap is one switch.
 
+Its last step is somebody new going back and forth: twenty-five hops
+between two workspaces on one spot, within a minute; no ask about the
+other workspaces is refused (a handful are made, not one a hop), and a
+message in the other workspace shows on its button within seconds, while
+hopping and after.
+
 Its step "only that workspace was asked about" counts a page's asks from
 when the page is quiet. A page asks about all its workspaces a second
 after it is come to; if its socket begins to listen only after that ask

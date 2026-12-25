@@ -1,4 +1,4 @@
-module News exposing (Effect(..), Event(..), News, Where, elsewhere, missed, missing, settle, start, step, unread, wait)
+module News exposing (Effect(..), Event(..), News, Where, elsewhere, gap, limitedFor, missed, missing, reasked, settle, soon, start, step, unread, wait)
 
 {-| What there is to read in the reader's other workspaces: the switcher's
 badges and its dot (docs/client.md, "News in another workspace"). Pure:
@@ -48,6 +48,10 @@ type alias News =
     , asking : Maybe (List String)
     , timer : Int
     , next : Next
+
+    -- Whether the timer of that number is running: asked for (`Wait`) and
+    -- not yet come due.
+    , ticking : Bool
     , failed : Int
     , named : Int
     , quick : Int
@@ -84,6 +88,9 @@ type Event
       -- named): Nothing for one that could not be counted. Nothing at all:
       -- the ask failed.
     | Answered Int (Maybe (List ( String, Maybe Int )))
+      -- An ask's number: refused, as the account has asked too often in
+      -- the minute.
+    | Limited Int
 
 
 {-| `Ask`: an ask's number and the workspaces it names (none: all);
@@ -109,6 +116,7 @@ start { hidden } =
     , asking = Nothing
     , timer = 0
     , next = Resting
+    , ticking = False
     , failed = 0
     , named = 0
     , quick = quickAsks
@@ -186,15 +194,29 @@ step event news =
 
                     moved =
                         { news | at = at, count = n, moved = n, everything = True }
-                in
-                waitFor Asking soon <|
-                    if at.who /= news.at.who then
-                        -- Somebody else: nothing of the one before, nor of
-                        -- an ask of theirs still on its way.
-                        { moved | counts = Dict.empty, left = Dict.empty, nudged = Dict.empty, since = n, failed = 0 }
 
-                    else
+                    same =
                         { moved | nudged = Dict.remove (Maybe.withDefault "" at.here) news.nudged }
+                in
+                if at.who /= news.at.who then
+                    -- Somebody else: nothing of the one before, nor of
+                    -- an ask of theirs still on its way.
+                    waitFor Asking soon { moved | counts = Dict.empty, left = Dict.empty, nudged = Dict.empty, since = n, failed = 0 }
+
+                else if news.asking == Nothing && news.next /= Resting && news.ticking then
+                    -- The same reader, gone to another of their workspaces
+                    -- (through a moment at none of them, as a page is
+                    -- changed) while the last answer is cooling, or an ask
+                    -- is already due: the timer that runs is kept, and its
+                    -- ask is for all. So one who goes back and forth asks once in a
+                    -- pause, not once a hop (an account has twenty asks a
+                    -- minute, shared by its tabs and devices); what is
+                    -- held meanwhile is the counts as they were, the bell of
+                    -- the workspace gone from (`Left`), and the nudges.
+                    ( same, NoEffect )
+
+                else
+                    waitFor Asking soon same
 
         Left slug n ->
             ( { news | counts = Dict.insert slug n news.counts, count = news.count + 1, left = Dict.insert slug (news.count + 1) news.left }, NoEffect )
@@ -247,11 +269,11 @@ step event news =
             else
                 case news.next of
                     Asking ->
-                        ask news
+                        ask { news | ticking = False }
 
                     Cooling ->
                         if pending news then
-                            ask news
+                            ask { news | ticking = False }
 
                         else
                             waitFor Resting
@@ -267,6 +289,17 @@ step event news =
 
                     Resting ->
                         ask { news | everything = True, quick = quickAsks }
+
+        Limited _ ->
+            -- Too many asks in the minute (429): not a failure of the
+            -- server's, so the wait that grows with failures does not;
+            -- after the minute it names, all are asked about, and the
+            -- ordinary pace goes on.
+            if news.asking == Nothing then
+                ( news, NoEffect )
+
+            else
+                waitFor Asking (limitedFor news.at.who) { news | asking = Nothing, everything = True }
 
         Answered at found ->
             let
@@ -390,6 +423,7 @@ ask news =
             , asking = Just names
             , everything = False
             , timer = news.timer + 1
+            , ticking = False
             , named =
                 if List.isEmpty names then
                     0
@@ -405,13 +439,36 @@ ask news =
 -}
 waitFor : Next -> Int -> News -> ( News, Effect )
 waitFor next ms news =
-    ( { news | timer = news.timer + 1, next = next }
+    ( { news | timer = news.timer + 1, next = next, ticking = wanted news }
     , if wanted news then
         Wait (news.timer + 1) ms
 
       else
         NoEffect
     )
+
+
+{-| After an ask refused as one too many in the minute: the minute the
+server says to wait ("Try again in a minute"; its window is sixty
+seconds), and the reader's spread.
+-}
+limitedFor : Maybe String -> Int
+limitedFor who =
+    60000 + spread 2500 who
+
+
+{-| What is missed once who the reader is has been asked again (`/papi/me`)
+for it: answered, the same (the answer takes what is gone from the
+reader's workspaces); failed, nothing, so that the next answer without a
+workspace finds it missing anew and asks again.
+-}
+reasked : Bool -> List String -> List String
+reasked answered before =
+    if answered then
+        before
+
+    else
+        []
 
 
 {-| The reader's workspaces an answer leaves out though it was asked about

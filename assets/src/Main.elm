@@ -464,7 +464,9 @@ updateApp msg model =
             ( model, Cmd.none )
 
         GotMe (Err _) ->
-            ( model, Cmd.none )
+            -- Not answered: a workspace missed (`NewsAnswered`) is missed
+            -- anew by the next answer without it, and this is asked again.
+            ( { model | missed = News.reasked False model.missed }, Cmd.none )
 
         ToggledMenu menu ->
             if model.menu == Just menu then
@@ -1063,7 +1065,20 @@ newsStep event model =
             Cmd.none
 
         News.Ask n slugs ->
-            Workspaces.news model.session slugs (Result.toMaybe >> NewsAnswered n slugs)
+            Workspaces.news model.session
+                slugs
+                (\answer ->
+                    case answer of
+                        Err (Api.ApiError refusal) ->
+                            if refusal.code == "rate_limited" then
+                                NewsEvent (News.Limited n)
+
+                            else
+                                NewsAnswered n slugs Nothing
+
+                        _ ->
+                            NewsAnswered n slugs (Result.toMaybe answer)
+                )
 
         News.Wait timer ms ->
             Process.sleep (toFloat ms) |> Task.perform (\_ -> NewsEvent (News.Due timer))
