@@ -4,8 +4,7 @@ module Ui.Chrome exposing (Chrome, Effect(..), Msg(..), init, update)
 phone's menu (the drawer) is open. Pure: a message in, the state and one
 effect out; `Main` runs the effect (a focus).
 
-  - Opening the drawer moves focus into it (the switcher, its first
-    control); closing it (the scrim, Escape) gives focus back to the menu
+  - Opening the drawer moves focus into it (its first control); closing it (the scrim, Escape) gives focus back to the menu
     button that opened it.
   - Choosing a section, or any move to another address, closes it.
 
@@ -28,6 +27,8 @@ type Msg
 type Effect
     = NoEffect
     | FocusOn String
+      -- The drawer's first control, whichever it is (`Ui.Shell.drawerFirst`)
+    | FocusFirst
 
 
 {-| The drawer shut.
@@ -41,7 +42,7 @@ update : Msg -> Chrome -> ( Chrome, Effect )
 update msg chrome =
     case msg of
         OpenDrawer ->
-            ( { chrome | drawer = True }, FocusOn "workspace-button" )
+            ( { chrome | drawer = True }, FocusFirst )
 
         CloseDrawer ->
             closed chrome

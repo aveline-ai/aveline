@@ -1386,7 +1386,8 @@ async function run(browser, ownerWidth, memberWidth) {
   }
 
   // Another workspace: none of the first's threads, its own topics.
-  if (await owner.page.locator("#nav-open").isVisible()) await owner.page.click("#nav-open");
+  // (On a phone a reader in one workspace has the switcher in the drawer; with more, in the bar.)
+  if (!(await owner.page.locator("#workspace-button").isVisible()) && (await owner.page.locator("#nav-open").isVisible())) await owner.page.click("#nav-open");
   await owner.page.click("#workspace-button");
   await owner.page.click(`a[data-slug='${wb.slug}']`);
   await owner.page.waitForSelector(".av-list-empty");

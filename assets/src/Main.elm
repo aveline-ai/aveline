@@ -30,6 +30,7 @@ import Browser
 import Browser.Events
 import Browser.Navigation as Nav
 import Device
+import Dict exposing (Dict)
 import Html exposing (Html)
 import Html.Attributes exposing (class, id)
 import Json.Decode as D
@@ -41,9 +42,11 @@ import Page.Login as Login
 import Page.NewWorkspace as NewWorkspace
 import Photo
 import Process
+import Recents
 import Route exposing (Route)
 import Session exposing (Session)
 import Task
+import Time
 import Ui.Chrome as Chrome exposing (Chrome)
 import Ui.Dialog as Dialog
 import Ui.Focus as Focus
@@ -68,18 +71,28 @@ type alias Flags =
     , width : Int
     , hidden : Bool
     , zone : { zone : String, at : Int }
+
+    -- What the browser kept of the workspaces opened here, by its key
+    -- (`Recents.key`: one list a person)
+    , opened : Dict String Recents.Kept
     }
 
 
 flagsDecoder : D.Decoder Flags
 flagsDecoder =
-    D.map6 Flags
+    D.map7 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "invite" (D.nullable Invite.infoDecoder), D.succeed Nothing ])
         (D.oneOf [ D.field "width" D.int, D.succeed 1280 ])
         (D.oneOf [ D.field "hidden" D.bool, D.succeed False ])
         (D.oneOf [ D.map2 (\here at -> { zone = here, at = at }) (D.field "zone" D.string) (D.field "at" D.int), D.succeed { zone = "", at = 0 } ])
+        (D.oneOf
+            [ D.field "opened" (D.list (D.map2 (\key value -> ( key, Recents.decode value )) (D.field "key" D.string) (D.field "value" D.string)))
+                |> D.map Dict.fromList
+            , D.succeed Dict.empty
+            ]
+        )
 
 
 type Page
@@ -140,6 +153,11 @@ type alias Model =
 
     -- The reader's time zone, said to the server where it differs
     , zone : Zone.Model
+
+    -- The workspaces opened on this device, by the person's key
+    -- (`Recents`), and the workspace last noted as opened
+    , opened : Dict String Recents.Kept
+    , openedHere : Maybe ( String, String )
     }
 
 
@@ -164,6 +182,8 @@ type Msg
     | ChromeMsg Chrome.Msg
     | PickedSection Section
     | Trapped String
+      -- A workspace come to, and when: the reader's key, its id, the moment
+    | Opened String String Int
     | Resized Int
       -- A workspace's page and bell, and whose each message is
     | ChatMsg Workspace.Config.From Chat.Msg
@@ -193,7 +213,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False, zone = { zone = "", at = 0 } }
+                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False, zone = { zone = "", at = 0 }, opened = Dict.empty }
 
         ( model, cmd ) =
             go flags.login
@@ -217,9 +237,11 @@ init raw url key =
                 , width = flags.width
                 , news = News.start { hidden = flags.hidden }
                 , zone = Zone.start { zone = flags.zone.zone, at = flags.zone.at, hidden = flags.hidden }
+                , opened = flags.opened
+                , openedHere = Nothing
                 }
     in
-    ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] ) |> andThen syncNews
+    ( model, Cmd.batch [ cmd, Auth.fetchMe flags.session GotMe ] ) |> andThen syncNews |> andThen syncOpened
 
 
 {-| To a route: its page, what it asks for as it opens, the old
@@ -335,7 +357,7 @@ browser's time zone is said if it is to be.
 -}
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
-    updateApp msg model |> andThen (leftNews model) |> andThen syncNews |> andThen syncZone
+    updateApp msg model |> andThen (leftNews model) |> andThen syncNews |> andThen syncZone |> andThen syncOpened
 
 
 updateApp : Msg -> Model -> ( Model, Cmd Msg )
@@ -386,6 +408,18 @@ updateApp msg model =
 
         Trapped target ->
             ( model, Focus.after target Focused )
+
+        Opened key id at ->
+            -- Only the workspaces the reader is still in are kept: one
+            -- left, or gone, drops out here.
+            let
+                kept =
+                    Dict.get key model.opened
+                        |> Maybe.withDefault []
+                        |> Recents.opened id at
+                        |> Recents.known (List.map .id (Session.workspaces model.session))
+            in
+            ( { model | opened = Dict.insert key kept model.opened }, Device.keep key (Recents.encode kept) )
 
         Resized width ->
             ( { model | width = width }, Cmd.none )
@@ -439,6 +473,7 @@ updateApp msg model =
 
         GotLogout (Ok csrf) ->
             settle { model | photoKnown = False, zone = Zone.told Nothing model.zone, session = model.session |> Session.withUser Nothing |> Session.withCsrf csrf }
+                |> Tuple.mapFirst (\m -> { m | opened = Dict.empty })
                 |> Tuple.mapSecond (\cmd -> Cmd.batch [ cmd, Device.forget, Nav.pushUrl model.key "/" ])
 
         GotLogout (Err _) ->
@@ -821,6 +856,9 @@ chrome msg model =
 
         Chrome.FocusOn target ->
             Focus.after target Focused
+
+        Chrome.FocusFirst ->
+            Focus.after (Shell.drawerFirst { places = Session.workspaces model.session, entries = Sections.visible Sections.shipped }) Focused
     )
 
 
@@ -883,6 +921,62 @@ syncBell model =
 
         ( Nothing, Nothing ) ->
             ( model, Cmd.none )
+
+
+{-| The workspace on screen is one the reader has opened on this device
+(`Recents`): as they come to it (a member, at its address), the moment is
+asked for once, and with it the list is kept (`Opened`).
+-}
+syncOpened : Model -> ( Model, Cmd Msg )
+syncOpened model =
+    let
+        here =
+            openedKey model
+    in
+    if here == model.openedHere then
+        ( model, Cmd.none )
+
+    else
+        ( { model | openedHere = here }
+        , case here of
+            Just ( key, id ) ->
+                Task.perform (Time.posixToMillis >> Opened key id) Time.now
+
+            Nothing ->
+                Cmd.none
+        )
+
+
+{-| Whose list, and which workspace: the reader's key and the id of the
+workspace at the address, when they are in it.
+-}
+openedKey : Model -> Maybe ( String, String )
+openedKey model =
+    case model.route of
+        Route.Workspace slug _ ->
+            Maybe.map2 Tuple.pair
+                (model.session.me |> Maybe.andThen .id |> Maybe.andThen Recents.key)
+                (placeOf model.session slug |> Maybe.map .id)
+
+        _ ->
+            Nothing
+
+
+{-| The other workspaces the phone's bar offers, for the reader in the
+workspace `place`.
+-}
+recentPlaces : Model -> Session.Place -> List Session.Place
+recentPlaces model place =
+    case model.session.me |> Maybe.andThen .id |> Maybe.andThen Recents.key of
+        Just key ->
+            Recents.buttons
+                { here = place.id
+                , places = Session.workspaces model.session
+                , kept = Dict.get key model.opened |> Maybe.withDefault []
+                }
+
+        Nothing ->
+            []
 
 
 {-| What there is to read elsewhere (`News`): an event in, its effect run.
@@ -1263,6 +1357,7 @@ workspaceFrame model slug at live =
             Shell.InWorkspace
                 { place = place
                 , places = Session.workspaces model.session
+                , recent = recentPlaces model place
                 , unread = News.unread model.news
                 , elsewhere = News.elsewhere model.news (List.map .slug (Session.workspaces model.session))
                 , pageBase = Route.workspaceBase slug

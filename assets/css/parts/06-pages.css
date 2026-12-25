@@ -57,7 +57,22 @@
 .av-logo.is-32 { width: 32px; height: 32px; border-radius: var(--round-md); }
 .av-logo.is-64 { width: 64px; height: 64px; border-radius: var(--round-xl); }
 .av-logo .av-logo-img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.av-slim .av-logo { margin: 0 6px 0 2px; }
+.av-slim-where.is-one .av-logo { margin: 0 6px 0 2px; }
+/* A workspace with no logo: its letter on its colour (`Ui.Logo.tile`),
+   the people's six, by the workspace's id. */
+.av-logo.is-letter {
+  display: inline-grid; place-items: center; background: var(--tile); color: var(--fg-on-person);
+  font-weight: var(--weight-semibold); line-height: 1; text-transform: uppercase; user-select: none;
+}
+.av-logo.is-letter.is-20 { font-size: 12px; }
+.av-logo.is-letter.is-32 { font-size: 17px; }
+.av-logo.is-letter.is-64 { font-size: 32px; }
+.av-logo.is-tint-0 { --tile: var(--person-0); }
+.av-logo.is-tint-1 { --tile: var(--person-1); }
+.av-logo.is-tint-2 { --tile: var(--person-2); }
+.av-logo.is-tint-3 { --tile: var(--person-3); }
+.av-logo.is-tint-4 { --tile: var(--person-4); }
+.av-logo.is-tint-5 { --tile: var(--person-5); }
 /* The settings' logo panel: the tile, then who set it and the controls;
    the line keeps its height while it loads. */
 .av-logo-panel { display: flex; align-items: center; gap: var(--space-4); min-width: 0; }
