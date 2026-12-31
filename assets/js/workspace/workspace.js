@@ -392,7 +392,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     requestAnimationFrame(() => {
       boxing = false;
       const el = pane();
-      if (el && lastAt !== false && !gliding) { pins += 1; el.scrollTop = el.scrollHeight; }
+      if (!el || lastAt === false || gliding) return;
+      // No further off its end than the box can have moved it (its cap,
+      // 160px): otherwise the reader scrolled in that same frame, and
+      // their place is theirs.
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= 170) { pins += 1; el.scrollTop = el.scrollHeight; }
+      else { lastAt = false; send({ type: "scrolled", payload: { at_bottom: false } }); }
     });
     // In the capture: the page's own handler stops the event going up.
   }, true);
