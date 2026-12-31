@@ -103,6 +103,7 @@ type Sent
     | Tray Bool
     | Go Int
     | Noted Bool
+    | NoteLeft
     | NoteDone
     | NoteCancel
     | Other
@@ -140,7 +141,7 @@ viewerWith noting g imageId tray draft =
         , jump = Go
         , mapOpen = False
         , openMap = \_ -> Other
-        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go, noting = noting, noted = Noted, noteDone = NoteDone, noteCancel = NoteCancel }
+        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go, noting = noting, noted = Noted, noteLeft = NoteLeft, noteDone = NoteDone, noteCancel = NoteCancel }
         }
         |> Query.fromHtml
 
@@ -770,8 +771,12 @@ suite =
                             Query.find [ id "av-viewer-note" ]
                     in
                     Expect.all
-                        [ \_ -> viewer 12 False some |> note |> Event.simulate Event.focus |> Event.expect (Noted True)
-                        , \_ -> viewer 12 False some |> note |> Event.simulate Event.blur |> Event.expect (Noted False)
+                        [ \_ -> viewer 12 False some |> note |> Event.simulate (Event.custom "focus" (E.object [ ( "target", E.object [ ( "avCompact", E.bool True ) ] ) ])) |> Event.expect (Noted True)
+                        , \_ -> viewer 12 False some |> note |> Event.simulate (Event.custom "focus" (E.object [ ( "target", E.object [ ( "avCompact", E.bool False ) ] ) ])) |> Event.expect (Noted False)
+
+                        -- A script that says nothing (an old one): not a phone.
+                        , \_ -> viewer 12 False some |> note |> Event.simulate Event.focus |> Event.expect (Noted False)
+                        , \_ -> viewer 12 False some |> note |> Event.simulate Event.blur |> Event.expect NoteLeft
                         , \_ -> viewer 12 False some |> Query.hasNot [ class "is-noting" ]
                         , \_ -> viewerWith True grid 12 False some |> Query.has [ id Viewer.dialogId, class "is-noting" ]
                         , \_ -> viewerWith True grid 12 False some |> Query.find [ class "av-review-noting" ] |> Query.has [ text "Bold · Home", text "Cancel", text "Done" ]
@@ -779,6 +784,17 @@ suite =
                         , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-cancel" ] |> Event.simulate Event.click |> Event.expect NoteCancel
                         , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-done" ] |> Event.simulate Event.mouseDown |> Event.expectPreventDefault
                         , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-cancel" ] |> Event.simulate Event.mouseDown |> Event.expectPreventDefault
+
+                        -- At the most a note holds, the row says so in place of the cell's name.
+                        , \_ ->
+                            viewerWith True grid 13 False (apply [ Review.Note 13 (String.repeat Review.maxNote "a") ])
+                                |> Query.find [ class "av-review-noting-on" ]
+                                |> Query.has [ class "is-full", text "500 characters: a note holds no more" ]
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ class "av-review-noting-on" ] |> Query.hasNot [ class "is-full" ]
+
+                        -- Read back: the note's words over the field, for the phone's one line.
+                        , \_ -> viewer 12 False some |> Query.find [ class "av-review-note-read" ] |> Query.has [ text "Too loud" ]
+                        , \_ -> viewer 13 False some |> Query.find [ class "av-review-note-read" ] |> Query.has [ text "" ]
 
                         -- The field is the same element written in or not: the row over it is always there.
                         , \_ -> viewer 12 False some |> Query.findAll [ class "av-review-noting" ] |> Query.count (Expect.equal 1)
@@ -791,11 +807,11 @@ suite =
                 \_ ->
                     let
                         cancelled imageId typed =
-                            Review.update (Review.cancelNote (Review.noting imageId some)) (Review.update (Review.Note imageId typed) some)
+                            Review.update (Review.cancelNote (Review.noting True imageId some)) (Review.update (Review.Note imageId typed) some)
                     in
                     Expect.all
-                        [ \_ -> Review.noting 12 some |> Expect.equal { image = 12, before = "Too loud" }
-                        , \_ -> Review.noting 13 some |> Expect.equal { image = 13, before = "" }
+                        [ \_ -> Review.noting True 12 some |> Expect.equal { image = 12, before = "Too loud", compact = True }
+                        , \_ -> Review.noting False 13 some |> Expect.equal { image = 13, before = "", compact = False }
                         , \_ -> cancelled 12 "Too loud, and too wide" |> Expect.equal some
                         , \_ -> cancelled 12 "" |> Expect.equal some
                         , \_ -> cancelled 13 "Never mind" |> Expect.equal some
@@ -805,7 +821,7 @@ suite =
                             some
                                 |> Review.update (Review.Note 12 "x")
                                 |> Review.update (Review.Pick 12)
-                                |> Review.update (Review.cancelNote (Review.noting 12 some))
+                                |> Review.update (Review.cancelNote (Review.noting True 12 some))
                                 |> Review.markOf 12
                                 |> Expect.equal { picked = True, note = "Too loud" }
                         ]
@@ -1155,17 +1171,21 @@ suite =
                         noteOf imageId model =
                             Dict.get 40 model.reviewDrafts |> Maybe.map (Review.markOf imageId >> .note)
 
-                        marked model =
-                            Page.view model |> Query.fromHtml |> Query.findAll [ id Viewer.dialogId, class "is-noting" ] |> Query.count (Expect.equal 1)
+                        marked model expected =
+                            Page.view model |> Query.fromHtml |> Query.findAll [ id Viewer.dialogId, class "is-noting" ] |> Query.count expected
                     in
                     Expect.all
                         [ \_ -> opened.reviewNoting |> Expect.equal Nothing
-                        , \_ -> writing.reviewNoting |> Expect.equal (Just { image = 12, before = "Too loud" })
-                        , \_ -> marked writing
+                        , \_ -> writing.reviewNoting |> Expect.equal (Just { image = 12, before = "Too loud", compact = True })
+                        , \_ -> marked writing (Expect.equal 1)
+
+                        -- Not on a phone: the note is being written, and the viewer is as it was.
+                        , \_ -> opened |> after [ Page.ReviewNoting False ] |> (\m -> m.reviewNoting |> Maybe.map .compact) |> Expect.equal (Just False)
+                        , \_ -> marked (opened |> after [ Page.ReviewNoting False ]) (Expect.equal 0)
 
                         -- A second focus said (a press on Done or Cancel says one) changes nothing.
-                        , \_ -> writing |> after [ Page.ReviewNoting True ] |> .reviewNoting |> Expect.equal (Just { image = 12, before = "Too loud" })
-                        , \_ -> writing |> after [ Page.ReviewNoting False ] |> (\m -> ( m.reviewNoting, noteOf 12 m )) |> Expect.equal ( Nothing, Just "Too loud, and wide" )
+                        , \_ -> writing |> after [ Page.ReviewNoting False ] |> .reviewNoting |> Expect.equal (Just { image = 12, before = "Too loud", compact = True })
+                        , \_ -> writing |> after [ Page.ReviewNoteLeft ] |> (\m -> ( m.reviewNoting, noteOf 12 m )) |> Expect.equal ( Nothing, Just "Too loud, and wide" )
                         , \_ -> writing |> after [ Page.ReviewNoteDone ] |> noteOf 12 |> Expect.equal (Just "Too loud, and wide")
                         , \_ -> writing |> after [ Page.ReviewNoteCancel ] |> noteOf 12 |> Expect.equal (Just "Too loud")
 

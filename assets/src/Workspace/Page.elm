@@ -419,9 +419,9 @@ type alias Model =
     , reviewIds : Dict.Dict Int String
     , reviewTray : Bool
 
-    -- The note of the viewer's cell has the focus: the cell, and what
-    -- its note said before (`Review.Noting`). On a phone the dock is
-    -- then the note alone and the image is fitted over it.
+    -- The note of the viewer's cell has the focus: the cell, what its
+    -- note said before, and whether this is a phone (`Review.Noting`),
+    -- where the dock is then the note alone under the image.
     , reviewNoting : Maybe Review.Noting
 
     -- An archived thread's summary and questions being rewritten in its head
@@ -1341,6 +1341,7 @@ type
     | ReviewMsg Int Review.Msg
     | ReviewTray Bool
     | ReviewNoting Bool
+    | ReviewNoteLeft
     | ReviewNoteDone
     | ReviewNoteCancel
     | ReviewGo Int
@@ -2648,7 +2649,7 @@ updatePage msg model =
                                 model.reviewNoting
 
                             else
-                                Just (Review.noting imageId (reviewDraft gridId model))
+                                Just (Review.noting was.compact imageId (reviewDraft gridId model))
 
                         _ ->
                             model.reviewNoting
@@ -2686,10 +2687,10 @@ updatePage msg model =
             , NoOut
             )
 
-        ReviewNoting True ->
+        ReviewNoting compact ->
             ( case ( model.reviewNoting, viewerCell model ) of
                 ( Nothing, Just ( g, imageId ) ) ->
-                    { model | reviewNoting = Just (Review.noting imageId (reviewDraft g.messageId model)) }
+                    { model | reviewNoting = Just (Review.noting compact imageId (reviewDraft g.messageId model)) }
 
                 _ ->
                     model
@@ -2697,7 +2698,7 @@ updatePage msg model =
             , NoOut
             )
 
-        ReviewNoting False ->
+        ReviewNoteLeft ->
             ( { model | reviewNoting = Nothing }, Cmd.none, NoOut )
 
         -- Done: the field is left (its blur ends the noting), as Enter
@@ -3843,8 +3844,16 @@ viewerLook model =
 
                 else
                     Viewer.look model.viewerStages (viewerCell model /= Nothing) model.viewerChosen s.image
-                        |> Viewer.whileNoting model.viewerStages (model.reviewNoting /= Nothing) s.image
+                        |> Viewer.whileNoting (notingCompact model)
             )
+
+
+{-| The cell's note is being written on a phone: the dock is the note
+alone, and the image is at its full width over it.
+-}
+notingCompact : Model -> Bool
+notingCompact model =
+    (model.reviewNoting |> Maybe.map .compact) == Just True
 
 
 {-| The viewer is on screen: an image open that the thread holds. Its
@@ -9423,8 +9432,9 @@ viewerView model =
                                     , toMsg = ReviewMsg
                                     , openTray = ReviewTray
                                     , go = ReviewGo
-                                    , noting = model.reviewNoting /= Nothing
+                                    , noting = notingCompact model
                                     , noted = ReviewNoting
+                                    , noteLeft = ReviewNoteLeft
                                     , noteDone = ReviewNoteDone
                                     , noteCancel = ReviewNoteCancel
                                     }

@@ -10,6 +10,7 @@ module Workspace.Review exposing
     , Whole(..)
     , canSend
     , cancelNote
+    , compactDecoder
     , cut
     , decodeDraft
     , dock
@@ -995,6 +996,7 @@ dock :
     , trayOpen : Bool
     , noting : Bool
     , focused : Bool -> msg
+    , left : msg
     , done : msg
     , cancel : msg
     }
@@ -1052,7 +1054,14 @@ dock cfg grid imageId draft =
                 , E.onClick cfg.cancel
                 ]
                 [ Html.text "Cancel" ]
-            , Html.p [ class "av-review-noting-on" ] [ Html.text name ]
+            , -- What the note is on; at the most a note holds, that
+              -- it is full (the field takes no more).
+              if String.length mark.note >= maxNote then
+                Html.p [ class "av-review-noting-on is-full", A.attribute "role" "status" ]
+                    [ Html.text (String.fromInt maxNote ++ " characters: a note holds no more") ]
+
+              else
+                Html.p [ class "av-review-noting-on" ] [ Html.text name ]
             , Html.button
                 [ A.type_ "button"
                 , class "av-review-noting-done"
@@ -1129,8 +1138,11 @@ dock cfg grid imageId draft =
                 , A.attribute "autocomplete" "off"
                 , A.attribute "enterkeyhint" "done"
                 , E.onInput (\words -> cfg.toMsg (Note imageId words))
-                , E.onFocus (cfg.focused True)
-                , E.onBlur (cfg.focused False)
+
+                -- The focus says whether this is a phone
+                -- (`compactDecoder`).
+                , E.on "focus" (D.map cfg.focused compactDecoder)
+                , E.onBlur cfg.left
 
                 -- One line: Enter leaves the field (`key`) and writes
                 -- no line break.
@@ -1138,6 +1150,11 @@ dock cfg grid imageId draft =
                     (D.map (\_ -> ( cfg.toMsg (Note imageId mark.note), True )) enterLeaves)
                 ]
                 []
+
+            -- The note read back on a phone, over the field while it
+            -- has no focus: one line, with an ellipsis where there is
+            -- more (05-workspace.css). The field says it to a reader.
+            , Html.p [ class "av-review-note-read", A.attribute "aria-hidden" "true" ] [ Html.text (String.trim mark.note) ]
             ]
         , Html.button
             ([ A.type_ "button"
@@ -1172,18 +1189,29 @@ dock cfg grid imageId draft =
         ]
 
 
-{-| A note being written: the cell it is on, and what the note said when
-the field took the focus, which Cancel puts back.
+{-| A note being written: the cell it is on, what the note said when the
+field took the focus (Cancel puts it back), and whether it is written on
+a phone (`compact`: a narrow screen, or a short one that is touched),
+where the dock is the note alone.
 -}
 type alias Noting =
-    { image : Int, before : String }
+    { image : Int, before : String, compact : Bool }
 
 
 {-| The note of a cell as its field takes the focus.
 -}
-noting : Int -> Draft -> Noting
-noting imageId draft =
-    { image = imageId, before = (markOf imageId draft).note }
+noting : Bool -> Int -> Draft -> Noting
+noting compact imageId draft =
+    { image = imageId, before = (markOf imageId draft).note, compact = compact }
+
+
+{-| On the note field's `focus`: whether it is written on a phone, which
+the script says on the field itself as the focus arrives
+(workspace\_viewer.js, `avCompact`); not said, it is not.
+-}
+compactDecoder : D.Decoder Bool
+compactDecoder =
+    D.oneOf [ D.at [ "target", "avCompact" ] D.bool, D.succeed False ]
 
 
 {-| A note cancelled: the cell's note as it was before it was written in.

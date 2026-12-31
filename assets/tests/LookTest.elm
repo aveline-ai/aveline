@@ -109,7 +109,7 @@ viewer g imageId tray draft =
         , jump = Go
         , mapOpen = False
         , openMap = \_ -> Other
-        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go, noting = False, noted = \_ -> Other, noteDone = Other, noteCancel = Other }
+        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go, noting = False, noted = \_ -> Other, noteLeft = Other, noteDone = Other, noteCancel = Other }
         }
         |> Query.fromHtml
 

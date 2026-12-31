@@ -173,44 +173,21 @@ looks =
                     , \_ -> Viewer.look stages False Nothing { width = 1280, height = 800 } |> Expect.equal (Just { mode = Fit, differ = False })
                     ]
                     ()
-        , test "while a note is written on a phone an image that is not long is fitted whole, with no choice; a long one, and anything wider than a phone, is as it was" <|
+        , test "while a note is written on a phone the image is at its full width, with no choice; otherwise it is as it was" <|
             \_ ->
                 let
-                    onPhone =
-                        Viewer.staged True phoneReview Viewer.noStages
-
-                    deskStage =
-                        Viewer.staged True desk Viewer.noStages
-
-                    aScreen =
-                        { width = 780, height = 1688 }
-
-                    aLong =
-                        { width = 780, height = 2200 }
-
-                    atFull =
-                        Just { mode = FullWidth, differ = True }
-
-                    whole =
-                        Just { mode = Fit, differ = False }
+                    wide =
+                        Just { mode = FullWidth, differ = False }
                 in
                 Expect.all
-                    [ \_ -> Viewer.whileNoting onPhone True aScreen atFull |> Expect.equal whole
-                    , \_ -> Viewer.whileNoting onPhone True aScreen (Just { mode = Fit, differ = True }) |> Expect.equal whole
-                    , \_ -> Viewer.whileNoting onPhone False aScreen atFull |> Expect.equal atFull
-                    , \_ -> Viewer.whileNoting onPhone True aLong atFull |> Expect.equal atFull
-                    , \_ -> Viewer.whileNoting onPhone True aLong (Just { mode = Fit, differ = True }) |> Expect.equal (Just { mode = Fit, differ = True })
+                    [ \_ -> Viewer.whileNoting True (Just { mode = Fit, differ = True }) |> Expect.equal wide
+                    , \_ -> Viewer.whileNoting True (Just { mode = Fit, differ = False }) |> Expect.equal wide
+                    , \_ -> Viewer.whileNoting True (Just { mode = FullWidth, differ = True }) |> Expect.equal wide
+                    , \_ -> Viewer.whileNoting False (Just { mode = Fit, differ = True }) |> Expect.equal (Just { mode = Fit, differ = True })
+                    , \_ -> Viewer.whileNoting False (Just { mode = FullWidth, differ = True }) |> Expect.equal (Just { mode = FullWidth, differ = True })
 
-                    -- Exactly two and a half times as tall is not long (`sizing`).
-                    , \_ -> Viewer.whileNoting onPhone True { width = 400, height = 1000 } atFull |> Expect.equal whole
-                    , \_ -> Viewer.whileNoting onPhone True { width = 400, height = 1001 } atFull |> Expect.equal atFull
-                    , \_ -> Viewer.whileNoting deskStage True aScreen atFull |> Expect.equal atFull
-                    , \_ -> Viewer.whileNoting (Viewer.staged True { w = 599, h = 400 } Viewer.noStages) True aScreen atFull |> Expect.equal whole
-                    , \_ -> Viewer.whileNoting (Viewer.staged True { w = 600, h = 400 } Viewer.noStages) True aScreen atFull |> Expect.equal atFull
-
-                    -- A stage that has not said its size, or an image not drawn yet: nothing to change.
-                    , \_ -> Viewer.whileNoting Viewer.noStages True aScreen atFull |> Expect.equal atFull
-                    , \_ -> Viewer.whileNoting onPhone True aScreen Nothing |> Expect.equal Nothing
+                    -- An image not drawn yet (its stage has not said its size): nothing to change.
+                    , \_ -> Viewer.whileNoting True Nothing |> Expect.equal Nothing
                     ]
                     ()
         , test "a chosen mode wins where there is a choice, and is nothing where there is none" <|

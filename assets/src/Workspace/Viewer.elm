@@ -254,35 +254,20 @@ look stages reviewing chosen natural =
             )
 
 
-{-| A stage as narrow as a phone's: there the dock under a review is the
-note alone while it is written (05-workspace.css, the same width).
+{-| The look while the cell's note is being written on a phone. The
+keyboard and the note leave the image a short stage; fitted whole to it,
+a page would be a thumbnail that says only which page it is. So the
+image is at its full width, where the person had scrolled it (what they
+are writing about), or from its top if it was fitted, and there is no
+choice of mode until the note is left. Not on a phone, nothing changes.
 -}
-phoneBelow : Float
-phoneBelow =
-    600
+whileNoting : Bool -> Maybe Look -> Maybe Look
+whileNoting noting drawn =
+    if noting then
+        drawn |> Maybe.map (\_ -> { mode = FullWidth, differ = False })
 
-
-{-| The look while the cell's note is being written. On a phone the
-keyboard and the note leave the image a short stage. An image that is
-not long (`sizing`'s rule: a phone's screen, a desktop's) is fitted whole
-to what is left, whatever mode it was in, so the person sees what they
-are writing about, and there is no choice of mode until the note is
-left. A long one fitted to so short a stage would be a sliver nobody
-could read: it keeps its mode, so at full width the part the person had
-scrolled to stays under their eyes. Wider than a phone, nothing changes.
--}
-whileNoting : Stages -> Bool -> { a | width : Int, height : Int } -> Maybe Look -> Maybe Look
-whileNoting stages noting natural drawn =
-    case ( noting, stages.review ) of
-        ( True, Just stage ) ->
-            if stage.w < phoneBelow && 2 * natural.height <= 5 * natural.width then
-                drawn |> Maybe.map (\_ -> { mode = Fit, differ = False })
-
-            else
-                drawn
-
-        _ ->
-            drawn
+    else
+        drawn
 
 
 {-| A move of a scrolling image: by lines, by screens, to an end.
@@ -460,9 +445,10 @@ type alias Config msg =
 cell belongs to (`draft`, by the grid's message), whether the tray is
 open, and the messages its controls send (`go`: to a cell, from the
 tray).
-`noting`: the cell's note has the focus (`noted` says when it takes and
-loses it; `noteDone` and `noteCancel` are the two ways out of it on a
-phone).
+`noting`: the cell's note is being written on a phone (`noted` says when
+the field takes the focus, and whether that is on a phone; `noteLeft`
+when it loses it; `noteDone` and `noteCancel` are the two ways out of it
+there).
 -}
 type alias Reviewing msg =
     { draft : Int -> Review.Draft
@@ -472,6 +458,7 @@ type alias Reviewing msg =
     , go : Int -> msg
     , noting : Bool
     , noted : Bool -> msg
+    , noteLeft : msg
     , noteDone : msg
     , noteCancel : msg
     }
@@ -658,7 +645,7 @@ view config =
 
                     else
                         look config.stages (reviewing /= Nothing) config.chosen img
-                            |> whileNoting config.stages noting img
+                            |> whileNoting noting
 
                 -- The cell's note is being written.
                 noting =
@@ -925,6 +912,7 @@ view config =
                             , trayOpen = r.with.tray
                             , noting = r.with.noting
                             , focused = r.with.noted
+                            , left = r.with.noteLeft
                             , done = r.with.noteDone
                             , cancel = r.with.noteCancel
                             }

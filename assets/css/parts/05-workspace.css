@@ -2152,8 +2152,8 @@ a.av-search-step-row:hover { background: var(--surface-hover); }
    image (the variant's pick, large; just this page's, plain; each one box
    whatever its state; the note on this cell; the tray's button, its
    count's room kept at zero), the stage ending above it: one row, or on a
-   phone three, the note alone on the first and the variant's pick alone
-   on the second; marks on the mini-map
+   phone held upright three, the note alone on the first and the variant's
+   pick alone on the second; marks on the mini-map
    (a dot for picked, a bar along the foot for a note, one unbroken bar
    down a variant picked whole: shapes, never colour alone); and the tray, laid over the
    viewer so opening it moves nothing: a sheet from the foot on a phone,
@@ -2193,28 +2193,30 @@ a.av-search-step-row:hover { background: var(--surface-hover); }
 .av-pick-whole-line { display: flex; font-size: var(--fs-md); line-height: 18px; font-weight: 700; white-space: nowrap; }
 .av-pick-whole-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .av-pick-whole-state { font-size: var(--fs-xs); line-height: 14px; color: var(--fg-secondary); }
-/* A phone: three rows. The note first, under the image it is about, the
-   screen's width and two lines high whatever it says (a note written
-   reads back there, wrapped); then the variant's pick; then this page's
-   pick and the tray's button. */
-@media (max-width: 599px) {
-  .av-viewer.has-review { --av-dock-h: 182px; }
+/* A phone held upright (and anything under 700px that is not short):
+   three rows. The note first, under the image it is about, the screen's
+   width, one line; then the variant's pick; then this page's pick and the
+   tray's button. A short screen (a phone on its side) keeps the one row:
+   three would leave the image none. */
+@media (max-width: 599px), (max-width: 699px) and (min-height: 501px) {
+  .av-viewer.has-review { --av-dock-h: 160px; }
   .av-viewer-dock { flex-wrap: wrap; row-gap: 6px; }
   .av-pick-whole { width: 100%; }
   .av-review-pick { width: 124px; }
   .av-review-open { margin-left: auto; }
+  .av-review-note-box { order: -1; flex: none; width: 100%; }
 }
 /* A grid that asks only for a look: the note alone, so one row at any
    width; the tray's button keeps its room until a note is written. */
 .av-review-open.is-idle { visibility: hidden; }
-@media (max-width: 599px) {
-  .av-viewer.has-review.is-look { --av-dock-h: 82px; }
+@media (max-width: 599px), (max-width: 699px) and (min-height: 501px) {
+  .av-viewer.has-review.is-look { --av-dock-h: 60px; }
   .av-viewer-dock.is-look { flex-wrap: nowrap; }
+  .av-viewer-dock.is-look .av-review-note-box { order: 0; flex: 1; width: auto; }
 }
 /* The note: its place in the dock is one size while it is not written in
-   (the box): one line beside the buttons, or on a phone its own row, two
-   lines that wrap. The type is 16px, so iOS does not zoom the page when
-   the field takes the focus. */
+   (the box), and it is one line there. The type is 16px, so iOS does not
+   zoom the page when the field takes the focus. */
 .av-review-note-box { flex: 1; min-width: 0; position: relative; height: 44px; }
 .av-review-note {
   position: absolute; left: 0; right: 0; bottom: 0; width: 100%; margin: 0; box-sizing: border-box; height: 44px; padding: 10px 14px;
@@ -2223,39 +2225,60 @@ a.av-search-step-row:hover { background: var(--surface-hover); }
   user-select: text; -webkit-user-select: text;
 }
 .av-review-note::-webkit-scrollbar { display: none; }
+/* Read back on a phone: the note's start, and an ellipsis where there is
+   more of it than the line holds (a field cannot draw one: the words are
+   drawn over it, and the field's own are not, until it has the focus). */
+.av-review-note-read { display: none; }
+@media (max-width: 699px), (max-height: 500px) and (pointer: coarse) {
+  .av-review-note:not(:focus) { color: transparent; }
+  .av-review-note-read {
+    display: block; position: absolute; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: 44px; margin: 0; padding: 11px 15px;
+    font-size: 16px; line-height: 22px; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  }
+  .av-review-note:focus + .av-review-note-read { display: none; }
+}
+/* The note being written on a phone (`is-noting`: the field has the
+   focus, on a narrow screen or a short one that is touched;
+   workspace_viewer.js says which, Workspace.Review.Noting). The dock is
+   the note alone: what it is on with Cancel and Done, then the field at
+   the screen's width, as tall as its words (`--av-note-h`,
+   workspace_viewer.js) while the image keeps its band. The viewer's bar
+   is away (the dock names the cell), and so are the picks, the tray's
+   button, the arrows and the map, until the field is left. The viewer is
+   as tall as what the keyboard leaves, so the field sits on the keyboard
+   and the image, at its full width where the person had scrolled it
+   (Viewer.whileNoting), is over it. */
 .av-review-noting { display: none; }
-@media (max-width: 599px) {
-  .av-review-note-box { order: -1; flex: none; width: 100%; height: 66px; }
-  .av-viewer-dock.is-look .av-review-note-box { order: 0; flex: 1; width: auto; }
-  .av-review-note { height: 100%; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  /* A note of more than two lines, read back: its third line would show
-     its top in the field's padding. The padding is kept clear. */
-  .av-review-note-box::after {
-    content: ""; position: absolute; left: 12px; right: 12px; bottom: 1px; height: 10px; background: var(--av-field); pointer-events: none;
-  }
-  .av-viewer.is-noting .av-review-note-box::after { display: none; }
-  /* The note being written (`is-noting`: the field has the focus). The
-     dock is the note alone: what it is on with Cancel and Done, then the
-     field at the screen's width, as tall as its words from two lines to
-     as many as leave the image its room (`--av-note-h`,
-     workspace_viewer.js). The viewer is as tall as what the keyboard
-     leaves, so the field sits on the keyboard and the image, fitted
-     whole (Viewer.whileNoting), is over it; the picks, the tray's
-     button, the arrows and the map are back when the field is left. */
-  .av-viewer.has-review.is-noting, .av-viewer.has-review.is-look.is-noting { --av-dock-h: calc(62px + var(--av-note-h, 66px)); }
-  .av-viewer.is-noting .av-viewer-dock { flex-wrap: wrap; }
-  .av-viewer.is-noting .av-review-noting { order: -2; width: 100%; height: 40px; display: flex; align-items: center; gap: 8px; }
-  .av-viewer.is-noting .av-review-note-box, .av-viewer.is-noting .av-viewer-dock.is-look .av-review-note-box {
-    order: -1; flex: none; width: 100%; height: var(--av-note-h, 66px);
-  }
-  .av-viewer.is-noting .av-review-note { overflow-y: auto; background: var(--surface-raised); }
-  .av-viewer.is-noting .av-pick-whole, .av-viewer.is-noting .av-review-pick, .av-viewer.is-noting .av-review-open,
-  .av-viewer.is-noting .av-viewer-map, .av-viewer.is-noting .av-viewer-nav, .av-viewer.is-noting .av-viewer-arrows { display: none; }
+.av-viewer.has-review.is-noting, .av-viewer.has-review.is-look.is-noting { --av-bar-h: 0px; --av-dock-h: calc(62px + var(--av-note-h, 66px)); }
+.av-viewer.is-noting .av-viewer-bar { display: none; }
+.av-viewer.is-noting .av-viewer-frame { left: env(safe-area-inset-left); right: env(safe-area-inset-right); bottom: calc(var(--av-dock-h) + env(safe-area-inset-bottom)); }
+.av-viewer.is-noting .av-viewer-dock, .av-viewer.is-noting .av-viewer-dock.is-look { flex-wrap: wrap; row-gap: 6px; }
+.av-viewer.is-noting .av-review-noting { order: -2; width: 100%; height: 40px; display: flex; align-items: center; gap: 8px; }
+.av-viewer.is-noting .av-review-note-box, .av-viewer.is-noting .av-viewer-dock.is-look .av-review-note-box {
+  order: -1; flex: none; width: 100%; height: var(--av-note-h, 66px);
+}
+.av-viewer.is-noting .av-review-note {
+  height: 100%; border-radius: 16px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; background: var(--surface-raised);
+}
+.av-viewer.is-noting .av-pick-whole, .av-viewer.is-noting .av-review-pick, .av-viewer.is-noting .av-review-open,
+.av-viewer.is-noting .av-viewer-map, .av-viewer.is-noting .av-viewer-nav, .av-viewer.is-noting .av-viewer-arrows { display: none; }
+/* A short screen (a phone on its side, where the keyboard leaves about
+   150px): one row, Cancel and Done beside the field, so the image has
+   what is left. */
+@media (max-height: 500px) {
+  .av-viewer.has-review.is-noting, .av-viewer.has-review.is-look.is-noting { --av-dock-h: calc(16px + var(--av-note-h, 44px)); }
+  .av-viewer.is-noting .av-viewer-dock, .av-viewer.is-noting .av-viewer-dock.is-look { flex-wrap: nowrap; align-items: flex-end; }
+  .av-viewer.is-noting .av-review-noting { display: contents; }
+  .av-viewer.is-noting .av-review-noting-on { display: none; }
+  .av-viewer.is-noting .av-review-noting-cancel { order: -2; height: 44px; }
+  .av-viewer.is-noting .av-review-noting-done { order: 0; height: 44px; }
+  .av-viewer.is-noting .av-review-note-box, .av-viewer.is-noting .av-viewer-dock.is-look .av-review-note-box { flex: 1; width: auto; height: var(--av-note-h, 44px); }
 }
 .av-review-noting-on {
   flex: 1; min-width: 0; margin: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: var(--fs-sm); font-weight: 700; color: var(--fg-strong);
 }
+.av-review-noting-on.is-full { color: var(--fg-secondary); font-weight: 500; }
 .av-review-noting-cancel, .av-review-noting-done {
   flex: none; box-sizing: border-box; height: 40px; min-width: 72px; padding: 0 14px; border-radius: var(--round-pill);
   font: inherit; font-size: var(--fs-sm); font-weight: 700; cursor: pointer;
@@ -2277,9 +2300,12 @@ a.av-search-step-row:hover { background: var(--surface-hover); }
   .av-viewer-dock { gap: 6px; padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); }
   .av-review-pick { width: 116px; gap: 4px; justify-content: flex-start; }
   .av-review-pick-word { min-width: 0; }
-  .av-review-open-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .av-review-open { padding: 0 8px; }
+  /* Beside the note (a look's dock) the tray's button is its count
+     alone; on a row with only this page's pick it keeps its word. */
+  .av-viewer-dock.is-look .av-review-open-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .av-viewer-dock.is-look .av-review-open { padding: 0 8px; }
   .av-review-note { padding: 10px 12px; }
+  .av-review-note-read { padding: 11px 13px; }
 }
 
 /* The mini-map's marks: room for them only under a review. */

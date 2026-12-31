@@ -538,9 +538,15 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
     await reader.focus("#av-viewer-note");
     await keyboard(reader, null);
     await keyboard(reader, visible);
+    await reader.waitForSelector('.av-viewer.is-noting #av-viewer-stage[data-mode="full"]');
     const short = await stageNow(reader);
     check((780 * short.height) / 2200 < Math.min(780, short.width) / 2, `(over the keyboard the stage is ${Math.round(short.height)}px: a fresh look would open this at full width)`);
-    check(short.mode === "fit" && short.img.height <= short.height + 1, "a fitted cell stays fitted while the keyboard is up");
+    check(short.mode === "full", "while its note is written a fitted cell is at its full width over the keyboard");
+    await reader.press("#av-viewer-note", "Enter");
+    await reader.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+    await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
+    const left = await stageNow(reader);
+    check(left.mode === "fit" && left.img.height <= left.height + 1, "the note left, it is fitted again while the keyboard is still up (the keyboard is no change of size)");
     await keyboard(reader, null);
     check((await stageNow(reader)).mode === "fit", "and when it goes");
     await reader.keyboard.press("Escape");
@@ -548,6 +554,92 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
   }
   await reader.keyboard.press("Escape");
   await reader.waitForSelector(".av-viewer", { state: "detached" });
+}
+
+// The note being written on a phone, measured: the field, what is over
+// and beside it, and the picture's room.
+function noteNow(page) {
+  return page.evaluate(() => {
+    const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+    const shown = (sel) => { const el = document.querySelector(sel); if (!el) return false; const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+    const note = document.querySelector("#av-viewer-note");
+    const n = r("#av-viewer-note");
+    const frame = r(".av-viewer-frame");
+    const img = r(".av-viewer-img");
+    const done = r("#av-viewer-note-done");
+    const cancel = r("#av-viewer-note-cancel");
+    return {
+      top: n.top, bottom: n.bottom, width: n.width, left: n.left,
+      font: parseFloat(getComputedStyle(note).fontSize),
+      fits: note.scrollHeight <= note.clientHeight + 1 && note.scrollWidth <= note.clientWidth + 1,
+      dockBottom: Math.round(r(".av-viewer-dock").bottom),
+      hidden: !shown(".av-viewer-bar") && !shown("#av-viewer-whole") && !shown("#av-viewer-pick") && !shown("#av-viewer-tray") && !shown("#av-viewer-map") && !shown("#av-viewer-next"),
+      ways: shown("#av-viewer-note-done") && shown("#av-viewer-note-cancel"),
+      above: done.bottom <= n.top && cancel.bottom <= n.top,
+      beside: cancel.right <= n.left && done.left >= n.right,
+      on: document.querySelector(".av-review-noting-on").textContent,
+      room: Math.round(frame.height),
+      frameTop: Math.round(frame.top),
+      imgTop: Math.round(img.top - frame.top),
+      mode: document.querySelector("#av-viewer-stage").dataset.mode,
+    };
+  });
+}
+
+// The note read back at rest on a phone: the words drawn over the field.
+function readBack(page) {
+  return page.evaluate(() => {
+    const read = document.querySelector(".av-review-note-read");
+    const cs = getComputedStyle(read);
+    return {
+      words: read.textContent,
+      width: read.getBoundingClientRect().width,
+      font: parseFloat(cs.fontSize),
+      ellipsis: cs.display === "block" && cs.textOverflow === "ellipsis",
+      more: read.scrollWidth > read.clientWidth,
+      fieldClear: getComputedStyle(document.querySelector("#av-viewer-note")).color === "rgba(0, 0, 0, 0)",
+    };
+  });
+}
+
+// A phone on its side (667 by 375, touched): the fault was the same there
+// (the note 152px between this page's pick and the tray's button, the
+// picture 26px high with the keyboard up). At rest the dock is its one
+// row; written in, with about 150px left, it is Cancel, the field and
+// Done in one row with the picture over it.
+async function sidewaysNote(browser, email, url, fileId, tag) {
+  const ctx = await browser.newContext({ viewport: { width: 667, height: 375 }, colorScheme: "dark", hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await page.goto(`${base}/dev/login-as/${encodeURIComponent(email)}?to=${encodeURIComponent(new URL(url).pathname)}`);
+  await page.waitForSelector(`#av-thumb-${fileId}`, { timeout: 8000 });
+  await page.click(`#av-thumb-${fileId}`);
+  await page.waitForSelector("#av-viewer-note");
+  const rest = (await box(page, ".av-viewer-dock")).split(",").map(Number);
+  check(rest[3] === 60, `on its side the dock at rest is its one row (${rest[3]}px of 375)`);
+  await page.focus("#av-viewer-note");
+  await page.waitForSelector(".av-viewer.is-noting");
+  const visible = 150;
+  await keyboard(page, visible);
+  const words = "Too loud: the header shouts over the tabs, and the list under it starts too low.";
+  await page.fill("#av-viewer-note", words);
+  await page.waitForFunction(() => Math.round(document.querySelector("#av-viewer-note").getBoundingClientRect().height) === 66);
+  await until("the stage to end on the note's dock", () =>
+    page.evaluate(() => document.querySelector("#av-viewer-stage").dataset.mode === "full" && Math.abs(document.querySelector(".av-viewer-frame").getBoundingClientRect().bottom - document.querySelector(".av-viewer-dock").getBoundingClientRect().top) <= 1),
+  );
+  const w = await noteNow(page);
+  check(w.top >= 0 && Math.round(w.bottom) <= visible && w.dockBottom === visible, `on its side, with the keyboard up, the note is inside the ${visible}px left, its dock on the keyboard (${Math.round(w.top)} to ${Math.round(w.bottom)})`);
+  check(w.font >= 16 && w.width > 300, `in ${w.font}px type and ${Math.round(w.width)}px wide`);
+  check(w.fits, "two lines of it, every word seen");
+  check(w.hidden && w.ways && w.beside, "the dock is one row: Cancel, the field, Done; no bar, pick, tray, map or arrow");
+  check(w.room >= 64 && w.frameTop === 0 && w.mode === "full", `the picture has the ${w.room}px over it, at its full width`);
+  await shoot(page, `${tag}-09p-note-sideways`);
+  await page.click("#av-viewer-note-done");
+  await page.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+  await keyboard(page, null);
+  await until("the dock to be its one row again", async () => (await box(page, ".av-viewer-dock")) === rest.join(","));
+  const back = await readBack(page);
+  check(back.words === words && back.ellipsis && back.more && back.fieldClear, "left, the note reads back in its line with an ellipsis");
+  await ctx.close();
 }
 
 // Polls a condition (no fixed sleep): resolves when it holds, throws after 8 s.
@@ -939,58 +1031,30 @@ async function run(browser, ownerWidth, memberWidth) {
     check((await box(reviewer, "#av-viewer-pick")) === pickBox && (await box(reviewer, ".av-viewer-frame")) === stageBox, "and neither Pick nor the image's stage moved");
     check(!(await reviewer.locator("#av-viewer-note-done").isVisible()), "nor is there a Done: Enter leaves it");
   } else {
-    // A phone: at rest the note is a row of its own, the screen's width
-    // and two lines high. Written in, with the keyboard's room taken (the
-    // visual viewport about what an iPhone leaves), the dock is the note
-    // alone, on the keyboard, with the picture still over it.
+    // A phone held upright: at rest the note is a row of its own, the
+    // screen's width, one line. Written in, with the keyboard's room taken
+    // (the visual viewport about what an iPhone leaves), the dock is the
+    // note alone, on the keyboard, the viewer's bar away, and the picture
+    // at its full width over it.
     const width = reviewer.viewportSize().width;
     const visible = 330;
-    check(noteBox[2] === width - 20 && noteBox[3] === 66, `at rest the note is a row of its own, the screen's width less its margins and two lines high (${noteBox[2]} by ${noteBox[3]})`);
+    check(noteBox[2] === width - 20 && noteBox[3] === 44, `at rest the note is a row of its own, the screen's width less its margins, one line (${noteBox[2]} by ${noteBox[3]})`);
     await reviewer.focus("#av-viewer-note");
     await reviewer.waitForSelector(".av-viewer.is-noting");
     await keyboard(reviewer, visible);
     const three = "Too loud for a first screen: the header shouts over the tabs, and the list under it starts too low to read at a glance.";
     await reviewer.fill("#av-viewer-note", three);
     await reviewer.waitForFunction(() => Math.round(document.querySelector("#av-viewer-note").getBoundingClientRect().height) === 88);
-    // The stage is laid out again as the note takes its room: wait for the
-    // picture to be fitted inside it, not for a time.
-    await until("the picture to be fitted over the note", () =>
-      reviewer.evaluate(() => {
-        const frame = document.querySelector(".av-viewer-frame").getBoundingClientRect();
-        const img = document.querySelector(".av-viewer-img").getBoundingClientRect();
-        return document.querySelector("#av-viewer-stage").dataset.mode === "fit" && img.height > 0 && img.top >= frame.top - 1 && img.bottom <= frame.bottom + 1;
-      }),
+    await until("the stage to end on the note's dock", () =>
+      reviewer.evaluate(() => document.querySelector("#av-viewer-stage").dataset.mode === "full" && Math.abs(document.querySelector(".av-viewer-frame").getBoundingClientRect().bottom - document.querySelector(".av-viewer-dock").getBoundingClientRect().top) <= 1),
     );
-    const written = await reviewer.evaluate(() => {
-      const r = (sel) => document.querySelector(sel).getBoundingClientRect();
-      const shown = (sel) => { const b = r(sel); return b.width > 0 && b.height > 0; };
-      const note = document.querySelector("#av-viewer-note");
-      const n = r("#av-viewer-note");
-      const frame = r(".av-viewer-frame");
-      const img = r(".av-viewer-img");
-      const head = r(".av-review-noting");
-      return {
-        top: n.top, bottom: n.bottom, width: n.width, left: n.left,
-        font: parseFloat(getComputedStyle(note).fontSize),
-        fits: note.scrollHeight <= note.clientHeight + 1 && note.scrollWidth <= note.clientWidth + 1,
-        dockBottom: Math.round(r(".av-viewer-dock").bottom),
-        hidden: !shown("#av-viewer-whole") && !shown("#av-viewer-pick") && !shown("#av-viewer-tray") && !shown("#av-viewer-map") && !shown("#av-viewer-next"),
-        ways: shown("#av-viewer-note-done") && shown("#av-viewer-note-cancel") && head.bottom <= n.top,
-        on: document.querySelector(".av-review-noting-on").textContent,
-        picture: Math.round(Math.min(frame.bottom, img.bottom) - Math.max(frame.top, img.top)),
-        room: Math.round(frame.height),
-        inside: img.top >= frame.top - 1 && img.bottom <= frame.bottom + 1,
-        over: frame.bottom <= r(".av-viewer-dock").top + 1,
-        mode: document.querySelector("#av-viewer-stage").dataset.mode,
-        whole: img.height <= frame.height + 1,
-      };
-    });
+    const written = await noteNow(reviewer);
     check(written.top >= 0 && Math.round(written.bottom) <= visible && written.dockBottom === visible, `with the keyboard up the note is inside what the keyboard leaves, its dock on the keyboard (${Math.round(written.top)} to ${Math.round(written.bottom)} of ${visible})`);
     check(written.font >= 16, `its type is ${written.font}px: iOS does not zoom the page`);
     check(written.width > 300 && Math.round(written.width) === width - 20 && Math.round(written.left) === 10, `it is the screen's width less its margins (${Math.round(written.width)}px)`);
     check(written.fits, "a note of three lines is three lines tall: every word of it is seen");
-    check(written.hidden && written.ways && written.on === "Bold \u00b7 Home", "the dock is the note alone: what it is on, Cancel and Done over it, and no pick, tray, map or arrow to ride over");
-    check(written.over && written.room >= 96 && written.picture > 0 && written.inside && written.mode === "fit" && written.whole, `the picture is whole over it, in the ${written.room}px the note leaves it`);
+    check(written.hidden && written.ways && written.above && written.on === "Bold \u00b7 Home", "the dock is the note alone: what it is on, Cancel and Done over it, and no bar, pick, tray, map or arrow");
+    check(written.room >= 120 && written.frameTop === 0 && written.mode === "full" && written.imgTop >= -1 && written.imgTop <= 1, `the picture is at its full width from the screen's top, in the ${written.room}px the note leaves it`);
     await shoot(reviewer, `${tag}-09n-note-keyboard`);
     // Cancel: the note as it was before this focus.
     await reviewer.click("#av-viewer-note-cancel");
@@ -1007,14 +1071,14 @@ async function run(browser, ownerWidth, memberWidth) {
     await keyboard(reviewer, null);
     await until("the dock to be back", async () => (await box(reviewer, "#av-viewer-pick")) === pickBox && (await box(reviewer, ".av-viewer-frame")) === stageBox);
     check((await reviewer.inputValue("#av-viewer-note")) === three, "Done leaves the field and keeps the note");
-    const back = await reviewer.evaluate(() => {
-      const note = document.querySelector("#av-viewer-note");
-      const cs = getComputedStyle(note);
-      return { width: note.getBoundingClientRect().width, wraps: cs.whiteSpace === "pre-wrap", lines: Math.round(note.clientHeight / parseFloat(cs.lineHeight)), top: note.scrollTop, font: parseFloat(cs.fontSize) };
-    });
-    check(back.width > 300 && back.wraps && back.lines >= 2 && back.top === 0 && back.font >= 16, "the note reads back on the cell: the screen's width, wrapped, from its first words");
+    const back = await readBack(reviewer);
+    check(back.words === three && back.width > 300 && back.font >= 16 && back.ellipsis && back.more && back.fieldClear, "the note reads back on the cell: its start at the screen's width, with an ellipsis where there is more");
     check((await box(reviewer, "#av-viewer-note")) === noteBox.join(","), "in the box it had, and Pick, the tray's button and the image's stage are where they were");
+    check(await reviewer.locator(".av-review-open-word").isVisible(), "the tray's button keeps its word beside this page's pick");
     await shoot(reviewer, `${tag}-09o-note-back`);
+    // The same phone on its side, the keyboard leaving about 150px: one
+    // row, Cancel and Done beside the field.
+    await sidewaysNote(browser, `member-${id}@example.com`, reviewer.url(), boldHome, tag);
     await reviewer.focus("#av-viewer-note");
     await reviewer.waitForSelector(".av-viewer.is-noting");
     await reviewer.fill("#av-viewer-note", "Too loud for a first screen");
