@@ -27,6 +27,7 @@ import Workspace.Page as Page
 import Workspace.Route as Route
 import Workspace.Search.Address as Address exposing (Kinds(..), Pick(..), State(..))
 import Workspace.Search.Api as Api exposing (Hit(..))
+import Workspace.Search.Ask as Ask
 import Workspace.Search.Back as Back
 import Workspace.Search.Desk as Desk exposing (Msg(..), Out(..))
 import Workspace.Search.Select as Select exposing (Press(..))
@@ -474,6 +475,138 @@ suite =
                         , \_ -> step (Settled 1) typed |> .asked |> Expect.equal Nothing
                         , \_ -> step (Settled 3) typed |> .asked |> Maybe.map .seq |> Expect.equal (Just 1)
                         , \_ -> out (Settled 3) typed |> Expect.equal (Replace "q=crop")
+                        ]
+                        ()
+            , test "one search for one question: the address's echo of words half typed asks nothing, and the rest asks once" <|
+                \_ ->
+                    let
+                        typed =
+                            Desk.init |> arrive "" |> step (Typed "c") |> step (Typed "cr") |> step (Typed "crop")
+
+                        -- The first key's pause fires with the word whole:
+                        -- it writes the address, whose echo comes back.
+                        echoed =
+                            typed |> step (Settled 1) |> arrive "q=crop"
+
+                        rested =
+                            echoed |> step (Settled 3)
+                    in
+                    Expect.all
+                        [ \_ -> out (Settled 1) typed |> Expect.equal (Replace "q=crop")
+                        , \_ -> ( echoed.seq, echoed.asked ) |> Expect.equal ( 0, Nothing )
+                        , \_ -> ( rested.seq, Maybe.map .key rested.asked /= Nothing ) |> Expect.equal ( 1, True )
+
+                        -- Its own echo, and the same question asked again
+                        -- while it is on its way: still the one search.
+                        , \_ -> rested |> arrive "q=crop" |> .seq |> Expect.equal 1
+                        , \_ -> rested |> step (Settled 3) |> .seq |> Expect.equal 1
+
+                        -- More typed while it is on its way: a new search,
+                        -- and the first one's late answer is dropped.
+                        , \_ ->
+                            rested
+                                |> step (Typed "crop box")
+                                |> (\m -> step (Settled m.typed) m)
+                                |> step (Got 1 (Ok (answer [])))
+                                |> (\m -> ( m.seq, Maybe.map .seq m.asked, m.answer == Nothing ))
+                                |> Expect.equal ( 2, Just 2, True )
+
+                        -- Try again asks whatever is on its way.
+                        , \_ -> rested |> step Again |> .seq |> Expect.equal 2
+                        ]
+                        ()
+            , test "a key that leaves the search the same does not lose the search: a space typed before the rest" <|
+                \_ ->
+                    let
+                        -- "crop", then a space inside the rest: the word's
+                        -- own rest is stale by then, and its echo asks nothing.
+                        spaced =
+                            Desk.init |> arrive "" |> step (Typed "crop") |> step (Typed "crop ")
+
+                        rested =
+                            spaced |> step (Settled 1) |> arrive "q=crop" |> step (Settled 2)
+                    in
+                    Expect.all
+                        [ \_ -> ( rested.seq, Maybe.map .seq rested.asked ) |> Expect.equal ( 1, Just 1 )
+
+                        -- On its way, or shown: a space more asks nothing, and starts no rest.
+                        , \_ -> rested |> step (Typed "crop  ") |> (\m -> step (Settled m.typed) m) |> .seq |> Expect.equal 1
+                        , \_ -> shown |> step (Typed "crop ") |> (\m -> step (Settled m.typed) m) |> .seq |> Expect.equal 1
+                        , \_ ->
+                            [ Ask.unasked { key = "crop", flying = Nothing, shown = Nothing }
+                            , Ask.unasked { key = "crop", flying = Just "crop", shown = Nothing }
+                            , Ask.unasked { key = "crop", flying = Nothing, shown = Just "crop" }
+                            , Ask.unasked { key = "crop", flying = Just "cro", shown = Just "cr" }
+                            ]
+                                |> Expect.equal [ True, False, False, True ]
+                        ]
+                        ()
+            , test "one search for one question, by every way in: a word typed slowly, a chip, a link, Back, a late answer" <|
+                \_ ->
+                    let
+                        -- Keys slower than the rest: each key's pause is stale
+                        -- by the next key, writes the words so far, and asks nothing.
+                        slowly =
+                            Desk.init |> arrive "" |> step (Typed "c") |> step (Typed "cr") |> step (Settled 1) |> arrive "q=cr"
+
+                        chip =
+                            shown |> step (SetKinds Docs)
+
+                        link =
+                            Desk.init |> arrive "q=crop"
+                    in
+                    Expect.all
+                        [ \_ -> ( slowly.seq, slowly.asked ) |> Expect.equal ( 0, Nothing )
+
+                        -- A chip pressed: asked at once, once; its echo and a second press of it ask nothing.
+                        , \_ -> ( chip.seq, Maybe.map .seq chip.asked ) |> Expect.equal ( 2, Just 2 )
+                        , \_ -> chip |> arrive (Address.toQuery chip.address) |> .seq |> Expect.equal 2
+                        , \_ -> chip |> step (SetKinds Docs) |> .seq |> Expect.equal 2
+
+                        -- The answer to the search before the chip, late: dropped.
+                        , \_ -> chip |> step (Got 1 (Ok (answer []))) |> (\m -> ( Maybe.map .seq m.asked, Maybe.map .key m.answer == Maybe.map .key shown.answer )) |> Expect.equal ( Just 2, True )
+
+                        -- Arrived by a link: asked once; the same link again while it is on its way, not again.
+                        , \_ -> ( link.seq, link |> arrive "q=crop" |> .seq ) |> Expect.equal ( 1, 1 )
+
+                        -- Back to another search's entry: that search, once; forward to the one shown before is asked again (its rows are gone).
+                        , \_ -> shown |> arrive "q=box" |> (\m -> ( m.seq, Maybe.map .seq m.asked )) |> Expect.equal ( 2, Just 2 )
+                        , \_ -> shown |> arrive "q=box" |> arrive "q=box" |> .seq |> Expect.equal 2
+
+                        -- Back to the address the Desk shows already (answered): nothing asked.
+                        , \_ -> shown |> arrive (Address.toQuery shown.address) |> .seq |> Expect.equal 1
+                        ]
+                        ()
+            , test "a Desk put away and come back to at its address asks its search; one up does not" <|
+                \_ ->
+                    let
+                        -- Typed on past the rows shown, then put away
+                        -- before the typing rested.
+                        away =
+                            asked |> step (Got 1 (Ok (answer []))) |> step (Typed "crop box") |> Desk.leave ctx |> Tuple.first
+
+                        back =
+                            away |> arrive (Address.toQuery away.address)
+                    in
+                    Expect.all
+                        [ \_ -> Ask.echo { up = False, fresh = False, flying = False, empty = False } |> Expect.equal True
+                        , \_ ->
+                            [ Ask.echo { up = True, fresh = False, flying = False, empty = False }
+                            , Ask.echo { up = False, fresh = True, flying = False, empty = False }
+                            , Ask.echo { up = False, fresh = False, flying = True, empty = False }
+                            , Ask.echo { up = False, fresh = False, flying = False, empty = True }
+                            ]
+                                |> Expect.equal [ False, False, False, False ]
+                        , \_ ->
+                            ( Ask.next { key = "crop", flying = Just "crop" }, Ask.next { key = "crop box", flying = Just "crop" }, Ask.next { key = "crop", flying = Nothing } )
+                                |> Expect.equal ( Ask.Wait, Ask.Send, Ask.Send )
+                        , \_ ->
+                            if Address.isEmpty away.address then
+                                Expect.pass
+
+                            else
+                                ( away.on, back.seq - away.seq ) |> Expect.equal ( False, 1 )
+                        , \_ -> Desk.init |> arrive "q=crop" |> .seq |> Expect.equal 1
                         ]
                         ()
             , test "the answer: its rows, the first one selected with its best message, said in the address" <|

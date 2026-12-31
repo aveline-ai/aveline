@@ -155,6 +155,14 @@ async function main() {
     const asked = [];
     const heard = (r) => /\/search\?/.test(r.url()) && /\/papi\//.test(r.url()) && asked.push(r.url());
     page.on("request", heard);
+    // The door answers slowly here (a busy server): the word is still one
+    // search. The first key's pause writes the address while the rest is
+    // typed, and neither its echo nor the rest asks a second time.
+    const slow = async (route) => {
+      await new Promise((r) => setTimeout(r, Number(process.env.SEARCH_DOOR_MS || 400)));
+      await route.continue();
+    };
+    await page.route(/\/papi\/.*\/search\?/, slow);
     await page.keyboard.type("crop", { delay: 25 });
     await page.waitForSelector(".av-desk-hit");
     await until("the pane on the match", async () => (await desk(page)).found !== null);
@@ -185,6 +193,28 @@ async function main() {
     d = await desk(page);
     check(kept.fewest >= 1 && kept.paneGone === 0, `while it was typed the rows stayed and the pane never emptied (fewest ${kept.fewest})`);
     check(d.selected === `av-desk-r-t${logo}` && d.title === "workspace-logo-crop", "the selection survives the new results: its row is still there");
+    // Still slow. A space after the words is the same search: nothing asked.
+    // A chip pressed is one search, and the chip back one more.
+    const words = (urls) => urls.map((u) => new URL(u).search.slice(1)).join(" | ");
+    asked.length = 0;
+    await page.keyboard.type(" ");
+    await page.click("#av-desk-in-threads");
+    await until("the chip's rows", async () => asked.length >= 1 && (await page.getAttribute("#av-desk-in-threads", "aria-pressed")) === "true" && (await desk(page)).busy === "false");
+    check(asked.length === 1 && /[?&]in=threads/.test(asked[0]), `a space after the words asks nothing, and a chip pressed is one search (${asked.length}: ${words(asked)})`);
+    asked.length = 0;
+    await page.click("#av-desk-in-all");
+    await until("every kind's rows again", async () => asked.length >= 1 && (await desk(page)).rows.length === 2 && (await desk(page)).busy === "false");
+    check(asked.length === 1, `the chip back is one search (${asked.length}: ${words(asked)})`);
+    // A second word typed while the first search is on its way: one more
+    // search, and the rows are the last words'.
+    asked.length = 0;
+    await page.fill("#av-desk-q", "pict");
+    await until("the first words asked", async () => asked.length >= 1);
+    await page.keyboard.type("ure crop", { delay: 25 });
+    await until("the last words' rows", async () => asked.length >= 2 && (await desk(page)).busy === "false" && (await desk(page)).rows.length > 0);
+    check(asked.length === 2 && /[?&]q=pict(&|$)/.test(asked[0]) && /[?&]q=picture%20crop(&|$)/.test(asked[1]), `more typed while a search is on its way is one more search (${asked.length}: ${words(asked)})`);
+    check((await desk(page)).rows.includes(`av-desk-r-d-${doc}`), "and the rows are the last words', the first answer come and gone");
+    await page.unroute(/\/papi\/.*\/search\?/, slow);
 
     // The keys: down and up through the results, the pane following.
     await page.fill("#av-desk-q", "crop");
@@ -908,8 +938,13 @@ async function main() {
     await until("the match in view after a reload", async () => (await skillMarks()).seen && (await skillMarks()).top > 0);
     await until("the one result", async () => (await which()) === "Result 1 of 1");
     check((await page.locator("#av-find-result").count()) === 0, "a reload opens at the match again; the only result has no next");
+    // Arrived by a link, the door slow: the link's search, once.
+    asked.length = 0;
+    await page.route(/\/papi\/.*\/search\?/, slow);
     await page.goto(`${base}/w/${w.slug}/search?q=kelp`);
     await until("kelp's rows", async () => (await desk(page)).rows.length === 3 && (await desk(page)).busy === "false");
+    await page.unroute(/\/papi\/.*\/search\?/, slow);
+    check(asked.length === 1 && /[?&]q=kelp(&|$)/.test(asked[0]), `a Desk arrived at by a link asks its search once (${asked.length}: ${asked.map((u) => new URL(u).search.slice(1)).join(" | ")})`);
     const order = (await desk(page)).rows;
     const skillAt = order.findIndex((r) => r.startsWith("av-desk-r-s-"));
     await page.click(`#${order[skillAt]}`);
