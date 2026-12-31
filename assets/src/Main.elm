@@ -75,12 +75,16 @@ type alias Flags =
     -- What the browser kept of the workspaces opened here, by its key
     -- (`Recents.key`: one list a person)
     , opened : Dict String Recents.Kept
+
+    -- A few random characters made once for this load of the page
+    -- (`Workspace.Config.tab`).
+    , tab : String
     }
 
 
 flagsDecoder : D.Decoder Flags
 flagsDecoder =
-    D.map7 Flags
+    D.map8 Flags
         Session.decoder
         (D.oneOf [ D.field "login" (D.nullable D.string), D.succeed Nothing ])
         (D.oneOf [ D.field "invite" (D.nullable Invite.infoDecoder), D.succeed Nothing ])
@@ -93,6 +97,7 @@ flagsDecoder =
             , D.succeed Dict.empty
             ]
         )
+        (D.oneOf [ D.field "tab" D.string, D.succeed "" ])
 
 
 type Page
@@ -146,6 +151,7 @@ type alias Model =
     -- which says whether a workspace draws its top bar or the phone's
     -- slim bar and drawer
     , chrome : Chrome
+    , tab : String
     , width : Int
 
     -- What there is to read in the reader's other workspaces
@@ -221,7 +227,7 @@ init raw url key =
     let
         flags =
             D.decodeValue flagsDecoder raw
-                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False, zone = { zone = "", at = 0 }, opened = Dict.empty }
+                |> Result.withDefault { session = { csrf = "", me = Nothing, signup = Session.SignupClosed }, login = Nothing, invite = Nothing, width = 1280, hidden = False, zone = { zone = "", at = 0 }, opened = Dict.empty, tab = "" }
 
         ( model, cmd ) =
             go flags.login
@@ -246,6 +252,7 @@ init raw url key =
                 , news = News.start { hidden = flags.hidden }
                 , zone = Zone.start { zone = flags.zone.zone, at = flags.zone.at, hidden = flags.hidden }
                 , opened = flags.opened
+                , tab = flags.tab
                 , openedHere = Nothing
                 , hop = Recents.rest
                 , missed = []
@@ -1178,6 +1185,7 @@ workspaceConfig model place =
         , deployerName = Workspace.Config.deployerDefault
         , sections = Sections.shipped
         , visit = model.visits
+        , tab = model.tab
     }
 
 

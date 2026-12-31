@@ -2009,7 +2009,8 @@ its pure part `Page.follow`):
   its box, written only for a box this tab's person has had a hand in (a
   key in it, or its send: `Page.own`), and forgotten at the tap of send;
   and `av-unsent-<the same>`, the words of its messages not yet answered
-  (on their way, or failed), a JSON list (`Composer.encodeUnsent`), which
+  (on their way, or failed), a JSON list of `{ref, words}`
+  (`Composer.encodeUnsent`), which
   typing never touches. **A send is forgotten only when it is answered**
   (or discarded): a message that fails keeps its words in its own row,
   with Retry and Discard (both leave the caret in the box), and on the
@@ -2030,24 +2031,47 @@ its pure part `Page.follow`):
   Retry in the tab that sent it.
 - A thread's row in the list says "Not sent" (`Page.notSent`) while a
   failed message of the reader's waits there, or unanswered words put
-  back at the start are still in its box.
+  back at the start are still in its box. The mark and those words stand
+  where the preview (or the agent's status) would, and the agent's work
+  beside them is its mark alone, so the line is not squeezed on a phone.
 - A message on its way belongs to its thread (`Pending.thread`): it is
   drawn there only, answered wherever the reader is by then, and Retry
   sends it to its own thread.
 - **Two tabs.** `workspace.js` passes on the window's `storage` event
-  for a draft's key (`{type: "stash_changed"}`). Three rules, so that two
-  tabs can never pass words back and forth (a tab slow to hear once put
-  older words back under the tab being typed in, and letters were lost):
-  a step that only hears the device (`Page.hears`: a "stash" or a
-  "stash_changed") **writes nothing to it, ever**; a tab writes a
-  thread's words only when its own person types in that thread's box,
-  sends or discards; and a box that has been typed in during the page's
-  life follows nothing it hears. All that is followed
-  (`Composer.follows`): a thread's kept words went away in another tab
-  (sent there, or taken out), and this tab's box for it was never typed
-  in, so it held only what the device kept: it empties, and the words
-  cannot be sent again from here. What another tab writes never fills a
-  box and never changes one.
+  for a draft's key and for the unanswered list's (`{type:
+  "stash_changed"}`, the list's with what it held before). The rules, so
+  that two tabs can never pass words back and forth (a tab slow to hear
+  once put older words back under the tab being typed in, and letters
+  were lost):
+  - A tab writes a thread's words when its own person types in that
+    thread's box, sends or discards. A step that only hears the device
+    (`Page.hears`) writes nothing, but for the two cases below.
+  - A box that has been typed in follows nothing another tab writes; no
+    box is ever filled or changed by what another tab writes.
+  - A thread's kept words went away in another tab (`Composer.follows`):
+    a box never typed in here held only what the device kept, and
+    empties.
+  - The same, and this tab's box, typed in, holds words
+    (`Composer.rewrites`): the device would keep nothing of them (the
+    last writer's word stands, and a reload would give an empty box), so
+    this tab writes its own back, once. It cannot go round: only a key
+    going away is answered, never a key changed; what is written back is
+    words, not a key going away; and a tab whose box is empty or was
+    never typed in writes nothing.
+  - A message was sent from another tab with exactly the words this box
+    holds (`Page.sentAt`, `Composer.sentElsewhere`: an entry new to the
+    unanswered list that is not this tab's): the box empties, typed in or
+    not, and a typed-in box's kept words are forgotten, so one more tap
+    cannot send them twice. A box that has moved on by a single character
+    is left and its words stay kept: words are never lost.
+  - The unanswered list is one key for every tab. Each entry carries its
+    message's `client_ref` (`Composer.ref`: the page's count of its
+    sends, the clock's last digits, and a few random characters made once
+    when the page loaded, the `tab` flag from `app.js`, so two tabs' refs
+    never meet); `workspace.js` reads the key and merges a
+    tab's own entries into it on every write, and takes out only that
+    tab's (those it wrote, and those the page took into its boxes as it
+    started), so a send that fails in each of two tabs keeps both.
 - Log out takes every such key away (`Device.forget`).
 
 A new thread left unsent keeps its words for the next new thread (its
