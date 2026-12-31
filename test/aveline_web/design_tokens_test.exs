@@ -128,9 +128,11 @@ defmodule AvelineWeb.DesignTokensTest do
     0.2126 * r + 0.7152 * g + 0.0722 * b
   end
 
-  # Set by a script, not a sheet: the visual viewport's height
-  # (assets/js/workspace/workspace.js), read with a fallback.
-  @set_by_script ~w(--av-vh)
+  # Set by a script, not a sheet, and read with a fallback: the visual
+  # viewport's height and where it starts (assets/js/workspace/workspace.js),
+  # and the height of a grid's note while it is written on a phone
+  # (assets/js/workspace/workspace_viewer.js).
+  @set_by_script ~w(--av-vh --av-vo --av-note-h)
 
   test "every custom property a part reads is defined by a part" do
     css = @parts |> Enum.map(&File.read!/1) |> Enum.join("\n") |> strip_comments()

@@ -935,7 +935,8 @@ the Skills page, beside Sync (`#av-skills-search`, `in=skills`).
 **The modules.** Pure rules, each with tests (`tests/SearchDeskTest.elm`;
 skills, `tests/SearchSkillsTest.elm`):
 `Search.Address` (the address), `Search.Select` (what is selected, the
-keys, keys that wait), `Search.Back` (where Escape goes), `Search.Api`
+keys, keys that wait), `Search.Back` (where Escape goes), `Search.Ask`
+(when a search is sent to the server), `Search.Api`
 (the doors and their decoders), `Search.Desk` (the model, `update`,
 `view`). `Page` holds one `Desk.Model` for its life, draws it, and opens
 what Enter opens.
@@ -1131,7 +1132,17 @@ to the box after Try again and More results.
 
 **Smooth.** Typing is searched once it rests 160 ms, each search
 numbered: an answer to a search that is no longer the newest is
-dropped. The rows shown stay until the next arrive (dimmed after 1.5 s
+dropped. One search for one question (`Search.Ask`): a search identical
+to the one on its way is not asked again (`Ask.next`; Try again is the
+one exception), and the address coming back as the Desk itself wrote it
+asks nothing while the Desk is up (`Ask.echo`). The pause of a key typed
+before the last one writes the words so far to the address; that echo
+used to ask the search, and the rest then asked it a second time
+whenever the first answer was slow, dropping the first answer (and a
+word typed slower than the rest was asked half typed). A key that leaves
+the search the same (a space after the word) takes the place of the rest
+that was to ask it, so it starts a rest of its own while the search is
+neither shown nor on its way (`Ask.unasked`). The rows shown stay until the next arrive (dimmed after 1.5 s
 with "Still searching", and with "Try again" when the server was not
 reached), and the pane keeps what it shows until what is selected next
 is read. The selection survives new results when its row is still
@@ -1335,8 +1346,10 @@ dock) while the viewer is open, so the next image's mode is written
 (`data-mode`) in the frame that draws it; on the first image of an
 opening the image is not shown until the mode is written (one frame;
 `.av-viewer-stage:not([data-mode])`). A phone's keyboard is not a
-change of size: the stage says its height without it, so typing a note
-never changes an image's mode. A window resized decides again.
+change of size: the stage says its height without it, so the keyboard
+never changes the mode an image has when the note is left (while the
+note is written on a phone the image is drawn at its full width: "A
+review of a grid"). A window resized decides again.
 
 **The toggle** (`#av-viewer-mode`, in the bar before the original): one
 button, one box, `aria-label` "Full width" with `aria-pressed`, its tip
@@ -1428,7 +1441,8 @@ nothing to choose, so nothing picks and nothing says "pick" or "review":
   variant, no "Just this page", and **P and Shift+P are no keys**
   (`Review.key`'s `picks`; the page takes no pick by a message either,
   `Review.unpicked`). The dock is one row at every width, so on a phone
-  it is 60px, not 110 (`.av-viewer.has-review.is-look`);
+  it is 60px, not 160 (`.av-viewer.has-review.is-look`): the note with
+  the tray's button beside it;
 * **until a note or a comment is written nothing asks to be sent**
   (`Review.idleOn`; a comment is written in the tray, so only after a
   note, but one left alone by removing its notes keeps the button, the
@@ -1457,8 +1471,12 @@ draft, the request and the stored review are lists of cells, as they
 were before a variant could be picked at once, and a draft from then
 opens as it was.
 
-On a grid's cell the viewer carries a dock under the image, one row, or
-two under 600px with the first button alone on the first:
+On a grid's cell the viewer carries a dock under the image: one row, or
+on a phone held upright three (under 600px, and under 700px where the
+screen is over 500px high), the note alone on the first (under the image
+it is about), the variant's pick alone on the second, this page's pick
+and the tray's button, with its word at every width, on the third. A
+short screen keeps the one row: three would leave the image none.
 
 * **Pick <the variant>** (`#av-viewer-whole`), large, with "all 5 pages"
   under the name, or "2 of 5 pages picked" (`aria-pressed` false, true or
@@ -1469,10 +1487,60 @@ two under 600px with the first button alone on the first:
   variant has one page the two would do the same thing: its room is kept
   and it is not offered, and a grid none of whose variants has two pages
   has no such button.
-* **The note** on this page (one line, 500 characters; under 600px the
-  field grows upward to two lines while it has the focus, over the
-  image's edge, so the image and the buttons never move: its place in the
-  dock is one size).
+* **The note** on this page (`#av-viewer-note`: one line of text, 500
+  characters, Enter leaves the field; 16px type, so iOS does not zoom
+  the page when it takes the focus). Not written in, it is one line
+  (44px) wherever it is: beside the buttons, or on a phone held upright
+  a row of its own, the screen's width less its margins. On a phone
+  (under 700px wide, or a short screen that is touched) a note reads
+  back there as its start with an ellipsis where there is more: its
+  words are drawn over the field (`.av-review-note-read`, a field cannot
+  draw an ellipsis) until the field has the focus.
+  **Written in on a phone** the dock is the note alone. Which screens
+  those are the script says as the field takes the focus
+  (workspace_viewer.js's `COMPACT`: under 700px wide, or no more than
+  500px high with a coarse pointer, so a phone on its side; read by
+  `Review.compactDecoder` into `Page.reviewNoting`'s `compact`, the
+  viewer's `is-noting`). Upright: a row that names the cell (or, at 500
+  characters, says a note holds no more) with **Cancel** (the note as it
+  was when the field took the focus, `Review.cancelNote`) and **Done**
+  (leaves the field, as Enter does), then the field. On a short screen:
+  one row, Cancel, the field, Done. The viewer's bar is away (the dock
+  names the cell), and so are the picks, the tray's button, the arrows
+  and the map, until the field is left. The viewer is as tall as what
+  the keyboard leaves and starts where the visual viewport starts
+  (`--av-vh`, `--av-vo`), so the field sits on the keyboard. **The
+  split** of that height (`--av-note-h`, workspace_viewer.js's
+  `noteHeight`): the field is as tall as its words, up to eight lines,
+  and gives way to the image first. Upright it is at least two lines
+  and the image keeps 120px (at 390 by 330: up to five lines, the image
+  128px or more; at 320 by 280: three lines, the image 122px). On a
+  short screen it is from one line and the image keeps 64px (at 667 by
+  150: two lines, the image 68px). Past that the field scrolls. **The
+  image** is at its full width while the note is written
+  (`Viewer.whileNoting`), where the person had scrolled it, or from its
+  top if it was fitted: fitted whole to so short a stage it would be a
+  thumbnail that says only which page it is. It moves once, as the
+  field takes the focus; the keyboard then only covers its foot. The
+  band starts at the row that was at the stage's top (the room the
+  image keeps over it for the arrows is counted: they are away), and
+  when the field is left the image is back where it was, moved by as
+  much as the person dragged it while writing. The stage keeps that
+  place itself (`<av-zoom>`'s `remember`, told at the focus before
+  anything moves, then `hold` on every size): its height changes more
+  than once on the way (the bar gone and the keyboard not yet up, it is
+  briefly taller, which clamps a scroll near the image's end), so a
+  place read afterwards would be the clamped one. Only a scroll by
+  hand moves the place kept: any while a finger is on the stage, however
+  long the drag (known by its touch events: the pointer's stop once the
+  browser takes the touch for its scroll), or within three seconds of a
+  touch or the wheel (a flick's glide); a tap on the note ends a glide.
+  The stage says no
+  size while a note is written on a phone (the dock's height is the
+  note's), and says it again after. From 700px wide (a tablet, a
+  desktop) nothing is changed, and what the review sends is unchanged.
+  A window 600 to 699px wide gets the phone's layout whatever points at
+  it, a mouse too: the rule is the width, as it is under 600.
 * The **tray's button**, with the number of rows the tray has (its room
   kept at zero).
 

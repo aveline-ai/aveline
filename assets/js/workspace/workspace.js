@@ -1016,6 +1016,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
       else root.style.removeProperty("--av-vh");
       settle();
+      // Where the visual viewport still starts below the layout one's top
+      // (iOS, where the page under the viewer cannot be scrolled back),
+      // the viewer over a review starts there too: its dock is on the
+      // keyboard, not under it.
+      if (keyboardUp() && vv.offsetTop > 0) root.style.setProperty("--av-vo", `${Math.ceil(vv.offsetTop)}px`);
+      else root.style.removeProperty("--av-vo");
       if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) { pins += 1; p.scrollTop = p.scrollHeight; } });
       composerSeen(false);
     };
