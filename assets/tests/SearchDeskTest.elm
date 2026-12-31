@@ -19,6 +19,7 @@ import Test.Html.Selector as Selector exposing (attribute, class, id, tag, text)
 import Time
 import Url
 import Workspace.Api as W
+import Workspace.Composer as Composer
 import Workspace.Config as Config
 import Workspace.DocsPane as DocsPane
 import Workspace.Found as Found
@@ -171,7 +172,7 @@ onThread =
         |> Tuple.first
         |> pageStep (Page.GotListing 0 (Ok { role = "owner", me = "sam", shortcuts = [], records = [], threads = [ thread 7 "thread-7" ], more = Nothing, people = [] }))
         |> pageStep (Page.GotThread 0 (Ok (opened (thread 7 "thread-7") [ message 71 7 "the crop box", message 72 7 "crop again" ])))
-        |> pageStep (Page.DraftChanged "half a thought")
+        |> pageStep (Page.DraftChanged (Just (Composer.Thread 7)) "half a thought")
 
 
 go : Route.Route -> Page.Model -> Page.Model
@@ -1269,7 +1270,7 @@ suite =
                         , \_ -> land Nothing |> Expect.equal { below = 0, atBottom = True, row = [ 0 ] }
                         ]
                         ()
-            , test "a thread about the words: they are its first, unless the composer already holds something" <|
+            , test "a thread about the words: they are its first; what the new thread's box already holds is kept, after them" <|
                 \_ ->
                     let
                         none m =
@@ -1281,8 +1282,19 @@ suite =
                                 |> pageStep (Page.DeskMsg Start)
                     in
                     Expect.all
-                        [ \_ -> none onThread |> .draft |> Expect.equal "half a thought"
-                        , \_ -> none (pageStep (Page.DraftChanged "") onThread) |> (\m -> ( m.draft, m.composing )) |> Expect.equal ( "favicon", True )
+                        [ -- the new thread's box takes them; the thread's own words stay with the thread
+                          \_ -> none onThread |> go Route.Inbox |> (\m -> ( m.draft, m.composing )) |> Expect.equal ( "favicon", True )
+                        , \_ -> none onThread |> go Route.Inbox |> go (Route.Thread 7) |> .draft |> Expect.equal "half a thought"
+                        , \_ ->
+                            onThread
+                                |> pageStep Page.NewThread
+                                |> go Route.Inbox
+                                |> pageStep (Page.DraftChanged (Just Composer.New) "already begun")
+                                |> go (Route.Thread 7)
+                                |> none
+                                |> go Route.Inbox
+                                |> .draft
+                                |> Expect.equal "favicon\n\nalready begun"
                         ]
                         ()
             , test "where the two boxes were: a way to the Desk, set to that kind" <|

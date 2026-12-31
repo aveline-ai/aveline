@@ -16,6 +16,7 @@ import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, containing, id, tag, text)
 import Workspace.Api as W exposing (Author(..), Message)
+import Workspace.Composer as Composer
 import Workspace.Config as Config
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.Route as Route
@@ -57,9 +58,9 @@ opened messages =
     model
         |> step (GotThread 0 (Ok { role = "owner", me = "ann", thread = thread 7 "here" 9000 False, shortcuts = [], messages = messages, more = False, people = [ { id = "ann", name = "Ann", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }, { id = "bo", name = "Bo", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing } ], reactionKinds = [], docEvents = [], searchEvents = [], record = Nothing }))
         |> step (GotListing 0 (Ok (listing open)))
-        |> step (DraftChanged "#")
+        |> step (DraftChanged (Just (Composer.Thread 7)) "#")
         |> step (GotRefThreads (Ok (listing (open ++ [ thread 21 "old-upload-test" 9500 True, thread 3 "Upload sound" 100 False ]))))
-        |> step (DraftChanged "")
+        |> step (DraftChanged (Just (Composer.Thread 7)) "")
 
 
 step : Msg -> Page.Model -> Page.Model
@@ -161,26 +162,26 @@ suite =
             [ test "the threads but this one, filtered as typed (any case, a hyphen as a space), the archived last" <|
                 \_ ->
                     Expect.all
-                        [ \m -> Expect.equal (titles (step (DraftChanged "see #upload") m)) [ "upload-retry-button", "Upload sound", "old-upload-test" ]
-                        , \m -> Expect.equal (titles (step (DraftChanged "#UPLOAD RETRY") m)) [ "upload-retry-button" ]
-                        , \m -> Expect.equal (titles (step (DraftChanged "#") m)) [ "upload-retry-button", "dark-mode-contrast", "Upload sound", "old-upload-test" ]
-                        , \m -> Expect.equal (titles (step (DraftChanged "#her") m)) []
-                        , \m -> Expect.equal (titles (step (DraftChanged "#zzz") m)) []
-                        , \m -> Expect.equal (titles (step (DraftChanged "a#upload") m)) []
+                        [ \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "see #upload") m)) [ "upload-retry-button", "Upload sound", "old-upload-test" ]
+                        , \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "#UPLOAD RETRY") m)) [ "upload-retry-button" ]
+                        , \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "#") m)) [ "upload-retry-button", "dark-mode-contrast", "Upload sound", "old-upload-test" ]
+                        , \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "#her") m)) []
+                        , \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "#zzz") m)) []
+                        , \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "a#upload") m)) []
                         ]
                         (opened [])
             , test "an id: those it starts; typed in full it is a reference already, nothing offered" <|
                 \_ ->
                     Expect.all
-                        [ \m -> Expect.equal (titles (step (DraftChanged "#1") m)) [ "upload-retry-button", "dark-mode-contrast" ]
-                        , \m -> Expect.equal (titles (step (DraftChanged "#12") m)) []
+                        [ \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "#1") m)) [ "upload-retry-button", "dark-mode-contrast" ]
+                        , \m -> Expect.equal (titles (step (DraftChanged (Just (Composer.Thread 7)) "#12") m)) []
                         ]
                         (opened [])
             , test "a choice puts #<id> in; Escape puts the picker away" <|
                 \_ ->
                     let
                         typed =
-                            opened [] |> step (DraftChanged "look at #dark")
+                            opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "look at #dark")
                     in
                     Expect.all
                         [ \m -> Expect.equal (step (Refer (thread 15 "dark-mode-contrast" 7000 False)) m).draft "look at #15 "
@@ -193,7 +194,7 @@ suite =
                 \_ ->
                     let
                         typed =
-                            opened [] |> step (DraftChanged "#upload")
+                            opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "#upload")
 
                         key k =
                             Page.view typed
@@ -217,10 +218,10 @@ suite =
                             Page.view model |> Query.fromHtml |> Query.find [ class "av-input-box" ]
                     in
                     Expect.all
-                        [ \m -> box (step (DraftChanged "#old") m) |> Query.find [ id "av-mentions" ] |> Query.has [ class "is-threads", text "old-upload-test", text "Archived" ]
-                        , \m -> box (step (DraftChanged "@b") m) |> Query.find [ id "av-mentions" ] |> Query.has [ text "Bo" ]
-                        , \m -> box (step (DraftChanged "@b") m) |> Query.find [ id "av-mentions" ] |> Query.hasNot [ class "is-threads" ]
-                        , \m -> Page.view (step (DraftChanged "#old") m) |> Query.fromHtml |> Query.findAll [ id "av-mentions" ] |> Query.count (Expect.equal 1)
+                        [ \m -> box (step (DraftChanged (Just (Composer.Thread 7)) "#old") m) |> Query.find [ id "av-mentions" ] |> Query.has [ class "is-threads", text "old-upload-test", text "Archived" ]
+                        , \m -> box (step (DraftChanged (Just (Composer.Thread 7)) "@b") m) |> Query.find [ id "av-mentions" ] |> Query.has [ text "Bo" ]
+                        , \m -> box (step (DraftChanged (Just (Composer.Thread 7)) "@b") m) |> Query.find [ id "av-mentions" ] |> Query.hasNot [ class "is-threads" ]
+                        , \m -> Page.view (step (DraftChanged (Just (Composer.Thread 7)) "#old") m) |> Query.fromHtml |> Query.findAll [ id "av-mentions" ] |> Query.count (Expect.equal 1)
                         ]
                         (opened [])
             ]

@@ -87,7 +87,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     document.documentElement.dataset.pointer = coarse && coarse.matches ? "coarse" : "fine";
   };
   markPointer();
-  coarse?.addEventListener?.("change", markPointer);
+  coarse?.addEventListener?.("change", () => { markPointer(); composerSeen(true); });
 
   // Who reacted, on a touch screen, where a chip's tip (the host's, on
   // hover and focus) never shows: a finger held on a reaction chip for
@@ -380,6 +380,27 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // end, later, would have gone down past it. `leaves` counts, for a glide
   // asked for but not begun.
   let leaves = 0;
+  // Words put in the composer's box (typed, pasted, replaced) change its
+  // height, and with it the pane's: a box that shrinks and grows again
+  // inside one frame moves the pane off its end without the foot's
+  // observer hearing of it. A reader at the end is put back there in the
+  // next frame; what the pane scrolls meanwhile is not theirs.
+  let boxing = false;
+  document.addEventListener("input", (event) => {
+    if (!(event.target instanceof Element) || event.target.id !== "av-input" || lastAt === false || boxing) return;
+    boxing = true;
+    requestAnimationFrame(() => {
+      boxing = false;
+      const el = pane();
+      if (!el || lastAt === false || gliding) return;
+      // No further off its end than the box can have moved it (its cap,
+      // 160px): otherwise the reader scrolled in that same frame, and
+      // their place is theirs.
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= 170) { pins += 1; el.scrollTop = el.scrollHeight; }
+      else { lastAt = false; send({ type: "scrolled", payload: { at_bottom: false } }); }
+    });
+    // In the capture: the page's own handler stops the event going up.
+  }, true);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "hidden") return;
     leaves += 1;
@@ -390,7 +411,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     (event) => {
       const el = event.target;
       if (!(el instanceof HTMLElement) || el.id !== "av-log") return;
-      if (Date.now() < gliding) return;
+      if (Date.now() < gliding || boxing) return;
       const at = nearBottom(el);
       if (at !== lastAt) {
         lastAt = at;
@@ -569,12 +590,17 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       return "";
     }
   };
-  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-searches-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
+  // The words in a thread's composer are kept too, per workspace, person
+  // and thread (`av-draft-<workspace>-<person>-<thread>`, 0 for the new
+  // thread's box): forgotten when sent, and at log-out (app.js). The
+  // words of messages sent and not yet answered are kept apart
+  // (`av-unsent-...`, a list), so typing never touches them.
+  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
       if (!value) localStorage.removeItem(key);
-      else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      else if (key.startsWith("av-review-") || key.startsWith("av-unsent-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
@@ -582,15 +608,32 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // A review's draft written or forgotten in another tab of this browser
   // (`storage` fires only in the tabs that did not make the change): the
   // page is told, so a draft sent or discarded there is not sent again
-  // from here (docs/client.md, "Two tabs").
+  // from here (docs/client.md, "Two tabs"). The page only ever hears
+  // this: it never writes to the device as a result.
   window.addEventListener("storage", (e) => {
     let own = false;
     try { own = e.storageArea === localStorage; } catch (_) {}
-    if (!own || !stashOk(e.key) || !e.key.startsWith("av-review-")) return;
+    if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-"))) return;
+    // A thread's words too: a box never typed in here empties when they
+    // are sent or taken out in the other tab.
     send({ type: "stash_changed", payload: { key: e.key, value: e.newValue } });
   });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
+    // Unanswered words are asked once, as the page starts, and answered
+    // for every thread of that person in that workspace.
+    if (key.startsWith("av-unsent-")) {
+      const start = key.replace(/[0-9]+$/, "");
+      let found = [];
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(start) && stashOk(k)) found.push({ key: k, value: localStorage.getItem(k) });
+        }
+      } catch (_) {}
+      found.forEach((payload) => send({ type: "stash", payload }));
+      return;
+    }
     let value = null;
     try { value = localStorage.getItem(key); } catch (_) {}
     send({ type: "stash", payload: key.startsWith("av-review-") ? { key, value, fresh: freshId() } : { key, value } });
@@ -850,6 +893,71 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     focus(8);
   });
 
+  // ---- The composer's pane, measured ----
+  // What `Workspace.Composer` decides from (docs/client.md, "The composer
+  // on a phone"): whether the main pointer is a finger, whether the
+  // keyboard is up, the height the thread's head, the thread, the foot's
+  // line, the chips, the images waiting and the box share, and the head's
+  // own height (the last one seen: it
+  // gives way on a phone on its side). Told when it changes, and whenever
+  // the box takes the focus (a page drawn since may not have heard).
+  // The foot is watched for its height: as the box grows the thread
+  // stays on its end if the reader was there (their place, from the
+  // scroll's own record, is left alone otherwise), and the picker is
+  // told how much room there is over the box.
+  let footSeen = null;
+  let composerTold = "";
+  let headWas = 0;
+  const keyboardShown = () => !!window.visualViewport && !!document.querySelector(".av-chat") && window.innerHeight - window.visualViewport.height > 1;
+  const composerSeen = (force) => {
+    const foot = document.getElementById("av-foot");
+    const input = document.getElementById("av-input");
+    const frame = foot?.parentElement;
+    if (!foot || !input || !frame || !frame.clientHeight) return;
+    const head = frame.querySelector(":scope > .av-head");
+    if (head && head.offsetHeight) headWas = head.offsetHeight;
+    let others = 0;
+    for (const el of frame.children) {
+      if (el === foot || el === head || el.id === "av-log") continue;
+      const position = getComputedStyle(el).position;
+      if (position !== "absolute" && position !== "fixed") others += el.offsetHeight;
+    }
+    // The rows the rules themselves count (and may take away or make
+    // small) are part of the room, so what they decide never changes it.
+    const gap = parseFloat(getComputedStyle(foot).rowGap) || 0;
+    let rows = 0;
+    for (const el of foot.querySelectorAll(":scope > .av-chips, :scope > .av-foot-line, :scope > .av-attachments")) {
+      if (el.offsetHeight) rows += el.offsetHeight + gap;
+    }
+    const room = Math.floor(frame.clientHeight - others - (foot.offsetHeight - input.offsetHeight - rows));
+    foot.style.setProperty("--av-above", `${Math.max(0, Math.floor(input.getBoundingClientRect().top - frame.getBoundingClientRect().top))}px`);
+    const payload = { coarse: document.documentElement.dataset.pointer === "coarse", keyboard: keyboardShown(), room, head: Math.round(headWas) };
+    const said = JSON.stringify(payload);
+    if (!force && said === composerTold) return;
+    composerTold = said;
+    send({ type: "composer", payload });
+  };
+  const footWatch = typeof ResizeObserver === "function"
+    ? new ResizeObserver(() => {
+        const el = pane();
+        if (el && lastAt !== false && !gliding) { pins += 1; el.scrollTop = el.scrollHeight; }
+        composerSeen(false);
+      })
+    : null;
+  const footFound = () => {
+    const foot = document.getElementById("av-foot");
+    if (foot === footSeen) return;
+    if (footSeen) footWatch?.disconnect();
+    footSeen = foot;
+    if (!foot) return;
+    footWatch?.observe(foot);
+    if (foot.parentElement) footWatch?.observe(foot.parentElement);
+    composerSeen(true);
+  };
+  new MutationObserver(footFound).observe(document.body, { childList: true, subtree: true });
+  footFound();
+  document.addEventListener("focusin", (e) => { if (e.target instanceof Element && e.target.id === "av-input") composerSeen(true); });
+
   // ---- The visual viewport: the keyboard ----
   // iOS (and Chrome on Android) keeps the layout viewport when its keyboard
   // opens and shrinks only the visual one. While that is so on a workspace
@@ -886,6 +994,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (keyboardUp() && vv.offsetTop > 0) root.style.setProperty("--av-vo", `${Math.ceil(vv.offsetTop)}px`);
       else root.style.removeProperty("--av-vo");
       if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) { pins += 1; p.scrollTop = p.scrollHeight; } });
+      composerSeen(false);
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);

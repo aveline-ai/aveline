@@ -17,6 +17,7 @@ import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, containing, id, tag, text)
 import Workspace.Api as W exposing (Author(..), Message)
+import Workspace.Composer as Composer
 import Workspace.Config as Config
 import Workspace.Markdown as Markdown
 import Workspace.Page as Page exposing (Msg(..))
@@ -88,7 +89,7 @@ suite =
                     let
                         model =
                             opened [] []
-                                |> step (DraftChanged "#pri")
+                                |> step (DraftChanged (Just (Composer.Thread 7)) "#pri")
                                 |> step (GotRefLinks (Ok [ ( "doc", "pricing", "Pricing" ), ( "doc", "runbook", "Runbook" ), ( "view", "prices", "Prices board" ) ]))
                     in
                     Expect.all

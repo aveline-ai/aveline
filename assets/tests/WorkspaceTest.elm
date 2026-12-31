@@ -17,6 +17,7 @@ import Test.Html.Selector exposing (attribute, class, id, tag, text)
 import Time
 import Workspace.Api as W exposing (Author(..), Message)
 import Workspace.Camera as Camera
+import Workspace.Composer as Composer
 import Workspace.Config as Config exposing (Config)
 import Workspace.Http as Api
 import Workspace.Page as Page exposing (Msg(..), Row(..))
@@ -262,7 +263,7 @@ cameraSuite =
         , test "Back throws the new thread away: the words, the images and the line" <|
             \_ ->
                 camera "Page: /x"
-                    |> step (DraftChanged "half a thought")
+                    |> step (DraftChanged (Just Composer.New) "half a thought")
                     |> step Back
                     |> (\m -> ( m.context, m.draft, m.attachments == [] ))
                     |> Expect.equal ( Nothing, "", True )
@@ -729,7 +730,7 @@ suite =
                 \_ ->
                     let
                         sent =
-                            opened "owner" [] |> step (DraftChanged "hello") |> step (Composed True)
+                            opened "owner" [] |> step (DraftChanged (Just (Composer.Thread 7)) "hello") |> step (Composed True)
 
                         ref =
                             sent.pending |> List.map .ref |> List.head |> Maybe.withDefault ""
@@ -748,7 +749,7 @@ suite =
                 \_ ->
                     let
                         sent =
-                            opened "owner" [] |> step (DraftChanged "a picture") |> step (Composed True)
+                            opened "owner" [] |> step (DraftChanged (Just (Composer.Thread 7)) "a picture") |> step (Composed True)
 
                         ref =
                             sent.pending |> List.map .ref |> List.head |> Maybe.withDefault ""
@@ -1221,7 +1222,7 @@ suite =
                 \_ ->
                     listed [ thread ]
                         |> step NewThread
-                        |> step (DraftChanged "half a thought")
+                        |> step (DraftChanged (Just Composer.New) "half a thought")
                         |> step InboxTab
                         |> Expect.all
                             [ \m -> ( m.composing, m.draft ) |> Expect.equal ( False, "" )

@@ -16,6 +16,7 @@ import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, tag, text)
 import Time
 import Workspace.Api as W exposing (Author(..), Message)
+import Workspace.Composer as Composer
 import Workspace.Config as Config
 import Workspace.Page as Page exposing (Msg(..))
 import Workspace.Route as Route
@@ -142,8 +143,8 @@ suite =
                     in
                     Expect.all
                         [ \_ -> warn (opened []) |> Query.hasNot [ class "is-on" ]
-                        , \_ -> warn (opened [] |> step (DraftChanged "@kim look")) |> Query.has [ class "is-on", text "the agent won't see this" ]
-                        , \_ -> warn (opened [] |> step (DraftChanged "@nobody look")) |> Query.hasNot [ class "is-on" ]
+                        , \_ -> warn (opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "@kim look")) |> Query.has [ class "is-on", text "the agent won't see this" ]
+                        , \_ -> warn (opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "@nobody look")) |> Query.hasNot [ class "is-on" ]
                         , \_ -> Page.view (opened []) |> Query.fromHtml |> Query.findAll [ class "av-foot-line" ] |> Query.count (Expect.equal 1)
                         ]
                         ()
@@ -151,11 +152,11 @@ suite =
                 \_ ->
                     let
                         typed =
-                            opened [] |> step (DraftChanged "look @a")
+                            opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "look @a")
                     in
                     Expect.all
                         [ \m -> Expect.equal (List.map .name (Page.mentionChoices m)) [ "Ann", "Ann Lee" ]
-                        , \m -> Expect.equal (List.map .name (Page.mentionChoices (step (DraftChanged "@") m))) [ "Kim", "Ann", "Ann Lee" ]
+                        , \m -> Expect.equal (List.map .name (Page.mentionChoices (step (DraftChanged (Just (Composer.Thread 7)) "@") m))) [ "Kim", "Ann", "Ann Lee" ]
                         , \m -> Expect.equal (step (Mention { id = "annlee", name = "Ann Lee", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }) m).draft "look @Ann Lee "
                         , \m -> Expect.equal (Page.mentionChoices (step (Mention { id = "annlee", name = "Ann Lee", photo = Nothing, zone = Nothing, role = "member", joinedAt = 0, invitedBy = Nothing }) m)) []
                         , \m -> Expect.equal (Page.mentionChoices (step MentionShut m)) []
@@ -166,7 +167,7 @@ suite =
                 \_ ->
                     let
                         typed =
-                            opened [] |> step (DraftChanged "@a")
+                            opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "@a")
 
                         key k =
                             Page.view typed
@@ -219,7 +220,7 @@ suite =
                 \_ ->
                     let
                         typed =
-                            opened [] |> step (DraftChanged "hi") |> step (TypedAt (at 10000))
+                            opened [] |> step (DraftChanged (Just (Composer.Thread 7)) "hi") |> step (TypedAt (at 10000))
                     in
                     Expect.equal
                         [ typed.typedAt
