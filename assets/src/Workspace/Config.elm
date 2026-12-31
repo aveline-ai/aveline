@@ -70,6 +70,10 @@ type alias Config =
     , sections : List Section
     , ownerName : Maybe String
     , visit : Int
+
+    -- A few random characters made once when the page loaded: what tells
+    -- this tab's messages from another tab's (`Composer.ref`).
+    , tab : String
     }
 
 
@@ -157,4 +161,5 @@ defaults =
     , sections = Sections.all
     , ownerName = Nothing
     , visit = 0
+    , tab = ""
     }

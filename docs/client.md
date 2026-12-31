@@ -1988,7 +1988,10 @@ its pure part `Page.follow`):
     cannot send them twice. A box that has moved on by a single character
     is left and its words stay kept: words are never lost.
   - The unanswered list is one key for every tab. Each entry carries its
-    message's `client_ref`; `workspace.js` reads the key and merges a
+    message's `client_ref` (`Composer.ref`: the page's count of its
+    sends, the clock's last digits, and a few random characters made once
+    when the page loaded, the `tab` flag from `app.js`, so two tabs' refs
+    never meet); `workspace.js` reads the key and merges a
     tab's own entries into it on every write, and takes out only that
     tab's (those it wrote, and those the page took into its boxes as it
     started), so a send that fails in each of two tabs keeps both.

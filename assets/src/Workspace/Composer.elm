@@ -20,6 +20,7 @@ module Workspace.Composer exposing
     , placeOf
     , read
     , rebox
+    , ref
     , refocus
     , rewrites
     , seen
@@ -594,3 +595,30 @@ by a single character is left: words are never lost.
 sentElsewhere : { box : String, entries : List Unsent, own : List String } -> Bool
 sentElsewhere at =
     keep at.box /= "" && List.any (\e -> not (List.member e.ref at.own) && String.trim e.words == String.trim at.box) at.entries
+
+
+{-| A message's `client_ref`: the page's count of its sends, the clock's
+last digits, and the tab's own characters (random, made once when the
+page loaded: `Config.tab`). The count tells one page's messages apart;
+the tab's characters tell two tabs' apart, which share the unanswered
+list on the device and must never take each other's entry for their own
+(two tabs opened in the same moment have the same count and clock). Only
+letters and digits of the tab are used, 16 at most, so the ref is always
+one the server takes (letters, digits and `-`, 40 bytes at most).
+-}
+ref : { tab : String, n : Int, now : Int } -> String
+ref at =
+    let
+        tab =
+            String.filter Char.isAlphaNum at.tab |> String.left 16
+    in
+    "c"
+        ++ String.fromInt at.n
+        ++ "-"
+        ++ String.fromInt (modBy 100000 at.now)
+        ++ (if tab == "" then
+                ""
+
+            else
+                "-" ++ tab
+           )

@@ -13,7 +13,7 @@ import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
 import Set
-import Test exposing (Test, describe, fuzz, test)
+import Test exposing (Test, describe, fuzz, fuzz2, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, style)
 import Time
@@ -235,6 +235,32 @@ suite =
                 \_ ->
                     ( Composer.encodeUnsent [ { ref = "c1", words = " " } ], List.map Composer.decodeUnsent [ Nothing, Just "", Just "words", Just "{\"a\":1}" ] )
                         |> Expect.equal ( "", [ [], [], [], [] ] )
+            , test "two tabs opened in the same moment, each at its first send: their refs differ, by the tab's own characters" <|
+                \_ ->
+                    ( Composer.ref { tab = "a1b2c3d4e5f6", n = 1, now = 75897 }, Composer.ref { tab = "0f9e8d7c6b5a", n = 1, now = 75897 } )
+                        |> Expect.equal ( "c1-75897-a1b2c3d4e5f6", "c1-75897-0f9e8d7c6b5a" )
+            , test "and on the page: the same sends in two pages give different refs, and each page's own differ" <|
+                \_ ->
+                    let
+                        sends tab =
+                            Page.init { config | tab = tab } (Route.Thread 7)
+                                |> Tuple.first
+                                |> step (write 7 "one")
+                                |> step (Page.Composed True)
+                                |> step (write 7 "two")
+                                |> step (Page.Composed True)
+                                |> .pending
+                                |> List.map .ref
+
+                        all =
+                            sends "a1b2c3d4e5f6" ++ sends "0f9e8d7c6b5a"
+                    in
+                    ( List.length all, Set.size (Set.fromList all) ) |> Expect.equal ( 4, 4 )
+            , fuzz2 Fuzz.string (Fuzz.intRange 1 100000) "a ref is always one the server takes: letters, digits and hyphens, 40 bytes at most" <|
+                \tab n ->
+                    Composer.ref { tab = tab, n = n, now = 1798761600000 + n }
+                        |> (\r -> ( String.all (\c -> Char.isAlphaNum c || c == '-') r, String.length r <= 40 && String.length r > 0 ))
+                        |> Expect.equal ( True, True )
             , test "each carries its message's ref; a bare string (the list as first kept) is one without" <|
                 \_ ->
                     Composer.decodeUnsent (Just "[{\"ref\":\"c1-5\",\"words\":\"one\"},\"two\"]")

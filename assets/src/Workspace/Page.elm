@@ -4664,7 +4664,7 @@ send words model =
     else
         let
             ref =
-                "c" ++ String.fromInt model.nextRef ++ "-" ++ String.fromInt (modBy 100000 model.now)
+                Composer.ref { tab = model.config.tab, n = model.nextRef, now = model.now }
 
             pending =
                 { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now, thread = model.selected, tries = 0 }
