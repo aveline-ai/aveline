@@ -1,27 +1,35 @@
 module Workspace.Composer exposing
     ( Place(..)
     , Seen
+    , box
     , cap
     , ceiling
     , chips
     , chipsRow
+    , decodeUnsent
     , draftKey
+    , encodeUnsent
     , enterHint
     , floor
     , follows
     , head
     , keep
-    , kept
     , place
     , placeId
     , placeOf
     , read
+    , rebox
     , refocus
     , seen
     , strip
     , switch
+    , takes
+    , took
     , typed
+    , unanswered
     , unseen
+    , unsentKey
+    , unsentPlace
     , writes
     )
 
@@ -38,6 +46,7 @@ them as they are.
 
 import Dict exposing (Dict)
 import Json.Decode as D
+import Json.Encode as E
 
 
 {-| What `workspace.js` measures of the pane the composer is in, told
@@ -289,6 +298,36 @@ placeOf config key =
         Nothing
 
 
+{-| The place a key of unanswered words is for.
+-}
+unsentPlace : { a | slug : String, readerId : String } -> String -> Maybe Int
+unsentPlace config key =
+    unsentKey config 0
+        |> Maybe.map (String.dropRight 1)
+        |> Maybe.andThen
+            (\start ->
+                if String.startsWith start key then
+                    String.toInt (String.dropLeft (String.length start) key)
+
+                else
+                    Nothing
+            )
+
+
+{-| The key the device keeps a place's unanswered messages under (their
+words, on their way or failed): apart from the box's words, so that
+typing never touches them and they are read back only when the page is
+loaded.
+-}
+unsentKey : { a | slug : String, readerId : String } -> Int -> Maybe String
+unsentKey config at =
+    if config.slug == "" || config.readerId == "" then
+        Nothing
+
+    else
+        Just ("av-unsent-" ++ config.slug ++ "-" ++ config.readerId ++ "-" ++ String.fromInt at)
+
+
 {-| Words as they are kept: themselves, and nothing (which forgets the
 key) for words that are only space.
 -}
@@ -308,28 +347,73 @@ read value =
     keep (Maybe.withDefault "" value)
 
 
-{-| What the device keeps for every place: the words of its messages not
-yet answered (on their way, or failed) and then the words in its box, a
-blank line between, so that the words of an unsent message are never
-only in the page's memory: after a reload they are in the box. A place
-with neither keeps nothing.
+{-| Unanswered messages' words as the device keeps them: a list (JSON),
+and nothing for none.
 -}
-kept : { drafts : Dict Int String, unsent : List ( Int, String ) } -> Dict Int String
-kept { drafts, unsent } =
-    let
-        add ( at, words ) all =
-            if keep words == "" then
-                all
+encodeUnsent : List String -> String
+encodeUnsent words =
+    case List.filter (\w -> keep w /= "") words of
+        [] ->
+            ""
+
+        some ->
+            E.encode 0 (E.list E.string some)
+
+
+decodeUnsent : Maybe String -> List String
+decodeUnsent value =
+    value
+        |> Maybe.andThen (D.decodeString (D.list D.string) >> Result.toMaybe)
+        |> Maybe.withDefault []
+        |> List.filter (\w -> keep w /= "")
+
+
+{-| The box after a load of the page: the words of the messages that were
+never answered, then the words that were in the box, a blank line between.
+-}
+box : { unsent : List String, draft : String } -> String
+box { unsent, draft } =
+    List.filter (\w -> keep w /= "") (unsent ++ [ draft ]) |> String.join "\n\n"
+
+
+{-| The unanswered words that the thread does not already hold: a send
+whose answer was lost (the page reloaded while it was on its way) may
+have been taken by the server. `mine` is the words of the reader's own
+messages in the thread from the last two minutes; each of those accounts
+for one unanswered message of the same words.
+-}
+unanswered : { unsent : List String, mine : List String } -> List String
+unanswered { unsent, mine } =
+    List.foldl
+        (\words ( left, taken ) ->
+            if List.member words taken then
+                ( left, remove words taken )
 
             else
-                Dict.update at (\was -> Just (Maybe.withDefault [] was ++ [ words ])) all
-    in
-    List.foldl add Dict.empty (unsent ++ Dict.toList drafts)
-        |> Dict.map (\_ all -> String.join "\n\n" all)
+                ( left ++ [ words ], taken )
+        )
+        ( [], mine )
+        unsent
+        |> Tuple.first
 
 
-{-| What to write to the device after a step: each place whose kept words
-changed, with what they are now (nothing forgets the key).
+remove : a -> List a -> List a
+remove one all =
+    case all of
+        [] ->
+            []
+
+        first :: rest ->
+            if first == one then
+                rest
+
+            else
+                first :: remove one rest
+
+
+{-| What to write to the device after a step of the person's own: each
+place whose kept value changed, with what it is now (nothing forgets the
+key).
 -}
 writes : Dict Int String -> Dict Int String -> List ( Int, String )
 writes before after =
@@ -355,26 +439,26 @@ memory too, so a device that keeps nothing loses nothing while the page
 is open) and the box takes the new place's own.
 -}
 switch : { from : Maybe Place, to : Maybe Place, box : String, drafts : Dict Int String } -> { box : String, drafts : Dict Int String }
-switch { from, to, box, drafts } =
-    if from == to then
-        { box = box, drafts = drafts }
+switch at =
+    if at.from == at.to then
+        { box = at.box, drafts = at.drafts }
 
     else
         let
             put =
-                case from of
-                    Just at ->
-                        if keep box == "" then
-                            Dict.remove (placeId at) drafts
+                case at.from of
+                    Just from ->
+                        if keep at.box == "" then
+                            Dict.remove (placeId from) at.drafts
 
                         else
-                            Dict.insert (placeId at) box drafts
+                            Dict.insert (placeId from) at.box at.drafts
 
                     Nothing ->
-                        drafts
+                        at.drafts
         in
-        { box = to |> Maybe.andThen (\at -> Dict.get (placeId at) put) |> Maybe.withDefault ""
-        , drafts = to |> Maybe.map (\at -> Dict.remove (placeId at) put) |> Maybe.withDefault put
+        { box = at.to |> Maybe.andThen (\to -> Dict.get (placeId to) put) |> Maybe.withDefault ""
+        , drafts = at.to |> Maybe.map (\to -> Dict.remove (placeId to) put) |> Maybe.withDefault put
         }
 
 
@@ -384,34 +468,83 @@ old place's words: they are put by under their own place, and the box of
 the place now shown is left as it is.
 -}
 typed : { open : Maybe Place, for : Maybe Place, words : String, box : String, drafts : Dict Int String } -> { box : String, drafts : Dict Int String }
-typed { open, for, words, box, drafts } =
-    if for == open then
-        { box = words, drafts = drafts }
+typed at =
+    if at.for == at.open then
+        { box = at.words, drafts = at.drafts }
 
     else
-        case for of
-            Just at ->
-                { box = box
+        case at.for of
+            Just for ->
+                { box = at.box
                 , drafts =
-                    if keep words == "" then
-                        Dict.remove (placeId at) drafts
+                    if keep at.words == "" then
+                        Dict.remove (placeId for) at.drafts
 
                     else
-                        Dict.insert (placeId at) words drafts
+                        Dict.insert (placeId for) at.words at.drafts
                 }
 
             Nothing ->
-                { box = box, drafts = drafts }
+                { box = at.box, drafts = at.drafts }
 
 
-{-| The kept words of a place changed in another tab (sent there, or
-written on): a box that still holds exactly what was kept follows the
-change; one the person has since written in is left alone.
+{-| What the device kept for a place, answered the first time the place
+is opened in the page's life: taken only by a box its person has not
+typed in, and only when there is something (a device that keeps nothing
+never empties a box).
 -}
-follows : { box : String, old : Maybe String, new : Maybe String } -> Maybe String
-follows { box, old, new } =
-    if keep box == read old && read old /= read new then
-        Just (read new)
+takes : { touched : Bool, kept : Maybe String } -> Bool
+takes { touched, kept } =
+    not touched && read kept /= ""
+
+
+{-| The box that takes the kept words: what it already holds stays first
+(unanswered words put back at the load, or the words of a search a thread
+is started about), a blank line, then the kept words. Nothing is lost.
+-}
+took : { box : String, kept : String } -> String
+took at =
+    if keep at.box == "" || at.box == at.kept then
+        at.kept
 
     else
-        Nothing
+        at.box ++ "\n\n" ++ at.kept
+
+
+{-| The box after some of the unanswered words put back in it were found
+in the thread: those are taken out of its start, the rest stays.
+-}
+rebox : { box : String, was : List String, now : List String } -> String
+rebox at =
+    let
+        head_ =
+            box { unsent = at.was, draft = "" }
+    in
+    if String.startsWith head_ at.box then
+        box { unsent = at.now, draft = String.dropLeft (String.length head_) at.box |> dropBlank }
+
+    else
+        at.box
+
+
+dropBlank : String -> String
+dropBlank words =
+    if String.startsWith "\n\n" words then
+        String.dropLeft 2 words
+
+    else
+        words
+
+
+{-| The kept words of a place went away in another tab (sent there, or
+taken out of its box). A box this tab's person has not typed in during
+the page's life empties (it held only what the device kept), so words
+sent in one tab are not sent again from another. That is all that is ever
+followed: a box that has been typed in follows nothing, no box is ever
+filled or changed by what another tab writes, and nothing heard is ever
+written back to the device (`Page.update`), so two tabs cannot pass words
+back and forth.
+-}
+follows : { touched : Bool, new : Maybe String } -> Bool
+follows at =
+    not at.touched && read at.new == ""

@@ -392,10 +392,20 @@ the first character moving nothing; the Enter key's hint; a tap on send
 keeps the focus and empties the box; a draft in one thread is not in
 another's box, is back in its own, and is still there after a reload; at
 a desk, a key that arrives as the browser's Back changes the thread does
-not bring the last thread's words; a second tab's box follows a send; a
-send that fails keeps its words on the device, Retry keeps the focus,
-and a reload brings them back to the box; on its side with 170 in view
-and an image waiting the box and the send button are in view),
+not bring the last thread's words; a second tab's box, never typed in,
+empties when its words are sent; 62 letters typed at 60 ms a key with a
+second tab of the workspace open whose main thread is busy 150 ms and
+then 400 ms at a time, on another thread and on the same one, every
+letter in the box and on the device, the second tab's box never filled;
+a send that fails keeps its words on the device apart from the box's,
+Retry and Discard keep the focus, the words do not come to the other
+tab's box, the thread's row in the list says "Not sent" (inside the row
+at 390, still there after a reload), and a reload brings them back to
+their thread's box; unanswered words the thread's log already holds are
+forgotten after a reload and the others are back in the box; a thread
+started from the Desk keeps the words already kept for a new thread
+after the search's; on its side with 170 in view and an image waiting
+the box and the send button are in view),
 another workspace's list and
 socket topics, and the unknown page for the stranger and for a thread id
 that names nothing. Its member is made by one INSERT into `memberships`

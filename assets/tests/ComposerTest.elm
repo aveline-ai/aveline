@@ -12,14 +12,18 @@ import Fuzz
 import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
+import Set
 import Test exposing (Test, describe, fuzz, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, style)
+import Time
+import Workspace.Api as W
 import Workspace.Composer as Composer exposing (Place(..))
 import Workspace.Config as Config
 import Workspace.Http as Http
 import Workspace.Page as Page
 import Workspace.Route as Route
+import Workspace.Search.Desk as Desk
 
 
 desk : Composer.Seen
@@ -71,13 +75,9 @@ stashed key value =
 
 {-| Another tab changed what the device keeps under a key.
 -}
-elsewhere : String -> Maybe String -> Maybe String -> Page.Msg
-elsewhere key old new =
-    let
-        words =
-            Maybe.map E.string >> Maybe.withDefault E.null
-    in
-    told "stash_changed" (E.object [ ( "key", E.string key ), ( "value", words new ), ( "old", words old ) ])
+elsewhere : String -> Maybe String -> Page.Msg
+elsewhere key new =
+    told "stash_changed" (E.object [ ( "key", E.string key ), ( "value", new |> Maybe.map E.string |> Maybe.withDefault E.null ) ])
 
 
 write : Int -> String -> Page.Msg
@@ -90,6 +90,44 @@ write thread words =
 failed : Page.Model -> Page.Model
 failed model =
     List.foldl (\p m -> step (Page.Sent p.ref (Err Http.NetworkError)) m) model model.pending
+
+
+{-| "Start a thread about crop", from the Desk.
+-}
+about : String -> Page.Model -> Page.Model
+about words model =
+    model |> go (Route.Search ("q=" ++ words)) |> step (Page.DeskMsg Desk.Start)
+
+
+said : W.Author -> Int -> Int -> String -> W.Message
+said author n at body =
+    { id = n, threadId = 7, kind = "text", author = author, body = body, replies = [], card = Nothing, images = [], at = at, clientRef = Nothing, aside = False, tags = [], reactions = [], refs = [], handoverRef = Nothing, links = [], form = Nothing, answersTo = Nothing, grid = Nothing, review = Nothing, archive = Nothing, archiveTap = Nothing }
+
+
+mine : Int -> Int -> String -> W.Message
+mine =
+    said (W.Person { id = "u-7", name = "Sam", role = Just "owner" })
+
+
+theirs : Int -> Int -> String -> W.Message
+theirs =
+    said (W.Person { id = "u-9", name = "Ada", role = Just "member" })
+
+
+opened : List W.Message -> W.ThreadPage
+opened messages =
+    { role = "owner"
+    , me = "u-7"
+    , thread = { id = 7, title = "Seven", lastMessageMs = 1000, lastMessageId = 1, unread = 0, status = Nothing, needsYou = False, preview = Nothing, archived = False, agent = Nothing, startedBy = Just "sam", starterAgent = Nothing, messages = 1, releases = 0, participants = [], pinned = False }
+    , shortcuts = []
+    , messages = messages
+    , more = False
+    , people = []
+    , reactionKinds = []
+    , docEvents = []
+    , searchEvents = []
+    , record = Nothing
+    }
 
 
 measured : Composer.Seen -> Page.Msg
@@ -177,7 +215,7 @@ suite =
                     Composer.draftKey { config | readerId = "" } 12 |> Expect.equal Nothing
             , fuzz Fuzz.string "what is kept comes back as it was written" <|
                 \words ->
-                    Composer.read (Dict.get 3 (Composer.kept { drafts = Dict.singleton 3 words, unsent = [] }))
+                    Composer.read (Just (Composer.keep words))
                         |> Expect.equal
                             (if String.trim words == "" then
                                 ""
@@ -187,11 +225,50 @@ suite =
                             )
             , test "only space is nothing kept, and nothing kept is an empty box" <|
                 \_ ->
-                    ( Composer.kept { drafts = Dict.singleton 3 "  \n ", unsent = [] }, Composer.read Nothing ) |> Expect.equal ( Dict.empty, "" )
-            , test "the words of a message not yet answered are kept, before what is in the box" <|
+                    ( Composer.keep "  \n ", Composer.read Nothing ) |> Expect.equal ( "", "" )
+            , fuzz (Fuzz.list Fuzz.string) "unanswered words come back as they were kept, each its own, blank ones dropped" <|
+                \words ->
+                    Composer.decodeUnsent (Just (Composer.encodeUnsent words))
+                        |> Expect.equal (List.filter (\w -> String.trim w /= "") words)
+            , test "no unanswered words, or something that is not a list of them: none" <|
                 \_ ->
-                    Composer.kept { drafts = Dict.fromList [ ( 3, "next" ), ( 4, "four" ) ], unsent = [ ( 3, "sent" ), ( 5, "five" ), ( 3, "" ) ] }
-                        |> Expect.equal (Dict.fromList [ ( 3, "sent\n\nnext" ), ( 4, "four" ), ( 5, "five" ) ])
+                    ( Composer.encodeUnsent [ " " ], List.map Composer.decodeUnsent [ Nothing, Just "", Just "words", Just "{\"a\":1}" ] )
+                        |> Expect.equal ( "", [ [], [], [], [] ] )
+            , test "their key is apart from the box's, and each is told from the other" <|
+                \_ ->
+                    [ ( Composer.unsentKey config 12, Composer.unsentKey { config | slug = "" } 12 ) |> Expect.equal ( Just "av-unsent-fernhollow-u-7-12", Nothing )
+                    , [ Composer.unsentPlace config "av-unsent-fernhollow-u-7-12", Composer.unsentPlace config "av-draft-fernhollow-u-7-12", Composer.unsentPlace config "av-unsent-fernhollow-u-8-12" ]
+                        |> Expect.equal [ Just 12, Nothing, Nothing ]
+                    , Composer.placeOf config "av-unsent-fernhollow-u-7-12" |> Expect.equal Nothing
+                    ]
+                        |> List.map always
+                        |> (\all -> Expect.all all ())
+            , test "after a load: the unanswered words first, a blank line, then what was in the box" <|
+                \_ ->
+                    [ Composer.box { unsent = [ "one", "two" ], draft = "three" }, Composer.box { unsent = [], draft = "three" }, Composer.box { unsent = [ "one" ], draft = " " } ]
+                        |> Expect.equal [ "one\n\ntwo\n\nthree", "three", "one" ]
+            , test "unanswered words the thread already holds are forgotten, one for each message of the same words" <|
+                \_ ->
+                    [ Composer.unanswered { unsent = [ "a", "b" ], mine = [ "b", "c" ] }
+                    , Composer.unanswered { unsent = [ "a", "a" ], mine = [ "a" ] }
+                    , Composer.unanswered { unsent = [ "a" ], mine = [] }
+                    ]
+                        |> Expect.equal [ [ "a" ], [ "a" ], [ "a" ] ]
+            , test "and they leave the box, which keeps the rest" <|
+                \_ ->
+                    [ Composer.rebox { box = "a\n\nb\n\nmine", was = [ "a", "b" ], now = [ "a" ] }
+                    , Composer.rebox { box = "a\n\nb", was = [ "a", "b" ], now = [] }
+                    , Composer.rebox { box = "something else", was = [ "a" ], now = [] }
+                    ]
+                        |> Expect.equal [ "a\n\nmine", "", "something else" ]
+            , test "kept words taken by a box that already holds something go after it: nothing is lost" <|
+                \_ ->
+                    [ Composer.took { box = "", kept = "kept" }, Composer.took { box = "crop", kept = "kept" }, Composer.took { box = "kept", kept = "kept" } ]
+                        |> Expect.equal [ "kept", "crop\n\nkept", "kept" ]
+            , test "kept words are taken only by a box never typed in, and only when there are some" <|
+                \_ ->
+                    [ Composer.takes { touched = False, kept = Just "kept" }, Composer.takes { touched = True, kept = Just "kept" }, Composer.takes { touched = False, kept = Nothing }, Composer.takes { touched = False, kept = Just " " } ]
+                        |> Expect.equal [ True, False, False, False ]
             , test "only what changed is written, and what is gone is forgotten" <|
                 \_ ->
                     Composer.writes (Dict.fromList [ ( 1, "a" ), ( 2, "b" ), ( 3, "c" ) ]) (Dict.fromList [ ( 1, "a" ), ( 2, "bb" ), ( 4, "d" ) ])
@@ -212,15 +289,15 @@ suite =
                 \_ ->
                     Composer.typed { open = Just (Thread 2), for = Just (Thread 1), words = "onex", box = "two", drafts = Dict.singleton 1 "one" }
                         |> Expect.equal { box = "two", drafts = Dict.singleton 1 "onex" }
-            , test "in another tab: a box still holding what was kept follows; one written in since does not" <|
+            , test "another tab: only words gone are followed, only by a box never typed in; words written there never are" <|
                 \_ ->
-                    [ Composer.follows { box = "words", old = Just "words", new = Nothing }
-                    , Composer.follows { box = "words", old = Just "words", new = Just "words and more" }
-                    , Composer.follows { box = "words, edited", old = Just "words", new = Nothing }
-                    , Composer.follows { box = "", old = Nothing, new = Just "written there" }
-                    , Composer.follows { box = "words", old = Just "words", new = Just "words" }
+                    [ Composer.follows { touched = False, new = Nothing }
+                    , Composer.follows { touched = False, new = Just "" }
+                    , Composer.follows { touched = False, new = Just "words and more" }
+                    , Composer.follows { touched = True, new = Nothing }
+                    , Composer.follows { touched = True, new = Just "older words" }
                     ]
-                        |> Expect.equal [ Just "", Just "words and more", Nothing, Just "written there", Nothing ]
+                        |> Expect.equal [ True, True, False, False, False ]
             ]
         , describe "on the page"
             [ test "words written in a thread are not in the next thread's box, nor in the new thread's, and are back in their own" <|
@@ -264,28 +341,33 @@ suite =
                 \_ ->
                     (page Route.Inbox |> step Page.NewThread |> step (Page.DraftChanged (Just New) "a new one") |> step Page.Back |> step Page.NewThread).draft
                         |> Expect.equal "a new one"
-            , test "sent, the box is empty and the words stay kept until the send is answered; failed, they are still kept" <|
+            , test "typing writes the box's words under the thread's own key, and nothing else" <|
+                \_ ->
+                    Page.written (write 7 "words") (page (Route.Thread 7))
+                        |> Expect.equal [ { key = "av-draft-fernhollow-u-7-7", value = "words" } ]
+            , test "sent: the box's key is forgotten and the words are kept apart until the send is answered; failed, they stay; answered or discarded, they go" <|
                 \_ ->
                     let
+                        typed =
+                            page (Route.Thread 7) |> step (write 7 "to send")
+
                         sent =
-                            page (Route.Thread 7) |> step (write 7 "to send") |> step (Page.Composed True)
+                            step (Page.Composed True) typed
 
-                        kept m =
-                            Dict.get 7 (Page.draftsKept m)
-                    in
-                    [ ( sent.draft, kept sent ), ( (failed sent).draft, kept (failed sent) ) ]
-                        |> Expect.equal [ ( "", Just "to send" ), ( "", Just "to send" ) ]
-            , test "a failed message discarded is forgotten; words written after it are kept with it" <|
-                \_ ->
-                    let
                         lost =
-                            page (Route.Thread 7) |> step (write 7 "to send") |> step (Page.Composed True) |> failed
-
-                        discarded =
-                            List.foldl (\p m -> step (Page.Discard p.ref) m) lost lost.pending
+                            failed sent
                     in
-                    ( Dict.get 7 (Page.draftsKept discarded), Dict.get 7 (Page.draftsKept (step (write 7 "and then") lost)) )
-                        |> Expect.equal ( Nothing, Just "to send\n\nand then" )
+                    [ Page.written (Page.Composed True) typed
+                    , List.concatMap (\p -> Page.written (Page.Sent p.ref (Err Http.NetworkError)) sent) sent.pending
+                    , List.concatMap (\p -> Page.written (Page.Discard p.ref) lost) lost.pending
+                    , Page.written (write 7 "and then") lost
+                    ]
+                        |> Expect.equal
+                            [ [ { key = "av-draft-fernhollow-u-7-7", value = "" }, { key = "av-unsent-fernhollow-u-7-7", value = "[\"to send\"]" } ]
+                            , []
+                            , [ { key = "av-unsent-fernhollow-u-7-7", value = "" } ]
+                            , [ { key = "av-draft-fernhollow-u-7-7", value = "and then" } ]
+                            ]
             , test "a message on its way stays with its thread: it is not drawn in another, and its words are not put back in the box" <|
                 \_ ->
                     let
@@ -293,20 +375,195 @@ suite =
                             page (Route.Thread 7) |> step (write 7 "to send") |> step (Page.Composed True) |> go (Route.Thread 8)
 
                         back =
-                            away |> go (Route.Thread 7) |> step (stashed "av-draft-fernhollow-u-7-7" "to send")
+                            away |> go (Route.Thread 7) |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"to send\"]")
                     in
                     ( List.length (Page.pendingHere away), List.length (Page.pendingHere back), back.draft )
                         |> Expect.equal ( 0, 1, "" )
-            , test "sent in another tab: a box still holding the words empties; one written in since is left" <|
-                \_ ->
-                    let
-                        gone =
-                            elsewhere "av-draft-fernhollow-u-7-7" (Just "words") Nothing
-                    in
-                    ( (page (Route.Thread 7) |> step (write 7 "words") |> step gone).draft
-                    , (page (Route.Thread 7) |> step (write 7 "words, edited") |> step gone).draft
-                    )
-                        |> Expect.equal ( "", "words, edited" )
+            , describe "two tabs"
+                [ test "a step that hears the device never writes to it, whatever it hears and whatever the page holds" <|
+                    \_ ->
+                        let
+                            pages =
+                                [ page (Route.Thread 7)
+                                , page (Route.Thread 7) |> step (write 7 "the quick brown fox")
+                                , page (Route.Thread 7) |> step (stashed "av-draft-fernhollow-u-7-7" "kept")
+                                , page (Route.Thread 7) |> step (write 7 "sent") |> step (Page.Composed True) |> failed
+                                , page (Route.Thread 8) |> step (write 8 "eight") |> go (Route.Thread 7)
+                                ]
+
+                            heard =
+                                [ elsewhere "av-draft-fernhollow-u-7-7" Nothing
+                                , elsewhere "av-draft-fernhollow-u-7-7" (Just "the quick")
+                                , elsewhere "av-draft-fernhollow-u-7-8" (Just "older")
+                                , elsewhere "av-draft-fernhollow-u-7-8" Nothing
+                                , stashed "av-draft-fernhollow-u-7-7" "the quick"
+                                , stashed "av-draft-fernhollow-u-7-8" "older"
+                                , stashed "av-unsent-fernhollow-u-7-7" "[\"failed there\"]"
+                                , stashed "av-unsent-fernhollow-u-7-9" "[\"failed there\"]"
+                                ]
+                        in
+                        List.concatMap (\p -> List.concatMap (\h -> Page.written h p) heard) pages |> Expect.equal []
+                , test "nor does the step after it write anything the person did not just type" <|
+                    \_ ->
+                        (page (Route.Thread 7)
+                            |> step (write 7 "the quick brown")
+                            |> step (elsewhere "av-draft-fernhollow-u-7-7" (Just "the quick"))
+                            |> step (elsewhere "av-draft-fernhollow-u-7-8" (Just "other"))
+                            |> Page.written (write 7 "the quick brown fox")
+                        )
+                            |> Expect.equal [ { key = "av-draft-fernhollow-u-7-7", value = "the quick brown fox" } ]
+                , test "a box that has been typed in follows nothing: older words written back by another tab, or its words gone there" <|
+                    \_ ->
+                        let
+                            typing =
+                                page (Route.Thread 7) |> step (write 7 "the quick brown fox")
+                        in
+                        [ typing |> step (elsewhere "av-draft-fernhollow-u-7-7" (Just "the quick"))
+                        , typing |> step (elsewhere "av-draft-fernhollow-u-7-7" Nothing)
+                        , typing |> step (stashed "av-draft-fernhollow-u-7-7" "the quick")
+                        ]
+                            |> List.map .draft
+                            |> Expect.equal [ "the quick brown fox", "the quick brown fox", "the quick brown fox" ]
+                , test "nor does the box of a thread typed in and left: its words are as they were on coming back" <|
+                    \_ ->
+                        (page (Route.Thread 7)
+                            |> step (write 7 "seven")
+                            |> go (Route.Thread 8)
+                            |> step (elsewhere "av-draft-fernhollow-u-7-7" (Just "sev"))
+                            |> step (elsewhere "av-draft-fernhollow-u-7-7" Nothing)
+                            |> go (Route.Thread 7)
+                        ).draft
+                            |> Expect.equal "seven"
+                , test "sent or taken out in another tab: a box never typed in here, holding the kept words, empties" <|
+                    \_ ->
+                        let
+                            holding =
+                                page (Route.Thread 7) |> step (stashed "av-draft-fernhollow-u-7-7" "words")
+                        in
+                        ( holding.draft, (holding |> step (elsewhere "av-draft-fernhollow-u-7-7" Nothing)).draft )
+                            |> Expect.equal ( "words", "" )
+                , test "what another tab writes never fills a box or changes one, typed in or not" <|
+                    \_ ->
+                        [ page (Route.Thread 7) |> step (elsewhere "av-draft-fernhollow-u-7-7" (Just "written there"))
+                        , page (Route.Thread 7) |> step (stashed "av-draft-fernhollow-u-7-7" "words") |> step (elsewhere "av-draft-fernhollow-u-7-7" (Just "words and more"))
+                        ]
+                            |> List.map .draft
+                            |> Expect.equal [ "", "words" ]
+                , test "a thread's kept words are asked for once, the first time it is opened: coming back, the page's own copy stands" <|
+                    \_ ->
+                        let
+                            back =
+                                page (Route.Thread 7) |> go (Route.Thread 8) |> step (write 8 "eight") |> go (Route.Thread 7) |> go (Route.Thread 8)
+                        in
+                        ( Set.toList back.asked, back.draft, (step (stashed "av-draft-fernhollow-u-7-8" "older, from another tab") back).draft )
+                            |> Expect.equal ( [ 7, 8 ], "eight", "eight" )
+                ]
+            , describe "words sent and never answered"
+                [ test "when the page starts they are back in their thread's box, before what was in it, in either order" <|
+                    \_ ->
+                        let
+                            unsent =
+                                stashed "av-unsent-fernhollow-u-7-7" "[\"failed one\"]"
+
+                            draft =
+                                stashed "av-draft-fernhollow-u-7-7" "half written"
+                        in
+                        [ page (Route.Thread 7) |> step unsent |> step draft, page (Route.Thread 7) |> step draft |> step unsent ]
+                            |> List.map .draft
+                            |> Expect.equal [ "failed one\n\nhalf written", "failed one\n\nhalf written" ]
+                , test "another thread's are in that thread's box when it is opened, and its row says Not sent" <|
+                    \_ ->
+                        let
+                            started =
+                                page (Route.Thread 7) |> step (stashed "av-unsent-fernhollow-u-7-8" "[\"failed in eight\"]")
+                        in
+                        ( started.draft, (go (Route.Thread 8) started).draft, ( Page.notSent started 8, Page.notSent started 7 ) )
+                            |> Expect.equal ( "", "failed in eight", ( True, False ) )
+                , test "a failed send in another tab never reaches a page already open with a message of its own there, or a box typed in" <|
+                    \_ ->
+                        [ page (Route.Thread 7) |> step (write 7 "mine") |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"failed there\"]")
+                        , page (Route.Thread 7) |> step (write 7 "sent") |> step (Page.Composed True) |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"failed there\"]")
+                        ]
+                            |> List.map .draft
+                            |> Expect.equal [ "mine", "" ]
+                , test "they stay kept while the box is not touched; typed in, they are the box's words and their own key is forgotten" <|
+                    \_ ->
+                        let
+                            back =
+                                page (Route.Thread 7) |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"failed one\"]")
+                        in
+                        ( Page.written (Page.Tick (Time.millisToPosix 5)) back
+                        , Page.written (write 7 "failed one!") back
+                        )
+                            |> Expect.equal
+                                ( []
+                                , [ { key = "av-draft-fernhollow-u-7-7", value = "failed one!" }, { key = "av-unsent-fernhollow-u-7-7", value = "" } ]
+                                )
+                , test "sent again from the box: kept once, as the message now on its way" <|
+                    \_ ->
+                        (page (Route.Thread 7) |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"failed one\"]") |> Page.written (Page.Composed True))
+                            |> Expect.equal [ { key = "av-draft-fernhollow-u-7-7", value = "" } ]
+                , test "the thread's log holds a message of mine with the same words from the last two minutes: forgotten, the rest of the box stays" <|
+                    \_ ->
+                        let
+                            back =
+                                page (Route.Thread 7)
+                                    |> step (Page.Tick (Time.millisToPosix 1000000))
+                                    |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"was taken\",\"was not\"]")
+                                    |> step (stashed "av-draft-fernhollow-u-7-7" "half written")
+
+                            log at =
+                                Page.GotThread 0 (Ok (opened [ mine 1 (1000000 - at) "was taken", theirs 2 1000000 "was not" ]))
+                        in
+                        [ ( (step (log 119000) back).draft, Page.notSent (step (log 119000) back) 7 )
+                        , ( (step (log 121000) back).draft, Page.notSent (step (log 121000) back) 7 )
+                        ]
+                            |> Expect.equal
+                                [ ( "was not\n\nhalf written", True )
+                                , ( "was taken\n\nwas not\n\nhalf written", True )
+                                ]
+                , test "all of them in the log: the box is as it was kept, the mark goes, and their key is forgotten" <|
+                    \_ ->
+                        let
+                            back =
+                                page (Route.Thread 7) |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"was taken\"]")
+
+                            log =
+                                Page.GotThread 0 (Ok (opened [ mine 1 0 "was taken" ]))
+                        in
+                        ( (step log back).draft, Page.notSent (step log back) 7, Page.written log back )
+                            |> Expect.equal ( "", False, [ { key = "av-unsent-fernhollow-u-7-7", value = "" } ] )
+                , test "a failed message of this page marks its thread's row until it is discarded" <|
+                    \_ ->
+                        let
+                            lost =
+                                page (Route.Thread 7) |> step (write 7 "to send") |> step (Page.Composed True) |> failed
+
+                            sending =
+                                page (Route.Thread 7) |> step (write 7 "to send") |> step (Page.Composed True)
+                        in
+                        [ Page.notSent sending 7, Page.notSent lost 7, Page.notSent lost 8, Page.notSent (List.foldl (\p m -> step (Page.Discard p.ref) m) lost lost.pending) 7 ]
+                            |> Expect.equal [ False, True, False, False ]
+                ]
+            , describe "a thread started about a search"
+                [ test "the new thread's box takes the search's words; words already there are kept, after them" <|
+                    \_ ->
+                        (page Route.Inbox
+                            |> step Page.NewThread
+                            |> step (Page.DraftChanged (Just New) "my own words")
+                            |> step Page.Back
+                            |> about "crop"
+                        ).draft
+                            |> Expect.equal "crop\n\nmy own words"
+                , test "words the device kept for the new thread, not yet read by this page, are kept too" <|
+                    \_ ->
+                        let
+                            started =
+                                page (Route.Search "q=crop") |> step (Page.DeskMsg Desk.Start)
+                        in
+                        ( ( Set.member 0 (page (Route.Search "q=crop")).asked, Set.member 0 started.asked ), (started |> step (stashed "av-draft-fernhollow-u-7-0" "kept from before")).draft )
+                            |> Expect.equal ( ( False, True ), "crop\n\nkept from before" )
+                ]
             , test "over a keyboard the box is capped, the chips are away with an empty box and a full one, and Enter says enter" <|
                 \_ ->
                     let

@@ -7,13 +7,13 @@ port module Workspace.Page exposing
     , chips
     , compose
     , draftKeys
-    , draftsKept
     , faces
     , init
     , leave
     , liveVersion
     , lost
     , mentionChoices
+    , notSent
     , open
     , outgoing
     , ownOnline
@@ -33,6 +33,7 @@ port module Workspace.Page exposing
     , update
     , view
     , withConfig
+    , written
     )
 
 {-| The Workspace page: the owners and the members talk with the
@@ -333,6 +334,9 @@ type alias Model =
     -- the words left in the other threads' boxes (0: the new thread's),
     -- the page's own copy of what the device keeps
     , drafts : Dict.Dict Int String
+    , touched : Set Int
+    , asked : Set Int
+    , left : Dict.Dict Int (List String)
     , below : Int
     , arrived : Set Int
     , draft : String
@@ -748,6 +752,9 @@ initPlain config at =
             , atBottom = True
             , seen = Composer.unseen
             , drafts = Dict.empty
+            , touched = Set.empty
+            , asked = selected |> Maybe.map Set.singleton |> Maybe.withDefault Set.empty
+            , left = Dict.empty
             , below = 0
             , arrived = Set.empty
             , draft = ""
@@ -808,6 +815,7 @@ initPlain config at =
         [ W.fetchThreads config Nothing (GotListing (Since.now model.since))
         , workspaceUnstash (Desk.recentsKey config)
         , draftAsk model
+        , Composer.unsentKey config 0 |> Maybe.map workspaceUnstash |> Maybe.withDefault Cmd.none
         , R.fetch config Nothing GotReleases
         , fetchOpen model
         , workspaceOpen { topic = config.topicPrefix, thread = Maybe.withDefault 0 selected }
@@ -832,7 +840,7 @@ thread changes (and its channel).
 -}
 open : Route.Route -> Model -> ( Model, Cmd Msg )
 open at model =
-    draftFollows model (openAt at model)
+    draftFollows False model (openAt at model)
 
 
 openAt : Route.Route -> Model -> ( Model, Cmd Msg )
@@ -1153,7 +1161,7 @@ compose shot model =
             attach [ shot.file ]
                 { model | composing = True, releasesOpen = False, attachments = [], notice = Nothing, context = Just shot.context }
     in
-    draftFollows model ( attached, Cmd.batch [ cmd, workspaceFocus "av-input" ] )
+    draftFollows False model ( attached, Cmd.batch [ cmd, workspaceFocus "av-input" ] )
 
 
 draftTyped : String -> Model -> ( Model, Cmd Msg, Out )
@@ -1218,33 +1226,161 @@ pendingHere model =
     List.filter (\p -> p.thread == model.selected) model.pending
 
 
-{-| What the device keeps for each place (`Composer.kept`): the words in
-its box, or with an empty box the words of its messages not yet answered.
+{-| The words in a place's box: the box itself for the place shown, the
+copy in the page's memory for any other.
+-}
+boxAt : Int -> Model -> String
+boxAt at model =
+    if Maybe.map Composer.placeId (draftPlace model) == Just at then
+        model.draft
+
+    else
+        Dict.get at model.drafts |> Maybe.withDefault ""
+
+
+boxPut : Int -> String -> Model -> Model
+boxPut at words model =
+    if Maybe.map Composer.placeId (draftPlace model) == Just at then
+        { model | draft = words }
+
+    else if Composer.keep words == "" then
+        { model | drafts = Dict.remove at model.drafts }
+
+    else
+        { model | drafts = Dict.insert at words model.drafts }
+
+
+{-| The person's own hand on a place's box (a key in it, or its send):
+from here on the box is theirs, so it follows nothing heard from another
+tab, its words are written to the device, and the unanswered words put
+back in it at the load are its words now.
+-}
+own : Int -> Model -> Model
+own at model =
+    { model | touched = Set.insert at model.touched, left = Dict.remove at model.left }
+
+
+{-| What the device keeps of the boxes: the words of each place whose box
+this tab's person has had a hand in, and of no other.
 -}
 draftsKept : Model -> Dict.Dict Int String
 draftsKept model =
-    Composer.kept
-        { drafts =
-            case draftPlace model of
-                Just at ->
-                    Dict.insert (Composer.placeId at) model.draft model.drafts
+    Set.toList model.touched
+        |> List.map (\at -> ( at, Composer.keep (boxAt at model) ))
+        |> Dict.fromList
 
-                Nothing ->
-                    model.drafts
-        , unsent = List.map (\p -> ( Maybe.withDefault 0 p.thread, p.text )) model.pending
-        }
+
+{-| What the device keeps of the unanswered messages of each place: the
+words put back at the load that are still in an untouched box, then the
+words of the messages on their way or failed.
+-}
+unsentKept : Model -> Dict.Dict Int String
+unsentKept model =
+    List.foldl
+        (\p all -> Dict.update (Maybe.withDefault 0 p.thread) (\was -> Just (Maybe.withDefault [] was ++ [ p.text ])) all)
+        model.left
+        model.pending
+        |> Dict.map (\_ words -> Composer.encodeUnsent words)
+        |> Dict.filter (\_ words -> words /= "")
+
+
+{-| Whether a thread holds a message of the reader's that was not sent: a
+failed one of this page, or unanswered words put back at the load.
+-}
+notSent : Model -> Int -> Bool
+notSent model thread =
+    List.any (\p -> p.failed && p.thread == Just thread) model.pending
+        || (Dict.get thread model.left |> Maybe.withDefault [])
+        /= []
+
+
+{-| When a thread's log is read: unanswered words put back at the load
+that the thread already holds (a message of the reader's with the same
+words in the last two minutes: the send was taken, only its answer was
+lost) are forgotten, so one tap cannot send them twice.
+-}
+forgetSent : W.ThreadPage -> Model -> Model
+forgetSent read model =
+    let
+        at =
+            read.thread.id
+
+        was =
+            Dict.get at model.left |> Maybe.withDefault []
+
+        mine =
+            read.messages
+                |> List.filter
+                    (\m ->
+                        (m.at >= model.now - 120000)
+                            && (case m.author of
+                                    Person p ->
+                                        p.id == read.me
+
+                                    Agent _ ->
+                                        False
+                               )
+                    )
+                |> List.map (.body >> String.trim)
+
+        now =
+            Composer.unanswered { unsent = List.map String.trim was, mine = mine }
+    in
+    if was == [] || List.length now == List.length was then
+        model
+
+    else
+        boxPut at
+            (Composer.rebox { box = boxAt at model, was = was, now = now })
+            { model
+                | left =
+                    if now == [] then
+                        Dict.remove at model.left
+
+                    else
+                        Dict.insert at now model.left
+            }
 
 
 {-| After every step of the page (docs/client.md, "A draft for each
 thread"): when the place shown changes, the words in the box are put by
 under the place they were written in and the box takes the new place's
-own (asked back from the device too); whatever the device should now keep
-that it does not is written. So nothing written in one thread is ever in
-another's box, and the words of a message not yet answered are never only
-in the page's memory.
+own (asked back from the device the first time the place is opened);
+then whatever the device should now keep that it does not is written.
+A step that only hears the device (`heard`: what it kept, or what another
+tab changed) writes nothing, ever: a tab writes a place's words only when
+its own person types in that place's box, sends or discards.
 -}
-draftFollows : Model -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
-draftFollows before ( after, cmd ) =
+draftFollows : Bool -> Model -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+draftFollows heard before ( after, cmd ) =
+    let
+        now =
+            follow heard before after
+    in
+    if not now.moved && now.writes == [] then
+        ( after, cmd )
+
+    else
+        ( now.model
+        , Cmd.batch
+            (cmd
+                :: (if now.asks then
+                        draftAsk now.model
+
+                    else
+                        Cmd.none
+                   )
+                :: List.map workspaceStash now.writes
+            )
+        )
+
+
+{-| The pure part of `draftFollows`: the page with its box on the place
+now shown, whether that place's kept words are to be asked for (its first
+opening), and what is to be written to the device.
+-}
+follow : Bool -> Model -> Model -> { model : Model, moved : Bool, asks : Bool, writes : List { key : String, value : String } }
+follow heard before after =
     let
         from =
             draftPlace before
@@ -1263,29 +1399,82 @@ draftFollows before ( after, cmd ) =
                 in
                 { after | draft = now.box, drafts = now.drafts, mentionAt = 0, mentionShut = False }
 
-        writes =
-            Composer.writes (draftsKept before) (draftsKept placed)
-                |> List.filterMap
-                    (\( at, words ) ->
-                        Composer.draftKey placed.config at |> Maybe.map (\key -> workspaceStash { key = key, value = words })
-                    )
+        fresh =
+            if from == to then
+                Nothing
+
+            else
+                to
+                    |> Maybe.map Composer.placeId
+                    |> Maybe.andThen
+                        (\at ->
+                            if Set.member at placed.asked then
+                                Nothing
+
+                            else
+                                Just at
+                        )
+
+        under key ( at, words ) =
+            key placed.config at |> Maybe.map (\k -> { key = k, value = words })
     in
-    if from == to && writes == [] then
-        ( after, cmd )
+    { model =
+        case fresh of
+            Just at ->
+                { placed | asked = Set.insert at placed.asked }
 
-    else
-        ( placed
-        , Cmd.batch
-            (cmd
-                :: (if from /= to then
-                        draftAsk placed
+            Nothing ->
+                placed
+    , moved = from /= to
+    , asks = fresh /= Nothing
+    , writes =
+        if heard then
+            []
 
-                    else
-                        Cmd.none
-                   )
-                :: writes
-            )
-        )
+        else
+            List.filterMap (under Composer.draftKey) (Composer.writes (draftsKept before) (draftsKept placed))
+                ++ List.filterMap (under Composer.unsentKey) (Composer.writes (unsentKept before) (unsentKept placed))
+    }
+
+
+{-| What a step of the page writes to the device (for the tests: the same
+rule `update` runs).
+-}
+written : Msg -> Model -> List { key : String, value : String }
+written msg model =
+    let
+        ( stepped, _, _ ) =
+            updatePage msg model
+    in
+    (follow (hears msg) model (settle msg stepped)).writes
+
+
+settle : Msg -> Model -> Model
+settle msg stepped =
+    case msg of
+        GotThread _ (Ok read) ->
+            forgetSent read stepped
+
+        _ ->
+            stepped
+
+
+{-| Whether a step only hears the device: what it kept (asked back), or
+what another tab of this browser changed.
+-}
+hears : Msg -> Bool
+hears msg =
+    case msg of
+        Incoming value ->
+            case D.decodeValue (D.field "type" D.string) value of
+                Ok kind ->
+                    kind == "stash" || kind == "stash_changed"
+
+                Err _ ->
+                    False
+
+        _ ->
+            False
 
 
 {-| Leaving the page: the socket goes, and the viewer's history entry is
@@ -1553,7 +1742,7 @@ update msg model =
             updatePage msg model
 
         ( moved, cmd ) =
-            draftFollows model ( stepped, stepCmd )
+            draftFollows (hears msg) model ( settle msg stepped, stepCmd )
 
         next =
             if moved.viewer == model.viewer then
@@ -2016,10 +2205,10 @@ updatePage msg model =
                     filed =
                         Composer.typed { open = draftPlace model, for = for, words = text, box = model.draft, drafts = model.drafts }
                 in
-                ( { model | drafts = filed.drafts }, Cmd.none, NoOut )
+                ( { model | drafts = filed.drafts } |> owned for, Cmd.none, NoOut )
 
             else
-                draftTyped text model
+                draftTyped text (owned for model)
 
         -- Typing in a thread: its others hear it, at most once every 2.5 s.
         TypedAt posix ->
@@ -2382,8 +2571,16 @@ updatePage msg model =
                 [] ->
                     ( model, Cmd.none, NoOut )
 
+        -- (The caret goes back to the box, so a phone's keyboard stays.)
         Discard ref ->
-            ( { model | pending = List.filter (\p -> p.ref /= ref) model.pending, notice = Nothing }, Cmd.none, NoOut )
+            ( { model | pending = List.filter (\p -> p.ref /= ref) model.pending, notice = Nothing }
+            , if Composer.refocus model.seen then
+                workspaceFocus "av-input"
+
+              else
+                Cmd.none
+            , NoOut
+            )
 
         Answer id approve ->
             if model.answering /= Nothing then
@@ -3036,28 +3233,19 @@ updatePage msg model =
                 -- the composer already holds something.
                 Desk.StartThread words ->
                     -- (The new thread's own box: the words under the
-                    -- Desk, a thread's, stay with their thread.)
+                    -- Desk, a thread's, stay with their thread. Words
+                    -- already in that box are kept, after the search's.)
                     ( if draftPlace next == Just Composer.New then
                         { next
                             | releasesOpen = False
-                            , draft =
-                                if String.trim next.draft == "" then
-                                    words
-
-                                else
-                                    next.draft
+                            , draft = about words next.draft
                         }
 
                       else
                         { next
                             | composing = True
                             , releasesOpen = False
-                            , drafts =
-                                if String.trim (Dict.get 0 next.drafts |> Maybe.withDefault "") == "" then
-                                    Dict.insert 0 words next.drafts
-
-                                else
-                                    next.drafts
+                            , drafts = Dict.insert 0 (about words (Dict.get 0 next.drafts |> Maybe.withDefault "")) next.drafts
                         }
                     , Cmd.batch [ cmds, workspaceFocus "av-input" ]
                     , Go (pathTo model Route.Inbox)
@@ -4328,8 +4516,11 @@ send words model =
 
             pending =
                 { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now, thread = model.selected, tries = 0 }
+
+            mine =
+                own (Maybe.withDefault 0 model.selected) model
         in
-        ( { model
+        ( { mine
             | pending = model.pending ++ [ pending ]
             , nextRef = model.nextRef + 1
             , draft = ""
@@ -4644,45 +4835,20 @@ incoming value model =
             case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
                 Ok ( key, kept ) ->
                     case ( Composer.placeOf model.config key, Review.stashGrid model.me key ) of
-                        -- A thread's words changed in another tab (sent
-                        -- there, or written on): a box that still holds
-                        -- exactly what was kept follows; one written in
-                        -- since, or with a message of its own on its
-                        -- way, is left alone (`Composer.follows`).
+                        -- A thread's kept words went away in another tab
+                        -- (sent there, or taken out): a box never typed in
+                        -- here empties, down to any unanswered words put
+                        -- back in it; nothing else is ever followed, and
+                        -- nothing is written (`Composer.follows`).
                         ( Just at, _ ) ->
-                            let
-                                old =
-                                    D.decodeValue (D.field "old" (D.nullable D.string)) payload |> Result.withDefault Nothing
+                            ( if Composer.follows { touched = Set.member at model.touched, new = kept } then
+                                boxPut at (Composer.box { unsent = Dict.get at model.left |> Maybe.withDefault [], draft = "" }) model
 
-                                isOpen =
-                                    Maybe.map Composer.placeId (draftPlace model) == Just at
-
-                                box =
-                                    if isOpen then
-                                        model.draft
-
-                                    else
-                                        Dict.get at model.drafts |> Maybe.withDefault ""
-
-                                waiting =
-                                    List.any (\p -> Maybe.withDefault 0 p.thread == at) model.pending
-                            in
-                            case ( waiting, Composer.follows { box = box, old = old, new = kept } ) of
-                                ( False, Just words ) ->
-                                    ( if isOpen then
-                                        { model | draft = words }
-
-                                      else if words == "" then
-                                        { model | drafts = Dict.remove at model.drafts }
-
-                                      else
-                                        { model | drafts = Dict.insert at words model.drafts }
-                                    , Cmd.none
-                                    , NoOut
-                                    )
-
-                                _ ->
-                                    ( model, Cmd.none, NoOut )
+                              else
+                                model
+                            , Cmd.none
+                            , NoOut
+                            )
 
                         ( Nothing, Just gridId ) ->
                             let
@@ -4745,16 +4911,41 @@ incoming value model =
                     payload
             of
                 Ok stashed ->
-                    if Just stashed.key == draftKey model then
-                        -- The words kept for the thread now open; words
-                        -- written since it was asked are not written over.
-                        -- Nor are the words of a message on its way (kept
-                        -- until it is answered) put back in the box.
-                        ( if model.draft == "" && pendingHere model == [] then
-                            { model | draft = Composer.read stashed.value }
+                    if Composer.placeOf model.config stashed.key /= Nothing then
+                        -- The words kept for a place, asked the first time
+                        -- it is opened: taken by a box never typed in, after
+                        -- whatever it already holds (`Composer.took`).
+                        ( case Composer.placeOf model.config stashed.key of
+                            Just at ->
+                                if Composer.takes { touched = Set.member at model.touched, kept = stashed.value } then
+                                    boxPut at (Composer.took { box = boxAt at model, kept = Composer.read stashed.value }) model
 
-                          else
-                            model
+                                else
+                                    model
+
+                            Nothing ->
+                                model
+                        , Cmd.none
+                        , NoOut
+                        )
+
+                    else if Composer.unsentPlace model.config stashed.key /= Nothing then
+                        -- A place's unanswered words, asked once when the
+                        -- page starts: back in its box, before its words.
+                        -- (Never in a tab already open: a failed message
+                        -- there has its Retry, in the tab that sent it.)
+                        ( case ( Composer.unsentPlace model.config stashed.key, Composer.decodeUnsent stashed.value ) of
+                            ( Just at, first :: rest ) ->
+                                if Set.member at model.touched || Dict.member at model.left || List.any (\p -> Maybe.withDefault 0 p.thread == at) model.pending then
+                                    model
+
+                                else
+                                    boxPut at
+                                        (Composer.box { unsent = first :: rest, draft = boxAt at model })
+                                        { model | left = Dict.insert at (first :: rest) model.left }
+
+                            _ ->
+                                model
                         , Cmd.none
                         , NoOut
                         )
@@ -6587,6 +6778,13 @@ openItem model thread =
             , Html.span [ class "av-item-sub" ]
                 [ if thread.needsYou then
                     Html.span [ class "av-needs" ] [ Html.text "Needs you" ]
+
+                  else
+                    Html.text ""
+
+                -- A message of the reader's waits here, not sent.
+                , if notSent model thread.id then
+                    Html.span [ class "av-unsent" ] [ Html.text "Not sent" ]
 
                   else
                     Html.text ""
@@ -8971,7 +9169,14 @@ pendingView model p =
                         , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
                         ]
                         [ Html.text "Retry" ]
-                    , Html.button [ A.type_ "button", class "av-link-btn is-quiet", E.onClick (Discard p.ref) ] [ Html.text "Discard" ]
+                    , Html.button
+                        [ A.type_ "button"
+                        , class "av-link-btn is-quiet"
+                        , E.onClick (Discard p.ref)
+                        , E.preventDefaultOn "pointerdown" (D.succeed ( Ignore, True ))
+                        , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
+                        ]
+                        [ Html.text "Discard" ]
                     ]
 
                  else
@@ -9722,3 +9927,28 @@ lost msg =
 
         _ ->
             Nothing
+
+
+owned : Maybe Composer.Place -> Model -> Model
+owned for model =
+    case for of
+        Just at ->
+            own (Composer.placeId at) model
+
+        Nothing ->
+            model
+
+
+{-| The new thread's box when a thread is started about a search: the
+search's words, then whatever the box already held, a blank line between.
+-}
+about : String -> String -> String
+about words held =
+    if String.startsWith words held then
+        held
+
+    else if Composer.keep held == "" then
+        words
+
+    else
+        Composer.took { box = words, kept = held }

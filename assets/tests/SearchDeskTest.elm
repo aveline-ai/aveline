@@ -1137,7 +1137,7 @@ suite =
                         , \_ -> land Nothing |> Expect.equal { below = 0, atBottom = True, row = [ 0 ] }
                         ]
                         ()
-            , test "a thread about the words: they are its first, unless the composer already holds something" <|
+            , test "a thread about the words: they are its first; what the new thread's box already holds is kept, after them" <|
                 \_ ->
                     let
                         none m =
@@ -1161,7 +1161,7 @@ suite =
                                 |> none
                                 |> go Route.Inbox
                                 |> .draft
-                                |> Expect.equal "already begun"
+                                |> Expect.equal "favicon\n\nalready begun"
                         ]
                         ()
             , test "where the two boxes were: a way to the Desk, set to that kind" <|

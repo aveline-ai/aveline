@@ -592,13 +592,15 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   };
   // The words in a thread's composer are kept too, per workspace, person
   // and thread (`av-draft-<workspace>-<person>-<thread>`, 0 for the new
-  // thread's box): forgotten when sent, and at log-out (app.js).
-  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
+  // thread's box): forgotten when sent, and at log-out (app.js). The
+  // words of messages sent and not yet answered are kept apart
+  // (`av-unsent-...`, a list), so typing never touches them.
+  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
       if (!value) localStorage.removeItem(key);
-      else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      else if (key.startsWith("av-review-") || key.startsWith("av-unsent-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
@@ -606,17 +608,32 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // A review's draft written or forgotten in another tab of this browser
   // (`storage` fires only in the tabs that did not make the change): the
   // page is told, so a draft sent or discarded there is not sent again
-  // from here (docs/client.md, "Two tabs").
+  // from here (docs/client.md, "Two tabs"). The page only ever hears
+  // this: it never writes to the device as a result.
   window.addEventListener("storage", (e) => {
     let own = false;
     try { own = e.storageArea === localStorage; } catch (_) {}
     if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-"))) return;
-    // A thread's words too (with what was kept before): a box that still
-    // holds them follows a send made in the other tab.
-    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue, old: e.oldValue } });
+    // A thread's words too: a box never typed in here empties when they
+    // are sent or taken out in the other tab.
+    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue } });
   });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
+    // Unanswered words are asked once, as the page starts, and answered
+    // for every thread of that person in that workspace.
+    if (key.startsWith("av-unsent-")) {
+      const start = key.replace(/[0-9]+$/, "");
+      let found = [];
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(start) && stashOk(k)) found.push({ key: k, value: localStorage.getItem(k) });
+        }
+      } catch (_) {}
+      found.forEach((payload) => send({ type: "stash", payload }));
+      return;
+    }
     let value = null;
     try { value = localStorage.getItem(key); } catch (_) {}
     send({ type: "stash", payload: key.startsWith("av-review-") ? { key, value, fresh: freshId() } : { key, value } });

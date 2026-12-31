@@ -74,7 +74,7 @@ installPhoto(app);
 app.ports.deviceForget?.subscribe(() => {
   try {
     Object.keys(localStorage)
-      .filter((k) => k.startsWith("av-searches-") || k.startsWith("av-opened-") || k.startsWith("av-draft-"))
+      .filter((k) => k.startsWith("av-searches-") || k.startsWith("av-opened-") || k.startsWith("av-draft-") || k.startsWith("av-unsent-"))
       .forEach((k) => localStorage.removeItem(k));
   } catch (_) {}
 });

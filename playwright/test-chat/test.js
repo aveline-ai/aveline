@@ -811,34 +811,121 @@ async function composerWalk(browser) {
   await until("the sent words to be forgotten", async () => (await value()) === "" && (await key(second)) === null);
   check(/^Kept for the first threadx?$/.test(await key(first)), "sent, a thread's words are forgotten once the send is answered; the other thread's are kept");
   await until("the other tab's box to empty", async () => (await other.inputValue("#av-input")) === "");
-  check(true, "a second tab still holding those words follows: its box is empty");
-  await other.close();
+  check(true, "a second tab still holding those words, never typed in there, follows: its box is empty");
   await shoot(page, "composer-drafts");
 
-  // A send that fails: the words are in the failed row, Retry keeps the
-  // caret in the box, and the device still keeps the words, so a reload
-  // (a phone dropping the tab) brings them back to the box.
+  // Typing with a second tab of the workspace open, and that tab slow to
+  // hear (its main thread busy 150 ms, then 400 ms, at a time): every
+  // letter stays, in the box and on the device. A tab that hears never
+  // writes, so nothing older can come back to the tab being typed in.
+  const text = "the quick brown fox jumps over the lazy dog and keeps going on";
+  const stall = (tab, ms) =>
+    tab.evaluate((busy) => {
+      window.avStall = setInterval(() => {
+        const end = performance.now() + busy;
+        while (performance.now() < end);
+      }, busy + 40);
+    }, ms);
+  for (const [where, thread] of [["another thread", first], ["the same thread", second]]) {
+    await other.goto(`${base}/w/${slug}/t/${thread}`);
+    await other.waitForSelector("#av-input");
+    for (const ms of [150, 400]) {
+      await page.fill("#av-input", "");
+      await page.focus("#av-input");
+      await stall(other, ms);
+      await page.keyboard.type(text, { delay: 60 });
+      const typed = await value();
+      await other.evaluate(() => clearInterval(window.avStall));
+      // lint-ok: an absence (nothing the other tab heard late may change this box); nothing to poll for
+      await page.waitForTimeout(600);
+      const after = await value();
+      check(typed === text && after === text && (await key(second)) === text, `${text.length} letters typed with a second tab on ${where} stalled ${ms} ms at a time: every letter is there ("${after}")`);
+    }
+  }
+  check((await other.inputValue("#av-input")) === "", "and the second tab's box was never filled by what it heard");
+  await page.fill("#av-input", "");
+
+  // A send that fails: the words are in the failed row, Retry and Discard
+  // keep the caret in the box, and the device still keeps the words (apart
+  // from the box's own), so a reload (a phone dropping the tab) brings them
+  // back to the box. They never come to the box of another tab that is
+  // open: the message has its Retry in the tab that sent it.
+  const unsent = (thread) => page.evaluate((end) => Object.keys(localStorage).filter((k) => k.startsWith("av-unsent-") && k.endsWith(`-${end}`)).map((k) => localStorage.getItem(k))[0] ?? null, thread);
   const posts = (route) => (route.request().method() === "POST" ? route.abort() : route.continue());
   await page.route(/\/papi\/.*\/threads\/\d+\/messages/, posts);
   await page.focus("#av-input");
   await keyboard(page, 330);
+  await page.fill("#av-input", "Words to throw away");
+  await page.tap("#av-send");
+  await page.waitForSelector(".av-group.is-failed");
+  await page.locator(".av-group.is-failed .av-link-btn", { hasText: "Discard" }).tap();
+  await until("the discarded message to go", async () => (await page.locator(".av-group.is-failed").count()) === 0 && (await unsent(second)) === null);
+  check(await page.evaluate(() => document.activeElement?.id === "av-input"), "a tap on Discard keeps the caret in the box, and the device forgets the words");
   await page.fill("#av-input", "Words the network lost");
   await page.tap("#av-send");
   await page.waitForSelector(".av-group.is-failed");
-  check((await value()) === "" && (await key(second)) === "Words the network lost", "a send that fails leaves its words in its row, and the device still keeps them");
+  check((await value()) === "" && (await key(second)) === null && (await unsent(second)) === JSON.stringify(["Words the network lost"]), "a send that fails leaves its words in its row, and the device still keeps them");
+  const lostKey = await page.evaluate((end) => Object.keys(localStorage).find((k) => k.startsWith("av-unsent-") && k.endsWith(`-${end}`)), second);
   await page.locator(".av-group.is-failed .av-link-btn", { hasText: "Retry" }).tap();
   await page.waitForSelector(".av-group.is-failed");
   check(await page.evaluate(() => document.activeElement?.id === "av-input"), "a tap on Retry keeps the caret in the box");
+  // lint-ok: an absence (the failed words must not come to the other tab's box); nothing to poll for
+  await page.waitForTimeout(400);
+  check((await other.inputValue("#av-input")) === "", "the failed message's words are not put in the box of another tab that is open");
+  await other.close();
   await shoot(page, "composer-failed");
+  // In the list, the thread's row says a message of the reader's waits there.
+  await keyboard(page, null);
+  await page.click("#av-back");
+  const row = `a[href$='/t/${second}']`;
+  await page.waitForSelector(`${row} .av-unsent`);
+  const mark = await page.evaluate((sel) => {
+    const item = document.querySelector(sel);
+    const sub = item.querySelector(".av-item-sub");
+    const m = item.querySelector(".av-unsent").getBoundingClientRect();
+    return { words: item.querySelector(".av-unsent").textContent, inside: m.right <= sub.getBoundingClientRect().right + 0.5 && sub.scrollWidth <= sub.clientWidth, others: document.querySelectorAll(".av-item .av-unsent").length };
+  }, row);
+  check(mark.words === "Not sent" && mark.inside && mark.others === 1, "the thread's row in the list says Not sent, inside the row at 390, and no other row does");
+  await shoot(page, "composer-not-sent");
   await page.reload();
+  await page.waitForSelector(`${row} .av-unsent`);
+  check(true, "and still says so after a reload, while the words are kept");
+  await page.click(row);
   await page.waitForSelector("#av-input");
   await until("the lost words to be back in the box", async () => (await value()) === "Words the network lost");
-  check(true, "after a reload the words of the failed message are in the box");
+  check(true, "after a reload the words of the failed message are in their thread's box");
   await page.unroute(/\/papi\/.*\/threads\/\d+\/messages/, posts);
   await page.click("#av-send");
   await page.waitForFunction(() => (document.querySelector("#av-log")?.innerText || "").includes("Words the network lost"), null, { timeout: 8000 });
-  await until("the words to be forgotten once sent", async () => (await key(second)) === null);
+  await until("the words to be forgotten once sent", async () => (await key(second)) === null && (await unsent(second)) === null);
   check(true, "sent again, they are in the thread and forgotten by the device");
+
+  // A reload while a send was on its way, and the server did take it (the
+  // answer and the socket both lost): as the device would then hold it, the
+  // words are kept as unanswered. The thread's log has them, a message of
+  // the reader's just sent: they are forgotten, not put back to be sent twice.
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [lostKey, JSON.stringify(["Words the network lost", "Words never taken"])]);
+  await page.reload();
+  await page.waitForSelector("#av-input");
+  await until("the words the thread already holds to be forgotten", async () => (await value()) === "Words never taken" && (await unsent(second)) === JSON.stringify(["Words never taken"]));
+  const copies = await page.evaluate(() => [...document.querySelectorAll("#av-log .av-text")].filter((t) => t.textContent.trim() === "Words the network lost").length);
+  check(copies === 1, "after a reload, unanswered words that the thread already holds are forgotten (one message, not two); the others are back in the box");
+  await page.fill("#av-input", "");
+  await until("the rest to be forgotten when the box is emptied", async () => (await unsent(second)) === null && (await key(second)) === null);
+
+  // "Start a thread about ..." from the Desk, with words already kept for
+  // a new thread: the search's words first, then the person's own.
+  await page.goto(`${base}/w/${slug}`);
+  await page.click("#av-new");
+  await page.fill("#av-input", "My own beginning");
+  await until("the new thread's words to be kept", async () => (await key(0)) === "My own beginning");
+  await page.goto(`${base}/w/${slug}/search?q=zzunfound`);
+  await page.click("#av-desk-none-thread");
+  await until("the new thread's box to hold both", async () => (await page.locator("#av-input").count()) === 1 && (await value()) === "zzunfound\n\nMy own beginning");
+  check(true, "a thread started about a search keeps the words already written for a new thread, after the search's");
+  await page.fill("#av-input", "");
+  await page.goto(`${base}/w/${slug}/t/${second}`);
+  await page.waitForSelector("#av-input");
 
   // A phone on its side with an image waiting: the box and the send button
   // are still wholly over the keyboard.

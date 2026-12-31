@@ -1841,44 +1841,75 @@ From that:
   rows are 44 px.
 
 **A draft for each thread.** The words in the box belong to the thread
-they were written in. After every step of the page (`Page.draftFollows`):
+they were written in. After every step of the page (`Page.draftFollows`,
+its pure part `Page.follow`):
 
 - When the thread shown changes, the words in the box are put by under
   the thread they were written in and the box takes the new thread's own
   (`Composer.switch`): from the page's own copy (`drafts`, so a browser
-  that keeps nothing loses nothing while the page is open) and, asked
-  back, from the device (`workspaceUnstash`; an answer never writes over
-  words written since, and an answer for another thread's key is
-  dropped). The new thread's box is a place of its own (0).
+  that keeps nothing loses nothing while the page is open). The device
+  is asked for a thread's kept words once, the first time the thread is
+  opened in the page's life (`asked`, `workspaceUnstash`); after that the
+  page's own copy stands. The answer is taken only by a box its person
+  has not typed in (`touched`, `Composer.takes`), after whatever the box
+  already holds (`Composer.took`). The new thread's box is a place of its
+  own (0).
 - The box's input says which thread it was drawn for (`DraftChanged`'s
   place). A key that arrives after the thread changed and before the box
   is drawn again carries the old thread's words: they are put by under
   their own thread (`Composer.typed`) and never reach the box now shown.
-- What the device should keep is written when it changes
-  (`Composer.kept`, `Composer.writes`, `workspaceStash`), under
-  `av-draft-<slug>-<the reader's account id>-<thread id>`: the words of
-  the thread's messages not yet answered (on their way, or failed) and
-  then the words in its box. **A send is forgotten only when it is
-  answered**: a message that fails keeps its words in its own row, with
-  Retry and Discard, and on the device, so after a reload (a phone
-  dropping the tab) they are in the box again. They go back to the box
-  and not to a failed row because the page cannot tell, after a reload,
-  whether the server took the message (`client_ref` is echoed, not
-  kept): words in the box are plainly the person's to send or delete.
-  Images are not kept.
+- The device keeps two things for a thread, apart, each written when it
+  changes (`Composer.writes`, `workspaceStash`):
+  `av-draft-<slug>-<the reader's account id>-<thread id>`, the words in
+  its box, written only for a box this tab's person has had a hand in (a
+  key in it, or its send: `Page.own`), and forgotten at the tap of send;
+  and `av-unsent-<the same>`, the words of its messages not yet answered
+  (on their way, or failed), a JSON list (`Composer.encodeUnsent`), which
+  typing never touches. **A send is forgotten only when it is answered**
+  (or discarded): a message that fails keeps its words in its own row,
+  with Retry and Discard (both leave the caret in the box), and on the
+  device. Images are not kept.
+- **Unanswered words go back to a box only when the page starts**
+  (`Page.init` asks once; `workspace.js` answers for every thread of the
+  person's in the workspace): they are put in their thread's box, before
+  its own words, a blank line between (`left`, `Composer.box`), and stay
+  kept until the person types there or sends. They go to the box and not
+  to a failed row because the page cannot tell, after a reload, whether
+  the server took the message (`client_ref` is echoed, not kept): words
+  in the box are plainly the person's to send or delete. When the
+  thread's log is read, those that equal a message of the reader's in
+  that thread from the last two minutes are forgotten
+  (`Page.forgetSent`, `Composer.unanswered`, `Composer.rebox`): the send
+  was taken and only its answer was lost, so one tap cannot send it
+  twice. A tab already open never takes them: a failed message has its
+  Retry in the tab that sent it.
+- A thread's row in the list says "Not sent" (`Page.notSent`) while a
+  failed message of the reader's waits there, or unanswered words put
+  back at the start are still in its box.
 - A message on its way belongs to its thread (`Pending.thread`): it is
   drawn there only, answered wherever the reader is by then, and Retry
   sends it to its own thread.
-- In another tab (`storage`, `{type: "stash_changed"}` with the key's
-  old and new words): a box that still holds exactly what was kept
-  follows the change, so words sent in one tab cannot be sent again from
-  the other; a box written in since is left alone (`Composer.follows`).
+- **Two tabs.** `workspace.js` passes on the window's `storage` event
+  for a draft's key (`{type: "stash_changed"}`). Three rules, so that two
+  tabs can never pass words back and forth (a tab slow to hear once put
+  older words back under the tab being typed in, and letters were lost):
+  a step that only hears the device (`Page.hears`: a "stash" or a
+  "stash_changed") **writes nothing to it, ever**; a tab writes a
+  thread's words only when its own person types in that thread's box,
+  sends or discards; and a box that has been typed in during the page's
+  life follows nothing it hears. All that is followed
+  (`Composer.follows`): a thread's kept words went away in another tab
+  (sent there, or taken out), and this tab's box for it was never typed
+  in, so it held only what the device kept: it empties, and the words
+  cannot be sent again from here. What another tab writes never fills a
+  box and never changes one.
 - Log out takes every such key away (`Device.forget`).
 
 A new thread left unsent keeps its words for the next new thread (its
 images and the camera's line are thrown away, as before). A thread begun
-from the Search Desk takes the search's words unless the new thread's
-box already holds some.
+from the Search Desk takes the search's words first; words already
+written for a new thread (in the page, or kept on the device) are kept
+after them, a blank line between.
 
 ## Skills (`Workspace.Skills`)
 
@@ -2026,7 +2057,7 @@ sent again.
 | `workspaceNews : (List String -> msg) -> Sub msg` | the workspaces to look again at (none: all; it began to listen) | `News.Live` |
 | `workspaceFind : { root, words, message, n, row } -> Cmd msg` | mark a search's words in a pane (`root`: its element's id) and bring a message (else the first mark) into view, once for each `n`: an asking repeated before that was done goes on waiting | `Workspace.Page` (the Search Desk, and a thread or a doc opened from it) |
 | `workspaceDesk : String -> Cmd msg` | the Search Desk's pane: `pageup`, `pagedown`, `halfup`, `halfdown` scroll it; `hold` keeps what is on its screen where it is, in the frame older messages are drawn above | `Workspace.Page` (the Search Desk) |
-| `deviceForget : () -> Cmd msg` | logged out: what the browser kept for the person outside the session (`av-searches-*`, `av-opened-*`, `av-draft-*`) is removed | `Device` (`Main`) |
+| `deviceForget : () -> Cmd msg` | logged out: what the browser kept for the person outside the session (`av-searches-*`, `av-opened-*`, `av-draft-*`, `av-unsent-*`) is removed | `Device` (`Main`) |
 | `deviceKeep : { key : String, value : String } -> Cmd msg` | the workspaces this person has opened on this device, kept under `av-opened-<id>` (the only keys it writes) | `Device` (`Main`) |
 | `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 
