@@ -358,7 +358,13 @@ it (`fetch`): its message live in both browsers, a person's image and
 reaction, a card the member cannot ship (no button; the server's 404 to
 a tap) and the owner ships, `approved` and `spend`, a release with who
 recorded it, a form answered in the browser and read by the agent, a
-mock grid the agent posts and the member reviews (a pick, a note, the
+mock grid the agent posts and the member reviews (a pick, a note; on a
+phone with the keyboard's room taken, the visual viewport 330px high,
+a note of three lines is written: its field is inside what the keyboard
+leaves, in 16px type, the screen's width less its margins, three lines
+tall, alone in the dock under Cancel and Done with the picture fitted
+whole over it; Cancel puts the note back, Done keeps it and it reads
+back on the cell, wrapped, with everything where it was; the
 draft kept across a reload, sent, live on both pages, a row opening its
 cell, the agent's inbox line with its words and its structure, a
 stranger refused; then a second review with a whole variant in it:

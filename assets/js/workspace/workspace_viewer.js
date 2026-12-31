@@ -38,6 +38,8 @@ const SWIPE_PX = 50;
 const MAX_SCALE = 8;
 
 let openCount = 0;
+// A phone, as 05-workspace.css and Workspace.Viewer's `phoneBelow` have it.
+const PHONE = "(max-width: 599px)";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Outside a browser (a test importing this file under Node) there is no
@@ -133,6 +135,9 @@ class WorkspaceZoom extends Element_ {
   // size said is the stage's without it, so typing a note never changes
   // an image's mode.
   report() {
+    // Nor is a note being written on a phone: the dock is then as tall
+    // as the note, and the size is said again when the note is left.
+    if (this.closest(".av-viewer.is-noting") && matchMedia(PHONE).matches) return;
     const b = this.box();
     const root = document.documentElement;
     const vh = parseFloat(root.style.getPropertyValue("--av-vh"));
@@ -408,7 +413,49 @@ if (typeof customElements !== "undefined" && !customElements.get("av-zoom")) cus
 // is untouched), so the browser's Back closes the viewer instead of
 // leaving the thread ("viewer-back" to Elm); "close" (Escape, X, the
 // ground) goes back over it; "forget" leaves it (the page moved on).
+// ---- The note on a grid's cell, written on a phone ----
+// How tall the field is while it is written in (`--av-note-h` on the
+// viewer; 05-workspace.css uses it only under `is-noting` on a phone): as
+// tall as its words, from two lines to five, and never so many that the
+// image over it has less than PICTURE px of the viewer's height (which is
+// what the keyboard leaves). `scroll` is the field's scrollHeight at no
+// height of its own: its words and its padding.
+const LINE = 22;
+const PADDING = 20;
+const BORDER = 2;
+const AROUND = 56 + 8 + 62; // the viewer's bar, the gap under the stage, the dock around the field
+const PICTURE = 96;
+export const noteHeight = (scroll, viewer) => {
+  const most = Math.max(2, Math.min(5, Math.floor((viewer - AROUND - PICTURE - PADDING - BORDER) / LINE)));
+  const lines = Math.max(2, Math.min(most, Math.ceil((scroll - PADDING) / LINE)));
+  return lines * LINE + PADDING + BORDER;
+};
+
+const installNote = () => {
+  const size = () => {
+    const note = document.getElementById("av-viewer-note");
+    const viewer = note && note.closest(".av-viewer");
+    if (!viewer) return;
+    const at = note.scrollTop;
+    note.style.setProperty("height", "0px");
+    const scroll = note.scrollHeight;
+    note.style.removeProperty("height");
+    note.scrollTop = at;
+    viewer.style.setProperty("--av-note-h", `${noteHeight(scroll, viewer.clientHeight)}px`);
+  };
+  const mine = (e) => e.target && e.target.id === "av-viewer-note";
+  // Heard on the way down: Elm's `onInput` stops the event where it is.
+  document.addEventListener("input", (e) => { if (mine(e)) size(); }, true);
+  // The focus: now, and again once the dock is the note alone (its width
+  // may have changed) and the keyboard has taken its room.
+  document.addEventListener("focusin", (e) => { if (mine(e)) { size(); requestAnimationFrame(size); } });
+  // Left: read back from its first words.
+  document.addEventListener("focusout", (e) => { if (mine(e)) e.target.scrollTop = 0; });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", () => { if (document.activeElement && document.activeElement.id === "av-viewer-note") requestAnimationFrame(size); });
+};
+
 export const installWorkspaceViewer = (app, send) => {
+  installNote();
   if (!app.ports || !app.ports.workspaceViewer) return;
   let pushed = false;
   let leaving = false;

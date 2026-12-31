@@ -529,6 +529,9 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
     const up = await stageNow(reader);
     check(up.mode === "full" && up.scrollHeight > up.clientHeight && Math.round(up.bottom) < visible, "and the cell still scrolls above it");
     await shoot(reader, `${tag}-09i-long-cell-keyboard`);
+    // The arrows are away while the note is written: the field is left first.
+    await reader.press("#av-viewer-note", "Enter");
+    await reader.waitForSelector(".av-viewer.is-noting", { state: "detached" });
     await reader.click("#av-viewer-next");
     await reader.waitForFunction((id) => document.querySelector(".av-viewer-img")?.getAttribute("src")?.endsWith(`/files/${id}`), longishId);
     await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
@@ -926,21 +929,93 @@ async function run(browser, ownerWidth, memberWidth) {
   await reviewer.press("#av-viewer-note", "Escape");
   await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
   check((await reviewer.locator(".av-viewer").count()) === 1, "Escape in the note leaves the field; the viewer stays");
-  // The note with the focus: two lines on a narrow screen, growing upward; nothing beside it moves.
+  // The note with the focus. Wide: its one line, and nothing moves.
   const noteBox = (await box(reviewer, "#av-viewer-note")).split(",").map(Number);
-  await reviewer.focus("#av-viewer-note");
   const narrow = reviewer.viewportSize().width < 600;
-  await reviewer.waitForFunction((h) => Math.round(document.querySelector("#av-viewer-note").getBoundingClientRect().height) === h, narrow ? 66 : 44);
-  const grown = (await box(reviewer, "#av-viewer-note")).split(",").map(Number);
-  check(
-    grown[0] === noteBox[0] && grown[2] === noteBox[2] && grown[1] + grown[3] === noteBox[1] + noteBox[3],
-    narrow ? "with the focus the note is two lines tall, grown upward from the same foot" : "with the focus the note keeps its one line on a wide screen",
-  );
-  check((await box(reviewer, "#av-viewer-pick")) === pickBox && (await box(reviewer, ".av-viewer-frame")) === stageBox, "and neither Pick nor the image's stage moved");
+  if (!narrow) {
+    await reviewer.focus("#av-viewer-note");
+    await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-note");
+    check((await box(reviewer, "#av-viewer-note")) === noteBox.join(","), "with the focus the note keeps its one line on a wide screen");
+    check((await box(reviewer, "#av-viewer-pick")) === pickBox && (await box(reviewer, ".av-viewer-frame")) === stageBox, "and neither Pick nor the image's stage moved");
+    check(!(await reviewer.locator("#av-viewer-note-done").isVisible()), "nor is there a Done: Enter leaves it");
+  } else {
+    // A phone: at rest the note is a row of its own, the screen's width
+    // and two lines high. Written in, with the keyboard's room taken (the
+    // visual viewport about what an iPhone leaves), the dock is the note
+    // alone, on the keyboard, with the picture still over it.
+    const width = reviewer.viewportSize().width;
+    const visible = 330;
+    check(noteBox[2] === width - 20 && noteBox[3] === 66, `at rest the note is a row of its own, the screen's width less its margins and two lines high (${noteBox[2]} by ${noteBox[3]})`);
+    await reviewer.focus("#av-viewer-note");
+    await reviewer.waitForSelector(".av-viewer.is-noting");
+    await keyboard(reviewer, visible);
+    const three = "Too loud for a first screen: the header shouts over the tabs, and the list under it starts too low to read at a glance.";
+    await reviewer.fill("#av-viewer-note", three);
+    await reviewer.waitForFunction(() => Math.round(document.querySelector("#av-viewer-note").getBoundingClientRect().height) === 88);
+    const written = await reviewer.evaluate(() => {
+      const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const shown = (sel) => { const b = r(sel); return b.width > 0 && b.height > 0; };
+      const note = document.querySelector("#av-viewer-note");
+      const n = r("#av-viewer-note");
+      const frame = r(".av-viewer-frame");
+      const img = r(".av-viewer-img");
+      const head = r(".av-review-noting");
+      return {
+        top: n.top, bottom: n.bottom, width: n.width, left: n.left,
+        font: parseFloat(getComputedStyle(note).fontSize),
+        fits: note.scrollHeight <= note.clientHeight + 1 && note.scrollWidth <= note.clientWidth + 1,
+        dockBottom: Math.round(r(".av-viewer-dock").bottom),
+        hidden: !shown("#av-viewer-whole") && !shown("#av-viewer-pick") && !shown("#av-viewer-tray") && !shown("#av-viewer-map") && !shown("#av-viewer-next"),
+        ways: shown("#av-viewer-note-done") && shown("#av-viewer-note-cancel") && head.bottom <= n.top,
+        on: document.querySelector(".av-review-noting-on").textContent,
+        picture: Math.round(Math.min(frame.bottom, img.bottom) - Math.max(frame.top, img.top)),
+        room: Math.round(frame.height),
+        inside: img.top >= frame.top - 1 && img.bottom <= frame.bottom + 1,
+        over: frame.bottom <= r(".av-viewer-dock").top + 1,
+        mode: document.querySelector("#av-viewer-stage").dataset.mode,
+        whole: img.height <= frame.height + 1,
+      };
+    });
+    check(written.top >= 0 && Math.round(written.bottom) <= visible && written.dockBottom === visible, `with the keyboard up the note is inside what the keyboard leaves, its dock on the keyboard (${Math.round(written.top)} to ${Math.round(written.bottom)} of ${visible})`);
+    check(written.font >= 16, `its type is ${written.font}px: iOS does not zoom the page`);
+    check(written.width > 300 && Math.round(written.width) === width - 20 && Math.round(written.left) === 10, `it is the screen's width less its margins (${Math.round(written.width)}px)`);
+    check(written.fits, "a note of three lines is three lines tall: every word of it is seen");
+    check(written.hidden && written.ways && written.on === "Bold \u00b7 Home", "the dock is the note alone: what it is on, Cancel and Done over it, and no pick, tray, map or arrow to ride over");
+    check(written.over && written.room >= 96 && written.picture > 0 && written.inside && written.mode === "fit" && written.whole, `the picture is whole over it, in the ${written.room}px the note leaves it`);
+    await shoot(reviewer, `${tag}-09n-note-keyboard`);
+    // Cancel: the note as it was before this focus.
+    await reviewer.click("#av-viewer-note-cancel");
+    await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
+    await reviewer.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+    check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first screen", "Cancel leaves the field and puts the note back as it was");
+    // Done: the note kept, and read back on the cell.
+    await reviewer.focus("#av-viewer-note");
+    await reviewer.waitForSelector(".av-viewer.is-noting");
+    await reviewer.fill("#av-viewer-note", three);
+    await reviewer.click("#av-viewer-note-done");
+    await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
+    await reviewer.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+    await keyboard(reviewer, null);
+    await until("the dock to be back", async () => (await box(reviewer, "#av-viewer-pick")) === pickBox && (await box(reviewer, ".av-viewer-frame")) === stageBox);
+    check((await reviewer.inputValue("#av-viewer-note")) === three, "Done leaves the field and keeps the note");
+    const back = await reviewer.evaluate(() => {
+      const note = document.querySelector("#av-viewer-note");
+      const cs = getComputedStyle(note);
+      return { width: note.getBoundingClientRect().width, wraps: cs.whiteSpace === "pre-wrap", lines: Math.round(note.clientHeight / parseFloat(cs.lineHeight)), top: note.scrollTop, font: parseFloat(cs.fontSize) };
+    });
+    check(back.width > 300 && back.wraps && back.lines >= 2 && back.top === 0 && back.font >= 16, "the note reads back on the cell: the screen's width, wrapped, from its first words");
+    check((await box(reviewer, "#av-viewer-note")) === noteBox.join(","), "in the box it had, and Pick, the tray's button and the image's stage are where they were");
+    await shoot(reviewer, `${tag}-09o-note-back`);
+    await reviewer.focus("#av-viewer-note");
+    await reviewer.waitForSelector(".av-viewer.is-noting");
+    await reviewer.fill("#av-viewer-note", "Too loud for a first screen");
+  }
+  await reviewer.focus("#av-viewer-note");
   await reviewer.press("#av-viewer-note", "Enter");
   await reviewer.waitForFunction(() => document.activeElement?.id === "av-viewer-root");
   check((await reviewer.inputValue("#av-viewer-note")) === "Too loud for a first screen", "Enter in the note leaves the field and writes no line break");
-  check((await box(reviewer, "#av-viewer-note")).split(",")[3] === String(noteBox[3]), "and the note is one line again");
+  await until("the note to be at rest", async () => (await box(reviewer, "#av-viewer-note")) === noteBox.join(","));
+  check(true, "and the note is in its box again");
   await reviewer.keyboard.press("Shift+P");
   await pressed(reviewer, "true");
   await reviewer.keyboard.press("Shift+P");

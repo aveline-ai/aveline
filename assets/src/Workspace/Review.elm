@@ -4,10 +4,12 @@ module Workspace.Review exposing
     , Key(..)
     , Mark
     , Msg(..)
+    , Noting
     , Pressed
     , Row
     , Whole(..)
     , canSend
+    , cancelNote
     , cut
     , decodeDraft
     , dock
@@ -27,6 +29,7 @@ module Workspace.Review exposing
     , maxNote
     , message
     , noteId
+    , noting
     , pickAll
     , pressedDecoder
     , resent
@@ -986,7 +989,19 @@ pick; the tray's button is there once a note or a comment is written
 until then nothing asks to be sent.
 
 -}
-dock : { toMsg : Msg -> msg, openTray : Bool -> msg, trayOpen : Bool } -> Cells { g | variant : Int, page : Int, ask : W.Ask } -> Int -> Draft -> Html msg
+dock :
+    { toMsg : Msg -> msg
+    , openTray : Bool -> msg
+    , trayOpen : Bool
+    , noting : Bool
+    , focused : Bool -> msg
+    , done : msg
+    , cancel : msg
+    }
+    -> Cells { g | variant : Int, page : Int, ask : W.Ask }
+    -> Int
+    -> Draft
+    -> Html msg
 dock cfg grid imageId draft =
     let
         look =
@@ -1022,7 +1037,33 @@ dock cfg grid imageId draft =
             List.range 0 (List.length grid.variants - 1) |> List.all (\v -> List.length (variantCells grid v) < 2)
     in
     Html.div [ class "av-viewer-dock", classList [ ( "is-look", look ) ] ]
-        [ if look then
+        [ -- Shown only on a phone while the note is being written (the
+          -- viewer's `is-noting`): what the note is on, and the two ways
+          -- out of it. Always here, so the field after it is never made
+          -- anew (it would lose the focus). A press on either keeps the
+          -- field's focus until its click is acted on.
+          Html.div [ class "av-review-noting" ]
+            [ Html.button
+                [ A.type_ "button"
+                , class "av-review-noting-cancel"
+                , id noteCancelId
+                , A.tabindex -1
+                , E.preventDefaultOn "mousedown" (D.succeed ( cfg.focused True, True ))
+                , E.onClick cfg.cancel
+                ]
+                [ Html.text "Cancel" ]
+            , Html.p [ class "av-review-noting-on" ] [ Html.text name ]
+            , Html.button
+                [ A.type_ "button"
+                , class "av-review-noting-done"
+                , id noteDoneId
+                , A.tabindex -1
+                , E.preventDefaultOn "mousedown" (D.succeed ( cfg.focused True, True ))
+                , E.onClick cfg.done
+                ]
+                [ Html.text "Done" ]
+            ]
+        , if look then
             Html.text ""
 
           else
@@ -1070,9 +1111,11 @@ dock cfg grid imageId draft =
                         )
                     ]
                 ]
-        , -- The field's place in the dock never changes size: on a narrow
-          -- screen the field itself grows upward over the image while it
-          -- has the focus (two lines), and nothing beside it moves.
+        , -- The field's place in the dock is one size while it is not
+          -- being written in: a line beside the buttons, or on a phone a
+          -- row of its own, two lines high. Written in on a phone, the
+          -- dock is the field alone (`is-noting`), as tall as its words
+          -- up to a few lines.
           Html.div [ class "av-review-note-box" ]
             [ Html.textarea
                 [ class "av-review-note"
@@ -1086,6 +1129,8 @@ dock cfg grid imageId draft =
                 , A.attribute "autocomplete" "off"
                 , A.attribute "enterkeyhint" "done"
                 , E.onInput (\words -> cfg.toMsg (Note imageId words))
+                , E.onFocus (cfg.focused True)
+                , E.onBlur (cfg.focused False)
 
                 -- One line: Enter leaves the field (`key`) and writes
                 -- no line break.
@@ -1125,6 +1170,39 @@ dock cfg grid imageId draft =
             , Html.span [ class "av-review-count", classList [ ( "is-zero", count == 0 ) ], A.attribute "aria-hidden" "true" ] [ Html.text (String.fromInt count) ]
             ]
         ]
+
+
+{-| A note being written: the cell it is on, and what the note said when
+the field took the focus, which Cancel puts back.
+-}
+type alias Noting =
+    { image : Int, before : String }
+
+
+{-| The note of a cell as its field takes the focus.
+-}
+noting : Int -> Draft -> Noting
+noting imageId draft =
+    { image = imageId, before = (markOf imageId draft).note }
+
+
+{-| A note cancelled: the cell's note as it was before it was written in.
+-}
+cancelNote : Noting -> Msg
+cancelNote was =
+    Note was.image was.before
+
+
+{-| The two buttons over the note while it is written on a phone.
+-}
+noteCancelId : String
+noteCancelId =
+    "av-viewer-note-cancel"
+
+
+noteDoneId : String
+noteDoneId =
+    "av-viewer-note-done"
 
 
 {-| A grid that asks only for a look, with nothing written on it: no
