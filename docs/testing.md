@@ -371,7 +371,8 @@ side, 667 by 375 touched with 150px left: one row at rest, and written
 in Cancel, the field and Done in one row with the picture over them; and
 on a long cell a note written at its very end, and near it with a drag
 while writing, leaves the cell where it was, the band while writing
-starting at the row that was at the top; the
+starting at the row that was at the top, and one finger's drag of over
+four seconds (real touch events) counts whole; the
 draft kept across a reload, sent, live on both pages, a row opening its
 cell, the agent's inbox line with its words and its structure, a
 stranger refused; then a second review with a whole variant in it:

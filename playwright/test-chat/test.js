@@ -557,6 +557,28 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
     await keyboard(reader, null);
     await scrolledTo(reader, (at) => Math.abs(document.querySelector("#av-viewer-stage").scrollTop - at) <= 1, "the cell to be back, less the drag", foot - 180);
     check(Math.abs((await stageNow(reader)).scrollTop - (foot - 180)) <= 1, "left, the cell is where it was, moved by the 60px dragged while writing");
+    // One long drag by a finger while writing (real touches, through the
+    // browser's own scroll: after the first moves the pointer is cancelled
+    // and only touch events go on). All of it counts, not its first seconds.
+    const from = foot - 400;
+    await reader.evaluate((at) => { document.querySelector("#av-viewer-stage").scrollTop = at; }, from);
+    await scrolledTo(reader, (at) => Math.abs(document.querySelector("#av-viewer-stage").scrollTop - at) <= 1, "the cell to be 400px short of its end", from);
+    const rowFrom = await rowAt();
+    await reader.focus("#av-viewer-note");
+    await reader.waitForSelector(".av-viewer.is-noting");
+    await keyboard(reader, visible);
+    const scrollNow = () => reader.evaluate(() => document.querySelector("#av-viewer-stage").scrollTop);
+    await until("the band to be where the cell was", async () => Math.abs((await rowAt()) - rowFrom) <= 1 && Math.abs((await scrollNow()) - rowFrom) <= 1);
+    const lasted = await longDrag(reader, { x: reader.viewportSize().width / 2, y: 300, by: -160, ms: 4400 });
+    let last = -1;
+    await until("the drag's scroll to rest", async () => { const at = await scrollNow(); const still = at === last; last = at; return still; });
+    const dragged = Math.round(last - rowFrom);
+    check(lasted > 4000 && dragged > 100, `a finger dragged the picture ${dragged}px in one drag of ${Math.round(lasted)}ms while the note was written`);
+    await reader.press("#av-viewer-note", "Enter");
+    await reader.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+    await keyboard(reader, null);
+    await scrolledTo(reader, (at) => Math.abs(document.querySelector("#av-viewer-stage").scrollTop - at) <= 1, `the cell to be back, on by the whole ${dragged}px drag`, from + dragged);
+    check(Math.abs((await scrollNow()) - (from + dragged)) <= 1, "left, the cell is where it was, moved by the whole of the drag, not its first three seconds");
     await reader.click("#av-viewer-next");
     await reader.waitForFunction((id) => document.querySelector(".av-viewer-img")?.getAttribute("src")?.endsWith(`/files/${id}`), longishId);
     await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');
@@ -665,6 +687,27 @@ async function sidewaysNote(browser, email, url, fileId, tag) {
   const back = await readBack(page);
   check(back.words === words && back.ellipsis && back.more && back.fieldClear, "left, the note reads back in its line with an ellipsis");
   await ctx.close();
+}
+
+// One touch drag, as a finger makes it: real touch events (the browser's
+// own input, not synthetic pointer events), `by` px down the screen over
+// `ms`, in steady steps, slow at the end so nothing glides on. Answers
+// how long it lasted.
+async function longDrag(page, { x, y, by, ms }) {
+  const cdp = await page.context().newCDPSession(page);
+  const steps = Math.round(ms / 100);
+  const start = Date.now();
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let i = 1; i <= steps; i += 1) {
+    // The drag's pace is what is under test: a move every 100ms for over four seconds.
+    await new Promise((r) => setTimeout(r, 100));
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (by * i) / steps }] });
+  }
+  await new Promise((r) => setTimeout(r, 150));
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const lasted = Date.now() - start;
+  await cdp.detach();
+  return lasted;
 }
 
 // Polls a condition (no fixed sleep): resolves when it holds, throws after 8 s.
