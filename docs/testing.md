@@ -397,9 +397,16 @@ empties when its words are sent; 62 letters typed at 60 ms a key with a
 second tab of the workspace open whose main thread is busy 150 ms and
 then 400 ms at a time, on another thread and on the same one, every
 letter in the box and on the device, the second tab's box never filled;
+both tabs typing 62 letters in one thread with one stalled, each box
+keeping every letter of its own, and the tab that still holds words
+writing them back when the other's box is emptied; words sent from the
+other tab leaving a typed-in box that held exactly them, and a box moved
+on by one character left with its words kept; a send that fails in each
+of two tabs keeping both tabs' words, a discard in one taking only its own;
 a send that fails keeps its words on the device apart from the box's,
 Retry and Discard keep the focus, the words do not come to the other
-tab's box, the thread's row in the list says "Not sent" (inside the row
+tab's box, the thread's row in the list says "Not sent" and then the
+failed words (inside the row
 at 390, still there after a reload), and a reload brings them back to
 their thread's box; unanswered words the thread's log already holds are
 forgotten after a reload and the others are back in the box; a thread

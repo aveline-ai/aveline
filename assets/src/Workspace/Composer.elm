@@ -1,6 +1,7 @@
 module Workspace.Composer exposing
     ( Place(..)
     , Seen
+    , Unsent
     , box
     , cap
     , ceiling
@@ -20,7 +21,9 @@ module Workspace.Composer exposing
     , read
     , rebox
     , refocus
+    , rewrites
     , seen
+    , sentElsewhere
     , strip
     , switch
     , takes
@@ -298,6 +301,12 @@ placeOf config key =
         Nothing
 
 
+{-| A message sent and not yet answered, as the device keeps it.
+-}
+type alias Unsent =
+    { ref : String, words : String }
+
+
 {-| The place a key of unanswered words is for.
 -}
 unsentPlace : { a | slug : String, readerId : String } -> String -> Maybe Int
@@ -347,25 +356,40 @@ read value =
     keep (Maybe.withDefault "" value)
 
 
-{-| Unanswered messages' words as the device keeps them: a list (JSON),
-and nothing for none.
+{-| Unanswered messages as the device keeps them: a list (JSON) of each
+one's `client_ref` and words, and nothing for none. The key is shared by
+every tab of the browser: `workspace.js` merges a tab's own entries into
+what the key holds and takes out only that tab's, so one tab never writes
+over another's.
 -}
-encodeUnsent : List String -> String
-encodeUnsent words =
-    case List.filter (\w -> keep w /= "") words of
+encodeUnsent : List Unsent -> String
+encodeUnsent entries =
+    case List.filter (\e -> keep e.words /= "") entries of
         [] ->
             ""
 
         some ->
-            E.encode 0 (E.list E.string some)
+            E.encode 0 (E.list (\e -> E.object [ ( "ref", E.string e.ref ), ( "words", E.string e.words ) ]) some)
 
 
-decodeUnsent : Maybe String -> List String
+{-| (A bare string is an entry too: the list as it was first kept.)
+-}
+decodeUnsent : Maybe String -> List Unsent
 decodeUnsent value =
     value
-        |> Maybe.andThen (D.decodeString (D.list D.string) >> Result.toMaybe)
+        |> Maybe.andThen
+            (D.decodeString
+                (D.list
+                    (D.oneOf
+                        [ D.map2 Unsent (D.field "ref" D.string) (D.field "words" D.string)
+                        , D.map (Unsent "") D.string
+                        ]
+                    )
+                )
+                >> Result.toMaybe
+            )
         |> Maybe.withDefault []
-        |> List.filter (\w -> keep w /= "")
+        |> List.filter (\e -> keep e.words /= "")
 
 
 {-| The box after a load of the page: the words of the messages that were
@@ -376,21 +400,21 @@ box { unsent, draft } =
     List.filter (\w -> keep w /= "") (unsent ++ [ draft ]) |> String.join "\n\n"
 
 
-{-| The unanswered words that the thread does not already hold: a send
+{-| The unanswered messages that the thread does not already hold: a send
 whose answer was lost (the page reloaded while it was on its way) may
 have been taken by the server. `mine` is the words of the reader's own
 messages in the thread from the last two minutes; each of those accounts
 for one unanswered message of the same words.
 -}
-unanswered : { unsent : List String, mine : List String } -> List String
+unanswered : { unsent : List Unsent, mine : List String } -> List Unsent
 unanswered { unsent, mine } =
     List.foldl
-        (\words ( left, taken ) ->
-            if List.member words taken then
-                ( left, remove words taken )
+        (\entry ( left, taken ) ->
+            if List.member (String.trim entry.words) taken then
+                ( left, remove (String.trim entry.words) taken )
 
             else
-                ( left ++ [ words ], taken )
+                ( left ++ [ entry ], taken )
         )
         ( [], mine )
         unsent
@@ -548,3 +572,25 @@ back and forth.
 follows : { touched : Bool, new : Maybe String } -> Bool
 follows at =
     not at.touched && read at.new == ""
+
+
+{-| The kept words of a place went away in another tab while this tab's
+box, typed in, still holds words: the device would keep nothing of them
+(the last writer's word stands), so this tab writes its own back, once.
+It cannot go round: only a key going away is answered, never a key
+changed, and what is written back is words, not a key going away; a tab
+whose box is empty or was never typed in writes nothing.
+-}
+rewrites : { touched : Bool, box : String, new : Maybe String } -> Bool
+rewrites at =
+    at.touched && keep at.box /= "" && read at.new == ""
+
+
+{-| A message was sent from another tab (an entry in the unanswered list
+that is not this tab's) with exactly the words this box holds: the box
+empties, so one more tap cannot send them twice. A box that has moved on
+by a single character is left: words are never lost.
+-}
+sentElsewhere : { box : String, entries : List Unsent, own : List String } -> Bool
+sentElsewhere at =
+    keep at.box /= "" && List.any (\e -> not (List.member e.ref at.own) && String.trim e.words == String.trim at.box) at.entries

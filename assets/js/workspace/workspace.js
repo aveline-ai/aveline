@@ -596,11 +596,37 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // words of messages sent and not yet answered are kept apart
   // (`av-unsent-...`, a list), so typing never touches them.
   const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
+  // The unanswered list is shared by every tab: a tab's write is its own
+  // entries (each with its `client_ref`), merged into what the key holds
+  // now; only the entries this tab put there (or took into its boxes as
+  // the page started) are replaced, never another tab's.
+  const unsentMine = new Map();
+  const unsentRead = (key) => {
+    try {
+      const all = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(all) ? all.map((e) => (typeof e === "string" ? { ref: "", words: e } : e)).filter((e) => e && typeof e.ref === "string" && typeof e.words === "string") : [];
+    } catch (_) {
+      return [];
+    }
+  };
+  const unsentWrite = (key, value) => {
+    let own = [];
+    try { own = value ? JSON.parse(value) : []; } catch (_) {}
+    const mine = unsentMine.get(key) || new Set();
+    const all = unsentRead(key).filter((e) => !mine.has(e.ref)).concat(own);
+    unsentMine.set(key, new Set(own.map((e) => e.ref)));
+    const said = JSON.stringify(all);
+    try {
+      if (all.length === 0) localStorage.removeItem(key);
+      else if (said.length <= 40000) localStorage.setItem(key, said);
+    } catch (_) {}
+  };
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
+    if (key.startsWith("av-unsent-")) return unsentWrite(key, value);
     try {
       if (!value) localStorage.removeItem(key);
-      else if (key.startsWith("av-review-") || key.startsWith("av-unsent-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
@@ -613,10 +639,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   window.addEventListener("storage", (e) => {
     let own = false;
     try { own = e.storageArea === localStorage; } catch (_) {}
-    if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-"))) return;
+    if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-") || e.key.startsWith("av-unsent-"))) return;
     // A thread's words too: a box never typed in here empties when they
     // are sent or taken out in the other tab.
-    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue } });
+    // The unanswered list too, with what it held before: a message sent
+    // there with exactly this box's words empties the box.
+    send({ type: "stash_changed", payload: e.key.startsWith("av-unsent-") ? { key: e.key, value: e.newValue, old: e.oldValue } : { key: e.key, value: e.newValue } });
   });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
@@ -631,7 +659,8 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
           if (k && k.startsWith(start) && stashOk(k)) found.push({ key: k, value: localStorage.getItem(k) });
         }
       } catch (_) {}
-      found.forEach((payload) => send({ type: "stash", payload }));
+      // (What the page takes into its boxes is this tab's from here on.)
+      found.forEach((payload) => { unsentMine.set(payload.key, new Set(unsentRead(payload.key).map((e) => e.ref))); send({ type: "stash", payload }); });
       return;
     }
     let value = null;
