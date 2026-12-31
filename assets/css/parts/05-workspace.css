@@ -201,6 +201,9 @@
 /* A message of the reader's waits in the thread, not sent: quiet, in the
    colour of the failed line under the message itself. */
 .av-unsent { flex: none; font-size: var(--fs-xs); font-weight: 700; line-height: 18px; color: var(--fg-error); }
+/* Its words stand where the preview would; beside it the agent's work is
+   its mark alone, so the words keep their room on a phone. */
+.av-item-sub:has(> .av-unsent) .av-work-word { display: none; }
 .av-list-more { display: flex; justify-content: center; padding: 6px 0 14px; }
 .av-list-more .av-older { margin: 0; min-width: 88px; height: 36px; }
 .av-older.is-busy { color: var(--av-hint); }

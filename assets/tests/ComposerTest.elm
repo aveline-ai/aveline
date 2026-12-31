@@ -13,7 +13,7 @@ import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
 import Set
-import Test exposing (Test, describe, fuzz, test)
+import Test exposing (Test, describe, fuzz, fuzz2, test)
 import Test.Html.Query as Query
 import Test.Html.Selector exposing (attribute, class, id, style)
 import Time
@@ -228,12 +228,43 @@ suite =
                     ( Composer.keep "  \n ", Composer.read Nothing ) |> Expect.equal ( "", "" )
             , fuzz (Fuzz.list Fuzz.string) "unanswered words come back as they were kept, each its own, blank ones dropped" <|
                 \words ->
-                    Composer.decodeUnsent (Just (Composer.encodeUnsent words))
+                    Composer.decodeUnsent (Just (Composer.encodeUnsent (List.indexedMap (\n w -> { ref = "c" ++ String.fromInt n, words = w }) words)))
+                        |> List.map .words
                         |> Expect.equal (List.filter (\w -> String.trim w /= "") words)
             , test "no unanswered words, or something that is not a list of them: none" <|
                 \_ ->
-                    ( Composer.encodeUnsent [ " " ], List.map Composer.decodeUnsent [ Nothing, Just "", Just "words", Just "{\"a\":1}" ] )
+                    ( Composer.encodeUnsent [ { ref = "c1", words = " " } ], List.map Composer.decodeUnsent [ Nothing, Just "", Just "words", Just "{\"a\":1}" ] )
                         |> Expect.equal ( "", [ [], [], [], [] ] )
+            , test "two tabs opened in the same moment, each at its first send: their refs differ, by the tab's own characters" <|
+                \_ ->
+                    ( Composer.ref { tab = "a1b2c3d4e5f6", n = 1, now = 75897 }, Composer.ref { tab = "0f9e8d7c6b5a", n = 1, now = 75897 } )
+                        |> Expect.equal ( "c1-75897-a1b2c3d4e5f6", "c1-75897-0f9e8d7c6b5a" )
+            , test "and on the page: the same sends in two pages give different refs, and each page's own differ" <|
+                \_ ->
+                    let
+                        sends tab =
+                            Page.init { config | tab = tab } (Route.Thread 7)
+                                |> Tuple.first
+                                |> step (write 7 "one")
+                                |> step (Page.Composed True)
+                                |> step (write 7 "two")
+                                |> step (Page.Composed True)
+                                |> .pending
+                                |> List.map .ref
+
+                        all =
+                            sends "a1b2c3d4e5f6" ++ sends "0f9e8d7c6b5a"
+                    in
+                    ( List.length all, Set.size (Set.fromList all) ) |> Expect.equal ( 4, 4 )
+            , fuzz2 Fuzz.string (Fuzz.intRange 1 100000) "a ref is always one the server takes: letters, digits and hyphens, 40 bytes at most" <|
+                \tab n ->
+                    Composer.ref { tab = tab, n = n, now = 1798761600000 + n }
+                        |> (\r -> ( String.all (\c -> Char.isAlphaNum c || c == '-') r, String.length r <= 40 && String.length r > 0 ))
+                        |> Expect.equal ( True, True )
+            , test "each carries its message's ref; a bare string (the list as first kept) is one without" <|
+                \_ ->
+                    Composer.decodeUnsent (Just "[{\"ref\":\"c1-5\",\"words\":\"one\"},\"two\"]")
+                        |> Expect.equal [ { ref = "c1-5", words = "one" }, { ref = "", words = "two" } ]
             , test "their key is apart from the box's, and each is told from the other" <|
                 \_ ->
                     [ ( Composer.unsentKey config 12, Composer.unsentKey { config | slug = "" } 12 ) |> Expect.equal ( Just "av-unsent-fernhollow-u-7-12", Nothing )
@@ -249,10 +280,15 @@ suite =
                         |> Expect.equal [ "one\n\ntwo\n\nthree", "three", "one" ]
             , test "unanswered words the thread already holds are forgotten, one for each message of the same words" <|
                 \_ ->
-                    [ Composer.unanswered { unsent = [ "a", "b" ], mine = [ "b", "c" ] }
-                    , Composer.unanswered { unsent = [ "a", "a" ], mine = [ "a" ] }
-                    , Composer.unanswered { unsent = [ "a" ], mine = [] }
+                    let
+                        un =
+                            List.map (\w -> { ref = "", words = w })
+                    in
+                    [ Composer.unanswered { unsent = un [ "a", "b" ], mine = [ "b", "c" ] }
+                    , Composer.unanswered { unsent = un [ "a", "a" ], mine = [ "a" ] }
+                    , Composer.unanswered { unsent = un [ "a" ], mine = [] }
                     ]
+                        |> List.map (List.map .words)
                         |> Expect.equal [ [ "a" ], [ "a" ], [ "a" ] ]
             , test "and they leave the box, which keeps the rest" <|
                 \_ ->
@@ -363,7 +399,7 @@ suite =
                     , Page.written (write 7 "and then") lost
                     ]
                         |> Expect.equal
-                            [ [ { key = "av-draft-fernhollow-u-7-7", value = "" }, { key = "av-unsent-fernhollow-u-7-7", value = "[\"to send\"]" } ]
+                            [ [ { key = "av-draft-fernhollow-u-7-7", value = "" }, { key = "av-unsent-fernhollow-u-7-7", value = Composer.encodeUnsent (List.map (\p -> { ref = p.ref, words = "to send" }) sent.pending) } ]
                             , []
                             , [ { key = "av-unsent-fernhollow-u-7-7", value = "" } ]
                             , [ { key = "av-draft-fernhollow-u-7-7", value = "and then" } ]
@@ -380,7 +416,7 @@ suite =
                     ( List.length (Page.pendingHere away), List.length (Page.pendingHere back), back.draft )
                         |> Expect.equal ( 0, 1, "" )
             , describe "two tabs"
-                [ test "a step that hears the device never writes to it, whatever it hears and whatever the page holds" <|
+                [ test "a step that hears words on the device (kept, or written by another tab) never writes to it, whatever the page holds" <|
                     \_ ->
                         let
                             pages =
@@ -392,10 +428,8 @@ suite =
                                 ]
 
                             heard =
-                                [ elsewhere "av-draft-fernhollow-u-7-7" Nothing
-                                , elsewhere "av-draft-fernhollow-u-7-7" (Just "the quick")
+                                [ elsewhere "av-draft-fernhollow-u-7-7" (Just "the quick")
                                 , elsewhere "av-draft-fernhollow-u-7-8" (Just "older")
-                                , elsewhere "av-draft-fernhollow-u-7-8" Nothing
                                 , stashed "av-draft-fernhollow-u-7-7" "the quick"
                                 , stashed "av-draft-fernhollow-u-7-8" "older"
                                 , stashed "av-unsent-fernhollow-u-7-7" "[\"failed there\"]"
@@ -458,6 +492,81 @@ suite =
                         ( Set.toList back.asked, back.draft, (step (stashed "av-draft-fernhollow-u-7-8" "older, from another tab") back).draft )
                             |> Expect.equal ( [ 7, 8 ], "eight", "eight" )
                 ]
+            , describe "two tabs, both with words"
+                [ test "the kept words go away in another tab while this box, typed in, holds words: they are written back, once; an empty box or one never typed in writes nothing" <|
+                    \_ ->
+                        let
+                            gone =
+                                elsewhere "av-draft-fernhollow-u-7-7" Nothing
+                        in
+                        [ Page.written gone (page (Route.Thread 7) |> step (write 7 "my draft"))
+                        , Page.written gone (page (Route.Thread 7) |> step (write 7 "my draft") |> step (write 7 ""))
+                        , Page.written gone (page (Route.Thread 7) |> step (stashed "av-draft-fernhollow-u-7-7" "kept"))
+                        , Page.written gone (page (Route.Thread 7) |> step (write 7 "my draft") |> go (Route.Thread 8))
+                        ]
+                            |> Expect.equal [ [ { key = "av-draft-fernhollow-u-7-7", value = "my draft" } ], [], [], [ { key = "av-draft-fernhollow-u-7-7", value = "my draft" } ] ]
+                , test "and the box keeps them" <|
+                    \_ ->
+                        (page (Route.Thread 7) |> step (write 7 "my draft") |> step (elsewhere "av-draft-fernhollow-u-7-7" Nothing)).draft
+                            |> Expect.equal "my draft"
+                , test "it cannot go round: what is written back is words, and words heard are never answered with a write, by any tab" <|
+                    \_ ->
+                        let
+                            tabs =
+                                [ page (Route.Thread 7)
+                                , page (Route.Thread 7) |> step (write 7 "one tab's words")
+                                , page (Route.Thread 7) |> step (write 7 "the other tab's")
+                                , page (Route.Thread 7) |> step (stashed "av-draft-fernhollow-u-7-7" "kept")
+                                , page (Route.Thread 7) |> step (write 7 "sent") |> step (Page.Composed True)
+                                ]
+
+                            -- every write a tab can make on hearing a key go away
+                            answers =
+                                List.concatMap (Page.written (elsewhere "av-draft-fernhollow-u-7-7" Nothing)) tabs
+                        in
+                        ( List.all (\w -> w.value /= "") answers
+                        , List.concatMap (\w -> List.concatMap (Page.written (elsewhere w.key (Just w.value))) tabs) answers
+                        )
+                            |> Expect.equal ( True, [] )
+                , test "sent from another tab with exactly this box's words: the box empties and, typed in, its kept words are forgotten; moved on by one character, it is left" <|
+                    \_ ->
+                        let
+                            sent =
+                                told "stash_changed" (E.object [ ( "key", E.string "av-unsent-fernhollow-u-7-7" ), ( "value", E.string "[{\"ref\":\"c9-1\",\"words\":\"hello\"}]" ), ( "old", E.null ) ])
+
+                            same =
+                                page (Route.Thread 7) |> step (write 7 "hello")
+
+                            on =
+                                page (Route.Thread 7) |> step (write 7 "hello!")
+                        in
+                        [ ( (step sent same).draft, Page.written sent same ), ( (step sent on).draft, Page.written sent on ) ]
+                            |> Expect.equal [ ( "", [ { key = "av-draft-fernhollow-u-7-7", value = "" } ] ), ( "hello!", [] ) ]
+                , test "a message already waiting there (failed earlier), or this tab's own, empties nothing" <|
+                    \_ ->
+                        let
+                            same =
+                                page (Route.Thread 7) |> step (write 7 "hello")
+
+                            waiting =
+                                told "stash_changed" (E.object [ ( "key", E.string "av-unsent-fernhollow-u-7-7" ), ( "value", E.string "[{\"ref\":\"c9-1\",\"words\":\"hello\"},{\"ref\":\"c9-2\",\"words\":\"other\"}]" ), ( "old", E.string "[{\"ref\":\"c9-1\",\"words\":\"hello\"}]" ) ])
+                        in
+                        ( (step waiting same).draft, Page.written waiting same ) |> Expect.equal ( "hello", [] )
+                , test "the kept words gone first, then the send heard: written back, then forgotten" <|
+                    \_ ->
+                        let
+                            same =
+                                page (Route.Thread 7) |> step (write 7 "hello")
+
+                            gone =
+                                elsewhere "av-draft-fernhollow-u-7-7" Nothing
+
+                            sent =
+                                told "stash_changed" (E.object [ ( "key", E.string "av-unsent-fernhollow-u-7-7" ), ( "value", E.string "[{\"ref\":\"c9-1\",\"words\":\"hello\"}]" ), ( "old", E.null ) ])
+                        in
+                        ( Page.written gone same, Page.written sent (step gone same), (same |> step gone |> step sent).draft )
+                            |> Expect.equal ( [ { key = "av-draft-fernhollow-u-7-7", value = "hello" } ], [ { key = "av-draft-fernhollow-u-7-7", value = "" } ], "" )
+                ]
             , describe "words sent and never answered"
                 [ test "when the page starts they are back in their thread's box, before what was in it, in either order" <|
                     \_ ->
@@ -502,7 +611,7 @@ suite =
                 , test "sent again from the box: kept once, as the message now on its way" <|
                     \_ ->
                         (page (Route.Thread 7) |> step (stashed "av-unsent-fernhollow-u-7-7" "[\"failed one\"]") |> Page.written (Page.Composed True))
-                            |> Expect.equal [ { key = "av-draft-fernhollow-u-7-7", value = "" } ]
+                            |> Expect.equal [ { key = "av-draft-fernhollow-u-7-7", value = "" }, { key = "av-unsent-fernhollow-u-7-7", value = "[{\"ref\":\"c1-0\",\"words\":\"failed one\"}]" } ]
                 , test "the thread's log holds a message of mine with the same words from the last two minutes: forgotten, the rest of the box stays" <|
                     \_ ->
                         let

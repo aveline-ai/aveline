@@ -45,6 +45,15 @@ const app = Elm.Main.init({
     // The window's width: a workspace draws its top bar from 1024px, the
     // phone's slim bar and drawer under it (Elm follows resizes itself).
     width: window.innerWidth,
+    // A few random characters, made once for this load of the page: what
+    // tells this tab's messages (their `client_ref`) from another tab's.
+    tab: (() => {
+      try {
+        return [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      } catch (_) {
+        return Math.random().toString(16).slice(2, 14);
+      }
+    })(),
     // A tab opened behind another asks for nothing it does not need yet.
     hidden: document.visibilityState === "hidden",
     // The time zone this browser is in, and when it was asked.
