@@ -934,7 +934,8 @@ the Skills page, beside Sync (`#av-skills-search`, `in=skills`).
 **The modules.** Pure rules, each with tests (`tests/SearchDeskTest.elm`;
 skills, `tests/SearchSkillsTest.elm`):
 `Search.Address` (the address), `Search.Select` (what is selected, the
-keys, keys that wait), `Search.Back` (where Escape goes), `Search.Api`
+keys, keys that wait), `Search.Back` (where Escape goes), `Search.Ask`
+(when a search is sent to the server), `Search.Api`
 (the doors and their decoders), `Search.Desk` (the model, `update`,
 `view`). `Page` holds one `Desk.Model` for its life, draws it, and opens
 what Enter opens.
@@ -1130,7 +1131,17 @@ to the box after Try again and More results.
 
 **Smooth.** Typing is searched once it rests 160 ms, each search
 numbered: an answer to a search that is no longer the newest is
-dropped. The rows shown stay until the next arrive (dimmed after 1.5 s
+dropped. One search for one question (`Search.Ask`): a search identical
+to the one on its way is not asked again (`Ask.next`; Try again is the
+one exception), and the address coming back as the Desk itself wrote it
+asks nothing while the Desk is up (`Ask.echo`). The pause of a key typed
+before the last one writes the words so far to the address; that echo
+used to ask the search, and the rest then asked it a second time
+whenever the first answer was slow, dropping the first answer (and a
+word typed slower than the rest was asked half typed). A key that leaves
+the search the same (a space after the word) takes the place of the rest
+that was to ask it, so it starts a rest of its own while the search is
+neither shown nor on its way (`Ask.unasked`). The rows shown stay until the next arrive (dimmed after 1.5 s
 with "Still searching", and with "Try again" when the server was not
 reached), and the pane keeps what it shows until what is selected next
 is read. The selection survives new results when its row is still

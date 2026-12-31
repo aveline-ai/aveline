@@ -45,6 +45,7 @@ import Workspace.Markdown as Markdown
 import Workspace.Route as Route
 import Workspace.Search.Address as Address exposing (Address, Kinds(..), Pick(..), State(..))
 import Workspace.Search.Api as Api exposing (Hit(..))
+import Workspace.Search.Ask as Ask
 import Workspace.Search.Select as Select exposing (Press(..))
 import Workspace.Time as WTime
 
@@ -319,11 +320,14 @@ arrive ctx query model =
     if query == Address.toQuery model.address || (model.on && query == model.wrote) then
         let
             ( asked, cmd ) =
-                if fresh up || up.asked /= Nothing || Address.isEmpty up.address then
-                    ( up, Cmd.none )
+                -- The Desk's own echo asks nothing while it is up
+                -- (`Ask.echo`): the words half typed that a rest wrote
+                -- to the address are asked when the typing rests.
+                if Ask.echo { up = model.on, fresh = fresh up, flying = up.asked /= Nothing, empty = Address.isEmpty up.address } then
+                    ask ctx up
 
                 else
-                    ask ctx up
+                    ( up, Cmd.none )
 
             ( bannered, bannerCmd ) =
                 bannerFor ctx asked
@@ -556,11 +560,24 @@ bannerFor ctx model =
             ( { model | banner = BannerAsked want }, Api.agentSearch ctx.config want (GotBanner want) )
 
 
-{-| Ask the search as it is typed now. One that takes long is said
-("Still searching"), with the rows before kept.
+{-| Ask the search as it is typed now, unless that very search is
+already on its way (`Ask.next`): one search for one question. One that
+takes long is said ("Still searching"), with the rows before kept.
 -}
 ask : Context -> Model -> ( Model, Cmd Msg )
 ask ctx model =
+    case Ask.next { key = Address.searchKey model.address, flying = Maybe.map .key model.asked } of
+        Ask.Wait ->
+            ( model, Cmd.none )
+
+        Ask.Send ->
+            askAgain ctx model
+
+
+{-| Ask it whatever is on its way (Try again): the one before is dropped.
+-}
+askAgain : Context -> Model -> ( Model, Cmd Msg )
+askAgain ctx model =
     let
         seq =
             model.seq + 1
@@ -876,7 +893,10 @@ update ctx msg model =
             if String.trim text == "" then
                 said ( { next | answer = Nothing, asked = Nothing, trouble = Fine, waiting = [], pane = Nothing, paneAsked = Nothing, address = { address | q = text, exact = False, agentSearch = Nothing, pick = Nothing, message = Nothing, reading = False } }, Cmd.none )
 
-            else if Address.sameSearch next.address model.address then
+            else if Address.sameSearch next.address model.address && not (Ask.unasked { key = Address.searchKey next.address, flying = Maybe.map .key next.asked, shown = Maybe.map .key next.answer }) then
+                -- A space after the word: the same search, shown or on
+                -- its way. (One still waiting for its rest goes on
+                -- waiting below: this key took the rest's place.)
                 ( next, Cmd.none, None )
 
             else
@@ -953,7 +973,7 @@ update ctx msg model =
             else
                 let
                     ( asked, cmd ) =
-                        ask ctx model
+                        askAgain ctx model
                 in
                 said ( asked, Cmd.batch [ cmd, ctx.focus box ] )
 
