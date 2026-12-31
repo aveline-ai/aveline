@@ -98,8 +98,8 @@ async function around(page, selectors) {
   return `${boxes.join(" | ")} | ${scrolls}`;
 }
 
-const scrolledTo = (page, holds, what) =>
-  page.waitForFunction(holds, null, { timeout: 8000 }).catch(() => {
+const scrolledTo = (page, holds, what, arg = null) =>
+  page.waitForFunction(holds, arg, { timeout: 8000 }).catch(() => {
     throw new Error(`FAILED: waited for ${what}`);
   });
 
@@ -532,6 +532,31 @@ async function longCellWalk(reader, tag, [tallId, longishId]) {
     // The arrows are away while the note is written: the field is left first.
     await reader.press("#av-viewer-note", "Enter");
     await reader.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+    // The scroll place across a note: the stage is taller for a moment as
+    // the field takes the focus (the bar gone, the keyboard not yet up),
+    // which clamps a scroll near the end. Left, the cell is where it was.
+    await keyboard(reader, null);
+    await scrolledTo(reader, (at) => Math.abs(document.querySelector("#av-viewer-stage").scrollTop - at) <= 1, "the cell to be back at its very end", foot);
+    check(Math.abs((await stageNow(reader)).scrollTop - foot) <= 1, "a note written at a long cell's very end leaves it at its end");
+    // Near the end, and dragged while writing: back where it was, moved by the drag.
+    const rowAt = () => reader.evaluate(() => { const s = document.querySelector("#av-viewer-stage"); return Math.round(s.getBoundingClientRect().top - s.querySelector(".av-viewer-img").getBoundingClientRect().top); });
+    await reader.evaluate((at) => { document.querySelector("#av-viewer-stage").scrollTop = at; }, foot - 120);
+    await scrolledTo(reader, (at) => Math.abs(document.querySelector("#av-viewer-stage").scrollTop - at) <= 1, "the cell to be 120px short of its end", foot - 120);
+    const row = await rowAt();
+    await reader.focus("#av-viewer-note");
+    await reader.waitForSelector(".av-viewer.is-noting");
+    await keyboard(reader, visible);
+    await until("the band to start at the row that was at the stage's top", async () => Math.abs((await rowAt()) - row) <= 1);
+    check(Math.abs((await rowAt()) - row) <= 1, `while the note is written the picture's band starts at the row that was at the top (${row}px down the image)`);
+    // A drag while writing, as the stage hears one: by hand (the wheel).
+    await reader.mouse.move(reader.viewportSize().width / 2, 60);
+    await reader.mouse.wheel(0, -60);
+    await until("the drag to be taken", async () => Math.abs((await rowAt()) - (row - 60)) <= 1);
+    await reader.press("#av-viewer-note", "Enter");
+    await reader.waitForSelector(".av-viewer.is-noting", { state: "detached" });
+    await keyboard(reader, null);
+    await scrolledTo(reader, (at) => Math.abs(document.querySelector("#av-viewer-stage").scrollTop - at) <= 1, "the cell to be back, less the drag", foot - 180);
+    check(Math.abs((await stageNow(reader)).scrollTop - (foot - 180)) <= 1, "left, the cell is where it was, moved by the 60px dragged while writing");
     await reader.click("#av-viewer-next");
     await reader.waitForFunction((id) => document.querySelector(".av-viewer-img")?.getAttribute("src")?.endsWith(`/files/${id}`), longishId);
     await reader.waitForSelector('#av-viewer-stage[data-mode="fit"]');

@@ -368,7 +368,10 @@ its full width in at least 120px over it; Cancel puts the note back,
 Done keeps it and it reads back on the cell as its start with an
 ellipsis, everything where it was; then the same on a phone on its
 side, 667 by 375 touched with 150px left: one row at rest, and written
-in Cancel, the field and Done in one row with the picture over them; the
+in Cancel, the field and Done in one row with the picture over them; and
+on a long cell a note written at its very end, and near it with a drag
+while writing, leaves the cell where it was, the band while writing
+starting at the row that was at the top; the
 draft kept across a reload, sent, live on both pages, a row opening its
 cell, the agent's inbox line with its words and its structure, a
 stranger refused; then a second review with a whole variant in it:

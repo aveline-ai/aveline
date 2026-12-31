@@ -43,6 +43,11 @@ let openCount = 0;
 // `SHORT`: the second, as 05-workspace.css has it.
 const COMPACT = "(max-width: 699px), (max-height: 500px) and (pointer: coarse)";
 const SHORT = "(max-height: 500px)";
+// A scroll place held across a note (`hold`): how long after the note is
+// left it is still written back (the keyboard goes, the stage grows), and
+// how long after a touch a scroll is still the person's (a flick's glide).
+const HELD_MS = 1500;
+const GLIDE_MS = 3000;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Outside a browser (a test importing this file under Node) there is no
@@ -57,6 +62,7 @@ class WorkspaceZoom extends Element_ {
   // A mode written or changed: from the top, fitted.
   attributeChangedCallback() {
     if (!this.pointers) return;
+    this.want = null;
     this.scrollTop = 0;
     this.s = this.fitS;
     this.dx = 0;
@@ -81,11 +87,21 @@ class WorkspaceZoom extends Element_ {
     this.gesture = null;
     this.lastTap = null;
     this.suppress = false;
-    this.onDown = (e) => this.down(e);
-    this.onMove = (e) => this.move(e);
+    // `byHand`: when the person last touched, dragged or wheeled the stage.
+    this.byHand = -Infinity;
+    this.onDown = (e) => { this.byHand = performance.now(); this.down(e); };
+    this.onMove = (e) => { if (this.pointers.size) this.byHand = performance.now(); this.move(e); };
     this.onUp = (e) => this.up(e);
-    this.onWheel = (e) => this.wheel(e);
-    this.onScroll = () => this.place();
+    this.onWheel = (e) => { this.byHand = performance.now(); this.wheel(e); };
+    // The scroll place this stage is holding (`hold`), or null.
+    this.want = null;
+    this.rest = null;
+    this.noting = false;
+    this.release = Infinity;
+    this.onScroll = () => {
+      this.scrolled();
+      this.place();
+    };
     // On a grid, Up and Down are its pages' (Elm moves): the scrolling
     // stage with the focus does not also scroll by them.
     this.onKey = (e) => {
@@ -205,7 +221,59 @@ class WorkspaceZoom extends Element_ {
     if (!was) this.s = this.fitS;
     this.clamp();
     this.apply(false);
+    this.hold();
     this.place();
+  }
+
+  // ---- The scroll place across a note written on a phone ----
+  // While the note is written the stage changes height more than once
+  // (the viewer's bar goes, the dock becomes the note, the keyboard
+  // comes; then all of it back), and a taller stage clamps the scroll: a
+  // place read after would be the clamped one. So the place is kept in
+  // `want` and written again on every size, until the person scrolls.
+  //
+  // The note's focus (`remember`, before anything has moved): where the
+  // image was (`rest`: the scroll, and how far the image stood off the
+  // stage's top for the arrows, which are away while the note is
+  // written). Written, the band starts at the row that was at the
+  // stage's top. Left, the image is back where it was, moved by as much
+  // as the person dragged it while writing.
+  remember() {
+    if (!this.full || this.noting) return;
+    const pad = parseFloat(this.img?.style.marginTop) || 0;
+    const top = this.scrollTop;
+    this.rest = { top, band: Math.max(0, top - pad) };
+    this.want = this.rest.band;
+  }
+
+  hold() {
+    const noting = !!this.closest(".av-viewer.is-noting");
+    if (this.noting && !noting && this.rest) {
+      if (this.want !== null) this.want = Math.max(0, this.rest.top + (this.want - this.rest.band));
+      this.rest = null;
+      this.release = performance.now() + HELD_MS;
+    }
+    this.noting = noting;
+    if (this.settled()) this.want = null;
+    if (this.full && this.want !== null && Math.abs(this.scrollTop - this.want) > 0.5) this.scrollTop = this.want;
+  }
+
+  // The note left and the keyboard gone (HELD_MS on): the place is the
+  // person's again, and nothing is held.
+  settled() {
+    return this.want !== null && !this.noting && !this.rest && performance.now() > this.release;
+  }
+
+  // A scroll while a place is held. The person's (they touched, dragged
+  // or wheeled the stage within the last moments: a flick glides on) is
+  // the new place while the note is written, and ends the hold after it.
+  // Any other is the stage's own clamp as its height changed, which may
+  // be heard after the height has changed again: it changes nothing.
+  scrolled() {
+    if (this.settled()) this.want = null;
+    if (this.want === null || Math.abs(this.scrollTop - this.want) <= 1) return;
+    if (this.pointers.size === 0 && performance.now() - this.byHand > GLIDE_MS) return;
+    this.want = this.noting || this.rest ? this.scrollTop : null;
   }
 
   clamp() {
@@ -455,7 +523,14 @@ const installNote = () => {
   const mine = (e) => e.target && e.target.id === "av-viewer-note";
   // The focus, heard before Elm hears it: is this a phone? Said on the
   // field, where Elm's `focus` reads it (Workspace.Review.compactDecoder).
-  document.addEventListener("focus", (e) => { if (mine(e)) e.target.avCompact = matchMedia(COMPACT).matches; }, true);
+  // On a phone the image's stage is told too, before anything moves, so
+  // it can keep the place it is scrolled to (`remember`).
+  document.addEventListener("focus", (e) => {
+    if (!mine(e)) return;
+    e.target.avCompact = matchMedia(COMPACT).matches;
+    const stage = document.getElementById("av-viewer-stage");
+    if (e.target.avCompact && stage && stage.remember) stage.remember();
+  }, true);
   // Heard on the way down: Elm's `onInput` stops the event where it is.
   document.addEventListener("input", (e) => { if (mine(e)) size(); }, true);
   // Once the dock is the note alone (Elm draws on the next frame), and

@@ -1510,9 +1510,20 @@ short screen keeps the one row: three would leave the image none.
   top if it was fitted: fitted whole to so short a stage it would be a
   thumbnail that says only which page it is. It moves once, as the
   field takes the focus; the keyboard then only covers its foot. The
-  stage says no size while a note is written on a phone (the dock's
-  height is the note's), and says it again after. Wider and taller
-  screens are untouched, and what the review sends is unchanged.
+  band starts at the row that was at the stage's top (the room the
+  image keeps over it for the arrows is counted: they are away), and
+  when the field is left the image is back where it was, moved by as
+  much as the person dragged it while writing. The stage keeps that
+  place itself (`<av-zoom>`'s `remember`, told at the focus before
+  anything moves, then `hold` on every size): its height changes more
+  than once on the way (the bar gone and the keyboard not yet up, it is
+  briefly taller, which clamps a scroll near the image's end), so a
+  place read afterwards would be the clamped one. The stage says no
+  size while a note is written on a phone (the dock's height is the
+  note's), and says it again after. From 700px wide (a tablet, a
+  desktop) nothing is changed, and what the review sends is unchanged.
+  A window 600 to 699px wide gets the phone's layout whatever points at
+  it, a mouse too: the rule is the width, as it is under 600.
 * The **tray's button**, with the number of rows the tray has (its room
   kept at zero).
 
