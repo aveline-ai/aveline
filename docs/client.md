@@ -1530,7 +1530,12 @@ short screen keeps the one row: three would leave the image none.
   anything moves, then `hold` on every size): its height changes more
   than once on the way (the bar gone and the keyboard not yet up, it is
   briefly taller, which clamps a scroll near the image's end), so a
-  place read afterwards would be the clamped one. The stage says no
+  place read afterwards would be the clamped one. Only a scroll by
+  hand moves the place kept: any while a finger is on the stage, however
+  long the drag (known by its touch events: the pointer's stop once the
+  browser takes the touch for its scroll), or within three seconds of a
+  touch or the wheel (a flick's glide); a tap on the note ends a glide.
+  The stage says no
   size while a note is written on a phone (the dock's height is the
   note's), and says it again after. From 700px wide (a tablet, a
   desktop) nothing is changed, and what the review sends is unchanged.

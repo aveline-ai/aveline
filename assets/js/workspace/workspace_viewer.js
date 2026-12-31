@@ -46,6 +46,7 @@ const SHORT = "(max-height: 500px)";
 // A scroll place held across a note (`hold`): how long after the note is
 // left it is still written back (the keyboard goes, the stage grows), and
 // how long after a touch a scroll is still the person's (a flick's glide).
+const TOUCHES = ["touchstart", "touchmove", "touchend", "touchcancel"];
 const HELD_MS = 1500;
 const GLIDE_MS = 3000;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -87,8 +88,16 @@ class WorkspaceZoom extends Element_ {
     this.gesture = null;
     this.lastTap = null;
     this.suppress = false;
-    // `byHand`: when the person last touched, dragged or wheeled the stage.
+    // `byHand`: when the person last touched, dragged or wheeled the
+    // stage. `touching`: a finger is on it. Once the browser takes a touch
+    // for its own scroll the pointer events stop (the pointer is
+    // cancelled), so a long drag is known by its touch events, which go on.
     this.byHand = -Infinity;
+    this.touching = false;
+    this.onTouch = (e) => {
+      this.touching = e.touches.length > 0;
+      this.byHand = performance.now();
+    };
     this.onDown = (e) => { this.byHand = performance.now(); this.down(e); };
     this.onMove = (e) => { if (this.pointers.size) this.byHand = performance.now(); this.move(e); };
     this.onUp = (e) => this.up(e);
@@ -123,6 +132,7 @@ class WorkspaceZoom extends Element_ {
     this.addEventListener("pointerup", this.onUp);
     this.addEventListener("pointercancel", this.onUp);
     this.addEventListener("wheel", this.onWheel, { passive: false });
+    for (const type of TOUCHES) this.addEventListener(type, this.onTouch, { passive: true });
     this.addEventListener("click", this.onClick, true);
     this.addEventListener("scroll", this.onScroll, { passive: true });
     this.addEventListener("keydown", this.onKey);
@@ -143,6 +153,7 @@ class WorkspaceZoom extends Element_ {
     this.removeEventListener("pointerup", this.onUp);
     this.removeEventListener("pointercancel", this.onUp);
     this.removeEventListener("wheel", this.onWheel);
+    for (const type of TOUCHES) this.removeEventListener(type, this.onTouch);
     this.removeEventListener("click", this.onClick, true);
     this.removeEventListener("scroll", this.onScroll);
     this.removeEventListener("keydown", this.onKey);
@@ -244,6 +255,9 @@ class WorkspaceZoom extends Element_ {
     const top = this.scrollTop;
     this.rest = { top, band: Math.max(0, top - pad) };
     this.want = this.rest.band;
+    // A tap on the note ends whatever glide a flick had left: the scrolls
+    // that follow are the stage's own, however lately it was touched.
+    this.byHand = -Infinity;
   }
 
   hold() {
@@ -264,15 +278,16 @@ class WorkspaceZoom extends Element_ {
     return this.want !== null && !this.noting && !this.rest && performance.now() > this.release;
   }
 
-  // A scroll while a place is held. The person's (they touched, dragged
-  // or wheeled the stage within the last moments: a flick glides on) is
+  // A scroll while a place is held. The person's (a finger is on the
+  // stage, however long the drag; or they touched, dragged or wheeled it
+  // within the last moments: a flick glides on) is
   // the new place while the note is written, and ends the hold after it.
   // Any other is the stage's own clamp as its height changed, which may
   // be heard after the height has changed again: it changes nothing.
   scrolled() {
     if (this.settled()) this.want = null;
     if (this.want === null || Math.abs(this.scrollTop - this.want) <= 1) return;
-    if (this.pointers.size === 0 && performance.now() - this.byHand > GLIDE_MS) return;
+    if (!this.touching && this.pointers.size === 0 && performance.now() - this.byHand > GLIDE_MS) return;
     this.want = this.noting || this.rest ? this.scrollTop : null;
   }
 
