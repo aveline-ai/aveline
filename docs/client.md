@@ -1796,38 +1796,43 @@ take them as they are.
 composer is in and tells the page whenever it changes (`{type:
 "composer"}` on `workspaceIn`: whether the main pointer is a finger,
 whether the keyboard is up, the height the thread's head, the thread, the
-chips and the box share, and the head's height). From that:
+foot's line, the chips, the images waiting and the box share, and the
+head's height). The rows the rules themselves take away or make small are
+part of that room, so what they decide never changes what is measured.
+From that:
 
 - **The box grows only so far** (`Composer.cap`, the box's `max-height`):
   the smaller of 160 px and the room that still leaves the thread a strip
   of 56 px (`Composer.strip`: two lines of a message, enough to see what
   is being answered), and never under one line (44 px). Under 160 px it
   is a whole number of lines, so none is cut in half at the box's edge.
-  Past that the words scroll inside the box. Before anything is measured the sheet's
-  160 px stands.
-- **The chips give way while something is written** with the keyboard up
-  (`Composer.chips`): they are answers given instead of writing, so with
-  an empty box they stay (one tap from the keyboard), unless the thread
-  would lose its strip to them (a 320 px phone), and once a word or an
-  image is in the box they go, and their row is the thread's.
-- **The thread's head gives way on a phone on its side** with the
-  keyboard up (`Composer.head`: a box of one line would otherwise leave
-  the thread less than its strip), never while the thread is being
-  renamed. It is back when the keyboard goes.
+  Past that the words scroll inside the box. Before anything is measured
+  the sheet's 160 px stands. On a 320 px phone and on a phone on its side
+  the box is one line with the keyboard up: there is no more room.
+- **The chips are away while the keyboard is up** (`Composer.chips`),
+  whatever is in the box, so nothing moves between one message and the
+  next; they are back when the keyboard goes.
+- **On a phone on its side the thread's head and the foot's line give
+  way** with the keyboard up (`Composer.head`: with them a box of one
+  line would leave the thread less than its strip; never while the
+  thread is being renamed), and the images waiting to be sent are drawn
+  small (30 px). They are back when the keyboard goes. With an image
+  waiting there the thread has less than its strip: the box and the send
+  button come first.
 - **The frame never scrolls.** `.av-chat` clips (`overflow: clip`), so a
   browser bringing the caret into view cannot carry the composer off the
   keyboard; with the cap, the box and the send button are always wholly
   in the visual viewport.
 - **The thread stays on its end as the box grows** if the reader was at
-  the end (a `ResizeObserver` on the foot; their place, from the scroll's
-  own record, is left alone when they had scrolled up).
+  the end (a `ResizeObserver` on the foot, and the frame after words are
+  put in the box; their place, from the scroll's own record, is left
+  alone when they had scrolled up).
 - **Sending keeps the caret in the box**, so the keyboard stays up: a
-  press on the send button does not take the focus (its `pointerdown` and
-  `mousedown` are prevented; the click still sends), and after a send the
-  box is focused again (`Composer.refocus`: over a keyboard and at a
-  desk; on a touch screen with no keyboard showing it is left alone, so
-  none comes up unasked). The same for a send with an image and one that
-  fails (its words stay in its own row, with Retry).
+  press on the send button, or on a failed message's Retry, does not take
+  the focus (its `pointerdown` and `mousedown` are prevented; the click
+  still acts), and after it the box is focused again (`Composer.refocus`:
+  over a keyboard and at a desk; on a touch screen with no keyboard
+  showing it is left alone, so none comes up unasked).
 - **Enter says what it does** (`Composer.enterHint`, the box's
   `enterkeyhint`): "enter" on a touch screen, where Enter is a new line
   and the button sends; "send" where Enter sends.
@@ -1836,18 +1841,44 @@ chips and the box share, and the head's height). From that:
   rows are 44 px.
 
 **A draft for each thread.** The words in the box belong to the thread
-they were written in (`Composer.moved`, applied after every step of the
-page by `Page.draftFollows`): as they change they are kept on the device
-(`workspaceStash`) under `av-draft-<slug>-<the reader's account id>-<thread
-id>` (0 for the new thread's box, which is its own place); when another
-thread is opened the box is emptied and that thread's own words are asked
-back (`workspaceUnstash`; an answer never writes over words written
-since, and an answer for another thread's key is dropped). So words
-written in one thread are never in another's box, and a reload, or a look
-at another thread, loses nothing. A send forgets them (the box is empty);
-Log out takes every such key away (`Device.forget`). Images are not kept.
+they were written in. After every step of the page (`Page.draftFollows`):
+
+- When the thread shown changes, the words in the box are put by under
+  the thread they were written in and the box takes the new thread's own
+  (`Composer.switch`): from the page's own copy (`drafts`, so a browser
+  that keeps nothing loses nothing while the page is open) and, asked
+  back, from the device (`workspaceUnstash`; an answer never writes over
+  words written since, and an answer for another thread's key is
+  dropped). The new thread's box is a place of its own (0).
+- The box's input says which thread it was drawn for (`DraftChanged`'s
+  place). A key that arrives after the thread changed and before the box
+  is drawn again carries the old thread's words: they are put by under
+  their own thread (`Composer.typed`) and never reach the box now shown.
+- What the device should keep is written when it changes
+  (`Composer.kept`, `Composer.writes`, `workspaceStash`), under
+  `av-draft-<slug>-<the reader's account id>-<thread id>`: the words of
+  the thread's messages not yet answered (on their way, or failed) and
+  then the words in its box. **A send is forgotten only when it is
+  answered**: a message that fails keeps its words in its own row, with
+  Retry and Discard, and on the device, so after a reload (a phone
+  dropping the tab) they are in the box again. They go back to the box
+  and not to a failed row because the page cannot tell, after a reload,
+  whether the server took the message (`client_ref` is echoed, not
+  kept): words in the box are plainly the person's to send or delete.
+  Images are not kept.
+- A message on its way belongs to its thread (`Pending.thread`): it is
+  drawn there only, answered wherever the reader is by then, and Retry
+  sends it to its own thread.
+- In another tab (`storage`, `{type: "stash_changed"}` with the key's
+  old and new words): a box that still holds exactly what was kept
+  follows the change, so words sent in one tab cannot be sent again from
+  the other; a box written in since is left alone (`Composer.follows`).
+- Log out takes every such key away (`Device.forget`).
+
 A new thread left unsent keeps its words for the next new thread (its
-images and the camera's line are thrown away, as before).
+images and the camera's line are thrown away, as before). A thread begun
+from the Search Desk takes the search's words unless the new thread's
+box already holds some.
 
 ## Skills (`Workspace.Skills`)
 

@@ -634,10 +634,13 @@
   max-width: var(--av-measure); width: 100%; margin: 0 auto; padding-right: 24px; box-sizing: border-box;
 }
 .av-chips::-webkit-scrollbar { display: none; }
-/* With the keyboard up (`Workspace.Composer`): the chips go while
-   something is written, and on a phone on its side the thread's head. */
+/* With the keyboard up (`Workspace.Composer`): the chips go, and on a
+   phone on its side the thread's head and the foot's line go too and the
+   images waiting are drawn small. */
 .av-chips.is-away { display: none; }
 .av-pane:has(> .av-foot.is-tight) > .av-head { display: none; }
+.av-foot.is-tight > .av-foot-line { display: none; }
+.av-foot.is-tight .av-attachment { width: 30px; height: 30px; border-radius: 6px; }
 .av-chip {
   flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: var(--round-pill, 999px);
   font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer;

@@ -7,6 +7,7 @@ port module Workspace.Page exposing
     , chips
     , compose
     , draftKeys
+    , draftsKept
     , faces
     , init
     , leave
@@ -18,6 +19,7 @@ port module Workspace.Page exposing
     , ownOnline
     , ownPhoto
     , ownZone
+    , pendingHere
     , photoAsk
     , photoIs
     , receive
@@ -224,6 +226,9 @@ type alias Pending =
     , failed : Bool
     , at : Int
 
+    -- the thread it was written in (none: a new thread's first message)
+    , thread : Maybe Int
+
     -- How many times it has gone again by itself (`Workspace.Busy`).
     , tries : Int
     }
@@ -324,6 +329,10 @@ type alias Model =
 
     -- what `workspace.js` measures of the composer's pane (`Workspace.Composer`)
     , seen : Composer.Seen
+
+    -- the words left in the other threads' boxes (0: the new thread's),
+    -- the page's own copy of what the device keeps
+    , drafts : Dict.Dict Int String
     , below : Int
     , arrived : Set Int
     , draft : String
@@ -738,6 +747,7 @@ initPlain config at =
             , current = Nothing
             , atBottom = True
             , seen = Composer.unseen
+            , drafts = Dict.empty
             , below = 0
             , arrived = Set.empty
             , draft = ""
@@ -1094,7 +1104,10 @@ openPlain at model =
                     , typing = []
                     , reacting = Nothing
                     , who = Nothing
-                    , pending = List.filter .failed model.pending
+
+                    -- a message on its way stays so: it is answered
+                    -- wherever the reader is by then (`pendingHere`)
+                    , pending = model.pending
 
                     -- a camera's new thread left for another one is thrown
                     -- away, its picture with it
@@ -1138,9 +1151,42 @@ compose shot model =
     let
         ( attached, cmd, _ ) =
             attach [ shot.file ]
-                { model | composing = True, releasesOpen = False, draft = "", attachments = [], notice = Nothing, context = Just shot.context }
+                { model | composing = True, releasesOpen = False, attachments = [], notice = Nothing, context = Just shot.context }
     in
     draftFollows model ( attached, Cmd.batch [ cmd, workspaceFocus "av-input" ] )
+
+
+draftTyped : String -> Model -> ( Model, Cmd Msg, Out )
+draftTyped text model =
+    let
+        askRefs =
+            not model.refAsked && Text.refQuery text /= Nothing
+    in
+    ( { model | draft = text, mentionAt = 0, mentionShut = False, refAsked = model.refAsked || askRefs }
+    , Cmd.batch
+        [ if model.selected /= Nothing && String.trim text /= "" then
+            Task.perform TypedAt Time.now
+
+          else
+            Cmd.none
+
+        -- The `#` picker's threads: the list's read, open and
+        -- archived together, once.
+        , if askRefs then
+            Cmd.batch
+                [ W.fetchAll model.config Nothing GotRefThreads
+                , if Sections.isShown model.config.sections Sections.Docs then
+                    fetchRefLinks model.config
+
+                  else
+                    Cmd.none
+                ]
+
+          else
+            Cmd.none
+        ]
+    , NoOut
+    )
 
 
 {-| Where words are being written, if anywhere: the open thread, or the
@@ -1153,7 +1199,7 @@ draftPlace model =
 
 draftKey : Model -> Maybe String
 draftKey model =
-    draftPlace model |> Maybe.andThen (Composer.draftKey model.config)
+    draftPlace model |> Maybe.andThen (Composer.placeId >> Composer.draftKey model.config)
 
 
 {-| The words kept on this device for the place now open, asked back
@@ -1164,35 +1210,82 @@ draftAsk model =
     draftKey model |> Maybe.map workspaceUnstash |> Maybe.withDefault Cmd.none
 
 
+{-| The messages on their way, or failed, of the thread shown (of the
+new thread's box, when that is).
+-}
+pendingHere : Model -> List Pending
+pendingHere model =
+    List.filter (\p -> p.thread == model.selected) model.pending
+
+
+{-| What the device keeps for each place (`Composer.kept`): the words in
+its box, or with an empty box the words of its messages not yet answered.
+-}
+draftsKept : Model -> Dict.Dict Int String
+draftsKept model =
+    Composer.kept
+        { drafts =
+            case draftPlace model of
+                Just at ->
+                    Dict.insert (Composer.placeId at) model.draft model.drafts
+
+                Nothing ->
+                    model.drafts
+        , unsent = List.map (\p -> ( Maybe.withDefault 0 p.thread, p.text )) model.pending
+        }
+
+
 {-| After every step of the page (docs/client.md, "A draft for each
-thread"): words that changed where they are are kept on the device under
-their thread; when the thread shown changes the box is emptied and the
-new thread's own words are asked back, so nothing written in one thread
-is ever in another's box.
+thread"): when the place shown changes, the words in the box are put by
+under the place they were written in and the box takes the new place's
+own (asked back from the device too); whatever the device should now keep
+that it does not is written. So nothing written in one thread is ever in
+another's box, and the words of a message not yet answered are never only
+in the page's memory.
 -}
 draftFollows : Model -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
 draftFollows before ( after, cmd ) =
-    case Composer.moved { from = draftPlace before, to = draftPlace after, was = before.draft, now = after.draft } of
-        Composer.Still ->
-            ( after, cmd )
+    let
+        from =
+            draftPlace before
 
-        Composer.Write _ words ->
-            case draftKey after of
-                Just key ->
-                    ( after, Cmd.batch [ cmd, workspaceStash { key = key, value = Composer.keep words } ] )
+        to =
+            draftPlace after
 
-                Nothing ->
-                    ( after, cmd )
+        placed =
+            if from == to then
+                after
 
-        Composer.Fetch _ ->
-            let
-                emptied =
-                    { after | draft = "", mentionAt = 0, mentionShut = False }
-            in
-            ( emptied, Cmd.batch [ cmd, draftAsk emptied ] )
+            else
+                let
+                    now =
+                        Composer.switch { from = from, to = to, box = after.draft, drafts = after.drafts }
+                in
+                { after | draft = now.box, drafts = now.drafts, mentionAt = 0, mentionShut = False }
 
-        Composer.Empty ->
-            ( { after | draft = "", mentionAt = 0, mentionShut = False }, cmd )
+        writes =
+            Composer.writes (draftsKept before) (draftsKept placed)
+                |> List.filterMap
+                    (\( at, words ) ->
+                        Composer.draftKey placed.config at |> Maybe.map (\key -> workspaceStash { key = key, value = words })
+                    )
+    in
+    if from == to && writes == [] then
+        ( after, cmd )
+
+    else
+        ( placed
+        , Cmd.batch
+            (cmd
+                :: (if from /= to then
+                        draftAsk placed
+
+                    else
+                        Cmd.none
+                   )
+                :: writes
+            )
+        )
 
 
 {-| Leaving the page: the socket goes, and the viewer's history entry is
@@ -1296,7 +1389,7 @@ type
     | GotFindResults String (Result Api.Error SApi.Answer)
     | Tick Time.Posix
     | GotZone Time.Zone
-    | DraftChanged String
+    | DraftChanged (Maybe Composer.Place) String
     | Composed Bool
     | Pressed String
     | PressedShortcut Shortcut
@@ -1913,36 +2006,20 @@ updatePage msg model =
         GotZone zone ->
             ( { model | zone = zone }, Cmd.none, NoOut )
 
-        DraftChanged text ->
-            let
-                askRefs =
-                    not model.refAsked && Text.refQuery text /= Nothing
-            in
-            ( { model | draft = text, mentionAt = 0, mentionShut = False, refAsked = model.refAsked || askRefs }
-            , Cmd.batch
-                [ if model.selected /= Nothing && String.trim text /= "" then
-                    Task.perform TypedAt Time.now
+        -- The words, with the place their box was drawn for. A key that
+        -- arrives after the thread changed and before the box is drawn
+        -- again carries the old thread's words: they are put by under
+        -- their own thread, and this thread's box is left as it is.
+        DraftChanged for text ->
+            if for /= draftPlace model then
+                let
+                    filed =
+                        Composer.typed { open = draftPlace model, for = for, words = text, box = model.draft, drafts = model.drafts }
+                in
+                ( { model | drafts = filed.drafts }, Cmd.none, NoOut )
 
-                  else
-                    Cmd.none
-
-                -- The `#` picker's threads: the list's read, open and
-                -- archived together, once.
-                , if askRefs then
-                    Cmd.batch
-                        [ W.fetchAll model.config Nothing GotRefThreads
-                        , if Sections.isShown model.config.sections Sections.Docs then
-                            fetchRefLinks model.config
-
-                          else
-                            Cmd.none
-                        ]
-
-                  else
-                    Cmd.none
-                ]
-            , NoOut
-            )
+            else
+                draftTyped text model
 
         -- Typing in a thread: its others hear it, at most once every 2.5 s.
         TypedAt posix ->
@@ -2162,8 +2239,10 @@ updatePage msg model =
 
         Sent ref (Ok { message, thread }) ->
             let
+                -- A new thread's first message, answered while its
+                -- composer is still the place shown: its thread opens.
                 wasNew =
-                    model.selected == Nothing
+                    model.selected == Nothing && not (List.any (\p -> p.ref == ref && p.thread /= Nothing) model.pending)
 
                 -- Only into the list it belongs in: a message into an
                 -- archived thread leaves it archived (in the list only
@@ -2189,8 +2268,11 @@ updatePage msg model =
                 , Go (pathTo model (Route.Thread thread.id))
                 )
 
-            else
+            else if model.selected == Just thread.id then
                 ( landed, workspaceScroll "smooth", NoOut )
+
+            else
+                ( landed, Cmd.none, NoOut )
 
         Sent ref (Err err) ->
             let
@@ -2228,7 +2310,12 @@ updatePage msg model =
                                         p
                                 )
                                 model.pending
-                        , notice = Just message
+                        , notice =
+                            if List.any (\p -> p.ref == ref && p.thread == model.selected) model.pending then
+                                Just message
+
+                            else
+                                model.notice
                       }
                     , Cmd.none
                     , NoOut
@@ -2256,7 +2343,7 @@ updatePage msg model =
             case List.filter (\p -> p.ref == ref && not p.failed) model.pending of
                 p :: _ ->
                     ( model
-                    , W.post model.config model.selected { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
+                    , W.post model.config p.thread { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
                     , NoOut
                     )
 
@@ -2279,7 +2366,16 @@ updatePage msg model =
                                 model.pending
                         , notice = Nothing
                       }
-                    , W.post model.config model.selected { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
+                    , Cmd.batch
+                        [ W.post model.config p.thread { text = p.text, ref = p.ref, files = p.files } (Sent p.ref)
+
+                        -- The caret stays in the box, as after a send.
+                        , if Composer.refocus model.seen then
+                            workspaceFocus "av-input"
+
+                          else
+                            Cmd.none
+                        ]
                     , NoOut
                     )
 
@@ -2939,16 +3035,30 @@ updatePage msg model =
                 -- A thread about the words: they are its first, unless
                 -- the composer already holds something.
                 Desk.StartThread words ->
-                    ( { next
-                        | composing = True
-                        , releasesOpen = False
-                        , draft =
-                            if String.trim model.draft == "" then
-                                words
+                    -- (The new thread's own box: the words under the
+                    -- Desk, a thread's, stay with their thread.)
+                    ( if draftPlace next == Just Composer.New then
+                        { next
+                            | releasesOpen = False
+                            , draft =
+                                if String.trim next.draft == "" then
+                                    words
 
-                            else
-                                model.draft
-                      }
+                                else
+                                    next.draft
+                        }
+
+                      else
+                        { next
+                            | composing = True
+                            , releasesOpen = False
+                            , drafts =
+                                if String.trim (Dict.get 0 next.drafts |> Maybe.withDefault "") == "" then
+                                    Dict.insert 0 words next.drafts
+
+                                else
+                                    next.drafts
+                        }
                     , Cmd.batch [ cmds, workspaceFocus "av-input" ]
                     , Go (pathTo model Route.Inbox)
                     )
@@ -3902,7 +4012,7 @@ the next new thread (`draftFollows`).
 leaveComposer : Model -> Model
 leaveComposer model =
     if model.composing then
-        { model | composing = False, draft = "", attachments = [], context = Nothing, notice = Nothing }
+        { model | composing = False, attachments = [], context = Nothing, notice = Nothing }
 
     else
         model
@@ -4217,7 +4327,7 @@ send words model =
                 "c" ++ String.fromInt model.nextRef ++ "-" ++ String.fromInt (modBy 100000 model.now)
 
             pending =
-                { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now, tries = 0 }
+                { ref = ref, text = text, files = files, urls = List.map .url model.attachments, failed = False, at = model.now, thread = model.selected, tries = 0 }
         in
         ( { model
             | pending = model.pending ++ [ pending ]
@@ -4533,8 +4643,48 @@ incoming value model =
         Ok ( "stash_changed", payload ) ->
             case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "value" (D.nullable D.string))) payload of
                 Ok ( key, kept ) ->
-                    case Review.stashGrid model.me key of
-                        Just gridId ->
+                    case ( Composer.placeOf model.config key, Review.stashGrid model.me key ) of
+                        -- A thread's words changed in another tab (sent
+                        -- there, or written on): a box that still holds
+                        -- exactly what was kept follows; one written in
+                        -- since, or with a message of its own on its
+                        -- way, is left alone (`Composer.follows`).
+                        ( Just at, _ ) ->
+                            let
+                                old =
+                                    D.decodeValue (D.field "old" (D.nullable D.string)) payload |> Result.withDefault Nothing
+
+                                isOpen =
+                                    Maybe.map Composer.placeId (draftPlace model) == Just at
+
+                                box =
+                                    if isOpen then
+                                        model.draft
+
+                                    else
+                                        Dict.get at model.drafts |> Maybe.withDefault ""
+
+                                waiting =
+                                    List.any (\p -> Maybe.withDefault 0 p.thread == at) model.pending
+                            in
+                            case ( waiting, Composer.follows { box = box, old = old, new = kept } ) of
+                                ( False, Just words ) ->
+                                    ( if isOpen then
+                                        { model | draft = words }
+
+                                      else if words == "" then
+                                        { model | drafts = Dict.remove at model.drafts }
+
+                                      else
+                                        { model | drafts = Dict.insert at words model.drafts }
+                                    , Cmd.none
+                                    , NoOut
+                                    )
+
+                                _ ->
+                                    ( model, Cmd.none, NoOut )
+
+                        ( Nothing, Just gridId ) ->
                             let
                                 onScreen =
                                     viewerCell model |> Maybe.map (\( g, _ ) -> g.messageId == gridId) |> Maybe.withDefault False
@@ -4576,7 +4726,7 @@ incoming value model =
                                     _ ->
                                         ( model, Cmd.none, NoOut )
 
-                        Nothing ->
+                        ( Nothing, Nothing ) ->
                             ( model, Cmd.none, NoOut )
 
                 _ ->
@@ -4598,8 +4748,10 @@ incoming value model =
                     if Just stashed.key == draftKey model then
                         -- The words kept for the thread now open; words
                         -- written since it was asked are not written over.
-                        ( if model.draft == "" then
-                            { model | draft = Composer.kept stashed.value }
+                        -- Nor are the words of a message on its way (kept
+                        -- until it is answered) put back in the box.
+                        ( if model.draft == "" && pendingHere model == [] then
+                            { model | draft = Composer.read stashed.value }
 
                           else
                             model
@@ -5844,7 +5996,7 @@ chips model =
     in
     case newest of
         Just m ->
-            if isAgent m.author && m.replies /= [] && model.pending == [] then
+            if isAgent m.author && m.replies /= [] && pendingHere model == [] then
                 ( True, List.map (\r -> { label = r, action = "send" }) m.replies )
 
             else
@@ -7624,7 +7776,7 @@ logView model =
 
           else
             Html.text ""
-        , case ( model.threadLoad, threadRows, model.pending ) of
+        , case ( model.threadLoad, threadRows, pendingHere model ) of
             ( Loading, _, _ ) ->
                 Html.div [ class "av-log-loading" ] [ Html.div [ class "av-skel" ] [], Html.div [ class "av-skel is-short" ] [] ]
 
@@ -7643,7 +7795,7 @@ logView model =
                 Keyed.node "div"
                     [ class "av-rows" ]
                     (List.indexedMap (\i r -> ( rowKey i r, rowView model r )) threadRows
-                        ++ List.map (\p -> ( "p-" ++ p.ref, pendingView model p )) model.pending
+                        ++ List.map (\p -> ( "p-" ++ p.ref, pendingView model p )) (pendingHere model)
                     )
         ]
 
@@ -8809,7 +8961,16 @@ pendingView model p =
             , Html.div [ class "av-sending" ]
                 (if p.failed then
                     [ Html.span [ class "av-failed-words" ] [ Html.text (Maybe.withDefault "Not sent." model.notice) ]
-                    , Html.button [ A.type_ "button", class "av-link-btn", E.onClick (Retry p.ref) ] [ Html.text "Retry" ]
+                    , Html.button
+                        [ A.type_ "button"
+                        , class "av-link-btn"
+                        , E.onClick (Retry p.ref)
+
+                        -- as the send button: the press leaves the caret in the box
+                        , E.preventDefaultOn "pointerdown" (D.succeed ( Ignore, True ))
+                        , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
+                        ]
+                        [ Html.text "Retry" ]
                     , Html.button [ A.type_ "button", class "av-link-btn is-quiet", E.onClick (Discard p.ref) ] [ Html.text "Discard" ]
                     ]
 
@@ -9060,10 +9221,14 @@ footView model =
 
         -- With the keyboard up the foot gives the thread room
         -- (`Workspace.Composer`): the box grows only so far, the chips
-        -- go while something is written, and on a phone on its side the
-        -- thread's head goes too (never while it is being renamed).
+        -- go, and on a phone on its side the thread's head and the
+        -- foot's line go too (never while the thread is being renamed)
+        -- and the images waiting are drawn small.
         tight =
-            not (Composer.head model.seen) && model.renaming == Nothing
+            not (Composer.head model.seen images) && model.renaming == Nothing
+
+        images =
+            model.attachments /= []
     in
     Html.footer [ class "av-foot", id "av-foot", classList [ ( "is-tight", tight ) ] ]
         [ -- The pill floats just over the foot, whatever its height.
@@ -9072,7 +9237,7 @@ footView model =
         , footLine model
         , Html.div
             [ class "av-chips"
-            , classList [ ( "is-replies", fromAgent ), ( "is-away", not (Composer.chips model.seen (not ready)) ) ]
+            , classList [ ( "is-replies", fromAgent ), ( "is-away", not (Composer.chips model.seen) ) ]
             , A.attribute "role" "group"
             , A.attribute "aria-label"
                 (if fromAgent then
@@ -9135,7 +9300,7 @@ footView model =
                 )
         , case model.notice of
             Just words ->
-                if List.any .failed model.pending then
+                if List.any .failed (pendingHere model) then
                     Html.text ""
 
                 else
@@ -9158,13 +9323,13 @@ footView model =
                     , A.attribute "enterkeyhint" (Composer.enterHint model.seen)
                     , A.style "max-height"
                         (if model.seen.room > 0 then
-                            String.fromInt (Composer.cap model.seen (not ready)) ++ "px"
+                            String.fromInt (Composer.cap model.seen images) ++ "px"
 
                          else
                             ""
                         )
                     , A.attribute "aria-label" "Message"
-                    , E.onInput DraftChanged
+                    , E.onInput (DraftChanged (draftPlace model))
                     , E.preventDefaultOn "keydown" (composerKeys model)
                     , E.preventDefaultOn "paste" pastedImages
                     ]

@@ -605,8 +605,10 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   window.addEventListener("storage", (e) => {
     let own = false;
     try { own = e.storageArea === localStorage; } catch (_) {}
-    if (!own || !stashOk(e.key) || !e.key.startsWith("av-review-")) return;
-    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue } });
+    if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-"))) return;
+    // A thread's words too (with what was kept before): a box that still
+    // holds them follows a send made in the other tab.
+    send({ type: "stash_changed", payload: { key: e.key, value: e.newValue, old: e.oldValue } });
   });
   app.ports.workspaceUnstash?.subscribe((key) => {
     if (!stashOk(key)) return;
@@ -872,8 +874,9 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // ---- The composer's pane, measured ----
   // What `Workspace.Composer` decides from (docs/client.md, "The composer
   // on a phone"): whether the main pointer is a finger, whether the
-  // keyboard is up, the height the thread's head, the thread, the chips
-  // and the box share, and the head's own height (the last one seen: it
+  // keyboard is up, the height the thread's head, the thread, the foot's
+  // line, the chips, the images waiting and the box share, and the head's
+  // own height (the last one seen: it
   // gives way on a phone on its side). Told when it changes, and whenever
   // the box takes the focus (a page drawn since may not have heard).
   // The foot is watched for its height: as the box grows the thread
@@ -897,9 +900,14 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       const position = getComputedStyle(el).position;
       if (position !== "absolute" && position !== "fixed") others += el.offsetHeight;
     }
-    const chips = foot.querySelector(".av-chips");
-    const row = chips && chips.offsetHeight ? chips.offsetHeight + (parseFloat(getComputedStyle(foot).rowGap) || 0) : 0;
-    const room = Math.floor(frame.clientHeight - others - (foot.offsetHeight - input.offsetHeight - row));
+    // The rows the rules themselves count (and may take away or make
+    // small) are part of the room, so what they decide never changes it.
+    const gap = parseFloat(getComputedStyle(foot).rowGap) || 0;
+    let rows = 0;
+    for (const el of foot.querySelectorAll(":scope > .av-chips, :scope > .av-foot-line, :scope > .av-attachments")) {
+      if (el.offsetHeight) rows += el.offsetHeight + gap;
+    }
+    const room = Math.floor(frame.clientHeight - others - (foot.offsetHeight - input.offsetHeight - rows));
     foot.style.setProperty("--av-above", `${Math.max(0, Math.floor(input.getBoundingClientRect().top - frame.getBoundingClientRect().top))}px`);
     const payload = { coarse: document.documentElement.dataset.pointer === "coarse", keyboard: keyboardShown(), room, head: Math.round(headWas) };
     const said = JSON.stringify(payload);

@@ -1,7 +1,6 @@
 module Workspace.Composer exposing
     ( Place(..)
     , Seen
-    , Step(..)
     , cap
     , ceiling
     , chips
@@ -9,15 +8,21 @@ module Workspace.Composer exposing
     , draftKey
     , enterHint
     , floor
+    , follows
     , head
     , keep
     , kept
-    , moved
     , place
+    , placeId
+    , placeOf
+    , read
     , refocus
     , seen
     , strip
+    , switch
+    , typed
     , unseen
+    , writes
     )
 
 {-| The rules of the box a message is written in (docs/client.md, "The
@@ -31,13 +36,15 @@ them as they are.
 
 -}
 
+import Dict exposing (Dict)
 import Json.Decode as D
 
 
 {-| What `workspace.js` measures of the pane the composer is in, told
 whenever it changes: whether the main pointer is a finger, whether the
-keyboard is up, the height the thread's head, the thread, the chips and
-the box share (`room`), and the head's own height.
+keyboard is up, the height the thread's head, the thread, the foot's line,
+the chips, the images waiting and the box share (`room`), and the head's
+own height.
 -}
 type alias Seen =
     { coarse : Bool
@@ -92,34 +99,57 @@ chipsRow =
     50
 
 
-{-| The thread's head stays unless the keyboard is up and, with it, a box
-of one line would leave the thread less than its strip (a phone on its
-side).
+{-| The foot's line (who is typing, the aside's warning) and the gap
+under it.
 -}
-head : Seen -> Bool
-head s =
-    not s.keyboard || s.room <= 0 || s.room - s.head - floor >= strip
+lineRow : Int
+lineRow =
+    22
 
 
-{-| What the thread, the chips and the box share once the head has its
-part (or has given way).
+{-| The row of images waiting to be sent and the gap under it: as it is,
+and as it is made where there is no room (`is-tight`).
 -}
-under : Seen -> Int
-under s =
-    if head s then
-        s.room - s.head
+imagesRow : Bool -> Bool -> Int
+imagesRow images tight =
+    if not images then
+        0
+
+    else if tight then
+        38
 
     else
-        s.room
+        72
 
 
-{-| The chips' row: always without a keyboard. With one, only while
-nothing is written (they are answers given instead of writing) and the
-thread keeps its strip over them and a box of one line.
+{-| The thread's head and the foot's line stay unless the keyboard is up
+and, with them, a box of one line would leave the thread less than its
+strip (a phone on its side). `images`: some are waiting to be sent.
 -}
-chips : Seen -> Bool -> Bool
-chips s blank =
-    not s.keyboard || (blank && (s.room <= 0 || under s - chipsRow - floor >= strip))
+head : Seen -> Bool -> Bool
+head s images =
+    not s.keyboard || s.room <= 0 || s.room - s.head - lineRow - imagesRow images False - floor >= strip
+
+
+{-| What the thread, the chips and the box share once the head, the line
+and the images have their part (or have given way).
+-}
+under : Seen -> Bool -> Int
+under s images =
+    if head s images then
+        s.room - s.head - lineRow - imagesRow images False
+
+    else
+        s.room - imagesRow images True
+
+
+{-| The chips' row: there without a keyboard, away with one, whatever is
+in the box, so nothing moves between one message and the next. (They are
+answers given instead of writing; they are back when the keyboard goes.)
+-}
+chips : Seen -> Bool
+chips s =
+    not s.keyboard
 
 
 {-| How tall the box may grow, in px: the smaller of the ceiling and the
@@ -128,21 +158,21 @@ Under the ceiling it is a whole number of lines, so no line is cut in
 half at the box's edge.
 -}
 cap : Seen -> Bool -> Int
-cap s blank =
+cap s images =
     if s.room <= 0 then
         ceiling
 
     else
         let
             row =
-                if chips s blank then
+                if chips s then
                     chipsRow
 
                 else
                     0
 
             fits =
-                under s - row - strip
+                under s images - row - strip
         in
         if fits >= ceiling then
             ceiling
@@ -217,35 +247,50 @@ place at =
                 Nothing
 
 
-{-| The key the device keeps a place's words under: the workspace, the
-person and the thread in it (0 is the new thread's box, which no thread's
-id is), so two people in one browser, two workspaces and two threads
-never read each other's. Nobody known: nothing is kept.
+{-| A place as a number: the thread's id, and 0 for the new thread's box
+(which no thread's id is).
 -}
-draftKey : { a | slug : String, readerId : String } -> Place -> Maybe String
+placeId : Place -> Int
+placeId at =
+    case at of
+        Thread id ->
+            id
+
+        New ->
+            0
+
+
+{-| The key the device keeps a place's words under: the workspace, the
+person and the place, so two people in one browser, two workspaces and
+two threads never read each other's. Nobody known: nothing is kept.
+-}
+draftKey : { a | slug : String, readerId : String } -> Int -> Maybe String
 draftKey config at =
     if config.slug == "" || config.readerId == "" then
         Nothing
 
     else
-        Just
-            ("av-draft-"
-                ++ config.slug
-                ++ "-"
-                ++ config.readerId
-                ++ "-"
-                ++ (case at of
-                        Thread id ->
-                            String.fromInt id
-
-                        New ->
-                            "0"
-                   )
-            )
+        Just (prefix config ++ String.fromInt at)
 
 
-{-| What is written to the device for these words: the words themselves,
-and nothing (which forgets the key) for words that are only space.
+prefix : { a | slug : String, readerId : String } -> String
+prefix config =
+    "av-draft-" ++ config.slug ++ "-" ++ config.readerId ++ "-"
+
+
+{-| The place a key of this person's in this workspace is for.
+-}
+placeOf : { a | slug : String, readerId : String } -> String -> Maybe Int
+placeOf config key =
+    if config.slug /= "" && config.readerId /= "" && String.startsWith (prefix config) key then
+        String.toInt (String.dropLeft (String.length (prefix config)) key)
+
+    else
+        Nothing
+
+
+{-| Words as they are kept: themselves, and nothing (which forgets the
+key) for words that are only space.
 -}
 keep : String -> String
 keep words =
@@ -258,45 +303,115 @@ keep words =
 
 {-| The words the device answered with.
 -}
-kept : Maybe String -> String
-kept value =
+read : Maybe String -> String
+read value =
     keep (Maybe.withDefault "" value)
 
 
-{-| What follows a step of the page for the words in the box.
+{-| What the device keeps for every place: the words of its messages not
+yet answered (on their way, or failed) and then the words in its box, a
+blank line between, so that the words of an unsent message are never
+only in the page's memory: after a reload they are in the box. A place
+with neither keeps nothing.
 -}
-type Step
-    = Still
-      -- the words changed where they are: the device keeps them
-    | Write Place String
-      -- another place: the box is emptied, and the place's own words asked for
-    | Fetch Place
-      -- no composer any more: the box is emptied
-    | Empty
+kept : { drafts : Dict Int String, unsent : List ( Int, String ) } -> Dict Int String
+kept { drafts, unsent } =
+    let
+        add ( at, words ) all =
+            if keep words == "" then
+                all
+
+            else
+                Dict.update at (\was -> Just (Maybe.withDefault [] was ++ [ words ])) all
+    in
+    List.foldl add Dict.empty (unsent ++ Dict.toList drafts)
+        |> Dict.map (\_ all -> String.join "\n\n" all)
 
 
-{-| Words never travel: written in one place they are kept under that
-place; when the place changes the box is emptied, and what was kept for
-the new place is asked back.
+{-| What to write to the device after a step: each place whose kept words
+changed, with what they are now (nothing forgets the key).
 -}
-moved : { from : Maybe Place, to : Maybe Place, was : String, now : String } -> Step
-moved { from, to, was, now } =
+writes : Dict Int String -> Dict Int String -> List ( Int, String )
+writes before after =
+    Dict.merge
+        (\at _ all -> ( at, "" ) :: all)
+        (\at was now all ->
+            if was == now then
+                all
+
+            else
+                ( at, now ) :: all
+        )
+        (\at now all -> ( at, now ) :: all)
+        before
+        after
+        []
+        |> List.reverse
+
+
+{-| Words never travel. When the place shown changes, the words in the
+box are put by under the place they were written in (in the page's
+memory too, so a device that keeps nothing loses nothing while the page
+is open) and the box takes the new place's own.
+-}
+switch : { from : Maybe Place, to : Maybe Place, box : String, drafts : Dict Int String } -> { box : String, drafts : Dict Int String }
+switch { from, to, box, drafts } =
     if from == to then
-        case to of
-            Just at ->
-                if was == now then
-                    Still
-
-                else
-                    Write at now
-
-            Nothing ->
-                Still
+        { box = box, drafts = drafts }
 
     else
-        case to of
+        let
+            put =
+                case from of
+                    Just at ->
+                        if keep box == "" then
+                            Dict.remove (placeId at) drafts
+
+                        else
+                            Dict.insert (placeId at) box drafts
+
+                    Nothing ->
+                        drafts
+        in
+        { box = to |> Maybe.andThen (\at -> Dict.get (placeId at) put) |> Maybe.withDefault ""
+        , drafts = to |> Maybe.map (\at -> Dict.remove (placeId at) put) |> Maybe.withDefault put
+        }
+
+
+{-| Words typed, with the place their box was drawn for. A key can arrive
+after the place changed and before the box is drawn again, carrying the
+old place's words: they are put by under their own place, and the box of
+the place now shown is left as it is.
+-}
+typed : { open : Maybe Place, for : Maybe Place, words : String, box : String, drafts : Dict Int String } -> { box : String, drafts : Dict Int String }
+typed { open, for, words, box, drafts } =
+    if for == open then
+        { box = words, drafts = drafts }
+
+    else
+        case for of
             Just at ->
-                Fetch at
+                { box = box
+                , drafts =
+                    if keep words == "" then
+                        Dict.remove (placeId at) drafts
+
+                    else
+                        Dict.insert (placeId at) words drafts
+                }
 
             Nothing ->
-                Empty
+                { box = box, drafts = drafts }
+
+
+{-| The kept words of a place changed in another tab (sent there, or
+written on): a box that still holds exactly what was kept follows the
+change; one the person has since written in is left alone.
+-}
+follows : { box : String, old : Maybe String, new : Maybe String } -> Maybe String
+follows { box, old, new } =
+    if keep box == read old && read old /= read new then
+        Just (read new)
+
+    else
+        Nothing

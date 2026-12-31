@@ -719,6 +719,9 @@ async function composerWalk(browser) {
       return empty.box && empty.send && empty.frame === 0;
     });
     check(true, `${width} wide with ${visible}px in view, nothing written: the box and the send button are in view`);
+    await until("the chips to give way to the keyboard", async () => !(await seen(visible)).chips);
+    const rested = await seen(visible);
+    check(true, "the chips are away with the keyboard up and nothing written, so nothing moves when a message is begun or sent");
     await page.keyboard.type(long);
     await until("the box to be capped", async () => (await value()).length === 300 && (await seen(visible)).inside);
     await stableBox(page, "#av-input");
@@ -726,7 +729,10 @@ async function composerWalk(browser) {
     check(at.box && at.send, `${width} wide with ${visible}px in view, 300 characters: the box (${at.height}px) and the send button are wholly in view`);
     check(at.frame === 0 && at.doc === 0, "the frame has not scrolled, and cannot be");
     check(at.strip >= 56 && at.end <= 1, `the thread keeps its strip (${at.strip}px) and is on its end`);
-    check(!at.chips, "the chips have given way to what is written");
+    check(!at.chips, "and they are away with something written");
+    await page.fill("#av-input", "x");
+    await until("the box at one line", async () => (await seen(visible)).height === rested.height);
+    check((await seen(visible)).strip === rested.strip, `the first character moves nothing: the thread is as tall as with an empty box (${rested.strip}px)`);
     await shoot(page, `composer-${name}`);
     await page.fill("#av-input", "");
     await keyboard(page, null);
@@ -775,10 +781,90 @@ async function composerWalk(browser) {
   await page.waitForSelector("#av-input");
   await until("the second thread's words", async () => (await value()) === "Kept for the second");
   check(true, "the second thread has its own");
+
+  // At a desk: the caret in the first thread's box, the thread changes
+  // without the caret leaving (the browser's Back) and a key arrives before
+  // the box is drawn again. The key carries the first thread's words: they
+  // stay the first thread's, in the box and on the device.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.click(`a[href$='/t/${first}']`);
+  await until("the first thread's box", async () => (await value()) === "Kept for the first thread");
+  await page.focus("#av-input");
+  await page.evaluate(() => history.back());
+  await page.keyboard.type("x");
+  await page.waitForFunction((t) => location.pathname.endsWith(`/t/${t}`), second);
+  await until("the second thread's box to settle", async () => /^Kept for the secondx?$/.test(await value()));
+  // lint-ok: an absence (the first thread's words must not come to this box after the key); nothing to poll for
+  await page.waitForTimeout(400);
+  check(/^Kept for the secondx?$/.test(await value()), `a key that arrives as the thread changes does not bring the last thread's words with it ("${await value()}")`);
+  check(/^Kept for the secondx?$/.test(await key(second)) && /^Kept for the first threadx?$/.test(await key(first)), "and each thread's kept words are still its own");
+  await page.fill("#av-input", "Kept for the second");
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // Two tabs on one thread: sent in one, the other's box (still holding
+  // exactly those words) empties, so they cannot be sent again from there.
+  const other = await who.ctx.newPage();
+  await other.goto(`${base}/w/${slug}/t/${second}`);
+  await other.waitForSelector("#av-input");
+  await until("the other tab's box to hold the kept words", async () => (await other.inputValue("#av-input")) === "Kept for the second");
   await page.click("#av-send");
   await until("the sent words to be forgotten", async () => (await value()) === "" && (await key(second)) === null);
-  check((await key(first)) === "Kept for the first thread", "sent, a thread's words are forgotten; the other thread's are kept");
+  check(/^Kept for the first threadx?$/.test(await key(first)), "sent, a thread's words are forgotten once the send is answered; the other thread's are kept");
+  await until("the other tab's box to empty", async () => (await other.inputValue("#av-input")) === "");
+  check(true, "a second tab still holding those words follows: its box is empty");
+  await other.close();
   await shoot(page, "composer-drafts");
+
+  // A send that fails: the words are in the failed row, Retry keeps the
+  // caret in the box, and the device still keeps the words, so a reload
+  // (a phone dropping the tab) brings them back to the box.
+  const posts = (route) => (route.request().method() === "POST" ? route.abort() : route.continue());
+  await page.route(/\/papi\/.*\/threads\/\d+\/messages/, posts);
+  await page.focus("#av-input");
+  await keyboard(page, 330);
+  await page.fill("#av-input", "Words the network lost");
+  await page.tap("#av-send");
+  await page.waitForSelector(".av-group.is-failed");
+  check((await value()) === "" && (await key(second)) === "Words the network lost", "a send that fails leaves its words in its row, and the device still keeps them");
+  await page.locator(".av-group.is-failed .av-link-btn", { hasText: "Retry" }).tap();
+  await page.waitForSelector(".av-group.is-failed");
+  check(await page.evaluate(() => document.activeElement?.id === "av-input"), "a tap on Retry keeps the caret in the box");
+  await shoot(page, "composer-failed");
+  await page.reload();
+  await page.waitForSelector("#av-input");
+  await until("the lost words to be back in the box", async () => (await value()) === "Words the network lost");
+  check(true, "after a reload the words of the failed message are in the box");
+  await page.unroute(/\/papi\/.*\/threads\/\d+\/messages/, posts);
+  await page.click("#av-send");
+  await page.waitForFunction(() => (document.querySelector("#av-log")?.innerText || "").includes("Words the network lost"), null, { timeout: 8000 });
+  await until("the words to be forgotten once sent", async () => (await key(second)) === null);
+  check(true, "sent again, they are in the thread and forgotten by the device");
+
+  // A phone on its side with an image waiting: the box and the send button
+  // are still wholly over the keyboard.
+  await page.setViewportSize({ width: 844, height: 390 });
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#av-attach")]);
+  await chooser.setFiles(png);
+  await page.waitForSelector(".av-attachment");
+  await page.focus("#av-input");
+  await keyboard(page, 170);
+  await page.keyboard.type(long);
+  await until("the box and the send button to be over the keyboard", async () => {
+    const at = await seen(170);
+    return at.box && at.send && at.frame === 0;
+  });
+  const side = await page.evaluate(() => {
+    const r = document.querySelector(".av-attachment").getBoundingClientRect();
+    return { image: r.top >= 0 && r.bottom <= 170, strip: document.getElementById("av-log").clientHeight };
+  });
+  check(side.image, `on its side with 170px in view and an image waiting: the box, the send button and the image are wholly in view (thread ${side.strip}px)`);
+  await shoot(page, "composer-side-image");
+  await page.click(".av-attachment-x");
+  await until("the thread's strip without the image", async () => (await page.evaluate(() => document.getElementById("av-log").clientHeight)) >= 56);
+  check(true, "without the image the thread keeps its strip there");
+  await page.fill("#av-input", "");
+  await keyboard(page, null);
+  await page.setViewportSize({ width: 390, height: 844 });
   check(who.errors.length === 0, `no page errors for the composer's walk (${who.errors.join(" | ")})`);
   await who.ctx.close();
 }
