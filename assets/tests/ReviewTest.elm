@@ -102,6 +102,10 @@ type Sent
     = Did Review.Msg
     | Tray Bool
     | Go Int
+    | Noted Bool
+    | NoteLeft
+    | NoteDone
+    | NoteCancel
     | Other
 
 
@@ -111,7 +115,14 @@ viewer =
 
 
 viewerOf : W.Grid -> Int -> Bool -> Review.Draft -> Query.Single Sent
-viewerOf g imageId tray draft =
+viewerOf =
+    viewerWith False
+
+
+{-| The viewer with the cell's note being written, or not.
+-}
+viewerWith : Bool -> W.Grid -> Int -> Bool -> Review.Draft -> Query.Single Sent
+viewerWith noting g imageId tray draft =
     Viewer.view
         { shown = shownOf g
         , at = Viewer.indexOf imageId (shownOf g) |> Maybe.withDefault 0
@@ -130,7 +141,7 @@ viewerOf g imageId tray draft =
         , jump = Go
         , mapOpen = False
         , openMap = \_ -> Other
-        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go }
+        , review = Just { draft = \_ -> draft, tray = tray, toMsg = \_ -> Did, openTray = Tray, go = Go, noting = noting, noted = Noted, noteLeft = NoteLeft, noteDone = NoteDone, noteCancel = NoteCancel }
         }
         |> Query.fromHtml
 
@@ -753,6 +764,68 @@ suite =
                         , \_ -> viewer 13 False some |> Query.find [ id "av-viewer-tray" ] |> Event.simulate Event.click |> Event.expect (Tray True)
                         ]
                         ()
+            , test "the note being written: the field says when it takes and loses the focus; the viewer is marked; Done and Cancel are named for the cell and keep the field's focus as they are pressed" <|
+                \_ ->
+                    let
+                        note =
+                            Query.find [ id "av-viewer-note" ]
+                    in
+                    Expect.all
+                        [ \_ -> viewer 12 False some |> note |> Event.simulate (Event.custom "focus" (E.object [ ( "target", E.object [ ( "avCompact", E.bool True ) ] ) ])) |> Event.expect (Noted True)
+                        , \_ -> viewer 12 False some |> note |> Event.simulate (Event.custom "focus" (E.object [ ( "target", E.object [ ( "avCompact", E.bool False ) ] ) ])) |> Event.expect (Noted False)
+
+                        -- A script that says nothing (an old one): not a phone.
+                        , \_ -> viewer 12 False some |> note |> Event.simulate Event.focus |> Event.expect (Noted False)
+                        , \_ -> viewer 12 False some |> note |> Event.simulate Event.blur |> Event.expect NoteLeft
+                        , \_ -> viewer 12 False some |> Query.hasNot [ class "is-noting" ]
+                        , \_ -> viewerWith True grid 12 False some |> Query.has [ id Viewer.dialogId, class "is-noting" ]
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ class "av-review-noting" ] |> Query.has [ text "Bold · Home", text "Cancel", text "Done" ]
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-done" ] |> Event.simulate Event.click |> Event.expect NoteDone
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-cancel" ] |> Event.simulate Event.click |> Event.expect NoteCancel
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-done" ] |> Event.simulate Event.mouseDown |> Event.expectPreventDefault
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ id "av-viewer-note-cancel" ] |> Event.simulate Event.mouseDown |> Event.expectPreventDefault
+
+                        -- At the most a note holds, the row says so in place of the cell's name.
+                        , \_ ->
+                            viewerWith True grid 13 False (apply [ Review.Note 13 (String.repeat Review.maxNote "a") ])
+                                |> Query.find [ class "av-review-noting-on" ]
+                                |> Query.has [ class "is-full", text "500 characters: a note holds no more" ]
+                        , \_ -> viewerWith True grid 12 False some |> Query.find [ class "av-review-noting-on" ] |> Query.hasNot [ class "is-full" ]
+
+                        -- Read back: the note's words over the field, for the phone's one line.
+                        , \_ -> viewer 12 False some |> Query.find [ class "av-review-note-read" ] |> Query.has [ text "Too loud" ]
+                        , \_ -> viewer 13 False some |> Query.find [ class "av-review-note-read" ] |> Query.has [ text "" ]
+
+                        -- The field is the same element written in or not: the row over it is always there.
+                        , \_ -> viewer 12 False some |> Query.findAll [ class "av-review-noting" ] |> Query.count (Expect.equal 1)
+
+                        -- What the field sends is what it sent: one line, cut to its length.
+                        , \_ -> viewerWith True grid 13 False some |> note |> Event.simulate (Event.input "Fine") |> Event.expect (Did (Review.Note 13 "Fine"))
+                        ]
+                        ()
+            , test "a note cancelled is the note as it was when the field took the focus: its words, or none" <|
+                \_ ->
+                    let
+                        cancelled imageId typed =
+                            Review.update (Review.cancelNote (Review.noting True imageId some)) (Review.update (Review.Note imageId typed) some)
+                    in
+                    Expect.all
+                        [ \_ -> Review.noting True 12 some |> Expect.equal { image = 12, before = "Too loud", compact = True }
+                        , \_ -> Review.noting False 13 some |> Expect.equal { image = 13, before = "", compact = False }
+                        , \_ -> cancelled 12 "Too loud, and too wide" |> Expect.equal some
+                        , \_ -> cancelled 12 "" |> Expect.equal some
+                        , \_ -> cancelled 13 "Never mind" |> Expect.equal some
+
+                        -- A pick made meanwhile is kept: only the note goes back.
+                        , \_ ->
+                            some
+                                |> Review.update (Review.Note 12 "x")
+                                |> Review.update (Review.Pick 12)
+                                |> Review.update (Review.cancelNote (Review.noting True 12 some))
+                                |> Review.markOf 12
+                                |> Expect.equal { picked = True, note = "Too loud" }
+                        ]
+                        ()
             , test "the mini-map marks picked cells and noted cells, two marks, and says both in the cell's name" <|
                 \_ ->
                     Expect.all
@@ -1086,6 +1159,55 @@ suite =
                         ()
             , test "a tab in a comment is a space (the server takes none)" <|
                 \_ -> (apply [ Review.Comment "a\tb\nc" ]).comment |> Expect.equal "a b\nc"
+            , test "the page knows the note is being written from its focus to its blur; Cancel puts the note back; closing the viewer forgets it" <|
+                \_ ->
+                    let
+                        opened =
+                            page "u-ann" |> after [ Page.OpenImage 12, Page.ReviewMsg 40 (Review.Note 12 "Too loud") ]
+
+                        writing =
+                            opened |> after [ Page.ReviewNoting True, Page.ReviewMsg 40 (Review.Note 12 "Too loud, and wide") ]
+
+                        noteOf imageId model =
+                            Dict.get 40 model.reviewDrafts |> Maybe.map (Review.markOf imageId >> .note)
+
+                        marked model expected =
+                            Page.view model |> Query.fromHtml |> Query.findAll [ id Viewer.dialogId, class "is-noting" ] |> Query.count expected
+                    in
+                    Expect.all
+                        [ \_ -> opened.reviewNoting |> Expect.equal Nothing
+                        , \_ -> writing.reviewNoting |> Expect.equal (Just { image = 12, before = "Too loud", compact = True })
+                        , \_ -> marked writing (Expect.equal 1)
+
+                        -- Not on a phone: the note is being written, and the viewer is as it was.
+                        , \_ -> opened |> after [ Page.ReviewNoting False ] |> (\m -> m.reviewNoting |> Maybe.map .compact) |> Expect.equal (Just False)
+                        , \_ -> marked (opened |> after [ Page.ReviewNoting False ]) (Expect.equal 0)
+
+                        -- A second focus said (a press on Done or Cancel says one) changes nothing.
+                        , \_ -> writing |> after [ Page.ReviewNoting False ] |> .reviewNoting |> Expect.equal (Just { image = 12, before = "Too loud", compact = True })
+                        , \_ -> writing |> after [ Page.ReviewNoteLeft ] |> (\m -> ( m.reviewNoting, noteOf 12 m )) |> Expect.equal ( Nothing, Just "Too loud, and wide" )
+                        , \_ -> writing |> after [ Page.ReviewNoteDone ] |> noteOf 12 |> Expect.equal (Just "Too loud, and wide")
+                        , \_ -> writing |> after [ Page.ReviewNoteCancel ] |> noteOf 12 |> Expect.equal (Just "Too loud")
+
+                        -- A note begun and cancelled on a cell with none leaves no draft at all.
+                        , \_ ->
+                            page "u-ann"
+                                |> after [ Page.OpenImage 13, Page.ReviewNoting True, Page.ReviewMsg 40 (Review.Note 13 "Never mind"), Page.ReviewNoteCancel ]
+                                |> .reviewDrafts
+                                |> Expect.equal Dict.empty
+
+                        -- The viewer moved under the field: Cancel is about the cell written on.
+                        , \_ ->
+                            writing
+                                |> after [ Page.ViewerMove -1 0 Nothing, Page.ReviewMsg 40 (Review.Note 11 "Header"), Page.ReviewNoteCancel ]
+                                |> (\m -> ( noteOf 11 m, noteOf 12 m ))
+                                |> Expect.equal ( Just "", Just "Too loud, and wide" )
+                        , \_ -> writing |> after [ Page.CloseImage ] |> .reviewNoting |> Expect.equal Nothing
+
+                        -- No cell open: nothing is being written.
+                        , \_ -> page "u-ann" |> after [ Page.ReviewNoting True ] |> .reviewNoting |> Expect.equal Nothing
+                        ]
+                        ()
             , test "moving between cells keeps what was entered; closing the viewer keeps the draft and shuts the tray" <|
                 \_ ->
                     let

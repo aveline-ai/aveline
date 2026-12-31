@@ -419,6 +419,11 @@ type alias Model =
     , reviewIds : Dict.Dict Int String
     , reviewTray : Bool
 
+    -- The note of the viewer's cell has the focus: the cell, what its
+    -- note said before, and whether this is a phone (`Review.Noting`),
+    -- where the dock is then the note alone under the image.
+    , reviewNoting : Maybe Review.Noting
+
     -- An archived thread's summary and questions being rewritten in its head
     -- (`Workspace.Archive`), and whether "Archive?" is on its way.
     , recordEdit : Maybe Archive.Draft
@@ -775,6 +780,7 @@ initPlain config at =
             , reviewDrafts = Dict.empty
             , reviewIds = Dict.empty
             , reviewTray = False
+            , reviewNoting = Nothing
             , recordEdit = Nothing
             , archiveAsking = False
             , viewerMap = False
@@ -1077,6 +1083,7 @@ openPlain at model =
                     , renaming = Nothing
                     , viewer = Nothing
                     , reviewTray = False
+                    , reviewNoting = Nothing
                     , recordEdit = Nothing
                     , archiveAsking = False
                     , viewerFrom = Nothing
@@ -1333,6 +1340,10 @@ type
       -- A review of a mock grid (`Workspace.Review`), by the grid's message.
     | ReviewMsg Int Review.Msg
     | ReviewTray Bool
+    | ReviewNoting Bool
+    | ReviewNoteLeft
+    | ReviewNoteDone
+    | ReviewNoteCancel
     | ReviewGo Int
     | ReviewOpen Int Bool
     | ReviewItem String Int
@@ -1406,7 +1417,7 @@ update msg model =
     case next.viewer of
         Just imageId ->
             if Viewer.indexOf imageId (shownImages next) == Nothing then
-                ( { next | viewer = Nothing, reviewTray = False, viewerMap = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
+                ( { next | viewer = Nothing, reviewTray = False, reviewNoting = Nothing, viewerMap = False, viewerFrom = Nothing, viewerStages = Viewer.noStages }, Cmd.batch [ cmd, workspaceViewer "close" ], out )
 
             else
                 ( next, cmd, out )
@@ -2628,7 +2639,21 @@ updatePage msg model =
                     rmsg == Review.Discard
             in
             ( { model
-                | reviewDrafts =
+                | reviewNoting =
+                    -- Written on another cell than the one the field
+                    -- took the focus on (the viewer moved under it):
+                    -- Cancel puts back that cell's note, not the first's.
+                    case ( rmsg, model.reviewNoting ) of
+                        ( Review.Note imageId _, Just was ) ->
+                            if was.image == imageId then
+                                model.reviewNoting
+
+                            else
+                                Just (Review.noting was.compact imageId (reviewDraft gridId model))
+
+                        _ ->
+                            model.reviewNoting
+                , reviewDrafts =
                     if Review.isBlank next && Dict.isEmpty next.marks && next.comment == "" then
                         Dict.remove gridId model.reviewDrafts
 
@@ -2661,6 +2686,39 @@ updatePage msg model =
                 ]
             , NoOut
             )
+
+        ReviewNoting compact ->
+            ( case ( model.reviewNoting, viewerCell model ) of
+                ( Nothing, Just ( g, imageId ) ) ->
+                    { model | reviewNoting = Just (Review.noting compact imageId (reviewDraft g.messageId model)) }
+
+                _ ->
+                    model
+            , Cmd.none
+            , NoOut
+            )
+
+        ReviewNoteLeft ->
+            ( { model | reviewNoting = Nothing }, Cmd.none, NoOut )
+
+        -- Done: the field is left (its blur ends the noting), as Enter
+        -- leaves it.
+        ReviewNoteDone ->
+            ( model, workspaceFocus Viewer.dialogId, NoOut )
+
+        -- Cancel: the note as it was before it was written in, and the
+        -- field left.
+        ReviewNoteCancel ->
+            case ( model.reviewNoting, viewerCell model ) of
+                ( Just was, Just ( g, _ ) ) ->
+                    let
+                        ( next, cmd, out ) =
+                            update (ReviewMsg g.messageId (Review.cancelNote was)) model
+                    in
+                    ( next, Cmd.batch [ cmd, workspaceFocus Viewer.dialogId ], out )
+
+                _ ->
+                    ( model, workspaceFocus Viewer.dialogId, NoOut )
 
         ReviewTray shown ->
             ( { model | reviewTray = shown && viewerCell model /= Nothing, viewerMap = False }
@@ -3786,7 +3844,16 @@ viewerLook model =
 
                 else
                     Viewer.look model.viewerStages (viewerCell model /= Nothing) model.viewerChosen s.image
+                        |> Viewer.whileNoting (notingCompact model)
             )
+
+
+{-| The cell's note is being written on a phone: the dock is the note
+alone, and the image is at its full width over it.
+-}
+notingCompact : Model -> Bool
+notingCompact model =
+    (model.reviewNoting |> Maybe.map .compact) == Just True
 
 
 {-| The viewer is on screen: an image open that the thread holds. Its
@@ -3811,7 +3878,7 @@ closeViewer : Bool -> Model -> ( Model, Cmd Msg, Out )
 closeViewer goBack model =
     case model.viewer of
         Just imageId ->
-            ( { model | viewer = Nothing, reviewTray = False, viewerMap = False, viewerFrom = Nothing }
+            ( { model | viewer = Nothing, reviewTray = False, reviewNoting = Nothing, viewerMap = False, viewerFrom = Nothing }
             , Cmd.batch
                 [ if goBack then
                     workspaceViewer "close"
@@ -9365,6 +9432,11 @@ viewerView model =
                                     , toMsg = ReviewMsg
                                     , openTray = ReviewTray
                                     , go = ReviewGo
+                                    , noting = notingCompact model
+                                    , noted = ReviewNoting
+                                    , noteLeft = ReviewNoteLeft
+                                    , noteDone = ReviewNoteDone
+                                    , noteCancel = ReviewNoteCancel
                                     }
 
                             else

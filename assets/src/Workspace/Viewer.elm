@@ -26,6 +26,7 @@ module Workspace.Viewer exposing
     , tabIds
     , tabTarget
     , view
+    , whileNoting
     )
 
 {-| The Workspace's image viewer. Every image of the open thread, in order,
@@ -253,6 +254,22 @@ look stages reviewing chosen natural =
             )
 
 
+{-| The look while the cell's note is being written on a phone. The
+keyboard and the note leave the image a short stage; fitted whole to it,
+a page would be a thumbnail that says only which page it is. So the
+image is at its full width, where the person had scrolled it (what they
+are writing about), or from its top if it was fitted, and there is no
+choice of mode until the note is left. Not on a phone, nothing changes.
+-}
+whileNoting : Bool -> Maybe Look -> Maybe Look
+whileNoting noting drawn =
+    if noting then
+        drawn |> Maybe.map (\_ -> { mode = FullWidth, differ = False })
+
+    else
+        drawn
+
+
 {-| A move of a scrolling image: by lines, by screens, to an end.
 -}
 type Scroll
@@ -428,6 +445,10 @@ type alias Config msg =
 cell belongs to (`draft`, by the grid's message), whether the tray is
 open, and the messages its controls send (`go`: to a cell, from the
 tray).
+`noting`: the cell's note is being written on a phone (`noted` says when
+the field takes the focus, and whether that is on a phone; `noteLeft`
+when it loses it; `noteDone` and `noteCancel` are the two ways out of it
+there).
 -}
 type alias Reviewing msg =
     { draft : Int -> Review.Draft
@@ -435,6 +456,11 @@ type alias Reviewing msg =
     , toMsg : Int -> Review.Msg -> msg
     , openTray : Bool -> msg
     , go : Int -> msg
+    , noting : Bool
+    , noted : Bool -> msg
+    , noteLeft : msg
+    , noteDone : msg
+    , noteCancel : msg
     }
 
 
@@ -619,6 +645,11 @@ view config =
 
                     else
                         look config.stages (reviewing /= Nothing) config.chosen img
+                            |> whileNoting noting
+
+                -- The cell's note is being written.
+                noting =
+                    reviewing |> Maybe.map (\r -> r.with.noting) |> Maybe.withDefault False
 
                 scrolls =
                     (drawn |> Maybe.map .mode) == Just FullWidth
@@ -695,6 +726,7 @@ view config =
                     (( "has-review", reviewing /= Nothing )
                         :: ( "is-look", (reviewing |> Maybe.map (\r -> r.grid.ask)) == Just W.AsksLook )
                         :: ( "is-tray", trayOpen )
+                        :: ( "is-noting", noting )
                         :: (current.grid |> Maybe.map nameRoom |> Maybe.withDefault [])
                     )
                 , id dialogId
@@ -875,7 +907,15 @@ view config =
                 , case reviewing of
                     Just r ->
                         Review.dock
-                            { toMsg = r.with.toMsg r.grid.messageId, openTray = r.with.openTray, trayOpen = r.with.tray }
+                            { toMsg = r.with.toMsg r.grid.messageId
+                            , openTray = r.with.openTray
+                            , trayOpen = r.with.tray
+                            , noting = r.with.noting
+                            , focused = r.with.noted
+                            , left = r.with.noteLeft
+                            , done = r.with.noteDone
+                            , cancel = r.with.noteCancel
+                            }
                             r.grid
                             img.id
                             r.draft

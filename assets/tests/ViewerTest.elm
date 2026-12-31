@@ -173,6 +173,23 @@ looks =
                     , \_ -> Viewer.look stages False Nothing { width = 1280, height = 800 } |> Expect.equal (Just { mode = Fit, differ = False })
                     ]
                     ()
+        , test "while a note is written on a phone the image is at its full width, with no choice; otherwise it is as it was" <|
+            \_ ->
+                let
+                    wide =
+                        Just { mode = FullWidth, differ = False }
+                in
+                Expect.all
+                    [ \_ -> Viewer.whileNoting True (Just { mode = Fit, differ = True }) |> Expect.equal wide
+                    , \_ -> Viewer.whileNoting True (Just { mode = Fit, differ = False }) |> Expect.equal wide
+                    , \_ -> Viewer.whileNoting True (Just { mode = FullWidth, differ = True }) |> Expect.equal wide
+                    , \_ -> Viewer.whileNoting False (Just { mode = Fit, differ = True }) |> Expect.equal (Just { mode = Fit, differ = True })
+                    , \_ -> Viewer.whileNoting False (Just { mode = FullWidth, differ = True }) |> Expect.equal (Just { mode = FullWidth, differ = True })
+
+                    -- An image not drawn yet (its stage has not said its size): nothing to change.
+                    , \_ -> Viewer.whileNoting True Nothing |> Expect.equal Nothing
+                    ]
+                    ()
         , test "a chosen mode wins where there is a choice, and is nothing where there is none" <|
             \_ ->
                 Expect.all
