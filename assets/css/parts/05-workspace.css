@@ -62,7 +62,9 @@
 
 .av-chat {
   position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
-  min-height: 0; overflow: hidden;
+  /* clip, not hidden: the frame is never scrolled, by anything (a browser
+     bringing the caret into view would carry the composer off). */
+  min-height: 0; overflow: hidden; overflow: clip;
   height: calc(var(--av-vh, 100dvh) - var(--av-offset, 0px));
   background: var(--av-bg); color: var(--fg); font-family: var(--family-text);
   overscroll-behavior: contain;
@@ -623,6 +625,8 @@
   position: relative; flex: none; display: flex; flex-direction: column; gap: 6px;
   padding: 6px calc(10px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
   background: var(--av-panel); border-top: 1px solid var(--av-line);
+  /* The room over the words' box, for its picker: measured by workspace.js. */
+  --av-above: 100vh;
 }
 .av-chips {
   display: flex; gap: 8px; height: 44px; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
@@ -630,6 +634,10 @@
   max-width: var(--av-measure); width: 100%; margin: 0 auto; padding-right: 24px; box-sizing: border-box;
 }
 .av-chips::-webkit-scrollbar { display: none; }
+/* With the keyboard up (`Workspace.Composer`): the chips go while
+   something is written, and on a phone on its side the thread's head. */
+.av-chips.is-away { display: none; }
+.av-pane:has(> .av-foot.is-tight) > .av-head { display: none; }
 .av-chip {
   flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: var(--round-pill, 999px);
   font: inherit; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer;
@@ -690,9 +698,12 @@
   position: absolute; z-index: 5; left: 0; bottom: calc(100% + 6px);
   width: min(320px, 100%); margin: 0; padding: 4px; list-style: none; box-sizing: border-box;
   background: var(--av-panel); border: 1px solid var(--av-line); border-radius: var(--round-lg); box-shadow: var(--elev-float);
+  /* Never taller than the room over the box (`--av-above`, workspace.js),
+     and never under one row: it scrolls inside itself. */
+  max-height: max(54px, calc(var(--av-above) - 12px)); overflow-y: auto; overscroll-behavior: contain;
 }
 .av-mention {
-  display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 8px; border: 0; border-radius: var(--round-md);
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; flex: none; padding: 0 8px; border: 0; border-radius: var(--round-md);
   background: transparent; font: inherit; font-size: var(--fs-md); color: var(--fg); text-align: left; cursor: pointer;
 }
 .av-mention.is-at, .av-mention:hover { background: var(--av-active); }

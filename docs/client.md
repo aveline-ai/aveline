@@ -31,6 +31,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Archive.elm` | the archive card and an archived thread's head (pure but for its views; "The archive card") |
+| `assets/src/Workspace/Composer.elm` | the composer's rules, pure: how tall the box may grow, what gives way to a keyboard, what Enter says, the draft of each thread ("The composer") |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
 | `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Pins.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus, the reader's pins; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
 | `assets/tests/*.elm` | the Workshop's Elm tests, renamed, and Aveline's (`TraceTest`, `RouteTest`, `SessionTest`) |
@@ -1783,6 +1784,71 @@ consistency"). `Workspace.ThreadList` holds the rules and the rows;
 - At 390 and 320 wide the same, one column: nothing is cut but a long
   question chip, which ends in an ellipsis beside its "+N".
 
+## The composer (`Workspace.Composer`)
+
+The box a message is written in, under a thread and in a new thread. Its
+rules are pure and in `Workspace.Composer` (tested in `ComposerTest`);
+`Page.footView` draws what they say and `workspace.js` measures and does
+the rest. They are kept apart from the page so a shared text area can
+take them as they are.
+
+**The composer on a phone.** `workspace.js` measures the pane the
+composer is in and tells the page whenever it changes (`{type:
+"composer"}` on `workspaceIn`: whether the main pointer is a finger,
+whether the keyboard is up, the height the thread's head, the thread, the
+chips and the box share, and the head's height). From that:
+
+- **The box grows only so far** (`Composer.cap`, the box's `max-height`):
+  the smaller of 160 px and the room that still leaves the thread a strip
+  of 56 px (`Composer.strip`: two lines of a message, enough to see what
+  is being answered), and never under one line (44 px). Under 160 px it
+  is a whole number of lines, so none is cut in half at the box's edge.
+  Past that the words scroll inside the box. Before anything is measured the sheet's
+  160 px stands.
+- **The chips give way while something is written** with the keyboard up
+  (`Composer.chips`): they are answers given instead of writing, so with
+  an empty box they stay (one tap from the keyboard), unless the thread
+  would lose its strip to them (a 320 px phone), and once a word or an
+  image is in the box they go, and their row is the thread's.
+- **The thread's head gives way on a phone on its side** with the
+  keyboard up (`Composer.head`: a box of one line would otherwise leave
+  the thread less than its strip), never while the thread is being
+  renamed. It is back when the keyboard goes.
+- **The frame never scrolls.** `.av-chat` clips (`overflow: clip`), so a
+  browser bringing the caret into view cannot carry the composer off the
+  keyboard; with the cap, the box and the send button are always wholly
+  in the visual viewport.
+- **The thread stays on its end as the box grows** if the reader was at
+  the end (a `ResizeObserver` on the foot; their place, from the scroll's
+  own record, is left alone when they had scrolled up).
+- **Sending keeps the caret in the box**, so the keyboard stays up: a
+  press on the send button does not take the focus (its `pointerdown` and
+  `mousedown` are prevented; the click still sends), and after a send the
+  box is focused again (`Composer.refocus`: over a keyboard and at a
+  desk; on a touch screen with no keyboard showing it is left alone, so
+  none comes up unasked). The same for a send with an image and one that
+  fails (its words stay in its own row, with Retry).
+- **Enter says what it does** (`Composer.enterHint`, the box's
+  `enterkeyhint`): "enter" on a touch screen, where Enter is a new line
+  and the button sends; "send" where Enter sends.
+- **The picker** (`@`, `#`) is never taller than the room over the box
+  (`--av-above`, set by `workspace.js`; it scrolls inside itself) and its
+  rows are 44 px.
+
+**A draft for each thread.** The words in the box belong to the thread
+they were written in (`Composer.moved`, applied after every step of the
+page by `Page.draftFollows`): as they change they are kept on the device
+(`workspaceStash`) under `av-draft-<slug>-<the reader's account id>-<thread
+id>` (0 for the new thread's box, which is its own place); when another
+thread is opened the box is emptied and that thread's own words are asked
+back (`workspaceUnstash`; an answer never writes over words written
+since, and an answer for another thread's key is dropped). So words
+written in one thread are never in another's box, and a reload, or a look
+at another thread, loses nothing. A send forgets them (the box is empty);
+Log out takes every such key away (`Device.forget`). Images are not kept.
+A new thread left unsent keeps its words for the next new thread (its
+images and the camera's line are thrown away, as before).
+
 ## Skills (`Workspace.Skills`)
 
 `<pageBase>/skills` and `<pageBase>/skills/<name>`, a section on the
@@ -1920,7 +1986,7 @@ sent again.
 |---|---|---|
 | `workspaceOpen : { topic : String, thread : Int } -> Cmd msg` | join the workspace's lobby and a thread (0: none) | `Workspace.Page` |
 | `workspaceClose`, `workspaceScroll`, `workspaceFocus`, `workspaceTyping`, `workspaceViewer`, `workspaceGuard`, `workspaceStash`, `workspaceUnstash` | as the Workshop's (`workshop*`) | `Workspace.Page` |
-| `workspaceIn : (Value -> msg) -> Sub msg` | channel events, whom the mouse is on, scroll, paste, viewer, connection, stash | `Workspace.Page` |
+| `workspaceIn : (Value -> msg) -> Sub msg` | channel events, whom the mouse is on, scroll, paste, viewer, connection, stash, the composer's pane measured | `Workspace.Page` |
 | `workspaceBell : Maybe String -> Cmd msg` | the bell listens to a workspace's lobby (its topic prefix) or stops | `Workspace.Bell` |
 | `workspaceBellIn : (Value -> msg) -> Sub msg` | the lobby's lines for the bell | `Workspace.Bell` |
 | `photoDo : Value -> Cmd msg` | choose a file, cut the square, let the picture go | `Photo` |
@@ -1929,7 +1995,7 @@ sent again.
 | `workspaceNews : (List String -> msg) -> Sub msg` | the workspaces to look again at (none: all; it began to listen) | `News.Live` |
 | `workspaceFind : { root, words, message, n, row } -> Cmd msg` | mark a search's words in a pane (`root`: its element's id) and bring a message (else the first mark) into view, once for each `n`: an asking repeated before that was done goes on waiting | `Workspace.Page` (the Search Desk, and a thread or a doc opened from it) |
 | `workspaceDesk : String -> Cmd msg` | the Search Desk's pane: `pageup`, `pagedown`, `halfup`, `halfdown` scroll it; `hold` keeps what is on its screen where it is, in the frame older messages are drawn above | `Workspace.Page` (the Search Desk) |
-| `deviceForget : () -> Cmd msg` | logged out: what the browser kept for the person outside the session (`av-searches-*`, `av-opened-*`) is removed | `Device` (`Main`) |
+| `deviceForget : () -> Cmd msg` | logged out: what the browser kept for the person outside the session (`av-searches-*`, `av-opened-*`, `av-draft-*`) is removed | `Device` (`Main`) |
 | `deviceKeep : { key : String, value : String } -> Cmd msg` | the workspaces this person has opened on this device, kept under `av-opened-<id>` (the only keys it writes) | `Device` (`Main`) |
 | `workspaceCopy`, `workspaceCameraAnswer` | a key's or a link's Copy; the camera (unwired) | `AgentPanel`, `Camera` |
 

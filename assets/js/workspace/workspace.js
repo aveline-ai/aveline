@@ -87,7 +87,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     document.documentElement.dataset.pointer = coarse && coarse.matches ? "coarse" : "fine";
   };
   markPointer();
-  coarse?.addEventListener?.("change", markPointer);
+  coarse?.addEventListener?.("change", () => { markPointer(); composerSeen(true); });
 
   // Who reacted, on a touch screen, where a chip's tip (the host's, on
   // hover and focus) never shows: a finger held on a reaction chip for
@@ -380,6 +380,22 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // end, later, would have gone down past it. `leaves` counts, for a glide
   // asked for but not begun.
   let leaves = 0;
+  // Words put in the composer's box (typed, pasted, replaced) change its
+  // height, and with it the pane's: a box that shrinks and grows again
+  // inside one frame moves the pane off its end without the foot's
+  // observer hearing of it. A reader at the end is put back there in the
+  // next frame; what the pane scrolls meanwhile is not theirs.
+  let boxing = false;
+  document.addEventListener("input", (event) => {
+    if (!(event.target instanceof Element) || event.target.id !== "av-input" || lastAt === false || boxing) return;
+    boxing = true;
+    requestAnimationFrame(() => {
+      boxing = false;
+      const el = pane();
+      if (el && lastAt !== false && !gliding) { pins += 1; el.scrollTop = el.scrollHeight; }
+    });
+    // In the capture: the page's own handler stops the event going up.
+  }, true);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "hidden") return;
     leaves += 1;
@@ -390,7 +406,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     (event) => {
       const el = event.target;
       if (!(el instanceof HTMLElement) || el.id !== "av-log") return;
-      if (Date.now() < gliding) return;
+      if (Date.now() < gliding || boxing) return;
       const at = nearBottom(el);
       if (at !== lastAt) {
         lastAt = at;
@@ -569,7 +585,10 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       return "";
     }
   };
-  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-searches-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
+  // The words in a thread's composer are kept too, per workspace, person
+  // and thread (`av-draft-<workspace>-<person>-<thread>`, 0 for the new
+  // thread's box): forgotten when sent, and at log-out (app.js).
+  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
     if (!stashOk(key)) return;
     try {
@@ -850,6 +869,65 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     focus(8);
   });
 
+  // ---- The composer's pane, measured ----
+  // What `Workspace.Composer` decides from (docs/client.md, "The composer
+  // on a phone"): whether the main pointer is a finger, whether the
+  // keyboard is up, the height the thread's head, the thread, the chips
+  // and the box share, and the head's own height (the last one seen: it
+  // gives way on a phone on its side). Told when it changes, and whenever
+  // the box takes the focus (a page drawn since may not have heard).
+  // The foot is watched for its height: as the box grows the thread
+  // stays on its end if the reader was there (their place, from the
+  // scroll's own record, is left alone otherwise), and the picker is
+  // told how much room there is over the box.
+  let footSeen = null;
+  let composerTold = "";
+  let headWas = 0;
+  const keyboardShown = () => !!window.visualViewport && !!document.querySelector(".av-chat") && window.innerHeight - window.visualViewport.height > 1;
+  const composerSeen = (force) => {
+    const foot = document.getElementById("av-foot");
+    const input = document.getElementById("av-input");
+    const frame = foot?.parentElement;
+    if (!foot || !input || !frame || !frame.clientHeight) return;
+    const head = frame.querySelector(":scope > .av-head");
+    if (head && head.offsetHeight) headWas = head.offsetHeight;
+    let others = 0;
+    for (const el of frame.children) {
+      if (el === foot || el === head || el.id === "av-log") continue;
+      const position = getComputedStyle(el).position;
+      if (position !== "absolute" && position !== "fixed") others += el.offsetHeight;
+    }
+    const chips = foot.querySelector(".av-chips");
+    const row = chips && chips.offsetHeight ? chips.offsetHeight + (parseFloat(getComputedStyle(foot).rowGap) || 0) : 0;
+    const room = Math.floor(frame.clientHeight - others - (foot.offsetHeight - input.offsetHeight - row));
+    foot.style.setProperty("--av-above", `${Math.max(0, Math.floor(input.getBoundingClientRect().top - frame.getBoundingClientRect().top))}px`);
+    const payload = { coarse: document.documentElement.dataset.pointer === "coarse", keyboard: keyboardShown(), room, head: Math.round(headWas) };
+    const said = JSON.stringify(payload);
+    if (!force && said === composerTold) return;
+    composerTold = said;
+    send({ type: "composer", payload });
+  };
+  const footWatch = typeof ResizeObserver === "function"
+    ? new ResizeObserver(() => {
+        const el = pane();
+        if (el && lastAt !== false && !gliding) { pins += 1; el.scrollTop = el.scrollHeight; }
+        composerSeen(false);
+      })
+    : null;
+  const footFound = () => {
+    const foot = document.getElementById("av-foot");
+    if (foot === footSeen) return;
+    if (footSeen) footWatch?.disconnect();
+    footSeen = foot;
+    if (!foot) return;
+    footWatch?.observe(foot);
+    if (foot.parentElement) footWatch?.observe(foot.parentElement);
+    composerSeen(true);
+  };
+  new MutationObserver(footFound).observe(document.body, { childList: true, subtree: true });
+  footFound();
+  document.addEventListener("focusin", (e) => { if (e.target instanceof Element && e.target.id === "av-input") composerSeen(true); });
+
   // ---- The visual viewport: the keyboard ----
   // iOS (and Chrome on Android) keeps the layout viewport when its keyboard
   // opens and shrinks only the visual one. While that is so on a workspace
@@ -880,6 +958,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       else root.style.removeProperty("--av-vh");
       settle();
       if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) { pins += 1; p.scrollTop = p.scrollHeight; } });
+      composerSeen(false);
     };
     vv.addEventListener("resize", fit);
     vv.addEventListener("scroll", fit);

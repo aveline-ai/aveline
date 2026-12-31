@@ -84,6 +84,7 @@ import Workspace.Api as W exposing (Author(..), Image, Message, Shortcut, Thread
 import Workspace.Archive as Archive
 import Workspace.Busy as Busy
 import Workspace.Camera as WorkspaceCamera
+import Workspace.Composer as Composer
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocsPane as Docs
 import Workspace.Follow as Follow
@@ -320,6 +321,9 @@ type alias Model =
     , loadingMore : Bool
     , current : Maybe Open
     , atBottom : Bool
+
+    -- what `workspace.js` measures of the composer's pane (`Workspace.Composer`)
+    , seen : Composer.Seen
     , below : Int
     , arrived : Set Int
     , draft : String
@@ -733,6 +737,7 @@ initPlain config at =
             , loadingMore = False
             , current = Nothing
             , atBottom = True
+            , seen = Composer.unseen
             , below = 0
             , arrived = Set.empty
             , draft = ""
@@ -792,6 +797,7 @@ initPlain config at =
     , Cmd.batch
         [ W.fetchThreads config Nothing (GotListing (Since.now model.since))
         , workspaceUnstash (Desk.recentsKey config)
+        , draftAsk model
         , R.fetch config Nothing GotReleases
         , fetchOpen model
         , workspaceOpen { topic = config.topicPrefix, thread = Maybe.withDefault 0 selected }
@@ -816,6 +822,11 @@ thread changes (and its channel).
 -}
 open : Route.Route -> Model -> ( Model, Cmd Msg )
 open at model =
+    draftFollows model (openAt at model)
+
+
+openAt : Route.Route -> Model -> ( Model, Cmd Msg )
+openAt at model =
     case at of
         -- The Search Desk is drawn over the page, which stays as it is
         -- under it: the thread, its place, the words in its composer.
@@ -1129,7 +1140,59 @@ compose shot model =
             attach [ shot.file ]
                 { model | composing = True, releasesOpen = False, draft = "", attachments = [], notice = Nothing, context = Just shot.context }
     in
-    ( attached, Cmd.batch [ cmd, workspaceFocus "av-input" ] )
+    draftFollows model ( attached, Cmd.batch [ cmd, workspaceFocus "av-input" ] )
+
+
+{-| Where words are being written, if anywhere: the open thread, or the
+new thread's box.
+-}
+draftPlace : Model -> Maybe Composer.Place
+draftPlace model =
+    Composer.place { selected = model.selected, composing = model.composing }
+
+
+draftKey : Model -> Maybe String
+draftKey model =
+    draftPlace model |> Maybe.andThen (Composer.draftKey model.config)
+
+
+{-| The words kept on this device for the place now open, asked back
+(`workspace.js` answers with a "stash").
+-}
+draftAsk : Model -> Cmd Msg
+draftAsk model =
+    draftKey model |> Maybe.map workspaceUnstash |> Maybe.withDefault Cmd.none
+
+
+{-| After every step of the page (docs/client.md, "A draft for each
+thread"): words that changed where they are are kept on the device under
+their thread; when the thread shown changes the box is emptied and the
+new thread's own words are asked back, so nothing written in one thread
+is ever in another's box.
+-}
+draftFollows : Model -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+draftFollows before ( after, cmd ) =
+    case Composer.moved { from = draftPlace before, to = draftPlace after, was = before.draft, now = after.draft } of
+        Composer.Still ->
+            ( after, cmd )
+
+        Composer.Write _ words ->
+            case draftKey after of
+                Just key ->
+                    ( after, Cmd.batch [ cmd, workspaceStash { key = key, value = Composer.keep words } ] )
+
+                Nothing ->
+                    ( after, cmd )
+
+        Composer.Fetch _ ->
+            let
+                emptied =
+                    { after | draft = "", mentionAt = 0, mentionShut = False }
+            in
+            ( emptied, Cmd.batch [ cmd, draftAsk emptied ] )
+
+        Composer.Empty ->
+            ( { after | draft = "", mentionAt = 0, mentionShut = False }, cmd )
 
 
 {-| Leaving the page: the socket goes, and the viewer's history entry is
@@ -1393,8 +1456,11 @@ viewer moves to another image, and the stages' sizes go when it closes
 update : Msg -> Model -> ( Model, Cmd Msg, Out )
 update msg model =
     let
-        ( moved, cmd, out ) =
+        ( stepped, stepCmd, out ) =
             updatePage msg model
+
+        ( moved, cmd ) =
+            draftFollows model ( stepped, stepCmd )
 
         next =
             if moved.viewer == model.viewer then
@@ -3138,8 +3204,8 @@ updatePage msg model =
                 Nothing ->
                     ( model, Cmd.none, NoOut )
 
-        -- Leaving a new thread unsent throws it away: the words, the
-        -- images (a camera's picture too) and where it was taken.
+        -- Leaving a new thread unsent throws away its images (a camera's
+        -- picture too) and where it was taken; the words are kept.
         Back ->
             if onReleases model then
                 ( model, Cmd.none, Go (pathTo model Route.Inbox) )
@@ -3154,7 +3220,9 @@ updatePage msg model =
         -- thread's composer, on the Inbox at /workspace.
         NewThread ->
             if model.selected == Nothing then
-                ( { model | composing = True, releasesOpen = False, draft = "", attachments = [], context = Nothing }
+                -- The words are the new thread's own, kept from the last
+                -- one left unsent (`draftFollows`).
+                ( { model | composing = True, releasesOpen = False, attachments = [], context = Nothing }
                 , workspaceFocus "av-input"
                 , if model.releasesOpen then
                     Go (pathTo model Route.Inbox)
@@ -3827,8 +3895,9 @@ closeViewer goBack model =
             ( model, Cmd.none, NoOut )
 
 
-{-| A new thread left unsent is thrown away: the words, the images (a
-camera's picture too) and where it was taken.
+{-| A new thread left unsent: its images (a camera's picture too) and
+where it was taken are thrown away; its words are kept on the device for
+the next new thread (`draftFollows`).
 -}
 leaveComposer : Model -> Model
 leaveComposer model =
@@ -4164,6 +4233,13 @@ send words model =
         , Cmd.batch
             [ W.post model.config model.selected { text = text, ref = ref, files = files } (Sent ref)
             , workspaceScroll "smooth"
+
+            -- The caret stays in the box, so a phone's keyboard stays up.
+            , if Composer.refocus model.seen then
+                workspaceFocus "av-input"
+
+              else
+                Cmd.none
             ]
         , NoOut
         )
@@ -4519,7 +4595,19 @@ incoming value model =
                     payload
             of
                 Ok stashed ->
-                    if stashed.key == Desk.recentsKey model.config then
+                    if Just stashed.key == draftKey model then
+                        -- The words kept for the thread now open; words
+                        -- written since it was asked are not written over.
+                        ( if model.draft == "" then
+                            { model | draft = Composer.kept stashed.value }
+
+                          else
+                            model
+                        , Cmd.none
+                        , NoOut
+                        )
+
+                    else if stashed.key == Desk.recentsKey model.config then
                         ( { model | desk = Desk.recents stashed.value model.desk }, Cmd.none, NoOut )
 
                     else
@@ -5004,6 +5092,15 @@ incoming value model =
             , Cmd.none
             , NoOut
             )
+
+        -- The composer's pane, measured (`Workspace.Composer`).
+        Ok ( "composer", payload ) ->
+            case D.decodeValue Composer.seen payload of
+                Ok seen ->
+                    ( { model | seen = seen }, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
 
         Ok ( "scrolled", payload ) ->
             case D.decodeValue (D.field "at_bottom" D.bool) payload of
@@ -8960,15 +9057,22 @@ footView model =
 
         ready =
             String.trim model.draft /= "" || model.attachments /= []
+
+        -- With the keyboard up the foot gives the thread room
+        -- (`Workspace.Composer`): the box grows only so far, the chips
+        -- go while something is written, and on a phone on its side the
+        -- thread's head goes too (never while it is being renamed).
+        tight =
+            not (Composer.head model.seen) && model.renaming == Nothing
     in
-    Html.footer [ class "av-foot", id "av-foot" ]
+    Html.footer [ class "av-foot", id "av-foot", classList [ ( "is-tight", tight ) ] ]
         [ -- The pill floats just over the foot, whatever its height.
           jumpView model
         , reactPicker model
         , footLine model
         , Html.div
             [ class "av-chips"
-            , classList [ ( "is-replies", fromAgent ) ]
+            , classList [ ( "is-replies", fromAgent ), ( "is-away", not (Composer.chips model.seen (not ready)) ) ]
             , A.attribute "role" "group"
             , A.attribute "aria-label"
                 (if fromAgent then
@@ -9051,7 +9155,14 @@ footView model =
                     , A.placeholder "Message"
                     , A.value model.draft
                     , A.rows (clamp 1 6 (List.length (String.lines model.draft)))
-                    , A.attribute "enterkeyhint" "send"
+                    , A.attribute "enterkeyhint" (Composer.enterHint model.seen)
+                    , A.style "max-height"
+                        (if model.seen.room > 0 then
+                            String.fromInt (Composer.cap model.seen (not ready)) ++ "px"
+
+                         else
+                            ""
+                        )
                     , A.attribute "aria-label" "Message"
                     , E.onInput DraftChanged
                     , E.preventDefaultOn "keydown" (composerKeys model)
@@ -9061,7 +9172,18 @@ footView model =
                 , mentionView model
                 ]
             , Html.button
-                [ A.type_ "submit", class "av-send", id "av-send", classList [ ( "is-ready", ready ) ], A.attribute "aria-label" "Send", A.attribute "data-tip" "Send" ]
+                [ A.type_ "submit"
+                , class "av-send"
+                , id "av-send"
+                , classList [ ( "is-ready", ready ) ]
+                , A.attribute "aria-label" "Send"
+                , A.attribute "data-tip" "Send"
+
+                -- A press does not take the caret out of the box (the
+                -- click still sends): a phone's keyboard stays up.
+                , E.preventDefaultOn "pointerdown" (D.succeed ( Ignore, True ))
+                , E.preventDefaultOn "mousedown" (D.succeed ( Ignore, True ))
+                ]
                 [ Icon.icon "arrow-up" Icon.S20 ]
             ]
         ]

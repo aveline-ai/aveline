@@ -383,7 +383,14 @@ and Archive without a summary), unread and the bell, pin and archive, a phone's 
 thread (the visual viewport made shorter than the layout one, since a
 real keyboard cannot be emulated: the frame ends on it, the document has
 nothing to scroll, the composer sits on it, a scrolled document is put
-back, and all of it is undone when it closes), another workspace's list and
+back, and all of it is undone when it closes), the composer on a phone
+(a person of their own in a workspace of their own, at 390 with 330 in
+view and at 320 with 250: 300 characters typed, the box and the send
+button wholly in view, the frame not scrolled and not scrollable, the
+thread on its end with its strip; the Enter key's hint; a tap on send
+keeps the focus and empties the box; a draft in one thread is not in
+another's box, is back in its own, and is still there after a reload),
+another workspace's list and
 socket topics, and the unknown page for the stranger and for a thread id
 that names nothing. Its member is made by one INSERT into `memberships`
 on the lane's database (psql), since no door adds a member until invites

@@ -69,12 +69,12 @@ installPhoto(app);
 
 // Logged out (`Device.forget`): what the browser kept for the person
 // outside the session (their recent searches, the workspaces they
-// opened here) goes, so the next person
+// opened here, the words left unsent in a thread's composer) goes, so the next person
 // to sign in here does not see it.
 app.ports.deviceForget?.subscribe(() => {
   try {
     Object.keys(localStorage)
-      .filter((k) => k.startsWith("av-searches-") || k.startsWith("av-opened-"))
+      .filter((k) => k.startsWith("av-searches-") || k.startsWith("av-opened-") || k.startsWith("av-draft-"))
       .forEach((k) => localStorage.removeItem(k));
   } catch (_) {}
 });
