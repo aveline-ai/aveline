@@ -952,6 +952,15 @@ async function run(browser, ownerWidth, memberWidth) {
     const three = "Too loud for a first screen: the header shouts over the tabs, and the list under it starts too low to read at a glance.";
     await reviewer.fill("#av-viewer-note", three);
     await reviewer.waitForFunction(() => Math.round(document.querySelector("#av-viewer-note").getBoundingClientRect().height) === 88);
+    // The stage is laid out again as the note takes its room: wait for the
+    // picture to be fitted inside it, not for a time.
+    await until("the picture to be fitted over the note", () =>
+      reviewer.evaluate(() => {
+        const frame = document.querySelector(".av-viewer-frame").getBoundingClientRect();
+        const img = document.querySelector(".av-viewer-img").getBoundingClientRect();
+        return document.querySelector("#av-viewer-stage").dataset.mode === "fit" && img.height > 0 && img.top >= frame.top - 1 && img.bottom <= frame.bottom + 1;
+      }),
+    );
     const written = await reviewer.evaluate(() => {
       const r = (sel) => document.querySelector(sel).getBoundingClientRect();
       const shown = (sel) => { const b = r(sel); return b.width > 0 && b.height > 0; };
