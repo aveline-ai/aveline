@@ -2556,3 +2556,22 @@ button.av-review-row-go:hover, a.av-review-row-go:hover { background: var(--surf
 .av-skill-file-size { flex: none; color: var(--av-muted); font-variant-numeric: tabular-nums; }
 .av-skill-record .av-doc-meta { margin: 0 0 4px; line-height: 1.6; overflow-wrap: anywhere; }
 .av-skill-sha code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+
+/* ---- Text fields (`Ui.Field`, `Ui.TextArea`; docs/client.md, "Text
+   fields"). Each keeps the look of its own classes; these are the rules
+   every one of them keeps on a phone. Under 700 wide only: a desk draws
+   what it drew. 16px type, so iOS does not zoom the page on focus; a one
+   line box is a 44px target. */
+@media (max-width: 699.98px) {
+  .av-field, .av-area { font-size: 16px; }
+  .av-field { min-height: 44px; }
+}
+/* A phone's keyboard is up (`data-keyboard`, workspace.js) under a doc's
+   editor: the editor scrolls as one and its text takes the whole of what
+   is left of the screen, never the few lines left under the title, the
+   tags and the answers. */
+:root[data-keyboard] .av-doc-editor { overflow-y: auto; overscroll-behavior: contain; container-type: size; }
+:root[data-keyboard] .av-doc-split { flex: none; height: 100cqh; }
+/* A query's SQL the same: no taller than what is left over the keyboard,
+   so the line being typed is never under it. */
+:root[data-keyboard] .av-query-sql-input { min-height: 0; height: clamp(96px, calc(var(--av-vh, 100dvh) - 140px), 240px); }

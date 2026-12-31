@@ -131,4 +131,55 @@ async function stableProp(page, selector, prop, timeout = 10000) {
   return (await handle.jsonValue()).v;
 }
 
-module.exports = { BASE, launch, serverUp, stableBox, stableProp };
+// A text field as a phone needs it (docs/client.md, "Text fields"), read
+// with the caret in it and a keyboard's room taken (the visual viewport
+// made `visible` px high, as a real keyboard cannot be emulated): its type
+// is 16px or more (no zoom on focus in iOS), what a finger meets is 44px
+// high or more, it has a name, and the line the caret is on (the end of
+// its words) is wholly above the keyboard. Returns what is wrong, in
+// words: nothing for a field that is right. The keyboard is taken away
+// again before it returns.
+async function fieldOk(page, selector, { visible = 330 } = {}) {
+  await page.focus(selector);
+  await page.evaluate((h) => {
+    const vv = window.visualViewport;
+    Object.defineProperty(vv, "height", { configurable: true, get: () => h });
+    vv.dispatchEvent(new Event("resize"));
+  }, visible);
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
+  const wrong = await page.evaluate(
+    async ([sel, v]) => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const el = document.querySelector(sel);
+      const cs = getComputedStyle(el);
+      const out = [];
+      if (parseFloat(cs.fontSize) < 16) out.push(`type ${cs.fontSize}, under 16px`);
+      const label = el.closest("label");
+      const target = Math.max(el.getBoundingClientRect().height, label ? label.getBoundingClientRect().height : 0);
+      if (target < 44) out.push(`touch target ${Math.round(target)}px high, under 44`);
+      const named = el.getAttribute("aria-label") || (el.getAttribute("aria-labelledby") || "").split(/\s+/).map((i) => document.getElementById(i)?.innerText || "").join("") || [...(el.labels || [])].map((l) => l.innerText).join("");
+      if (!named.trim()) out.push("no name (a label or an aria-label)");
+      // The caret at the end of the words, where typing goes on.
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch (_) {}
+      if (el.tagName === "TEXTAREA") el.scrollTop = el.scrollHeight;
+      await new Promise((r) => requestAnimationFrame(r));
+      const r = el.getBoundingClientRect();
+      const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+      const pad = (side) => parseFloat(cs.getPropertyValue(`padding-${side}`)) + parseFloat(cs.getPropertyValue(`border-${side}-width`));
+      const bottom = el.tagName === "TEXTAREA" ? Math.min(r.bottom - pad("bottom"), r.top + el.scrollHeight - el.scrollTop - pad("bottom") + pad("top") - parseFloat(cs.getPropertyValue("padding-top"))) : r.top + r.height / 2 + line / 2;
+      const top = bottom - line;
+      if (top < -0.5 || bottom > v + 0.5) out.push(`the caret's line (${Math.round(top)} to ${Math.round(bottom)}) is not wholly in the ${v}px over the keyboard`);
+      return out;
+    },
+    [selector, visible],
+  );
+  await page.evaluate(() => {
+    const vv = window.visualViewport;
+    Object.defineProperty(vv, "height", { configurable: true, get: () => window.innerHeight });
+    vv.dispatchEvent(new Event("resize"));
+  });
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-keyboard"));
+  return wrong;
+}
+
+module.exports = { BASE, launch, serverUp, stableBox, stableProp, fieldOk };

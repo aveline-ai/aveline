@@ -987,6 +987,13 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
       else root.style.removeProperty("--av-vh");
       settle();
+      // Text fields (`Ui.Field`, `Ui.TextArea`; docs/client.md, "Text
+      // fields"): the sheet knows a keyboard is up, and the box with the
+      // caret is brought back into what is left of the screen (the
+      // keyboard came up after the focus, and took the room it was in).
+      root.toggleAttribute("data-keyboard", keyboardUp());
+      const at = document.activeElement;
+      if (keyboardUp() && at instanceof HTMLElement && at.matches(".av-area, .av-field")) requestAnimationFrame(() => at.scrollIntoView({ block: "nearest" }));
       // Where the visual viewport still starts below the layout one's top
       // (iOS, where the page under the viewer cannot be scrolled back),
       // the viewer over a review starts there too: its dock is on the

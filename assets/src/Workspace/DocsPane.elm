@@ -69,8 +69,10 @@ import Json.Decode as D
 import Json.Encode as Enc
 import Process
 import Task
+import Ui.Field as Field
 import Ui.Person as Person
 import Ui.Pin as Pin
+import Ui.TextArea as TextArea
 import Url
 import Workspace.Actor as Actor
 import Workspace.Config exposing (Config)
@@ -3461,27 +3463,30 @@ editorView ctx model key =
                         _ ->
                             Html.text ""
                     , Html.label [ class "av-doc-label av-doc-questions-label", A.for "av-doc-questions" ] [ Html.text "Answers: the questions it answers, one a line" ]
-                    , Html.textarea
-                        [ id "av-doc-questions"
-                        , class "av-input av-doc-questions"
-                        , A.rows 2
-                        , A.placeholder "How many users signed up last week?"
-                        , A.value d.questions
-                        , E.onInput DraftQuestions
-                        ]
-                        []
+                    , TextArea.view
+                        { id = "av-doc-questions"
+                        , kind = Field.Words
+                        , named = Field.ByLabel
+                        , look = "av-input av-doc-questions"
+                        , grow = TextArea.Grows { from = 2, cap = 6 }
+                        , value = d.questions
+                        , onInput = DraftQuestions
+                        , attrs = [ A.placeholder "How many users signed up last week?" ]
+                        }
                     , Html.div [ class "av-seg av-doc-tabs" ] [ tab (not d.preview) "Write" False, tab d.preview "Preview" True ]
                     ]
                 , Html.div [ class "av-doc-split" ]
                     [ Html.label [ class "av-sr-only", A.for "av-doc-body-input" ] [ Html.text "Text, in Markdown" ]
-                    , Html.textarea
-                        [ id "av-doc-body-input"
-                        , class "av-doc-text"
-                        , A.value d.body
-                        , A.spellcheck True
-                        , E.onInput DraftBody
-                        ]
-                        []
+                    , TextArea.view
+                        { id = "av-doc-body-input"
+                        , kind = Field.Words
+                        , named = Field.ByLabel
+                        , look = "av-doc-text"
+                        , grow = TextArea.Fills
+                        , value = d.body
+                        , onInput = DraftBody
+                        , attrs = []
+                        }
                     , Html.div [ class "av-doc-preview av-doc", id "av-doc-preview" ]
                         [ Html.div [ class "av-md" ] (Markdown.viewWith (chartOf ctx model) d.body) ]
                     ]

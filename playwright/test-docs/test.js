@@ -50,7 +50,7 @@
 // when the smoke ends; a Postgres user that may not create roles skips the
 // queries half, and says so. Screenshots go to
 // playwright/screenshots/test-docs (or $SHOTS).
-const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox, stableProp, fieldOk } = require("../lib/browser");
 const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
 const crypto = require("crypto");
@@ -2049,6 +2049,45 @@ async function skills(browser) {
   }
 }
 
+// The text fields moved onto the shared parts (`Ui.TextArea`; docs/client.md,
+// "Text fields"): on a phone each is as `fieldOk` wants it, at 390 and at
+// 320; at a desk each is drawn as it always was.
+async function fields(browser) {
+  const id = Date.now().toString(36);
+  console.log("walk text fields");
+  const owner = await browserFor(browser, 390, `fields-${id}@example.com`);
+  const ws = (await papi(owner, "POST", "/papi/workspaces", { name: `Fields ${id}`, slug: `fields-${id}` })).workspace;
+  const page = owner.page;
+  const boxes = [
+    ["docs/new", "#av-doc-questions", "a doc's answers", "12px"],
+    ["docs/new", "#av-doc-body-input", "a doc's text", "14px"],
+    ["docs/queries/new", "#av-query-sql-input", "a query's SQL", "14px"],
+  ];
+  for (const [width, height, visible] of [[390, 844, 330], [320, 568, 250]]) {
+    await page.setViewportSize({ width, height });
+    for (const [at, selector, name] of boxes) {
+      await page.goto(`${base}/w/${ws.slug}/${at}`);
+      await page.waitForSelector(selector);
+      await page.fill(selector, Array.from({ length: 30 }, (_, i) => `line ${i + 1} of the words`).join("\n"));
+      const wrong = await fieldOk(page, selector, { visible });
+      check(wrong.length === 0, `${name} at ${width}, the keyboard up (${visible}px in view): 16px type, a 44px target, a name, the caret's line over the keyboard (${wrong.join("; ")})`);
+      if (width === 390) await shoot(page, `fields-${selector.slice(4)}`);
+      await page.fill(selector, "");
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const [at, selector, name, size] of boxes) {
+    await page.goto(`${base}/w/${ws.slug}/${at}`);
+    await page.waitForSelector(selector);
+    const drawn = await page.evaluate((s) => getComputedStyle(document.querySelector(s)).fontSize, selector);
+    check(drawn === size, `${name} at a desk is drawn as it was (${drawn} type)`);
+  }
+  const sql = await page.evaluate(() => { const e = document.querySelector("#av-query-sql-input"); return [e.getAttribute("autocapitalize"), e.getAttribute("autocorrect"), e.getAttribute("spellcheck")].join(","); });
+  check(sql === "none,off,false", `a query's SQL is typed as code: nothing capitalised, corrected or spell-checked (${sql})`);
+  check(owner.errors.length === 0, `no page errors for the text fields (${owner.errors.join(" | ")})`);
+  await owner.ctx.close();
+}
+
 (async () => {
   await serverUp();
   makeScratch();
@@ -2068,6 +2107,7 @@ async function skills(browser) {
     await guards(browser);
     await drops(browser);
     await skills(browser);
+    await fields(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {
     await browser.close();

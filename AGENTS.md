@@ -335,7 +335,7 @@ assets/src/                      Main, Route, Session, News (the other workspace
                                  Page/{Home,NewWorkspace,Login,Invite}, Photo (the reader's own photo; Photo/Crop, pure),
                                  Zone (this browser's time zone, said to the server),
                                  Ui/{Shell,Topbar,Drawer,Chrome,TwoPane,SignIn,
-                                 Username,Dialog,Focus,Logo,Person,Pin,Count} (Person: the one way a person is drawn; Shell:
+                                 Username,Dialog,Focus,Logo,Person,Pin,Count,Field,TextArea} (Person: the one way a person is drawn; Shell:
                                  the plain bar or a workspace's frame; Topbar and
                                  Drawer: views over Workspace.Sections; Chrome: the drawer's state, pure;
                                  TwoPane: every section's rail and content)

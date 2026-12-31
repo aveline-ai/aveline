@@ -30,6 +30,8 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Enc
+import Ui.Field as Field
+import Ui.TextArea as TextArea
 import Workspace.Actor as Actor
 import Workspace.Chart as Chart exposing (RunState(..))
 import Workspace.Config exposing (Config)
@@ -1062,7 +1064,7 @@ editor ctx model key =
                              else
                                 Html.text ""
                            , Html.label [ class "av-doc-label", A.for "av-query-sql-input" ] [ Html.text "SQL" ]
-                           , Html.textarea [ id "av-query-sql-input", class "av-doc-text av-query-sql-input", A.value d.sql, A.spellcheck False, E.onInput DraftSql ] []
+                           , TextArea.view { id = "av-query-sql-input", kind = Field.Code, named = Field.ByLabel, look = "av-doc-text av-query-sql-input", grow = TextArea.Fills, value = d.sql, onInput = DraftSql, attrs = [] }
                            , Html.p [ class "av-doc-meta av-doc-hint" ] [ Html.text "One SELECT, read-only: it runs in a read-only transaction, at most 5 seconds, 1,000 rows." ]
                            , Html.div [ class "av-doc-save av-query-save" ]
                                 [ Html.label [ class "av-sr-only", A.for "av-query-why" ] [ Html.text "Why this change" ]

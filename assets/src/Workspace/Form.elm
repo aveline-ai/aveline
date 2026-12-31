@@ -21,6 +21,7 @@ import Html.Attributes as A exposing (class, classList, id)
 import Html.Events as E
 import Json.Decode as D
 import Json.Encode as Enc
+import Ui.Field as Field
 import Workspace.Api exposing (Form, FormQuestion)
 
 
@@ -568,16 +569,15 @@ questionView cfg fid n q p =
             ++ [ Html.label [ class "av-form-other", classList [ ( "is-on", String.trim p.other /= "" ) ] ]
                     [ Html.span [ class "av-form-mark", A.attribute "aria-hidden" "true" ] []
                     , Html.span [ class "av-sr-only" ] [ Html.text "Your own answer" ]
-                    , Html.input
-                        [ class "av-form-other-input"
-                        , id (qid ++ "-other")
-                        , A.placeholder "Other: say it in your own words"
-                        , A.value p.other
-                        , A.maxlength 500
-                        , A.attribute "enterkeyhint" "next"
-                        , E.onInput (Other n >> cfg.toMsg)
-                        ]
-                        []
+                    , Field.view
+                        { id = qid ++ "-other"
+                        , kind = Field.Words
+                        , named = Field.ByLabel
+                        , look = "av-form-other-input"
+                        , value = p.other
+                        , onInput = Other n >> cfg.toMsg
+                        , attrs = [ A.placeholder "Other: say it in your own words", A.maxlength 500, A.attribute "enterkeyhint" "next" ]
+                        }
                     ]
                ]
         )

@@ -34,6 +34,7 @@ secret in a skill.
 | `unit-tests-first` | about to write or change a test: which kind, with the unit test as the default |
 | `elm-client` | writing or changing Elm client code |
 | `frontend-components` | adding or changing a UI element: reuse the shared piece, tokens only, nothing moves |
+| `text-inputs` | adding or changing a box a person types in: the shared parts, the kind of words, the phone checklist |
 | `visual-hierarchy` | designing or reviewing a screen: what is loud, what gets a box |
 | `accessibility` | building or reviewing markup, focus, contrast, forms, dialogs (WCAG 2.2 AA) |
 | `postgres-migrations` | writing or reviewing a migration |
