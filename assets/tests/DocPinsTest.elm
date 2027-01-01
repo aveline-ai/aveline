@@ -351,7 +351,15 @@ menu =
             .menu >> Expect.equal (Menus.ViewsOpen { at = i, pin = pin })
     in
     describe "the views menu"
-        [ test "All docs, then the pinned, then the others; each saved view has its pin, All docs none" <|
+        [ test "an arrow on the button opens the menu, and one pressed before the focus is in it moves as it would there" <|
+            \_ ->
+                Expect.all
+                    [ step (ButtonKey Down) >> at 0 False
+                    , step OpenViews >> step (ButtonKey Down) >> at 1 False
+                    , step OpenViews >> step (ButtonKey Down) >> step (MenuKey Down) >> step (MenuKey Down) >> step (MenuKey Right) >> at 3 True
+                    ]
+                    (start DocList)
+        , test "All docs, then the pinned, then the others; each saved view has its pin, All docs none" <|
             \_ ->
                 Expect.all
                     [ labels >> Expect.equal [ "All docs", "View v3", "View v1", "View v2", "View v4" ]

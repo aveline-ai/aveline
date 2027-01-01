@@ -311,6 +311,7 @@ type Msg
     | OpenFilter Bool
     | CloseMenu Bool
     | MenuKey Key
+    | ButtonKey Key
     | PickView Menus.Choice
     | FindTag String
     | SaveAsView
@@ -1168,6 +1169,21 @@ update ctx msg model =
 
                 Closed ->
                     ( model, Cmd.none, Nothing )
+
+        ButtonKey key ->
+            -- An arrow on the views' button itself: it opens the menu, and
+            -- one pressed after the menu opened and before the focus was
+            -- in it (a frame, more on a busy machine) moves as it would
+            -- there: it is not lost.
+            case model.menu of
+                ViewsOpen at ->
+                    viewsKey ctx key at model
+
+                FilterOpen _ ->
+                    ( model, Cmd.none, Nothing )
+
+                Closed ->
+                    update ctx OpenViews model
 
         MenuKey key ->
             case model.menu of
@@ -2344,6 +2360,7 @@ viewsButton model =
     Menus.viewsButton
         { title = title model
         , open = open
+        , key = ButtonKey
         , press =
             if open then
                 CloseMenu True

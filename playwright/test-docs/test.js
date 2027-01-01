@@ -1614,16 +1614,13 @@ async function pins(browser, width) {
   await page.focus("#av-views-button");
   await page.keyboard.press("Enter");
   await page.waitForSelector("#av-views-menu");
-  // Each key waits for the one before to have moved the focus: the menu
-  // may not have taken it yet on a busy machine, and a key pressed blind
-  // is lost.
-  await until("the focus in the menu", async () => (await page.evaluate(() => !!document.activeElement.closest("#av-views-menu"))) || (await focused(page)) === "av-views-button");
-  for (const k of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowRight"]) {
-    const from = await page.evaluate(() => document.activeElement.id + "|" + document.activeElement.innerText);
+  // Each key waits for the focus to be where the one before put it: the
+  // step needs the menu's rows drawn and the focus in it, not a time.
+  for (const [k, to] of [["ArrowDown", "av-views-view-first"], ["ArrowDown", "av-views-view-second"], ["ArrowDown", "av-views-view-third"], ["ArrowRight", "av-views-pin-third"]]) {
+    await until(`the focus in the menu before ${k} to ${to}`, () => page.evaluate(() => !!document.activeElement.closest("#av-views-menu")));
     await page.keyboard.press(k);
-    await until(`the focus to move on ${k}`, async () => (await page.evaluate(() => document.activeElement.id + "|" + document.activeElement.innerText)) !== from);
+    await until(`the focus on ${to}`, async () => (await focused(page)) === to);
   }
-  await until("the focus on the third view's pin", async () => (await focused(page)) === "av-views-pin-third");
   await page.keyboard.press("Space");
   await until("the pinned view first", async () => (await menu(page)).join() === "All docs,Third,First,Second");
   await until("the focus still on it", async () => (await focused(page)) === "av-views-pin-third");
@@ -1636,6 +1633,26 @@ async function pins(browser, width) {
   await page.waitForSelector("#av-views-menu", { state: "detached" });
   await until("the focus back on the button", async () => (await focused(page)) === "av-views-button");
   check(true, "and the arrows and Escape go on as they did");
+  // An arrow pressed the moment the menu is opened, before the focus is in
+  // it (the same task: nothing is drawn yet), is not lost: it moves down
+  // from the button as it would in the menu. And an arrow opens it.
+  await page.focus("#av-views-button");
+  await page.evaluate(() => {
+    const b = document.getElementById("av-views-button");
+    b.click();
+    b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  await until("the focus on the row under the one the menu opened on", async () => (await focused(page)) === "av-views-view-third");
+  check(true, "an arrow pressed as the menu opens, before the focus is in it, moves down from where it opened");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-views-menu", { state: "detached" });
+  await until("the focus back on the button", async () => (await focused(page)) === "av-views-button");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForSelector("#av-views-menu");
+  await until("the focus in the menu", () => page.evaluate(() => !!document.activeElement.closest("#av-views-menu")));
+  check(true, "and Down on the button opens the menu");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-views-menu", { state: "detached" });
 
   // The open view's, beside its name.
   await open(page, "?view=third");

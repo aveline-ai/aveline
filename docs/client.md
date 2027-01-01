@@ -697,7 +697,10 @@ open it is always there.
 - **The views menu**: All docs, the pinned views in the order pinned, then
   the others. Right goes from a view to its pin, Left back, Up and Down go
   down the pins, Enter or Space presses it and the menu stays open with
-  the focus on the same view, wherever it is now.
+  the focus on the same view, wherever it is now. On the menu's button
+  Down or Up opens it, and an arrow pressed after it opened and before
+  the focus is in it (a frame; more on a busy machine) moves as it would
+  in the menu (`ButtonKey`): it is not lost.
 - **What is open**: a doc's pin is beside Edit, and in an old version's and
   the history's head; a view's beside its name, over a list or a board. A
   deleted doc and the editor have none.
