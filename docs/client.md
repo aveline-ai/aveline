@@ -709,24 +709,44 @@ open it is always there.
   nothing with them.
 - **A doc's draft** (`Workspace.DocDraft`, pure; `Workspace.DocsPane`):
   an editor's words (the title, the text, the answers, the why, the
-  tags, and the version they began from) are kept on the device as
-  their person types, under a key of the workspace, the person and the
-  doc (`av-docdraft-<workspace>-<person>-d-<doc>`, `-n` for a new doc),
-  and asked back when the editor opens with nothing of this visit's in
-  it: after leaving it, after a reload. An editor nothing was typed in
-  takes them (`DocDraft.takes`) and says so in a line over the title,
-  "Your draft, kept on this device.", with **Discard draft**, which
-  shows the saved version again and forgets the draft. If the saved doc
-  moved on since the draft began the line says from which version to
-  which, and the draft keeps its old base: the save is refused as any
-  save from an old version is, nothing is overwritten. Forgotten on
-  Save, on Discard draft, on the editor's Close (which drops the
-  changes), and at log-out (`app.js`). As the composer: a tab writes
-  only on its own person's input and never on hearing anything; the
-  page is not told of another tab's write at all, so two tabs editing
-  one doc keep the words typed last and the save's conflict path
-  decides. A draft over 400,000 characters is not written (the copy
-  before it stays).
+  tags, the version they began from and when they were last written)
+  are kept on the device as their person types, under a key of the
+  workspace, the person and the doc
+  (`av-docdraft-<workspace>-<person>-d-<doc>`, `-n` for a new doc), and
+  asked back when the editor opens with nothing of this visit's in it:
+  after leaving it, after a reload. The rules:
+  - **The line.** An editor holding a draft from before says so over the
+    title: "Your draft, kept on this device." (with "3 wk ago" once it is
+    more than a day old, `DocDraft.old`) and **Discard draft**.
+  - **Close keeps it.** The editor's X leaves as Back does: a draft with
+    words stays, here and on the device, and its label says so ("Close.
+    Your draft is kept"). Only Discard draft drops one, and it offers
+    **Undo** ("Draft discarded. Undo") for as long as the editor stays
+    open and untouched; Undo puts every word back, on the device too.
+  - **Save** forgets the draft only when the editor holds exactly what
+    was sent (`DocDraft.after`). Words typed while the save was on its
+    way (the boxes are never locked) stay in the editor as a draft begun
+    from the version just saved; a new doc's become that doc's draft.
+  - **The doc moved on** since the draft began: the line says from which
+    version to which, that it cannot be saved as it is (the save is
+    refused as any save from an old version is), and gives two ways on:
+    "Read v2" (the doc's page; the draft stays) and "Keep my words on
+    v2", which the line says will make saving replace v2 with the draft:
+    it sets the draft's base, so that save is the person's own choice.
+    A doc deleted meanwhile reads "This doc was deleted. Your draft is
+    kept: copy what you need."
+  - **Nothing is written before the device has answered** for that doc
+    (`answered`): a key typed in the frame the editor appears cannot
+    overwrite a draft not yet read. When the answer comes both are kept,
+    the draft first (`DocDraft.joined`).
+  - **Tabs**, as the composer: a tab writes only on its own person's
+    act, never on hearing. The one thing heard is a draft going from
+    the device (saved or discarded in another tab): an editor showing
+    that draft and not typed in here reads the saved doc again
+    (`DocDraft.rereads`); one typed in is left, its save refused if the
+    doc moved, with the line's ways on.
+  - Forgotten at log-out (`app.js`). A draft over 400,000 characters is
+    not written (the copy before it stays).
 - **What is open**: a doc's pin is beside Edit, and in an old version's and
   the history's head; a view's beside its name, over a list or a board. A
   deleted doc and the editor have none.

@@ -5064,7 +5064,16 @@ incoming value model =
                                         ( model, Cmd.none, NoOut )
 
                         ( Nothing, Nothing ) ->
-                            ( model, Cmd.none, NoOut )
+                            -- A doc's draft went from the device in another
+                            -- tab (saved there, or discarded): an editor
+                            -- showing it and not typed in here reads the
+                            -- saved doc again. Nothing is written.
+                            case ( DocDraft.docOf model.config key, kept ) of
+                                ( Just doc, Nothing ) ->
+                                    update (DocsMsg (Docs.KeptGone doc)) model
+
+                                _ ->
+                                    ( model, Cmd.none, NoOut )
 
                 _ ->
                     ( model, Cmd.none, NoOut )

@@ -1,16 +1,16 @@
-module Workspace.DocDraft exposing (Kept, decode, docOf, encode, key, moved, takes, value)
+module Workspace.DocDraft exposing (Kept, after, decode, docOf, encode, joined, key, moved, old, rereads, same, takes, value)
 
 {-| A doc being written, kept on the device (docs/client.md, "A doc's
 draft"): the rules, pure. The words of an editor (a new doc's, or one
 doc's) are written to the device as their person types them, under a key
 of the workspace, the person and the doc, and read back when the editor
 is opened again: after leaving it, after a reload. Forgotten when the doc
-is saved, when the draft is discarded, and at log-out (`app.js`).
+is saved with exactly these words, when the draft is discarded, and at
+log-out (`app.js`). Closing the editor keeps it.
 
 As the composer's (`Workspace.Composer`): a tab writes only on its own
-person's input, never on hearing anything, and the page never hears
-another tab's write at all; two tabs editing one doc keep the last
-words typed, and the save's own conflict path decides between them.
+person's act, never on hearing anything. The one thing a tab hears is a
+draft going from the device in another tab (`rereads`).
 
 -}
 
@@ -28,6 +28,9 @@ type alias Kept =
     , questions : String
     , why : String
     , tags : List String
+
+    -- When it was last written (ms; 0: not known).
+    , at : Int
     }
 
 
@@ -98,6 +101,95 @@ takes { changed, why } =
     not changed && why == ""
 
 
+{-| The same words (whatever their base and their time).
+-}
+same : Kept -> Kept -> Bool
+same a b =
+    a.title == b.title && a.body == b.body && a.questions == b.questions && a.why == b.why && a.tags == b.tags
+
+
+{-| A save answered: what is left to keep. Nothing when the editor holds
+exactly what was sent. Words typed while the save was on its way are not
+in the saved version: they stay, as a draft begun from that version (the
+why that was sent has said its piece; one typed since is kept).
+-}
+after : { sent : Kept, now : Kept, version : Int } -> Maybe Kept
+after a =
+    if same a.sent a.now then
+        Nothing
+
+    else
+        Just
+            { base = a.version
+            , title = a.now.title
+            , body = a.now.body
+            , questions = a.now.questions
+            , tags = a.now.tags
+            , why =
+                if a.now.why == a.sent.why then
+                    ""
+
+                else
+                    a.now.why
+            , at = a.now.at
+            }
+
+
+{-| The device answered with a draft after its person had already typed
+in the editor (the editor was on the page a frame before the answer):
+nothing of either is lost. A field not typed in (`blank`: what the editor
+opened with) is the draft's; one typed onto the end of what it opened
+with is the draft's and then what was typed; anything else is the
+draft's and then the field as typed, apart.
+-}
+joined : { blank : Kept, typed : Kept, kept : Kept } -> Kept
+joined j =
+    let
+        field between get =
+            if get j.typed == get j.blank then
+                get j.kept
+
+            else if String.startsWith (get j.blank) (get j.typed) then
+                get j.kept ++ String.dropLeft (String.length (get j.blank)) (get j.typed)
+
+            else if get j.kept == "" then
+                get j.typed
+
+            else
+                get j.kept ++ between ++ get j.typed
+    in
+    { base = j.kept.base
+    , title = field " " .title
+    , body = field "\n\n" .body
+    , questions = field "\n" .questions
+    , why = field " " .why
+    , tags =
+        if j.typed.tags == j.blank.tags then
+            j.kept.tags
+
+        else
+            j.typed.tags
+    , at = j.kept.at
+    }
+
+
+{-| Whether a draft is old enough for the line to say when it was kept:
+more than a day.
+-}
+old : { now : Int, at : Int } -> Bool
+old { now, at } =
+    at > 0 && now - at > 24 * 60 * 60 * 1000
+
+
+{-| The device's copy went away in another tab (saved there, or
+discarded): an editor showing that draft and not typed in here reads the
+saved doc again; one typed in here is left as it is.
+-}
+rereads : { restored : Bool, touched : Bool } -> Bool
+rereads { restored, touched } =
+    restored && not touched
+
+
 {-| The saved doc moved on since the draft began: from which version to
 which. Nothing for a new doc's, and for one still at its base.
 -}
@@ -125,6 +217,7 @@ encode k =
             , ( "questions", E.string k.questions )
             , ( "why", E.string k.why )
             , ( "tags", E.list E.string k.tags )
+            , ( "at", E.int k.at )
             ]
         )
 
@@ -132,13 +225,14 @@ encode k =
 decode : String -> Maybe Kept
 decode text =
     D.decodeString
-        (D.map6 Kept
+        (D.map7 Kept
             (D.field "base" D.int)
             (D.field "title" D.string)
             (D.field "body" D.string)
             (D.field "questions" D.string)
             (D.field "why" D.string)
             (D.field "tags" (D.list D.string))
+            (D.oneOf [ D.field "at" D.int, D.succeed 0 ])
         )
         text
         |> Result.toMaybe

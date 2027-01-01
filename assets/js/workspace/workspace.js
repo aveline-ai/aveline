@@ -630,8 +630,8 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
       // A doc's draft (`av-docdraft-<workspace>-<person>-n`, or `-d-<doc>`;
       // `Workspace.DocDraft`): whole or not at all, as a review's; the
-      // other tabs are never told (the `storage` listener below leaves
-      // these keys alone), so no tab ever writes on hearing.
+      // other tabs are told only when it goes (the `storage` listener
+      // below), and a tab never writes on hearing that.
       else if (key.startsWith("av-docdraft-")) { if (String(value).length <= 400000) localStorage.setItem(key, String(value)); }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
@@ -645,6 +645,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   window.addEventListener("storage", (e) => {
     let own = false;
     try { own = e.storageArea === localStorage; } catch (_) {}
+    // A doc's draft: only its going is told (saved or discarded in
+    // another tab), never its words.
+    if (own && stashOk(e.key) && e.key.startsWith("av-docdraft-")) {
+      if (e.newValue === null) send({ type: "stash_changed", payload: { key: e.key, value: null } });
+      return;
+    }
     if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-") || e.key.startsWith("av-unsent-"))) return;
     // A thread's words too: a box never typed in here empties when they
     // are sent or taken out in the other tab.
