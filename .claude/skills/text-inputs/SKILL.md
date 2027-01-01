@@ -18,8 +18,8 @@ fields". Read that first. This skill is the order of work.
 
 - One line: `Ui.Field.view`.
 - Many lines: `Ui.TextArea.view`, with `Fills` (it takes the room its
-  place gives it) or `Grows { from, cap }` (it grows with its words to a
-  cap of lines, then scrolls inside itself).
+  place gives it) or `Grows { from }` (it grows with its words, then
+  scrolls inside itself; its cap is the look's `max-height`).
 
 Both take one record: the `id`, the `kind`, how it is `named`, the
 `look` (the classes that draw it), the `value`, `onInput`, and `attrs`
@@ -33,10 +33,11 @@ finding. So is a part with its checklist worked around in `attrs`.
 | kind | for | the keyboard |
 |---|---|---|
 | `Words` | prose: a message, a note, a reason | sentences capitalised, corrections on |
-| `Name` | a name or a title | each word capitalised, no corrections |
+| `Name` | a name or a title | as typed, no capitals added, no corrections |
 | `Search` | a search box | the search key, nothing capitalised or corrected |
 | `Email` | an email address | the @ keys, completed as an email |
-| `Code` | SQL, code, a slug, an address, a key | exactly what is typed |
+| `Code` | SQL, code, a slug, a key | exactly what is typed |
+| `Url` | a web or database address | the address keys, exactly what is typed |
 | `Number` | digits | the digit pad |
 
 If none fits, say so in the pull request and add a kind to `Ui.Field`
@@ -47,7 +48,8 @@ attributes by hand.
 
 The parts carry these; check them anyway on what you built.
 
-1. Type is 16 px or more under 700 wide (no zoom on focus in iOS).
+1. Type is 16 px or more on a phone: under 700 wide, or under a finger
+   (a phone on its side, a tablet). No zoom on focus in iOS.
 2. What a finger meets is 44 px high or more.
 3. It has a name: a label drawn for its `id`, or `Aria "..."`. A
    placeholder is not a name.
@@ -60,18 +62,18 @@ The parts carry these; check them anyway on what you built.
    never pushes the buttons beside it under the keyboard.
 7. Nothing moves when it takes the caret, and the page does not scroll
    sideways.
-8. With the keyboard up, the line being typed is over the keyboard.
+8. With the keyboard up, the line being typed is over the keyboard and
+   nothing lies over it.
 9. A box at the bottom of the screen keeps clear of the home indicator
    (`env(safe-area-inset-bottom)`) and sits on the keyboard, not under.
-10. At a desk it is drawn exactly as before: the phone rules are under
-    700 wide only.
+10. At a desk with a mouse it is drawn exactly as before.
 
 ## 4. Prove it
 
 - In a smoke, `fieldOk(page, selector, { visible })`
   (`playwright/lib/browser.js`) at 390 (330 px in view) and at 320 (250
-  px in view): it answers with what is wrong, in words. Assert that it
-  answers nothing.
+  px in view), on a page with `hasTouch`: it answers with what is wrong,
+  in words. Assert that it answers nothing.
 - An Elm test only if you added a kind or a rule.
 - A still at 390 with the keyboard's room taken, before and after.
 

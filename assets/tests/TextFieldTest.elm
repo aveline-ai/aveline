@@ -17,7 +17,7 @@ import Ui.TextArea as TextArea exposing (Grow(..))
 
 kinds : List Kind
 kinds =
-    [ Words, Name, Search, Email, Code, Number ]
+    [ Words, Name, Search, Email, Code, Url, Number ]
 
 
 field : Kind -> Named -> Field.Config String
@@ -42,17 +42,17 @@ suite =
             [ test "prose is capitalised by sentence and spell-checked; everything else is not spell-checked" <|
                 \_ ->
                     List.map (get "spellcheck") kinds
-                        |> Expect.equal [ Just "true", Just "false", Just "false", Just "false", Just "false", Just "false" ]
-            , test "capitals: sentences for prose, words for a name, none for anything typed exactly" <|
+                        |> Expect.equal [ Just "true", Just "false", Just "false", Just "false", Just "false", Just "false", Just "false" ]
+            , test "capitals: sentences for prose, none for anything else (a name is often lower case here)" <|
                 \_ ->
                     List.map (get "autocapitalize") kinds
-                        |> Expect.equal [ Just "sentences", Just "words", Just "none", Just "none", Just "none", Just "none" ]
-            , test "the keys: a search key and pad for a search, the @ pad for an email, digits for a number, the plain keys otherwise" <|
+                        |> Expect.equal [ Just "sentences", Just "none", Just "none", Just "none", Just "none", Just "none", Just "none" ]
+            , test "the keys: a search key and pad for a search, the @ pad for an email, the address pad for a URL, digits for a number, the plain keys otherwise" <|
                 \_ ->
                     ( List.map (get "inputmode") kinds, List.map (get "enterkeyhint") kinds )
                         |> Expect.equal
-                            ( [ Nothing, Nothing, Just "search", Just "email", Nothing, Just "numeric" ]
-                            , [ Nothing, Nothing, Just "search", Nothing, Nothing, Nothing ]
+                            ( [ Nothing, Nothing, Just "search", Just "email", Nothing, Just "url", Just "numeric" ]
+                            , [ Nothing, Nothing, Just "search", Nothing, Nothing, Nothing, Nothing ]
                             )
             , test "code is never corrected, completed or capitalised" <|
                 \_ ->
@@ -92,25 +92,25 @@ suite =
                 \_ ->
                     TextArea.view (area Fills "select 1")
                         |> Query.fromHtml
-                        |> Query.has ([ tag "textarea", id "a", class "av-area", class "is-filling", class "av-old-look" ] ++ List.map (\( n, v ) -> attribute (A.attribute n v)) (Field.hints Code))
+                        |> Query.has ([ tag "textarea", id "a", class "av-area", class "av-old-look" ] ++ List.map (\( n, v ) -> attribute (A.attribute n v)) (Field.hints Code))
             , test "one that fills its place has no lines of its own" <|
                 \_ ->
                     TextArea.rows Fills "a\nb\nc" |> Expect.equal Nothing
-            , test "one that grows starts at its first lines, grows with its words, and stops at its cap" <|
+            , test "one that grows starts at its first lines and grows with its words (the look's max-height is its only cap)" <|
                 \_ ->
-                    List.map (\n -> TextArea.rows (Grows { from = 2, cap = 6 }) (String.join "\n" (List.repeat n "words")))
-                        [ 0, 1, 2, 3, 6, 7, 40 ]
-                        |> Expect.equal (List.map Just [ 2, 2, 2, 3, 6, 6, 6 ])
-            , fuzz2 (Fuzz.intRange -3 12) (Fuzz.intRange -3 12) "whatever it is given, it is never drawn with no line, fewer than its first, or more than its cap" <|
-                \from cap ->
-                    TextArea.rows (Grows { from = from, cap = cap }) (String.repeat 30 "x\n")
-                        |> Maybe.map (\n -> n >= 1 && n >= from && n <= max (max 1 from) cap)
+                    List.map (\n -> TextArea.rows (Grows { from = 2 }) (String.join "\n" (List.repeat n "words")))
+                        [ 0, 1, 2, 3, 6, 40 ]
+                        |> Expect.equal (List.map Just [ 2, 2, 2, 3, 6, 40 ])
+            , fuzz2 (Fuzz.intRange -3 12) Fuzz.string "whatever it is given, it is never drawn with no line or fewer than its first" <|
+                \from words ->
+                    TextArea.rows (Grows { from = from }) words
+                        |> Maybe.map (\n -> n >= 1 && n >= from && n >= List.length (String.lines words))
                         |> Expect.equal (Just True)
             , test "and is drawn with those lines" <|
                 \_ ->
-                    TextArea.view (area (Grows { from = 2, cap = 6 }) "a\nb\nc\nd")
+                    TextArea.view (area (Grows { from = 2 }) "a\nb\nc\nd")
                         |> Query.fromHtml
-                        |> Query.has [ class "is-growing", attribute (A.rows 4) ]
+                        |> Query.has [ attribute (A.rows 4) ]
             ]
         ]
 

@@ -5,8 +5,8 @@ fields"). It draws what the box it replaces drew (`look`: that box's own
 classes) and carries the rules every text box keeps on a phone, by
 construction:
 
-  - 16 px type under 700 wide, so iOS does not zoom the page on focus,
-    and a 44 px touch target (`.av-field`, the sheet);
+  - 16 px type under 700 wide or under a finger, so iOS does not zoom
+    the page on focus, and a 44 px touch target (`.av-field`, the sheet);
   - a name: a label drawn by the caller for its `id`, or an `aria-label`;
   - the keyboard its kind of words needs (`Kind`, `hints`): `inputmode`,
     `enterkeyhint`, `autocapitalize`, `autocorrect`, `autocomplete`,
@@ -26,13 +26,16 @@ import Html.Events as E
 type Kind
     = -- prose: sentences, the keyboard's corrections on
       Words
-      -- a name or a title: each word capitalised, no corrections
+      -- a name or a title: as typed (names here are often lower case),
+      -- no corrections
     | Name
       -- a search: the search key, nothing capitalised or corrected
     | Search
     | Email
       -- code, SQL, an address, a slug: exactly what is typed
     | Code
+      -- a web or database address
+    | Url
       -- digits
     | Number
 
@@ -70,7 +73,7 @@ hints kind =
             [ ( "autocapitalize", "sentences" ), ( "spellcheck", "true" ) ]
 
         Name ->
-            [ ( "autocapitalize", "words" ), ( "autocorrect", "off" ), ( "spellcheck", "false" ) ]
+            [ ( "autocapitalize", "none" ), ( "autocorrect", "off" ), ( "spellcheck", "false" ) ]
 
         Search ->
             [ ( "inputmode", "search" ), ( "enterkeyhint", "search" ), ( "autocapitalize", "none" ), ( "autocorrect", "off" ), ( "autocomplete", "off" ), ( "spellcheck", "false" ) ]
@@ -80,6 +83,9 @@ hints kind =
 
         Code ->
             [ ( "autocapitalize", "none" ), ( "autocorrect", "off" ), ( "autocomplete", "off" ), ( "spellcheck", "false" ) ]
+
+        Url ->
+            [ ( "inputmode", "url" ), ( "autocapitalize", "none" ), ( "autocorrect", "off" ), ( "autocomplete", "off" ), ( "spellcheck", "false" ) ]
 
         Number ->
             [ ( "inputmode", "numeric" ), ( "autocapitalize", "none" ), ( "autocorrect", "off" ), ( "autocomplete", "off" ), ( "spellcheck", "false" ) ]

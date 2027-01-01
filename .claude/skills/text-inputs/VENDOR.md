@@ -17,8 +17,8 @@ own audit of its text boxes on a phone and the parts built from it.
 
 ## What was checked
 
-- The names `Ui.Field.view`, `Ui.TextArea.view`, `Fills`, `Grows { from,
-  cap }`, `ByLabel`, `Aria`, and the six kinds, against the two modules.
+- The names `Ui.Field.view`, `Ui.TextArea.view`, `Fills`, `Grows { from
+  }`, `ByLabel`, `Aria`, and the seven kinds, against the two modules.
 - The table of kinds against `Field.hints` and its tests.
 - `fieldOk(page, selector, { visible })` against the helper, and the
   two sizes against the smokes that call it (`playwright/test-docs`,

@@ -136,7 +136,9 @@ async function stableProp(page, selector, prop, timeout = 10000) {
 // made `visible` px high, as a real keyboard cannot be emulated): its type
 // is 16px or more (no zoom on focus in iOS), what a finger meets is 44px
 // high or more, it has a name, and the line the caret is on (the end of
-// its words) is wholly above the keyboard. Returns what is wrong, in
+// its words) is wholly above the keyboard with nothing lying over it.
+// The page must be a finger's (`hasTouch`): the keyboard's rules are
+// for those only. Returns what is wrong, in
 // words: nothing for a field that is right. The keyboard is taken away
 // again before it returns.
 async function fieldOk(page, selector, { visible = 330 } = {}) {
@@ -169,6 +171,13 @@ async function fieldOk(page, selector, { visible = 330 } = {}) {
       const bottom = el.tagName === "TEXTAREA" ? Math.min(r.bottom - pad("bottom"), r.top + el.scrollHeight - el.scrollTop - pad("bottom") + pad("top") - parseFloat(cs.getPropertyValue("padding-top"))) : r.top + r.height / 2 + line / 2;
       const top = bottom - line;
       if (top < -0.5 || bottom > v + 0.5) out.push(`the caret's line (${Math.round(top)} to ${Math.round(bottom)}) is not wholly in the ${v}px over the keyboard`);
+      // And it is what is really there: nothing lies over the line (a
+      // head, a bar, another layer), at either of its ends.
+      else
+        for (const x of [r.left + 12, r.right - 12]) {
+          const over = document.elementFromPoint(x, (top + bottom) / 2);
+          if (over !== el && !(over && (el.contains(over) || over.contains(el)))) out.push(`the caret's line is under ${over ? over.tagName.toLowerCase() + (over.id ? "#" + over.id : "." + String(over.className).split(" ")[0]) : "nothing"} at ${Math.round(x)},${Math.round((top + bottom) / 2)}`);
+        }
       return out;
     },
     [selector, visible],

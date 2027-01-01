@@ -2075,15 +2075,81 @@ async function fields(browser) {
       await page.fill(selector, "");
     }
   }
-  await page.setViewportSize({ width: 1280, height: 800 });
-  for (const [at, selector, name, size] of boxes) {
+  // A phone on its side is still a phone: wider than 700, a finger's.
+  await page.setViewportSize({ width: 844, height: 390 });
+  for (const [at, selector, name] of boxes) {
     await page.goto(`${base}/w/${ws.slug}/${at}`);
     await page.waitForSelector(selector);
     const drawn = await page.evaluate((s) => getComputedStyle(document.querySelector(s)).fontSize, selector);
+    check(drawn === "16px", `${name} on a phone on its side (844 wide) has 16px type (${drawn})`);
+  }
+  // With seven answers written at 320 by 568 the text is still five lines
+  // or more, and it is the text a tap in its middle meets, not the Save row.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${base}/w/${ws.slug}/docs/new`);
+  await page.waitForSelector("#av-doc-questions");
+  await page.fill("#av-doc-questions", Array.from({ length: 7 }, (_, i) => `Question ${i + 1}?`).join("\n"));
+  const small = await page.evaluate(() => {
+    const t = document.querySelector("#av-doc-body-input");
+    t.scrollIntoView({ block: "nearest" });
+    const r = t.getBoundingClientRect();
+    const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { height: Math.round(r.height), met: over === t };
+  });
+  check(small.height >= 128 && small.met, `at 320 by 568 with seven answers written, a doc's text is five lines or more (${small.height}px) and a tap in its middle meets it`);
+  // The sheet's keyboard rules are for a finger with the caret in a text
+  // field only: a shorter visual viewport alone (a pinch zoom at a desk, a
+  // phone's bars) switches nothing on, and the caret leaving switches it off.
+  const desk = await browserFor(browser, 1280, `fields-desk-${id}@example.com`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/w/${ws.slug}/docs/new`);
+  await page.waitForSelector("#av-doc-body-input");
+  const short = (p, h) => p.evaluate((h) => { const vv = window.visualViewport; Object.defineProperty(vv, "height", { configurable: true, get: () => h ?? window.innerHeight }); vv.dispatchEvent(new Event("resize")); }, h);
+  const on = (p) => p.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+  await page.evaluate(() => document.activeElement?.blur());
+  await short(page, 794);
+  check(!(await on(page)), "a phone whose visual viewport is 50px short with no caret anywhere: the keyboard's rules stay off");
+  await page.focus("#av-doc-body-input");
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-keyboard"));
+  check(true, "they come on when a text field takes the caret, and go off when it leaves, with no word from the viewport");
+  await short(page, null);
+  const dws = (await papi(desk, "POST", "/papi/workspaces", { name: `Desk ${id}`, slug: `fields-desk-${id}` })).workspace;
+  await desk.page.goto(`${base}/w/${dws.slug}/docs/new`);
+  await desk.page.waitForSelector("#av-doc-body-input");
+  await desk.page.focus("#av-doc-body-input");
+  await short(desk.page, 500);
+  // lint-ok: an absence (nothing may switch on at a desk); nothing to poll for
+  await desk.page.waitForTimeout(300);
+  check(!(await on(desk.page)), "at a desk with a mouse, a shorter visual viewport (a pinch zoom) with the caret in the text: the keyboard's rules stay off");
+  await short(desk.page, null);
+
+  // The rules themselves (assets/js/workspace/workspace_field.js).
+  const source = fs.readFileSync(path.join(__dirname, "../../assets/js/workspace/workspace_field.js"), "utf8");
+  const { caretShift, brought, keyboardOn } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  const band = { top: 100, bottom: 330 };
+  check(
+    [caretShift({ top: 120, bottom: 144 }, band), caretShift({ top: 333, bottom: 356 }, band), caretShift({ top: 60, bottom: 84 }, band), caretShift({ top: 100, bottom: 330 }, band), caretShift({ top: 50, bottom: 400 }, band), caretShift({ top: 0, bottom: 10 }, { top: 5, bottom: 5 })].join(" ") === "0 26 -40 0 70 0",
+    "the caret's line: in the band nothing moves; under the keyboard it comes up by what is under; above the band it comes down; taller than the band its end shows; no band, nothing",
+  );
+  check(brought({ top: 0, bottom: 44 }, { top: 10, bottom: 34 }, band).bottom === 44 && brought({ top: 0, bottom: 400 }, { top: 10, bottom: 34 }, band).bottom === 34, "what is brought: the whole box if the band has room for it, else the line being typed");
+  check(
+    [keyboardOn({ coarse: true, short: true, field: true }), keyboardOn({ coarse: false, short: true, field: true }), keyboardOn({ coarse: true, short: true, field: false }), keyboardOn({ coarse: true, short: false, field: true })].join(" ") === "true false false false",
+    "the keyboard's rules: a finger, a shorter viewport and the caret in a text field, all three",
+  );
+
+  // At a desk with a mouse each is drawn as it was.
+  for (const [at, selector, name, size] of boxes) {
+    await desk.page.goto(`${base}/w/${dws.slug}/${at}`);
+    await desk.page.waitForSelector(selector);
+    const drawn = await desk.page.evaluate((s) => getComputedStyle(document.querySelector(s)).fontSize, selector);
     check(drawn === size, `${name} at a desk is drawn as it was (${drawn} type)`);
   }
-  const sql = await page.evaluate(() => { const e = document.querySelector("#av-query-sql-input"); return [e.getAttribute("autocapitalize"), e.getAttribute("autocorrect"), e.getAttribute("spellcheck")].join(","); });
+  const sql = await desk.page.evaluate(() => { const e = document.querySelector("#av-query-sql-input"); return [e.getAttribute("autocapitalize"), e.getAttribute("autocorrect"), e.getAttribute("spellcheck")].join(","); });
   check(sql === "none,off,false", `a query's SQL is typed as code: nothing capitalised, corrected or spell-checked (${sql})`);
+  check(desk.errors.length === 0, `no page errors at the desk (${desk.errors.join(" | ")})`);
+  await desk.ctx.close();
   check(owner.errors.length === 0, `no page errors for the text fields (${owner.errors.join(" | ")})`);
   await owner.ctx.close();
 }

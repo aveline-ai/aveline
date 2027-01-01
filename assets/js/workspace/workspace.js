@@ -31,6 +31,7 @@ import { installWorkspaceCharts } from "./workspace_chart.js";
 import "./workspace_board.js";
 import { installPersonHover } from "../person/hover.js";
 import { backOnline, reconnectAfter } from "./reconnect.js";
+import { brought, caretShift, keyboardOn } from "./workspace_field.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -937,6 +938,98 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   let footSeen = null;
   let composerTold = "";
   let headWas = 0;
+  // ---- Text fields over a keyboard (`Ui.Field`, `Ui.TextArea`;
+  // docs/client.md, "Text fields"; the rules: workspace_field.js) ----
+  // The text field with the caret, if there is one.
+  const fieldAt = () => {
+    const at = document.activeElement;
+    return at instanceof HTMLElement && at.matches(".av-area, .av-field") ? at : null;
+  };
+  const fieldInLog = () => !!fieldAt()?.closest("#av-log");
+  // The caret's line in the window, for a box of many lines: its words up
+  // to the caret, laid out in a copy of the box, say how far down it is.
+  const caretLine = (el) => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
+    if (el.tagName !== "TEXTAREA") return { top: r.top, bottom: r.bottom };
+    const copy = document.createElement("div");
+    for (const p of ["font", "letterSpacing", "wordSpacing", "tabSize", "textIndent", "textTransform", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "boxSizing", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"]) copy.style[p] = cs[p];
+    copy.style.cssText += `;position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word;border-style:solid;width:${el.offsetWidth}px;line-height:${cs.lineHeight}`;
+    copy.textContent = `${el.value.slice(0, el.selectionEnd ?? el.value.length)}\u200b`;
+    document.body.appendChild(copy);
+    const down = copy.getBoundingClientRect().height - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth);
+    copy.remove();
+    const bottom = r.top + down - el.scrollTop;
+    return { top: bottom - line, bottom };
+  };
+  // The nearest thing that scrolls it up and down.
+  const scrollerOf = (el) => {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY;
+      if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight + 1) return p;
+    }
+    return null;
+  };
+  // The field with the caret is brought into what can be seen of its
+  // scroller over the keyboard: whole if it fits, else the line being
+  // typed. Called whenever the layout has changed (the viewport, the
+  // frame's size, the field's own), never on a timer: a call that finds
+  // the line in view moves nothing, so it cannot loop.
+  const fieldBring = () => {
+    const el = fieldAt();
+    if (!el || !document.documentElement.hasAttribute("data-keyboard")) return;
+    // First inside its own box (a box of many lines scrolls itself).
+    if (el.tagName === "TEXTAREA") {
+      const r = el.getBoundingClientRect();
+      const inside = caretShift(caretLine(el), { top: r.top, bottom: r.bottom });
+      if (inside) el.scrollTop += inside;
+    }
+    const scroller = scrollerOf(el);
+    if (!scroller) return;
+    const s = scroller.getBoundingClientRect();
+    const band = { top: Math.max(0, s.top), bottom: Math.min(s.bottom, window.visualViewport ? window.visualViewport.height : window.innerHeight) };
+    const row = (el.closest("label") || el).getBoundingClientRect();
+    const by = caretShift(brought({ top: row.top, bottom: row.bottom }, caretLine(el), band), band);
+    if (by) {
+      if (scroller.id === "av-log") { lastAt = false; send({ type: "scrolled", payload: { at_bottom: false } }); }
+      scroller.scrollTop += by;
+    }
+  };
+  const fieldWatch = typeof ResizeObserver === "function" ? new ResizeObserver(() => fieldBring()) : null;
+  let fieldWatched = null;
+  // Whether the sheet's keyboard rules are on, and what is watched. Told by the viewport, by the caret arriving, and by its
+  // leaving (a keyboard that goes with no event must not leave it on).
+  const fieldSeen = () => {
+    const el = fieldAt();
+    const vv = window.visualViewport;
+    const on = keyboardOn({
+      coarse: document.documentElement.dataset.pointer === "coarse",
+      short: !!vv && !!document.querySelector(".av-chat") && window.innerHeight - vv.height > 1,
+      field: !!el,
+    });
+    document.documentElement.toggleAttribute("data-keyboard", on);
+    if (fieldWatch && fieldWatched !== (on ? el : null)) {
+      fieldWatch.disconnect();
+      fieldWatched = on ? el : null;
+      if (on) {
+        // The field, everything it is inside up to the frame, and what
+        // lies beside it in its scroller: when any of them changes size
+        // (the frame shrinking to the keyboard, something drawn above the
+        // field a frame later), the field may have moved.
+        const frame = document.querySelector(".av-chat");
+        for (let w = el; w; w = w === frame ? null : w.parentElement) fieldWatch.observe(w);
+        for (const w of scrollerOf(el)?.children || []) fieldWatch.observe(w);
+      }
+    }
+    if (on) fieldBring();
+  };
+  document.addEventListener("focusin", fieldSeen);
+  document.addEventListener("focusout", () => { fieldSeen(); requestAnimationFrame(fieldSeen); });
+  // A key in the field: the line being typed stays in view (the thread
+  // under a form's box may have grown, or the box itself).
+  document.addEventListener("input", (event) => { if (event.target === fieldAt()) requestAnimationFrame(fieldBring); }, true);
+
   const keyboardShown = () => !!window.visualViewport && !!document.querySelector(".av-chat") && window.innerHeight - window.visualViewport.height > 1;
   const composerSeen = (force) => {
     const foot = document.getElementById("av-foot");
@@ -969,7 +1062,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   const footWatch = typeof ResizeObserver === "function"
     ? new ResizeObserver(() => {
         const el = pane();
-        if (el && lastAt !== false && !gliding) { pins += 1; el.scrollTop = el.scrollHeight; }
+        if (el && lastAt !== false && !gliding && !fieldInLog()) { pins += 1; el.scrollTop = el.scrollHeight; }
         composerSeen(false);
       })
     : null;
@@ -1016,20 +1109,16 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
       else root.style.removeProperty("--av-vh");
       settle();
-      // Text fields (`Ui.Field`, `Ui.TextArea`; docs/client.md, "Text
-      // fields"): the sheet knows a keyboard is up, and the box with the
-      // caret is brought back into what is left of the screen (the
-      // keyboard came up after the focus, and took the room it was in).
-      root.toggleAttribute("data-keyboard", keyboardUp());
-      const at = document.activeElement;
-      if (keyboardUp() && at instanceof HTMLElement && at.matches(".av-area, .av-field")) requestAnimationFrame(() => at.scrollIntoView({ block: "nearest" }));
+      fieldSeen();
       // Where the visual viewport still starts below the layout one's top
       // (iOS, where the page under the viewer cannot be scrolled back),
       // the viewer over a review starts there too: its dock is on the
       // keyboard, not under it.
       if (keyboardUp() && vv.offsetTop > 0) root.style.setProperty("--av-vo", `${Math.ceil(vv.offsetTop)}px`);
       else root.style.removeProperty("--av-vo");
-      if (pinned) requestAnimationFrame(() => { const p = pane(); if (p) { pins += 1; p.scrollTop = p.scrollHeight; } });
+      // (Not with the caret in a text field of the thread itself, a form's
+      // own box: that field is what is kept in view, not the thread's end.)
+      if (pinned && !fieldInLog()) requestAnimationFrame(() => { const p = pane(); if (p) { pins += 1; p.scrollTop = p.scrollHeight; } });
       composerSeen(false);
     };
     vv.addEventListener("resize", fit);

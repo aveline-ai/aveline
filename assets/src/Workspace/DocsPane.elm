@@ -3468,7 +3468,7 @@ editorView ctx model key =
                         , kind = Field.Words
                         , named = Field.ByLabel
                         , look = "av-input av-doc-questions"
-                        , grow = TextArea.Grows { from = 2, cap = 6 }
+                        , grow = TextArea.Grows { from = 2 }
                         , value = d.questions
                         , onInput = DraftQuestions
                         , attrs = [ A.placeholder "How many users signed up last week?" ]

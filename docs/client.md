@@ -1864,15 +1864,18 @@ of its own), the `value`, `onInput`, and `attrs` for anything else.
 - **`Ui.Field`**: one line.
 - **`Ui.TextArea`**: many lines. `Fills`: it takes the room its place
   gives it and scrolls inside itself (a doc's text, a query's SQL).
-  `Grows { from, cap }`: it starts at `from` lines and grows with its
-  words to `cap`, then scrolls inside itself (`TextArea.rows`; where the
-  browser sizes a box by its content, `field-sizing`, the look's
-  `max-height` is the cap).
+  `Grows { from }`: it starts at `from` lines and grows with its words
+  (`TextArea.rows`, and `field-sizing` where the browser has it), then
+  scrolls inside itself. Its cap is the look's `max-height`, in the
+  sheet: one place decides it.
 
 **The checklist** each box keeps (the audit's ten points):
 
-1. Type is 16 px or more under 700 wide, so iOS does not zoom the page
-   when the box takes the caret (`.av-field, .av-area`, the sheet).
+1. Type is 16 px or more on a phone, so iOS does not zoom the page when
+   the box takes the caret (`.av-field, .av-area`, the sheet). "On a
+   phone" is under 700 wide, or wherever the pointer is a finger
+   (`pointer: coarse`: a phone on its side, a tablet). A laptop with a
+   touch screen reports a fine pointer and is drawn as a desk.
 2. What a finger meets is 44 px high or more (`.av-field`).
 3. It has a name: a label drawn for its `id` (`ByLabel`), or an
    `aria-label` (`Aria`). A placeholder is not a name.
@@ -1880,40 +1883,58 @@ of its own), the `value`, `onInput`, and `attrs` for anything else.
 5. Focus is visible, from the tokens.
 6. A box of many lines grows to a cap and then scrolls inside itself.
 7. Nothing moves when it takes the caret.
-8. With a phone's keyboard up the line being typed is over it:
-   `workspace.js` sets `data-keyboard` on the document while the visual
-   viewport is shorter than the layout one, and brings the box with the
-   caret back into what is left of the screen (the keyboard comes up
-   after the focus, and takes the room the box was in).
+8. With a phone's keyboard up the line being typed is over it.
+   `workspace.js` sets `data-keyboard` on the document while three things
+   hold (`keyboardOn`, `workspace_field.js`): the pointer is a finger,
+   the visual viewport is shorter than the layout one, and the caret is
+   in a text field. Never for a pinch zoom at a desk or a phone's bars
+   moving with no caret; it goes when the caret leaves, with or without
+   a word from the viewport. While it is on, the field is brought into
+   what can be seen of its scroller over the keyboard (`fieldBring`):
+   whole if it fits, else the line being typed (`brought`, `caretShift`;
+   the caret's line is measured in a copy of the box). It is done again
+   whenever the layout changes (a `ResizeObserver` on the field, all it
+   is inside up to the frame, and what lies beside it in its scroller)
+   and after a key, never on a timer: a call that finds the line in view
+   moves nothing. In a thread, a form's box with the caret is what is
+   kept in view: the thread is not put on its end under it.
 9. A box at the bottom of the screen keeps clear of the home indicator
    and sits on the keyboard (`--av-vh`, `--av-vo`), as the composer does.
-10. At a desk it is drawn exactly as it was: the phone rules are under
-    700 wide, or under `data-keyboard`, only.
+10. At a desk with a mouse it is drawn exactly as it was: the phone
+    rules are under 700 wide, under a finger, or under `data-keyboard`,
+    only.
 
 **The kinds** (`Field.hints`):
 
 | kind | for | `autocapitalize` | `spellcheck` | `autocorrect` | `autocomplete` | `inputmode` | `enterkeyhint` |
 |---|---|---|---|---|---|---|---|
 | `Words` | prose | sentences | true | | | | |
-| `Name` | a name, a title | words | false | off | | | |
+| `Name` | a name, a title | none | false | off | | | |
 | `Search` | a search box | none | false | off | off | search | search |
 | `Email` | an email address | none | false | off | email | email | |
 | `Code` | SQL, code, a slug, a key | none | false | off | off | | |
+| `Url` | a web or database address | none | false | off | off | url | |
 | `Number` | digits | none | false | off | off | numeric | |
 
-What the caller passes in `attrs` comes last and wins (a form's "Other"
-box says `enterkeyhint="next"`).
+A name is not capitalised: names here are often lower case (a thread's,
+a tag's), and a caller that wants capitals says so in `attrs`. What the
+caller passes in `attrs` comes last and wins (a form's "Other" box says
+`enterkeyhint="next"`).
 
-**With the keyboard up** (`data-keyboard`): a doc's editor scrolls as one
-and its text takes the whole of what is left of the screen (it was the
-32 px left under the title, the tags and the answers); a query's SQL is
-no taller than what is left.
+**A doc's editor on a phone** scrolls as one, and its text is never fewer
+than five lines however much is written over it. **With the keyboard up**
+(`data-keyboard`) its text takes the whole of what is left of the screen
+(it was the 32 px left under the title, the tags and the answers); a
+query's SQL is no taller than what is left. On a phone on its side the
+doc's text has about 62 px over the keyboard, as before: known, and left.
 
 **How to test.** `fieldOk(page, selector, { visible })`
 (`playwright/lib/browser.js`) puts the caret in the box, takes the
 keyboard's room (the visual viewport made `visible` px high) and answers
 with what is wrong, in words: type under 16 px, a target under 44 px, no
-name, the caret's line not wholly over the keyboard. A smoke asserts it
+name, the caret's line not wholly over the keyboard, or something lying
+over that line (a head, a bar). The page must be a finger's
+(`hasTouch`). A smoke asserts it
 answers nothing, at 390 (330 in view) and 320 (250 in view), and that
 the box at 1280 is drawn as it was. The parts' own rules are in
 `assets/tests/TextFieldTest.elm`.
@@ -1926,7 +1947,10 @@ have settled. The rest (the one-line fields of docs, tags, views,
 queries, connections, the Desk's and the lists' search boxes, a thread's
 rename, an archive's record, sign-in and a new workspace) already meet
 the measurable points and move in later stages, a few at a time, each
-with its desk proved unchanged. A read-only box that only shows a link
+with its desk proved unchanged. First in the next stage: a thread's
+rename box (26 px high, under the 44), and a doc being written, which is
+not kept when the page is left (the composer keeps a draft; a doc does
+not yet). A read-only box that only shows a link
 or a key to copy is not a text field.
 
 ## The composer (`Workspace.Composer`)
