@@ -52,6 +52,7 @@ import Json.Encode as Enc
 import Process
 import Set exposing (Set)
 import Task
+import Ui.Field as Field
 import Workspace.Board as Board exposing (Board, Card, Desk, Rules)
 import Workspace.Config exposing (Config)
 import Workspace.Follow as Follow exposing (Follow)
@@ -1746,7 +1747,7 @@ formView { back } tags scopes model wrap =
                             , Html.button [ A.type_ "button", class "av-link-btn", id "av-view-replace", E.onClick (wrap Replace) ] [ Html.text "Start from what filters the docs now" ]
                             ]
                     , Html.label [ class "av-doc-label", A.for "av-view-name" ] [ Html.text "Name" ]
-                    , Html.input [ id "av-view-name", class "av-input av-doc-field", A.value f.name, A.maxlength 60, E.onInput (Name >> wrap) ] []
+                    , Field.view { id = "av-view-name", kind = Field.Words, named = Field.ByLabel, look = "av-input av-doc-field", value = f.name, onInput = Name >> wrap, attrs = [ A.maxlength 60 ] }
                     , Html.p [ class "av-doc-label" ] [ Html.text "Show docs tagged" ]
                     , Html.div [ class "av-doc-pick-tags av-view-tags" ]
                         (List.map

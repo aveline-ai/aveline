@@ -1299,6 +1299,37 @@ async function run(browser, ownerWidth, memberWidth) {
   for (const [p, name] of [[owner.page, "owner"], [member.page, "member"]]) {
     check((await p.title()) === tab, `the ${name}'s tab says "${tab}" with a thread open and a message just landed`);
   }
+  // The name's box is a text field as a phone needs it (docs/client.md,
+  // "Text fields"): 44px under a finger over the head's two lines, with
+  // nothing in the head moved; at a desk the 26px it was. Escape leaves
+  // the name as it was; Enter saves.
+  {
+    const p = owner.page;
+    const size = p.viewportSize();
+    const headBox = () => p.evaluate(() => { const r = document.querySelector(".av-head").getBoundingClientRect(); return `${Math.round(r.top)}:${Math.round(r.height)}`; });
+    const was = await p.locator("#av-title").textContent();
+    const headWas = await headBox();
+    await p.click("#av-title");
+    await p.waitForSelector("#av-rename");
+    if (size.width < 700) {
+      for (const [width, height, visible] of [[size.width, size.height, 330], [320, 568, 250]]) {
+        await p.setViewportSize({ width, height });
+        const wrong = await fieldOk(p, "#av-rename", { visible });
+        check(wrong.length === 0, `the thread's name box at ${width}, the keyboard up: 16px type, a 44px target, a name, its line seen (${wrong.join("; ")})`);
+      }
+      await p.setViewportSize(size);
+      check((await headBox()) === headWas, `the head is where it was with the name's box open (${headWas}, ${await headBox()})`);
+    } else {
+      const drawn = await p.evaluate(() => { const c = getComputedStyle(document.querySelector("#av-rename")); return `${c.height} ${c.fontSize}`; });
+      check(drawn === "26px 16px", `the thread's name box at a desk is drawn as it was (${drawn})`);
+    }
+    const typed = await p.evaluate(() => { const e = document.querySelector("#av-rename"); return [e.getAttribute("autocapitalize"), e.getAttribute("autocorrect"), e.getAttribute("spellcheck"), e.getAttribute("aria-label")].join(","); });
+    check(typed === "none,off,false,Thread name", `a name is typed as it is: nothing capitalised or corrected (${typed})`);
+    await p.fill("#av-rename", "Not this name");
+    await p.press("#av-rename", "Escape");
+    await p.waitForSelector("#av-rename", { state: "detached" });
+    check((await p.locator("#av-title").textContent()) === was, "Escape leaves the name as it was");
+  }
   await owner.page.click("#av-title");
   await owner.page.fill("#av-rename", "Bigger tiles");
   await owner.page.press("#av-rename", "Enter");
@@ -1885,6 +1916,29 @@ async function run(browser, ownerWidth, memberWidth) {
       await mp.click("#av-threads-view-open");
       await mp.waitForSelector(".av-item:not(.is-record)");
       check((await mp.locator(`a[href$='/t/${tid}']`).count()) === 0, "Open threads again: it is not there");
+      // A key pressed the moment the menu is opened, before the focus is
+      // in it, is not lost (as the docs' views menu; `DocsMenus.onButtonKey`):
+      // an arrow in the same task as the press that opens it moves down
+      // from the view shown; Escape on the button with the menu drawn
+      // closes it; Down on the closed button opens it.
+      await mp.focus("#av-threads-view");
+      await mp.evaluate(() => {
+        const b = document.getElementById("av-threads-view");
+        b.click();
+        b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      });
+      await focused("av-threads-view-archived");
+      check(true, "an arrow pressed as the threads' menu opens, before the focus is in it, moves down from the view shown");
+      await mp.evaluate(() => document.getElementById("av-threads-view").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+      await mp.waitForSelector("#av-threads-menu", { state: "detached" });
+      await focused("av-threads-view");
+      check(true, "Escape on the button with the menu open closes it");
+      await mp.keyboard.press("ArrowDown");
+      await mp.waitForSelector("#av-threads-menu");
+      await focused("av-threads-view-open");
+      check(true, "and Down on the button opens the menu");
+      await mp.keyboard.press("Escape");
+      await mp.waitForSelector("#av-threads-menu", { state: "detached" });
     }
     await owner.page.click("#av-unarchive");
     await owner.page.waitForSelector("#av-arch-head", { state: "detached" });

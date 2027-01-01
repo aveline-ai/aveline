@@ -182,7 +182,7 @@ step msg model =
 
 context : Docs.Context
 context =
-    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, keep = Cmd.none, seen = True, faces = \p -> { id = p.id, name = p.name, src = Nothing, online = False } }
+    { config = Config.defaults, now = 1795000000000, focus = \_ -> Cmd.none, guard = \_ -> Cmd.none, stash = \_ -> Cmd.none, unstash = \_ -> Cmd.none, keep = Cmd.none, seen = True, faces = \p -> { id = p.id, name = p.name, src = Nothing, online = False } }
 
 
 item : String -> Docs.Item
@@ -357,6 +357,11 @@ menu =
                     [ step (ButtonKey Down) >> at 0 False
                     , step OpenViews >> step (ButtonKey Down) >> at 1 False
                     , step OpenViews >> step (ButtonKey Down) >> step (MenuKey Down) >> step (MenuKey Down) >> step (MenuKey Right) >> at 3 True
+                    , step OpenViews >> step (ButtonKey End) >> .menu >> Expect.notEqual (Menus.ViewsOpen { at = 0, pin = False })
+                    , step OpenViews >> step (ButtonKey Away) >> .menu >> Expect.equal Menus.Closed
+                    , step (ButtonKey Away) >> .menu >> Expect.equal Menus.Closed
+                    , step (ButtonKey (Letter "t")) >> .menu >> Expect.equal Menus.Closed
+                    , \_ -> List.map Menus.opens [ Down, Up, Home, End, Away, Press, Letter "d" ] |> Expect.equal [ True, True, False, False, False, False, False ]
                     ]
                     (start DocList)
         , test "All docs, then the pinned, then the others; each saved view has its pin, All docs none" <|

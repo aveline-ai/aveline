@@ -79,6 +79,7 @@ import Process
 import Set exposing (Set)
 import Task
 import Time
+import Ui.Field as Field
 import Ui.Person as Person
 import Ui.Pin as Pin
 import Ui.TwoPane as TwoPane
@@ -89,6 +90,8 @@ import Workspace.Busy as Busy
 import Workspace.Camera as WorkspaceCamera
 import Workspace.Composer as Composer
 import Workspace.Config as Config exposing (Config)
+import Workspace.DocDraft as DocDraft
+import Workspace.DocsMenus as DocsMenus
 import Workspace.DocsPane as Docs
 import Workspace.Follow as Follow
 import Workspace.Form as Form
@@ -616,6 +619,8 @@ docsContext model =
     , now = model.now
     , focus = workspaceFocus
     , guard = workspaceGuard
+    , stash = workspaceStash
+    , unstash = workspaceUnstash
     , keep = workspaceKeep ()
     , seen = model.visible && onDocs model
     , faces = faces model
@@ -1725,6 +1730,7 @@ type
     | OpenListMenu
     | CloseListMenu Bool
     | ListMenuKey Key
+    | ListButtonKey Key
     | PickListView TL.View
     | InboxTab
     | Unarchive
@@ -1942,6 +1948,19 @@ updatePage msg model =
 
                 Nothing ->
                     ( model, Cmd.none, NoOut )
+
+        ListButtonKey pressed ->
+            -- A key on the menu's button (`DocsMenus.onButtonKey`): an
+            -- arrow opens it, and a key pressed once it is open, before
+            -- the focus is in it, does what it would there.
+            if model.listMenu /= Nothing then
+                update (ListMenuKey pressed) model
+
+            else if DocsMenus.opens pressed then
+                update OpenListMenu model
+
+            else
+                ( model, Cmd.none, NoOut )
 
         PickListView picked ->
             let
@@ -5063,7 +5082,16 @@ incoming value model =
                     payload
             of
                 Ok stashed ->
-                    if Composer.placeOf model.config stashed.key /= Nothing then
+                    if DocDraft.docOf model.config stashed.key /= Nothing then
+                        -- A doc's draft, asked as its editor opened.
+                        case DocDraft.docOf model.config stashed.key of
+                            Just doc ->
+                                update (DocsMsg (Docs.Kept doc stashed.value)) model
+
+                            Nothing ->
+                                ( model, Cmd.none, NoOut )
+
+                    else if Composer.placeOf model.config stashed.key /= Nothing then
                         -- The words kept for a place, asked the first time
                         -- it is opened: taken by a box never typed in, after
                         -- whatever it already holds (`Composer.took`).
@@ -6820,7 +6848,7 @@ railView model =
             _ ->
                 [ TwoPane.head
                     [ Html.div [ class "av-named" ]
-                        [ TL.title { view = model.listView, open = model.listMenu /= Nothing, press = OpenListMenu } ]
+                        [ TL.title { view = model.listView, open = model.listMenu /= Nothing, press = OpenListMenu, key = ListButtonKey } ]
                     , searchDoor "av-threads-search" "Search threads and messages" (pathTo model (Route.Search "in=threads"))
                     , Html.button
                         [ A.type_ "button", class "av-btn-primary av-new", id "av-new", A.attribute "aria-label" "New thread", E.onClick NewThread ]
@@ -7498,7 +7526,16 @@ headView model =
             [ case model.renaming of
                 Just text ->
                     Html.form [ class "av-rename", E.onSubmit SaveRename ]
-                        [ Html.input [ id "av-rename", class "av-rename-input", A.value text, A.maxlength 80, E.onInput RenameChanged, E.onBlur SaveRename, A.attribute "aria-label" "Thread name" ] [] ]
+                        [ Field.view
+                            { id = "av-rename"
+                            , kind = Field.Name
+                            , named = Field.Aria "Thread name"
+                            , look = "av-rename-input"
+                            , value = text
+                            , onInput = RenameChanged
+                            , attrs = [ A.maxlength 80, E.onBlur SaveRename, A.attribute "enterkeyhint" "done" ]
+                            }
+                        ]
 
                 Nothing ->
                     -- The title, and a pencil beside it that keeps its

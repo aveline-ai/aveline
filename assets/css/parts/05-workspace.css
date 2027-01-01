@@ -2567,8 +2567,13 @@ button.av-review-row-go:hover, a.av-review-row-go:hover { background: var(--surf
    a desk with a mouse draws what it drew. 16px type, so iOS does not
    zoom the page on focus; a one line box is a 44px target. */
 @media (max-width: 699.98px), (pointer: coarse) {
-  .av-field, .av-area { font-size: 16px; }
+  /* (A look already bigger than 16px keeps its own: a doc's title.) */
+  .av-field:not(.av-doc-title-input), .av-area { font-size: 16px; }
   .av-field { min-height: 44px; }
+  /* A thread's name being changed: the box is the 44px of the head's two
+     lines, over the line under it, so nothing in the head moves. */
+  .av-rename { position: relative; z-index: 1; }
+  .av-rename-input.av-field { height: 44px; }
   /* A doc's editor scrolls as one, and its text is never fewer than five
      lines however much is written over it (the answers, the tags). Its
      basis is those five lines, never what is in it: a long doc's text and

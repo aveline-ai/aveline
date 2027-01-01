@@ -1651,6 +1651,16 @@ async function pins(browser, width) {
   await page.waitForSelector("#av-views-menu");
   await until("the focus in the menu", () => page.evaluate(() => !!document.activeElement.closest("#av-views-menu")));
   check(true, "and Down on the button opens the menu");
+  // The other keys of the menu on its button, while the menu is open:
+  // End goes to the last row, Escape closes.
+  await page.evaluate(() => document.getElementById("av-views-button").dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true })));
+  await until("End on the button with the menu open: the last row", async () => (await focused(page)) === "av-view-new");
+  await page.evaluate(() => document.getElementById("av-views-button").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  await page.waitForSelector("#av-views-menu", { state: "detached" });
+  check(true, "End and Escape on the button with the menu open do what they do in the menu");
+  await page.focus("#av-views-button");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForSelector("#av-views-menu");
   await page.keyboard.press("Escape");
   await page.waitForSelector("#av-views-menu", { state: "detached" });
 
@@ -2267,6 +2277,114 @@ async function fields(browser) {
   await owner.ctx.close();
 }
 
+// A doc being written is kept on the device (docs/client.md, "A doc's
+// draft"): left and come back to, over a reload, cleared by Save and by
+// Discard draft, each doc's its own, each person's their own.
+async function drafts(browser) {
+  const id = Date.now().toString(36);
+  console.log("walk doc drafts");
+  const owner = await browserFor(browser, 390, `drafts-${id}@example.com`);
+  const ws = (await papi(owner, "POST", "/papi/workspaces", { name: `Drafts ${id}`, slug: `drafts-${id}` })).workspace;
+  const W = `/papi/workspaces/${ws.slug}`;
+  const page = owner.page;
+  const made = (await papi(owner, "POST", `${W}/docs`, { title: "Saved title", body: "Saved words.", why: "Begin", questions: ["Saved?"] })).doc;
+  const edit = `${base}/w/${ws.slug}/docs/${made.slug}/edit`;
+  const fresh = `${base}/w/${ws.slug}/docs/new`;
+  const read = () => page.evaluate(() => ["#av-doc-title-input", "#av-doc-body-input", "#av-doc-questions", "#av-doc-why"].map((s) => document.querySelector(s).value).join(" | "));
+  const keys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("av-docdraft-")).sort().join(","));
+  const line = () => page.locator("#av-doc-draft-kept");
+  const opened = async (url) => { await page.goto(url); await page.waitForSelector("#av-doc-body-input"); };
+
+  // A new doc: typed, left by a link and come back to; then a reload.
+  await page.goto(`${base}/w/${ws.slug}/docs`);
+  await page.click("#av-doc-new");
+  await page.waitForSelector("#av-doc-body-input");
+  await page.fill("#av-doc-title-input", "A new one");
+  await page.fill("#av-doc-body-input", "Words of the new doc.\nTwo lines.");
+  await page.fill("#av-doc-questions", "What is new?");
+  await page.fill("#av-doc-why", "First");
+  const typedNew = "A new one | Words of the new doc.\nTwo lines. | What is new? | First";
+  await until("the device to hold the new doc's draft", async () => /-n$/.test(await keys()));
+  await page.evaluate(() => history.back());
+  await page.waitForSelector("#av-doc-body-input", { state: "detached" });
+  await page.evaluate(() => history.forward());
+  await page.waitForSelector("#av-doc-body-input");
+  check((await read()) === typedNew, "a new doc typed, left and come back to: every word is there");
+  await opened(fresh);
+  await until("the draft back after a reload", async () => (await read()) === typedNew);
+  check((await line().innerText()).includes("Your draft, kept on this device.") && (await line().locator("#av-doc-draft-discard").count()) === 1, `after a reload the editor opens with the draft and says so, with Discard draft (${(await line().innerText()).trim()})`);
+  await shoot(page, "drafts-01-new-restored");
+
+  // Another doc's editor has its own words, not these; its own draft too.
+  await opened(edit);
+  await until("the saved doc in its editor", async () => (await read()) === "Saved title | Saved words. | Saved? | ");
+  check((await line().count()) === 0, "a doc's editor does not take the new doc's draft: the saved words, and no line");
+  await page.fill("#av-doc-body-input", "Saved words, and more.");
+  await until("the device to hold both drafts", async () => (await keys()).split(",").length === 2);
+  await opened(edit);
+  await until("the doc's draft back", async () => (await read()) === "Saved title | Saved words, and more. | Saved? | ");
+  await opened(fresh);
+  await until("the new doc's draft still its own", async () => (await read()) === typedNew);
+  check(true, "two docs' drafts do not mix: each editor opens with its own");
+
+  // A second person in the same browser sees nothing of them.
+  const otherMail = `drafts-b-${id}@example.com`;
+  await page.goto(`${base}/dev/login-as/${encodeURIComponent(otherMail)}?to=/`);
+  await page.waitForSelector(".av-bar, .av-shell");
+  psql(database, `INSERT INTO memberships (workspace_id, user_id, role, inserted_at, updated_at) SELECT w.id, u.id, 'member', now(), now() FROM workspaces w, users u WHERE w.slug = '${ws.slug}' AND u.email = '${otherMail}'`);
+  await opened(fresh);
+  // lint-ok: an absence (no draft may arrive for this person); nothing to poll for
+  await page.waitForTimeout(400);
+  check((await read()) === " |  |  | " && (await line().count()) === 0, `a second person on the same device opens an empty editor (${await read()})`);
+  await opened(edit);
+  await until("the saved doc for the second person", async () => (await read()) === "Saved title | Saved words. | Saved? | ");
+  check((await line().count()) === 0, "and the saved doc, not the first person's draft of it");
+  await page.goto(`${base}/dev/login-as/${encodeURIComponent(`drafts-${id}@example.com`)}?to=/`);
+  await page.waitForSelector(".av-bar, .av-shell");
+  owner.csrf = (await (await page.request.get(`${base}/papi/me`)).json()).csrf;
+
+  // Discard draft: the saved version again, and the device forgets.
+  await opened(edit);
+  await until("the doc's draft back for its person", async () => (await read()) === "Saved title | Saved words, and more. | Saved? | ");
+  await page.click("#av-doc-draft-discard");
+  await until("the saved words again", async () => (await read()) === "Saved title | Saved words. | Saved? | ");
+  check((await line().count()) === 0 && !(await keys()).includes(`-d-${made.slug}`), "Discard draft shows the saved version again, the line gone, and the device forgets it");
+  await opened(edit);
+  // lint-ok: an absence (no draft may come back); nothing to poll for
+  await page.waitForTimeout(400);
+  check((await read()) === "Saved title | Saved words. | Saved? | " && (await line().count()) === 0, "and a reload does not bring it back");
+
+  // The saved doc moves on while a draft of it is kept: said, and the
+  // save is refused as any save from an old version is.
+  await page.fill("#av-doc-body-input", "My change.");
+  await page.fill("#av-doc-why", "Mine");
+  await until("the device to hold the doc's draft again", async () => (await keys()).includes(`-d-${made.slug}`));
+  await papi(owner, "POST", `${W}/docs/${made.slug}`, { base: made.version, why: "Elsewhere", body: "Changed elsewhere." });
+  await opened(edit);
+  await until("the draft back over a doc that moved on", async () => (await read()) === "Saved title | My change. | Saved? | Mine");
+  check(/began from v1 and the doc is now at v2/.test(await line().innerText()), `a draft of a doc that has changed since says so (${(await line().innerText()).trim()})`);
+  await shoot(page, "drafts-02-moved");
+  await page.click("#av-doc-save");
+  await until("the save refused", async () => ((await page.locator("#av-doc-save-error").innerText()).trim() !== ""));
+  const after = (await papi(owner, "GET", `${W}/docs/${made.slug}`)).doc;
+  check(after.body === "Changed elsewhere." && (await read()).includes("My change."), `and saving it is refused, nothing overwritten, the words still in the editor (${(await page.locator("#av-doc-save-error").innerText()).trim()})`);
+  await page.click("#av-doc-draft-discard");
+  await until("the latest saved words", async () => (await read()) === "Saved title | Changed elsewhere. | Saved? | ");
+
+  // Save clears: the new doc saved, its draft is gone from the device.
+  await opened(fresh);
+  await until("the new doc's draft", async () => (await read()) === typedNew);
+  await page.click("#av-doc-save");
+  await page.waitForSelector("#av-doc-body-input", { state: "detached" });
+  await until("the device to forget the saved draft", async () => (await keys()) === "");
+  await opened(fresh);
+  // lint-ok: an absence (no draft may come back); nothing to poll for
+  await page.waitForTimeout(400);
+  check((await read()) === " |  |  | " && (await line().count()) === 0, "Save clears the draft: a new doc's editor opens empty after it");
+  check(owner.errors.length === 0, `no page errors for the drafts (${owner.errors.join(" | ")})`);
+  await owner.ctx.close();
+}
+
 (async () => {
   await serverUp();
   makeScratch();
@@ -2287,6 +2405,7 @@ async function fields(browser) {
     await drops(browser);
     await skills(browser);
     await fields(browser);
+    await drafts(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {
     await browser.close();

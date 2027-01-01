@@ -5,7 +5,9 @@ module Workspace.DocsMenus exposing
     , choices
     , filterButton
     , filterPanel
+    , onButtonKey
     , onMenuKey
+    , opens
     , picked
     , pinId
     , scrim
@@ -115,9 +117,8 @@ scrim close =
     Html.div [ class "av-rail-scrim", id "av-rail-scrim", A.attribute "aria-hidden" "true", E.onClick close ] []
 
 
-{-| The rail's title, which is the views menu's button. The arrows are its keys as well as the menu's: Down
-or Up opens the menu, and one pressed once it is open, before the focus
-is in it, moves as it would there.
+{-| The rail's title, which is the views menu's button (its keys:
+`onButtonKey`).
 -}
 viewsButton : { title : String, open : Bool, press : msg, key : Key -> msg } -> Html msg
 viewsButton b =
@@ -130,7 +131,7 @@ viewsButton b =
         , A.attribute "aria-expanded" (bool b.open)
         , A.attribute "aria-label" ("View: " ++ b.title)
         , E.onClick b.press
-        , onArrowKey b.key
+        , onButtonKey b.open b.key
         ]
         [ Html.span [ class "av-rail-title-name" ] [ Html.text b.title ], Icon.icon "chevron-down" Icon.S16 ]
 
@@ -255,36 +256,43 @@ plainClick msg =
             )
 
 
-{-| The arrows alone, with nothing held: every other key is the button's
-own.
+{-| The keys of a menu's button (the docs' views, the threads' views):
+closed, Down and Up alone, which open it (`opens`); open, every key the
+menu takes but Space (the button's own press, as Enter is), so a key
+pressed after the menu opened and before the focus is in it (a frame;
+more on a busy machine) does what it would there and is not lost. What is
+drawn decides which: in the instant before the open menu is drawn the
+arrows are taken and the other keys are still the closed button's.
 -}
-onArrowKey : (Key -> msg) -> Html.Attribute msg
-onArrowKey toMsg =
-    E.preventDefaultOn "keydown"
-        (D.map4 (\k meta ctrl alt -> ( k, meta || ctrl || alt ))
-            (D.field "key" D.string)
-            (D.field "metaKey" D.bool)
-            (D.field "ctrlKey" D.bool)
-            (D.field "altKey" D.bool)
-            |> D.andThen
-                (\( k, held ) ->
-                    case ( held, k ) of
-                        ( False, "ArrowDown" ) ->
-                            D.succeed ( toMsg Down, True )
+onButtonKey : Bool -> (Key -> msg) -> Html.Attribute msg
+onButtonKey open toMsg =
+    keysOn
+        (\key ->
+            if open then
+                key /= Press
 
-                        ( False, "ArrowUp" ) ->
-                            D.succeed ( toMsg Up, True )
-
-                        _ ->
-                            D.fail "not an arrow"
-                )
+            else
+                opens key
         )
+        toMsg
+
+
+{-| The keys that open a menu from its button.
+-}
+opens : Key -> Bool
+opens key =
+    key == Down || key == Up
 
 
 {-| The keys an open menu takes for itself.
 -}
 onMenuKey : (Key -> msg) -> Html.Attribute msg
-onMenuKey toMsg =
+onMenuKey =
+    keysOn (\_ -> True)
+
+
+keysOn : (Key -> Bool) -> (Key -> msg) -> Html.Attribute msg
+keysOn taken toMsg =
     E.preventDefaultOn "keydown"
         (D.map4 (\k meta ctrl alt -> ( k, meta || ctrl || alt ))
             (D.field "key" D.string)
@@ -333,7 +341,14 @@ onMenuKey toMsg =
                                 else
                                     D.fail "not the menu's"
                 )
-            |> D.map (\key -> ( toMsg key, True ))
+            |> D.andThen
+                (\key ->
+                    if taken key then
+                        D.succeed ( toMsg key, True )
+
+                    else
+                        D.fail "not taken here"
+                )
         )
 
 

@@ -596,7 +596,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // thread's box): forgotten when sent, and at log-out (app.js). The
   // words of messages sent and not yet answered are kept apart
   // (`av-unsent-...`, a list), so typing never touches them.
-  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
+  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key) || /^av-docdraft-[A-Za-z0-9-]{1,140}-(n|d-[a-z0-9][a-z0-9-]{0,59})$/.test(key));
   // The unanswered list is shared by every tab: a tab's write is its own
   // entries (each with its `client_ref`), merged into what the key holds
   // now; only the entries this tab put there (or took into its boxes as
@@ -628,6 +628,11 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     try {
       if (!value) localStorage.removeItem(key);
       else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      // A doc's draft (`av-docdraft-<workspace>-<person>-n`, or `-d-<doc>`;
+      // `Workspace.DocDraft`): whole or not at all, as a review's; the
+      // other tabs are never told (the `storage` listener below leaves
+      // these keys alone), so no tab ever writes on hearing.
+      else if (key.startsWith("av-docdraft-")) { if (String(value).length <= 400000) localStorage.setItem(key, String(value)); }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
