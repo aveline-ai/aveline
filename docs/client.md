@@ -1892,12 +1892,26 @@ of its own), the `value`, `onInput`, and `attrs` for anything else.
    a word from the viewport. While it is on, the field is brought into
    what can be seen of its scroller over the keyboard (`fieldBring`):
    whole if it fits, else the line being typed (`brought`, `caretShift`;
-   the caret's line is measured in a copy of the box). It is done again
-   whenever the layout changes (a `ResizeObserver` on the field, all it
-   is inside up to the frame, and what lies beside it in its scroller)
-   and after a key, never on a timer: a call that finds the line in view
-   moves nothing. In a thread, a form's box with the caret is what is
-   kept in view: the thread is not put on its end under it.
+   the caret's line is measured in a copy of the box). When it is done
+   is one pure rule (`brings`): when the caret arrives or the keyboard
+   comes up under it, after a key, and, unless the person has scrolled
+   away, when the visible height really changes or the layout does (a
+   `ResizeObserver` on the field, all it is inside up to the frame, and
+   what lies beside it in its scroller, whether or not it overflows
+   yet; and a `MutationObserver` on that scroller, for a line drawn
+   above the field a frame later, which changes no watched size: acted
+   on at once, before the frame is painted). Never on a timer, never for a
+   viewport event with the same height, and never on the viewport's
+   `scroll` (on an iPhone that fires while the page pans under a
+   finger). **The reader is not pulled back**: a scroll of the field's
+   scroller that `fieldBring` did not make, within a second of a finger
+   dragging or a wheel (`byHand`), means the person scrolled away, and
+   from then only their own key or a new focus brings the line back
+   (`returns`): a message arriving, the keyboard growing or the page
+   settling move nothing. In a thread, a form's box with the caret is
+   what is kept in view: the thread is not put on its end under it. The
+   rules go off, and nothing is watched, when the field is taken off the
+   page with the caret in it (a doc left with the keyboard up).
 9. A box at the bottom of the screen keeps clear of the home indicator
    and sits on the keyboard (`--av-vh`, `--av-vo`), as the composer does.
 10. At a desk with a mouse it is drawn exactly as it was: the phone
@@ -1922,11 +1936,17 @@ caller passes in `attrs` comes last and wins (a form's "Other" box says
 `enterkeyhint="next"`).
 
 **A doc's editor on a phone** scrolls as one, and its text is never fewer
-than five lines however much is written over it. **With the keyboard up**
-(`data-keyboard`) its text takes the whole of what is left of the screen
-(it was the 32 px left under the title, the tags and the answers); a
-query's SQL is no taller than what is left. On a phone on its side the
-doc's text has about 62 px over the keyboard, as before: known, and left.
+than five lines however much is written over it (`flex: 1 0 160px`: the
+basis is those lines, never what is in it, so a long doc's text and
+preview scroll inside and Save stays on the screen, on a phone and on a
+tablet). **With the keyboard up** (`data-keyboard`) its text takes the
+whole of what is left of the screen (it was the 32 px left under the
+title, the tags and the answers); a query's SQL is no taller than what
+is left; and the Why and Save row is not held at the foot (`position:
+static`), so it never lies over the line being typed: Save is a scroll
+away until the keyboard goes. On a phone on its side (170 px left) the
+doc's text then shows two lines (62 px) and the SQL nearly four, really
+seen; before, the held row lay over them.
 
 **How to test.** `fieldOk(page, selector, { visible })`
 (`playwright/lib/browser.js`) puts the caret in the box, takes the

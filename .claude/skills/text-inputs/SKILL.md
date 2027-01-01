@@ -63,7 +63,8 @@ The parts carry these; check them anyway on what you built.
 7. Nothing moves when it takes the caret, and the page does not scroll
    sideways.
 8. With the keyboard up, the line being typed is over the keyboard and
-   nothing lies over it.
+   nothing lies over it; a reader who scrolled away by hand is not
+   pulled back until they type.
 9. A box at the bottom of the screen keeps clear of the home indicator
    (`env(safe-area-inset-bottom)`) and sits on the keyboard, not under.
 10. At a desk with a mouse it is drawn exactly as before.

@@ -24,3 +24,25 @@ export const brought = (box, line, band) => (box.bottom - box.top <= band.bottom
 // for a pinch zoom at a desk, nor for a phone whose bars moved with no
 // caret anywhere.
 export const keyboardOn = ({ coarse, short, field }) => coarse && short && field;
+
+// When the field is brought into view, and when it is left where the
+// person put it. `cause` is what happened: "focus" (the caret arrived, or
+// the keyboard came up under it), "key" (they typed), "height" (what can
+// be seen really changed height: the keyboard grew or shrank), "layout"
+// (something the field is inside, or beside, changed size), or anything
+// else (a viewport event with the same height, a pan of the viewport),
+// which never moves anything. `away` is whether the person has scrolled
+// the field's scroller by hand since they last typed or put the caret
+// there: while that holds only their own act brings it back, so reading
+// up the page or the thread is never undone by a message arriving or the
+// keyboard growing.
+export const brings = (cause, away) => cause === "focus" || cause === "key" || ((cause === "height" || cause === "layout") && !away);
+// The person's own act: they are no longer away.
+export const returns = (cause) => cause === "focus" || cause === "key";
+// Whether a scroll of the field's scroller was the person's: not the one
+// `fieldBring` just made (`own`: where that left it; null if it made
+// none), and within a second of a finger dragging or a wheel turning
+// (`touched`, ms; a scroll from the layout, an anchor or the page's own
+// script has none). The rest of a fling needs no telling: the first
+// scroll of the drag has said it.
+export const byHand = ({ top, own, touched, now }) => (own === null || Math.abs(top - own) > 1) && now - touched < 1000;

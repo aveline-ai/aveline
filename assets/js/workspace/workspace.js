@@ -31,7 +31,7 @@ import { installWorkspaceCharts } from "./workspace_chart.js";
 import "./workspace_board.js";
 import { installPersonHover } from "../person/hover.js";
 import { backOnline, reconnectAfter } from "./reconnect.js";
-import { brought, caretShift, keyboardOn } from "./workspace_field.js";
+import { brings, brought, byHand, caretShift, keyboardOn, returns } from "./workspace_field.js";
 
 // installWorkspace(app, csrfToken, opts)
 //
@@ -964,26 +964,36 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     return { top: bottom - line, bottom };
   };
   // The nearest thing that scrolls it up and down.
-  const scrollerOf = (el) => {
+  // (`any`: whether or not it has anything to scroll yet, for what is
+  // watched: it may only come to overflow a frame later.)
+  const scrollerOf = (el, any) => {
     for (let p = el.parentElement; p; p = p.parentElement) {
       const o = getComputedStyle(p).overflowY;
-      if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight + 1) return p;
+      if ((o === "auto" || o === "scroll") && (any || p.scrollHeight > p.clientHeight + 1)) return p;
     }
     return null;
   };
   // The field with the caret is brought into what can be seen of its
   // scroller over the keyboard: whole if it fits, else the line being
-  // typed. Called whenever the layout has changed (the viewport, the
-  // frame's size, the field's own), never on a timer: a call that finds
-  // the line in view moves nothing, so it cannot loop.
-  const fieldBring = () => {
+  // typed. Only for a cause `brings` allows (workspace_field.js): the
+  // caret arriving, a key, and, unless the person has scrolled away by
+  // hand, a real change of the visible height or of the layout round the
+  // field. Never on a timer, and never on the viewport's `scroll` (on an
+  // iPhone that fires while the page pans under a finger): a call that
+  // finds the line in view moves nothing, so it cannot loop.
+  let fieldAway = false;
+  let fieldOwn = null;
+  let fieldTouched = -Infinity;
+  const fieldBring = (cause) => {
     const el = fieldAt();
     if (!el || !document.documentElement.hasAttribute("data-keyboard")) return;
+    if (returns(cause)) fieldAway = false;
+    if (!brings(cause, fieldAway)) return;
     // First inside its own box (a box of many lines scrolls itself).
     if (el.tagName === "TEXTAREA") {
       const r = el.getBoundingClientRect();
       const inside = caretShift(caretLine(el), { top: r.top, bottom: r.bottom });
-      if (inside) el.scrollTop += inside;
+      if (inside) { el.scrollTop += inside; fieldOwn = { el, top: el.scrollTop }; }
     }
     const scroller = scrollerOf(el);
     if (!scroller) return;
@@ -994,23 +1004,47 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     if (by) {
       if (scroller.id === "av-log") { lastAt = false; send({ type: "scrolled", payload: { at_bottom: false } }); }
       scroller.scrollTop += by;
+      fieldOwn = { el: scroller, top: scroller.scrollTop };
     }
   };
-  const fieldWatch = typeof ResizeObserver === "function" ? new ResizeObserver(() => fieldBring()) : null;
+  // The person's hand moving the page (a finger dragging, a wheel: not a
+  // tap, which puts the caret there and scrolls nothing itself), and a
+  // scroll of the field's scroller (or of the field's own lines) that
+  // `fieldBring` did not make.
+  for (const e of ["touchmove", "wheel"]) document.addEventListener(e, () => { fieldTouched = performance.now(); }, { capture: true, passive: true });
+  document.addEventListener("scroll", (event) => {
+    const el = fieldAt();
+    const t = event.target;
+    if (!el || !(t instanceof Element) || !(t === el || t.contains(el))) return;
+    const own = fieldOwn && fieldOwn.el === t ? fieldOwn.top : null;
+    if (byHand({ top: t.scrollTop, own, touched: fieldTouched, now: performance.now() })) fieldAway = true;
+  }, { capture: true, passive: true });
+  const fieldWatch = typeof ResizeObserver === "function" ? new ResizeObserver(() => fieldBring("layout")) : null;
+  // And what is put into, or taken out of, the field's scroller (a line
+  // drawn above the field a frame later changes no size that is watched):
+  // at once, before that frame is painted.
+  const fieldDrawn = new MutationObserver(() => fieldBring("layout"));
   let fieldWatched = null;
-  // Whether the sheet's keyboard rules are on, and what is watched. Told by the viewport, by the caret arriving, and by its
-  // leaving (a keyboard that goes with no event must not leave it on).
-  const fieldSeen = () => {
+  let fieldHeight = 0;
+  // Whether the sheet's keyboard rules are on, and what is watched. Told
+  // by the viewport, by the caret arriving, by its leaving (a keyboard
+  // that goes with no event must not leave it on), and when the field
+  // itself is taken off the page (no blur is told then, everywhere).
+  const fieldSeen = (cause) => {
     const el = fieldAt();
     const vv = window.visualViewport;
+    const was = document.documentElement.hasAttribute("data-keyboard");
     const on = keyboardOn({
       coarse: document.documentElement.dataset.pointer === "coarse",
       short: !!vv && !!document.querySelector(".av-chat") && window.innerHeight - vv.height > 1,
       field: !!el,
     });
     document.documentElement.toggleAttribute("data-keyboard", on);
+    const fresh = on && (!was || fieldWatched !== el);
+    if (!on || fresh) { fieldAway = false; fieldOwn = null; }
     if (fieldWatch && fieldWatched !== (on ? el : null)) {
       fieldWatch.disconnect();
+      fieldDrawn.disconnect();
       fieldWatched = on ? el : null;
       if (on) {
         // The field, everything it is inside up to the frame, and what
@@ -1019,16 +1053,25 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         // field a frame later), the field may have moved.
         const frame = document.querySelector(".av-chat");
         for (let w = el; w; w = w === frame ? null : w.parentElement) fieldWatch.observe(w);
-        for (const w of scrollerOf(el)?.children || []) fieldWatch.observe(w);
+        const scroller = scrollerOf(el, true);
+        for (const w of scroller?.children || []) fieldWatch.observe(w);
+        if (scroller) fieldDrawn.observe(scroller, { childList: true, subtree: true });
       }
     }
-    if (on) fieldBring();
+    if (!fieldWatch) fieldWatched = on ? el : null;
+    const height = vv ? Math.round(vv.height) : 0;
+    const grew = height !== fieldHeight;
+    fieldHeight = height;
+    if (on) fieldBring(fresh ? "focus" : cause === "viewport" ? (grew ? "height" : "same") : cause);
   };
-  document.addEventListener("focusin", fieldSeen);
-  document.addEventListener("focusout", () => { fieldSeen(); requestAnimationFrame(fieldSeen); });
+  document.addEventListener("focusin", () => fieldSeen("focus"));
+  document.addEventListener("focusout", () => { fieldSeen("blur"); requestAnimationFrame(() => fieldSeen("blur")); });
   // A key in the field: the line being typed stays in view (the thread
   // under a form's box may have grown, or the box itself).
-  document.addEventListener("input", (event) => { if (event.target === fieldAt()) requestAnimationFrame(fieldBring); }, true);
+  document.addEventListener("input", (event) => { if (event.target === fieldAt()) { fieldBring("key"); requestAnimationFrame(() => fieldBring("key")); } }, true);
+  // The field taken off the page with the caret in it (a doc left with
+  // the keyboard up): the rules go off and nothing is watched any more.
+  new MutationObserver(() => { if (fieldWatched && !fieldWatched.isConnected) fieldSeen("gone"); }).observe(document.body, { childList: true, subtree: true });
 
   const keyboardShown = () => !!window.visualViewport && !!document.querySelector(".av-chat") && window.innerHeight - window.visualViewport.height > 1;
   const composerSeen = (force) => {
@@ -1101,7 +1144,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     const settle = () => {
       if (keyboardUp() && (window.scrollY !== 0 || vv.offsetTop !== 0)) window.scrollTo(0, 0);
     };
-    const fit = () => {
+    const fit = (event) => {
       // Pinned is what the reader last was (the scroll's own record, which
       // a glide keeps), not what the pane measures mid-resize.
       const el = pane();
@@ -1109,7 +1152,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       if (keyboardUp()) root.style.setProperty("--av-vh", `${Math.floor(vv.height)}px`);
       else root.style.removeProperty("--av-vh");
       settle();
-      fieldSeen();
+      fieldSeen(event && event.type === "resize" ? "viewport" : "pan");
       // Where the visual viewport still starts below the layout one's top
       // (iOS, where the page under the viewer cannot be scrolled back),
       // the viewer over a review starts there too: its dock is on the
