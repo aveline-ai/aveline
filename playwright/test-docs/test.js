@@ -50,7 +50,7 @@
 // when the smoke ends; a Postgres user that may not create roles skips the
 // queries half, and says so. Screenshots go to
 // playwright/screenshots/test-docs (or $SHOTS).
-const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox, stableProp, fieldOk } = require("../lib/browser");
 const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
 const crypto = require("crypto");
@@ -1614,9 +1614,13 @@ async function pins(browser, width) {
   await page.focus("#av-views-button");
   await page.keyboard.press("Enter");
   await page.waitForSelector("#av-views-menu");
-  for (const k of ["ArrowDown", "ArrowDown", "ArrowDown"]) await page.keyboard.press(k);
-  await page.keyboard.press("ArrowRight");
-  await until("the focus on the third view's pin", async () => (await focused(page)) === "av-views-pin-third");
+  // Each key waits for the focus to be where the one before put it: the
+  // step needs the menu's rows drawn and the focus in it, not a time.
+  for (const [k, to] of [["ArrowDown", "av-views-view-first"], ["ArrowDown", "av-views-view-second"], ["ArrowDown", "av-views-view-third"], ["ArrowRight", "av-views-pin-third"]]) {
+    await until(`the focus in the menu before ${k} to ${to}`, () => page.evaluate(() => !!document.activeElement.closest("#av-views-menu")));
+    await page.keyboard.press(k);
+    await until(`the focus on ${to}`, async () => (await focused(page)) === to);
+  }
   await page.keyboard.press("Space");
   await until("the pinned view first", async () => (await menu(page)).join() === "All docs,Third,First,Second");
   await until("the focus still on it", async () => (await focused(page)) === "av-views-pin-third");
@@ -1629,6 +1633,26 @@ async function pins(browser, width) {
   await page.waitForSelector("#av-views-menu", { state: "detached" });
   await until("the focus back on the button", async () => (await focused(page)) === "av-views-button");
   check(true, "and the arrows and Escape go on as they did");
+  // An arrow pressed the moment the menu is opened, before the focus is in
+  // it (the same task: nothing is drawn yet), is not lost: it moves down
+  // from the button as it would in the menu. And an arrow opens it.
+  await page.focus("#av-views-button");
+  await page.evaluate(() => {
+    const b = document.getElementById("av-views-button");
+    b.click();
+    b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  });
+  await until("the focus on the row under the one the menu opened on", async () => (await focused(page)) === "av-views-view-third");
+  check(true, "an arrow pressed as the menu opens, before the focus is in it, moves down from where it opened");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-views-menu", { state: "detached" });
+  await until("the focus back on the button", async () => (await focused(page)) === "av-views-button");
+  await page.keyboard.press("ArrowDown");
+  await page.waitForSelector("#av-views-menu");
+  await until("the focus in the menu", () => page.evaluate(() => !!document.activeElement.closest("#av-views-menu")));
+  check(true, "and Down on the button opens the menu");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#av-views-menu", { state: "detached" });
 
   // The open view's, beside its name.
   await open(page, "?view=third");
@@ -2049,6 +2073,200 @@ async function skills(browser) {
   }
 }
 
+// The text fields moved onto the shared parts (`Ui.TextArea`; docs/client.md,
+// "Text fields"): on a phone each is as `fieldOk` wants it, at 390 and at
+// 320; at a desk each is drawn as it always was.
+async function fields(browser) {
+  const id = Date.now().toString(36);
+  console.log("walk text fields");
+  const owner = await browserFor(browser, 390, `fields-${id}@example.com`);
+  const ws = (await papi(owner, "POST", "/papi/workspaces", { name: `Fields ${id}`, slug: `fields-${id}` })).workspace;
+  const page = owner.page;
+  const boxes = [
+    ["docs/new", "#av-doc-questions", "a doc's answers", "12px"],
+    ["docs/new", "#av-doc-body-input", "a doc's text", "14px"],
+    ["docs/queries/new", "#av-query-sql-input", "a query's SQL", "14px"],
+  ];
+  for (const [width, height, visible] of [[390, 844, 330], [320, 568, 250]]) {
+    await page.setViewportSize({ width, height });
+    for (const [at, selector, name] of boxes) {
+      await page.goto(`${base}/w/${ws.slug}/${at}`);
+      await page.waitForSelector(selector);
+      await page.fill(selector, Array.from({ length: 30 }, (_, i) => `line ${i + 1} of the words`).join("\n"));
+      const wrong = await fieldOk(page, selector, { visible });
+      check(wrong.length === 0, `${name} at ${width}, the keyboard up (${visible}px in view): 16px type, a 44px target, a name, the caret's line over the keyboard (${wrong.join("; ")})`);
+      if (width === 390) await shoot(page, `fields-${selector.slice(4)}`);
+      await page.fill(selector, "");
+    }
+  }
+  // A phone on its side is still a phone: wider than 700, a finger's.
+  await page.setViewportSize({ width: 844, height: 390 });
+  for (const [at, selector, name] of boxes) {
+    await page.goto(`${base}/w/${ws.slug}/${at}`);
+    await page.waitForSelector(selector);
+    const drawn = await page.evaluate((s) => getComputedStyle(document.querySelector(s)).fontSize, selector);
+    check(drawn === "16px", `${name} on a phone on its side (844 wide) has 16px type (${drawn})`);
+  }
+  // On its side with the keyboard up (170px left): the line being typed
+  // is really seen, not under the Why and Save row held at the foot.
+  for (const [at, selector, name] of boxes.slice(1)) {
+    await page.goto(`${base}/w/${ws.slug}/${at}`);
+    await page.waitForSelector(selector);
+    await page.fill(selector, Array.from({ length: 30 }, (_, i) => `line ${i + 1} of the words`).join("\n"));
+    const wrong = await fieldOk(page, selector, { visible: 170 });
+    check(wrong.length === 0, `${name} on a phone on its side, the keyboard up (170px in view): the caret's line is seen, nothing over it (${wrong.join("; ")})`);
+    await page.fill(selector, "");
+  }
+  // A long doc: its text and its preview scroll inside the editor, which
+  // is never as tall as the doc, so Save stays on the screen: a phone in
+  // Preview, and a tablet (a finger's, two panes).
+  const long = Array.from({ length: 300 }, (_, i) => `Line ${i + 1} of a long doc.\n`).join("\n");
+  const saveAt = (p) => p.evaluate(() => { const r = document.querySelector("#av-doc-save").getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), high: window.innerHeight }; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/w/${ws.slug}/docs/new`);
+  await page.waitForSelector("#av-doc-body-input");
+  await page.fill("#av-doc-body-input", long);
+  await page.locator(".av-doc-tabs button", { hasText: "Preview" }).click();
+  await page.waitForSelector("#av-doc-editor.is-preview");
+  await until("the preview drawn", () => page.evaluate(() => document.querySelector("#av-doc-editor .av-doc-preview").scrollHeight > 2000));
+  const phoneSave = await saveAt(page);
+  check(phoneSave.top > 0 && phoneSave.bottom <= phoneSave.high, `a 300 line doc at 390 in Preview: Save is on the screen (${phoneSave.top} to ${phoneSave.bottom} of ${phoneSave.high})`);
+  const tctx = await browser.newContext({ viewport: { width: 1024, height: 768 }, colorScheme: "dark", hasTouch: true });
+  const tablet = await tctx.newPage();
+  const tabletErrors = [];
+  tablet.on("pageerror", (e) => tabletErrors.push(e.message));
+  await tablet.goto(`${base}/dev/login-as/${encodeURIComponent(`fields-${id}@example.com`)}?to=/`);
+  await tablet.waitForSelector(".av-bar, .av-shell");
+  await tablet.goto(`${base}/w/${ws.slug}/docs/new`);
+  await tablet.waitForSelector("#av-doc-body-input");
+  await tablet.fill("#av-doc-body-input", long);
+  await until("the tablet's preview drawn", () => tablet.evaluate(() => document.querySelector("#av-doc-editor .av-doc-preview").scrollHeight > 2000));
+  const tabletSave = await saveAt(tablet);
+  check(tabletSave.top > 0 && tabletSave.bottom <= tabletSave.high, `a 300 line doc on a tablet (1024 by 768, a finger's): Save is on the screen (${tabletSave.top} to ${tabletSave.bottom} of ${tabletSave.high})`);
+  check(tabletErrors.length === 0, `no page errors on the tablet (${tabletErrors.join(" | ")})`);
+  await tctx.close();
+
+  // The reader is not pulled back: with the caret in a doc's answers and
+  // the keyboard up, a scroll by hand stays where it was put whatever the
+  // viewport and the layout then do; a key brings the line back.
+  await page.goto(`${base}/w/${ws.slug}/docs/new`);
+  await page.waitForSelector("#av-doc-questions");
+  await page.fill("#av-doc-questions", Array.from({ length: 30 }, (_, i) => `Question ${i + 1}?`).join("\n"));
+  await page.focus("#av-doc-questions");
+  const kb = (h) => page.evaluate((h) => { const vv = window.visualViewport; Object.defineProperty(vv, "height", { configurable: true, get: () => h ?? window.innerHeight }); vv.dispatchEvent(new Event("resize")); }, h);
+  const edTop = () => page.evaluate(() => document.querySelector("#av-doc-editor").scrollTop);
+  await kb(330);
+  await until("the answers brought over the keyboard", async () => (await edTop()) > 0);
+  const brought0 = await edTop();
+  await page.mouse.move(195, 200);
+  await page.mouse.wheel(0, -60);
+  await until("the scroll by hand", async () => (await edTop()) < brought0);
+  const put = await edTop();
+  await page.evaluate(() => {
+    const vv = window.visualViewport;
+    vv.dispatchEvent(new Event("resize"));
+    vv.dispatchEvent(new Event("scroll"));
+    const more = document.createElement("div");
+    more.id = "more-below";
+    more.style.height = "40px";
+    document.querySelector("#av-doc-editor").appendChild(more);
+  });
+  await kb(290);
+  // lint-ok: an absence (nothing may scroll the editor back); nothing to poll for
+  await page.waitForTimeout(400);
+  const after = await edTop();
+  check(after === put, `a scroll by hand with the caret in a field stays put when the viewport speaks with the same height, pans, the keyboard grows 40px and the layout changes (${put}, then ${after})`);
+  await page.keyboard.type("x");
+  await until("a key brings the line back", async () => (await edTop()) > put);
+  check(true, "and a key brings the line being typed back over the keyboard");
+  await page.evaluate(() => document.querySelector("#more-below")?.remove());
+  // Leaving the doc with the keyboard up: the rules go off with the field.
+  await page.evaluate(() => history.back());
+  await page.waitForFunction(() => !document.querySelector("#av-doc-questions"));
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-keyboard"));
+  check(true, "leaving a doc with the keyboard up switches the keyboard's rules off, with no word from the viewport");
+  await kb(null);
+
+  // With seven answers written at 320 by 568 the text is still five lines
+  // or more, and it is the text a tap in its middle meets, not the Save row.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${base}/w/${ws.slug}/docs/new`);
+  await page.waitForSelector("#av-doc-questions");
+  await page.fill("#av-doc-questions", Array.from({ length: 7 }, (_, i) => `Question ${i + 1}?`).join("\n"));
+  const small = await page.evaluate(() => {
+    const t = document.querySelector("#av-doc-body-input");
+    t.scrollIntoView({ block: "nearest" });
+    const r = t.getBoundingClientRect();
+    const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { height: Math.round(r.height), met: over === t };
+  });
+  check(small.height >= 128 && small.met, `at 320 by 568 with seven answers written, a doc's text is five lines or more (${small.height}px) and a tap in its middle meets it`);
+  // The sheet's keyboard rules are for a finger with the caret in a text
+  // field only: a shorter visual viewport alone (a pinch zoom at a desk, a
+  // phone's bars) switches nothing on, and the caret leaving switches it off.
+  const desk = await browserFor(browser, 1280, `fields-desk-${id}@example.com`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${base}/w/${ws.slug}/docs/new`);
+  await page.waitForSelector("#av-doc-body-input");
+  const short = (p, h) => p.evaluate((h) => { const vv = window.visualViewport; Object.defineProperty(vv, "height", { configurable: true, get: () => h ?? window.innerHeight }); vv.dispatchEvent(new Event("resize")); }, h);
+  const on = (p) => p.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+  await page.evaluate(() => document.activeElement?.blur());
+  await short(page, 794);
+  check(!(await on(page)), "a phone whose visual viewport is 50px short with no caret anywhere: the keyboard's rules stay off");
+  await page.focus("#av-doc-body-input");
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-keyboard"));
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-keyboard"));
+  check(true, "they come on when a text field takes the caret, and go off when it leaves, with no word from the viewport");
+  await short(page, null);
+  const dws = (await papi(desk, "POST", "/papi/workspaces", { name: `Desk ${id}`, slug: `fields-desk-${id}` })).workspace;
+  await desk.page.goto(`${base}/w/${dws.slug}/docs/new`);
+  await desk.page.waitForSelector("#av-doc-body-input");
+  await desk.page.focus("#av-doc-body-input");
+  await short(desk.page, 500);
+  // lint-ok: an absence (nothing may switch on at a desk); nothing to poll for
+  await desk.page.waitForTimeout(300);
+  check(!(await on(desk.page)), "at a desk with a mouse, a shorter visual viewport (a pinch zoom) with the caret in the text: the keyboard's rules stay off");
+  await short(desk.page, null);
+
+  // The rules themselves (assets/js/workspace/workspace_field.js).
+  const source = fs.readFileSync(path.join(__dirname, "../../assets/js/workspace/workspace_field.js"), "utf8");
+  const { caretShift, brought, keyboardOn, brings, returns, byHand } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  const band = { top: 100, bottom: 330 };
+  check(
+    [caretShift({ top: 120, bottom: 144 }, band), caretShift({ top: 333, bottom: 356 }, band), caretShift({ top: 60, bottom: 84 }, band), caretShift({ top: 100, bottom: 330 }, band), caretShift({ top: 50, bottom: 400 }, band), caretShift({ top: 0, bottom: 10 }, { top: 5, bottom: 5 })].join(" ") === "0 26 -40 0 70 0",
+    "the caret's line: in the band nothing moves; under the keyboard it comes up by what is under; above the band it comes down; taller than the band its end shows; no band, nothing",
+  );
+  check(brought({ top: 0, bottom: 44 }, { top: 10, bottom: 34 }, band).bottom === 44 && brought({ top: 0, bottom: 400 }, { top: 10, bottom: 34 }, band).bottom === 34, "what is brought: the whole box if the band has room for it, else the line being typed");
+  check(
+    [keyboardOn({ coarse: true, short: true, field: true }), keyboardOn({ coarse: false, short: true, field: true }), keyboardOn({ coarse: true, short: true, field: false }), keyboardOn({ coarse: true, short: false, field: true })].join(" ") === "true false false false",
+    "the keyboard's rules: a finger, a shorter viewport and the caret in a text field, all three",
+  );
+
+  check(
+    ["focus", "key", "height", "layout", "same", "pan", "blur"].map((c) => `${+brings(c, false)}${+brings(c, true)}`).join(" ") === "11 11 10 10 00 00 00" && ["focus", "key", "height", "layout", "same", "pan"].map((c) => +returns(c)).join("") === "110000",
+    "when the field is brought: the caret arriving and a key always; a real change of height or of the layout only if the person has not scrolled away; the same height and a pan never; and only their own act ends the being away",
+  );
+  check(
+    [byHand({ top: 100, own: 100, touched: 990, now: 1000 }), byHand({ top: 160, own: 100, touched: 990, now: 1000 }), byHand({ top: 160, own: null, touched: 990, now: 1000 }), byHand({ top: 160, own: 100, touched: -Infinity, now: 1000 }), byHand({ top: 160, own: 100, touched: 0, now: 5000 })].join(" ") === "false true true false false",
+    "a scroll is the person's when it is not the one just made for them and a finger or a wheel moved within the second",
+  );
+
+  // At a desk with a mouse each is drawn as it was.
+  for (const [at, selector, name, size] of boxes) {
+    await desk.page.goto(`${base}/w/${dws.slug}/${at}`);
+    await desk.page.waitForSelector(selector);
+    const drawn = await desk.page.evaluate((s) => getComputedStyle(document.querySelector(s)).fontSize, selector);
+    check(drawn === size, `${name} at a desk is drawn as it was (${drawn} type)`);
+  }
+  const sql = await desk.page.evaluate(() => { const e = document.querySelector("#av-query-sql-input"); return [e.getAttribute("autocapitalize"), e.getAttribute("autocorrect"), e.getAttribute("spellcheck")].join(","); });
+  check(sql === "none,off,false", `a query's SQL is typed as code: nothing capitalised, corrected or spell-checked (${sql})`);
+  check(desk.errors.length === 0, `no page errors at the desk (${desk.errors.join(" | ")})`);
+  await desk.ctx.close();
+  check(owner.errors.length === 0, `no page errors for the text fields (${owner.errors.join(" | ")})`);
+  await owner.ctx.close();
+}
+
 (async () => {
   await serverUp();
   makeScratch();
@@ -2068,6 +2286,7 @@ async function skills(browser) {
     await guards(browser);
     await drops(browser);
     await skills(browser);
+    await fields(browser);
     console.log(`test-docs passed; screenshots in ${shots}`);
   } finally {
     await browser.close();

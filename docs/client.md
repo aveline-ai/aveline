@@ -31,6 +31,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Api.elm`, `Http.elm` | the wire: decoders, encoders, requests, the `{ok, ...}` envelope, the one CSRF retry |
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Archive.elm` | the archive card and an archived thread's head (pure but for its views; "The archive card") |
+| `assets/src/Ui/Field.elm`, `assets/src/Ui/TextArea.elm` | the shared text boxes: one line, and many lines that fill their place or grow to a cap; the kind of words decides the keyboard ("Text fields") |
 | `assets/src/Workspace/Composer.elm` | the composer's rules, pure: how tall the box may grow, what gives way to a keyboard, what Enter says, the draft of each thread ("The composer") |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
 | `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Pins.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus, the reader's pins; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
@@ -696,7 +697,10 @@ open it is always there.
 - **The views menu**: All docs, the pinned views in the order pinned, then
   the others. Right goes from a view to its pin, Left back, Up and Down go
   down the pins, Enter or Space presses it and the menu stays open with
-  the focus on the same view, wherever it is now.
+  the focus on the same view, wherever it is now. On the menu's button
+  Down or Up opens it, and an arrow pressed after it opened and before
+  the focus is in it (a frame; more on a busy machine) moves as it would
+  in the menu (`ButtonKey`): it is not lost.
 - **What is open**: a doc's pin is beside Edit, and in an old version's and
   the history's head; a view's beside its name, over a list or a board. A
   deleted doc and the editor have none.
@@ -1851,6 +1855,126 @@ consistency"). `Workspace.ThreadList` holds the rules and the rows;
   stays for agents and the CLI; the page no longer asks it.
 - At 390 and 320 wide the same, one column: nothing is cut but a long
   question chip, which ends in an ellipsis beside its "+N".
+
+## Text fields (`Ui.Field`, `Ui.TextArea`)
+
+Every box a person types in is one of two shared parts, so that what a
+phone needs is there by construction and not remembered box by box. Each
+is a pure view over one record: the `id`, the `kind` of words, how the
+box is `named`, the `look` (the classes that draw it: a part has no look
+of its own), the `value`, `onInput`, and `attrs` for anything else.
+
+- **`Ui.Field`**: one line.
+- **`Ui.TextArea`**: many lines. `Fills`: it takes the room its place
+  gives it and scrolls inside itself (a doc's text, a query's SQL).
+  `Grows { from }`: it starts at `from` lines and grows with its words
+  (`TextArea.rows`, and `field-sizing` where the browser has it), then
+  scrolls inside itself. Its cap is the look's `max-height`, in the
+  sheet: one place decides it.
+
+**The checklist** each box keeps (the audit's ten points):
+
+1. Type is 16 px or more on a phone, so iOS does not zoom the page when
+   the box takes the caret (`.av-field, .av-area`, the sheet). "On a
+   phone" is under 700 wide, or wherever the pointer is a finger
+   (`pointer: coarse`: a phone on its side, a tablet). A laptop with a
+   touch screen reports a fine pointer and is drawn as a desk.
+2. What a finger meets is 44 px high or more (`.av-field`).
+3. It has a name: a label drawn for its `id` (`ByLabel`), or an
+   `aria-label` (`Aria`). A placeholder is not a name.
+4. The keyboard fits the words (`Kind`, below).
+5. Focus is visible, from the tokens.
+6. A box of many lines grows to a cap and then scrolls inside itself.
+7. Nothing moves when it takes the caret.
+8. With a phone's keyboard up the line being typed is over it.
+   `workspace.js` sets `data-keyboard` on the document while three things
+   hold (`keyboardOn`, `workspace_field.js`): the pointer is a finger,
+   the visual viewport is shorter than the layout one, and the caret is
+   in a text field. Never for a pinch zoom at a desk or a phone's bars
+   moving with no caret; it goes when the caret leaves, with or without
+   a word from the viewport. While it is on, the field is brought into
+   what can be seen of its scroller over the keyboard (`fieldBring`):
+   whole if it fits, else the line being typed (`brought`, `caretShift`;
+   the caret's line is measured in a copy of the box). When it is done
+   is one pure rule (`brings`): when the caret arrives or the keyboard
+   comes up under it, after a key, and, unless the person has scrolled
+   away, when the visible height really changes or the layout does (a
+   `ResizeObserver` on the field, all it is inside up to the frame, and
+   what lies beside it in its scroller, whether or not it overflows
+   yet; and a `MutationObserver` on that scroller, for a line drawn
+   above the field a frame later, which changes no watched size: acted
+   on at once, before the frame is painted). Never on a timer, never for a
+   viewport event with the same height, and never on the viewport's
+   `scroll` (on an iPhone that fires while the page pans under a
+   finger). **The reader is not pulled back**: a scroll of the field's
+   scroller that `fieldBring` did not make, within a second of a finger
+   dragging or a wheel (`byHand`), means the person scrolled away, and
+   from then only their own key or a new focus brings the line back
+   (`returns`): a message arriving, the keyboard growing or the page
+   settling move nothing. In a thread, a form's box with the caret is
+   what is kept in view: the thread is not put on its end under it. The
+   rules go off, and nothing is watched, when the field is taken off the
+   page with the caret in it (a doc left with the keyboard up).
+9. A box at the bottom of the screen keeps clear of the home indicator
+   and sits on the keyboard (`--av-vh`, `--av-vo`), as the composer does.
+10. At a desk with a mouse it is drawn exactly as it was: the phone
+    rules are under 700 wide, under a finger, or under `data-keyboard`,
+    only.
+
+**The kinds** (`Field.hints`):
+
+| kind | for | `autocapitalize` | `spellcheck` | `autocorrect` | `autocomplete` | `inputmode` | `enterkeyhint` |
+|---|---|---|---|---|---|---|---|
+| `Words` | prose | sentences | true | | | | |
+| `Name` | a name, a title | none | false | off | | | |
+| `Search` | a search box | none | false | off | off | search | search |
+| `Email` | an email address | none | false | off | email | email | |
+| `Code` | SQL, code, a slug, a key | none | false | off | off | | |
+| `Url` | a web or database address | none | false | off | off | url | |
+| `Number` | digits | none | false | off | off | numeric | |
+
+A name is not capitalised: names here are often lower case (a thread's,
+a tag's), and a caller that wants capitals says so in `attrs`. What the
+caller passes in `attrs` comes last and wins (a form's "Other" box says
+`enterkeyhint="next"`).
+
+**A doc's editor on a phone** scrolls as one, and its text is never fewer
+than five lines however much is written over it (`flex: 1 0 160px`: the
+basis is those lines, never what is in it, so a long doc's text and
+preview scroll inside and Save stays on the screen, on a phone and on a
+tablet). **With the keyboard up** (`data-keyboard`) its text takes the
+whole of what is left of the screen (it was the 32 px left under the
+title, the tags and the answers); a query's SQL is no taller than what
+is left; and the Why and Save row is not held at the foot (`position:
+static`), so it never lies over the line being typed: Save is a scroll
+away until the keyboard goes. On a phone on its side (170 px left) the
+doc's text then shows two lines (62 px) and the SQL nearly four, really
+seen; before, the held row lay over them.
+
+**How to test.** `fieldOk(page, selector, { visible })`
+(`playwright/lib/browser.js`) puts the caret in the box, takes the
+keyboard's room (the visual viewport made `visible` px high) and answers
+with what is wrong, in words: type under 16 px, a target under 44 px, no
+name, the caret's line not wholly over the keyboard, or something lying
+over that line (a head, a bar). The page must be a finger's
+(`hasTouch`). A smoke asserts it
+answers nothing, at 390 (330 in view) and 320 (250 in view), and that
+the box at 1280 is drawn as it was. The parts' own rules are in
+`assets/tests/TextFieldTest.elm`.
+
+**Where each box stands.** On the parts now: the form's "Other" box, a
+doc's answers, a doc's text, a query's SQL. The composer and the mock
+viewer's note keep the same rules with code of their own
+(`Workspace.Composer`, `Workspace.Review`) and move later, when they
+have settled. The rest (the one-line fields of docs, tags, views,
+queries, connections, the Desk's and the lists' search boxes, a thread's
+rename, an archive's record, sign-in and a new workspace) already meet
+the measurable points and move in later stages, a few at a time, each
+with its desk proved unchanged. First in the next stage: a thread's
+rename box (26 px high, under the 44), and a doc being written, which is
+not kept when the page is left (the composer keeps a draft; a doc does
+not yet). A read-only box that only shows a link
+or a key to copy is not a text field.
 
 ## The composer (`Workspace.Composer`)
 

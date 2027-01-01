@@ -30,7 +30,7 @@
 // that adds a member until invites (PR 7). The guard has already refused
 // any database that is not a fresh lane's. Screenshots go to
 // playwright/screenshots/test-chat (or $SHOTS).
-const { BASE: base, launch, serverUp, stableBox, stableProp } = require("../lib/browser");
+const { BASE: base, launch, serverUp, stableBox, stableProp, fieldOk } = require("../lib/browser");
 const { frameHolds } = require("../lib/frame");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
@@ -1374,6 +1374,22 @@ async function run(browser, ownerWidth, memberWidth) {
   await f.waitFor();
   await f.scrollIntoViewIfNeeded();
   await shoot(owner.page, `${tag}-08-form-open`);
+  // Its "Other" box is a text field as a phone needs it (docs/client.md, "Text fields").
+  if (owner.page.viewportSize().width < 700) {
+    const other = `#av-form-${form.form_id} .av-form-other-input`;
+    const size = owner.page.viewportSize();
+    for (const [width, height, visible] of [[size.width, size.height, 330], [320, 568, 250]]) {
+      await owner.page.setViewportSize({ width, height });
+      const wrong = await fieldOk(owner.page, other, { visible });
+      check(wrong.length === 0, `the form's Other box at ${width}, the keyboard up: 16px type, a 44px target, a name, the caret's line over the keyboard (${wrong.join("; ")})`);
+    }
+    await owner.page.setViewportSize(size);
+    await owner.page.evaluate(() => document.activeElement?.blur());
+    await f.scrollIntoViewIfNeeded();
+  } else {
+    const drawn = await owner.page.evaluate((s) => getComputedStyle(document.querySelector(s)).fontSize, `#av-form-${form.form_id} .av-form-other-input`);
+    check(drawn === "12px", `the form's Other box at a desk is drawn as it was (${drawn} type)`);
+  }
   await f.locator("[role=radio]:visible").first().click();
   await owner.page.locator(`#av-form-send-${form.form_id}`).click();
   await owner.page.waitForFunction(() => /Answered by/.test(document.querySelector("#av-log")?.innerText || ""), null, { timeout: 8000 });

@@ -115,9 +115,11 @@ scrim close =
     Html.div [ class "av-rail-scrim", id "av-rail-scrim", A.attribute "aria-hidden" "true", E.onClick close ] []
 
 
-{-| The rail's title, which is the views menu's button.
+{-| The rail's title, which is the views menu's button. The arrows are its keys as well as the menu's: Down
+or Up opens the menu, and one pressed once it is open, before the focus
+is in it, moves as it would there.
 -}
-viewsButton : { title : String, open : Bool, press : msg } -> Html msg
+viewsButton : { title : String, open : Bool, press : msg, key : Key -> msg } -> Html msg
 viewsButton b =
     Html.button
         [ A.type_ "button"
@@ -128,6 +130,7 @@ viewsButton b =
         , A.attribute "aria-expanded" (bool b.open)
         , A.attribute "aria-label" ("View: " ++ b.title)
         , E.onClick b.press
+        , onArrowKey b.key
         ]
         [ Html.span [ class "av-rail-title-name" ] [ Html.text b.title ], Icon.icon "chevron-down" Icon.S16 ]
 
@@ -250,6 +253,32 @@ plainClick msg =
                 else
                     D.succeed msg
             )
+
+
+{-| The arrows alone, with nothing held: every other key is the button's
+own.
+-}
+onArrowKey : (Key -> msg) -> Html.Attribute msg
+onArrowKey toMsg =
+    E.preventDefaultOn "keydown"
+        (D.map4 (\k meta ctrl alt -> ( k, meta || ctrl || alt ))
+            (D.field "key" D.string)
+            (D.field "metaKey" D.bool)
+            (D.field "ctrlKey" D.bool)
+            (D.field "altKey" D.bool)
+            |> D.andThen
+                (\( k, held ) ->
+                    case ( held, k ) of
+                        ( False, "ArrowDown" ) ->
+                            D.succeed ( toMsg Down, True )
+
+                        ( False, "ArrowUp" ) ->
+                            D.succeed ( toMsg Up, True )
+
+                        _ ->
+                            D.fail "not an arrow"
+                )
+        )
 
 
 {-| The keys an open menu takes for itself.

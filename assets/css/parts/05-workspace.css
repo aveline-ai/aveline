@@ -2559,3 +2559,33 @@ button.av-review-row-go:hover, a.av-review-row-go:hover { background: var(--surf
 .av-skill-file-size { flex: none; color: var(--av-muted); font-variant-numeric: tabular-nums; }
 .av-skill-record .av-doc-meta { margin: 0 0 4px; line-height: 1.6; overflow-wrap: anywhere; }
 .av-skill-sha code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+
+/* ---- Text fields (`Ui.Field`, `Ui.TextArea`; docs/client.md, "Text
+   fields"). Each keeps the look of its own classes; these are the rules
+   every one of them keeps on a phone: under 700 wide, or wherever the
+   pointer is a finger (a phone on its side, a tablet), and nowhere else:
+   a desk with a mouse draws what it drew. 16px type, so iOS does not
+   zoom the page on focus; a one line box is a 44px target. */
+@media (max-width: 699.98px), (pointer: coarse) {
+  .av-field, .av-area { font-size: 16px; }
+  .av-field { min-height: 44px; }
+  /* A doc's editor scrolls as one, and its text is never fewer than five
+     lines however much is written over it (the answers, the tags). Its
+     basis is those five lines, never what is in it: a long doc's text and
+     preview scroll inside, and Save stays on the screen. */
+  .av-doc-editor { overflow-y: auto; overscroll-behavior: contain; }
+  .av-doc-split { flex: 1 0 160px; height: auto; min-height: 0; }
+}
+/* A phone's keyboard is up with the caret in a text field
+   (`data-keyboard`, workspace.js: a finger's device only) under a doc's
+   editor: its text takes the whole of what is left of the screen, never
+   the few lines left under the title, the tags and the answers. */
+:root[data-keyboard] .av-doc-editor { container-type: size; }
+:root[data-keyboard] .av-doc-split { flex: none; height: 100cqh; min-height: 0; }
+/* And the Why and Save row is not held over it (a phone on its side
+   keeps it at the foot otherwise, and with 170px left it would lie on
+   the line being typed): Save is a scroll away while the keyboard is up. */
+:root[data-keyboard] .av-doc-save { position: static; }
+/* A query's SQL the same: no taller than what is left over the keyboard,
+   so the line being typed is never under it. */
+:root[data-keyboard] .av-query-sql-input { min-height: 0; height: clamp(96px, calc(var(--av-vh, 100dvh) - 140px), 240px); }
