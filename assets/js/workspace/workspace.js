@@ -596,7 +596,7 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   // thread's box): forgotten when sent, and at log-out (app.js). The
   // words of messages sent and not yet answered are kept apart
   // (`av-unsent-...`, a list), so typing never touches them.
-  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key));
+  const stashOk = (key) => typeof key === "string" && (/^av-(form|review)-[A-Za-z0-9-]{1,64}-[0-9]+$/.test(key) || /^av-(searches|draft|unsent)-[A-Za-z0-9-]{1,140}-[0-9]+$/.test(key) || /^av-docdraft-[A-Za-z0-9-]{1,140}-(n|d-[a-z0-9][a-z0-9-]{0,59})$/.test(key));
   // The unanswered list is shared by every tab: a tab's write is its own
   // entries (each with its `client_ref`), merged into what the key holds
   // now; only the entries this tab put there (or took into its boxes as
@@ -623,11 +623,24 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     } catch (_) {}
   };
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
-    if (!stashOk(key)) return;
+    // (A doc's draft under a key not let through was not kept: say so.)
+    if (!stashOk(key)) return void (typeof key === "string" && key.startsWith("av-docdraft-") && value && send({ type: "stash_wrote", payload: { key, ok: false } }));
     if (key.startsWith("av-unsent-")) return unsentWrite(key, value);
     try {
       if (!value) localStorage.removeItem(key);
       else if (key.startsWith("av-review-")) { if (String(value).length <= 40000) localStorage.setItem(key, String(value)); }
+      // A doc's draft (`av-docdraft-<workspace>-<person>-n`, or `-d-<doc>`;
+      // `Workspace.DocDraft`): whole or not at all, as a review's; the
+      // other tabs are told only when it goes (the `storage` listener
+      // below), and a tab never writes on hearing that.
+      // The page is told whether it was kept (`stash_wrote`): words the
+      // device refused (storage full or blocked) are the only ones the
+      // page warns about before it is left.
+      else if (key.startsWith("av-docdraft-")) {
+        let ok = false;
+        try { if (String(value).length <= 400000) { localStorage.setItem(key, String(value)); ok = localStorage.getItem(key) === String(value); } } catch (_) {}
+        send({ type: "stash_wrote", payload: { key, ok } });
+      }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });
@@ -640,6 +653,12 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
   window.addEventListener("storage", (e) => {
     let own = false;
     try { own = e.storageArea === localStorage; } catch (_) {}
+    // A doc's draft: only its going is told (saved or discarded in
+    // another tab), never its words.
+    if (own && stashOk(e.key) && e.key.startsWith("av-docdraft-")) {
+      if (e.newValue === null) send({ type: "stash_changed", payload: { key: e.key, value: null } });
+      return;
+    }
     if (!own || !stashOk(e.key) || !(e.key.startsWith("av-review-") || e.key.startsWith("av-draft-") || e.key.startsWith("av-unsent-"))) return;
     // A thread's words too: a box never typed in here empties when they
     // are sent or taken out in the other tab.
@@ -903,6 +922,9 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         return void el.scrollIntoView({ block: "nearest" });
       }
       el.focus({ preventScroll: true });
+      // A doc's draft that cannot be saved as it is (the doc moved on):
+      // Save asked for the line's way on, so the line comes into view.
+      if (id === "av-doc-draft-onto") return void (el.closest("#av-doc-draft-kept") || el).scrollIntoView({ block: "nearest" });
       // The Search Desk's box: the last search is in it, selected, so the
       // next key starts a new one and an arrow keeps it.
       if (id === "av-desk-q" && el.value) el.select();

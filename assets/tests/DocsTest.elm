@@ -361,7 +361,7 @@ editor =
                     , \_ -> Expect.equal True (Maybe.map Docs.unsaved m.docs == Just True)
                     ]
                     ()
-        , test "the words survive leaving the editor and coming back; Close drops them" <|
+        , test "the words survive leaving the editor and coming back; Close leaves, and keeps them" <|
             \_ ->
                 let
                     typed =
@@ -378,7 +378,7 @@ editor =
                 Expect.all
                     [ \_ -> back |> html |> Query.find [ id "av-doc-body-input" ] |> Query.has [ attribute (Html.Attributes.value "Mine.") ]
                     , \_ -> stepOut (DocsMsg Docs.Discard) typed |> Expect.equal (Page.Go "/workspace/docs/deploys")
-                    , \_ -> typed |> step (DocsMsg Docs.Discard) |> .docs |> Maybe.map Docs.unsaved |> Expect.equal (Just False)
+                    , \_ -> typed |> step (DocsMsg Docs.Discard) |> .docs |> Maybe.map Docs.unsaved |> Expect.equal (Just True)
                     ]
                     ()
         , test "a new doc: an empty draft, Save" <|

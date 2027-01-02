@@ -32,6 +32,7 @@ read from it at build or run time.
 | `assets/src/Workspace/Bell.elm` | the bar's bell (a port module) |
 | `assets/src/Workspace/Archive.elm` | the archive card and an archived thread's head (pure but for its views; "The archive card") |
 | `assets/src/Ui/Field.elm`, `assets/src/Ui/TextArea.elm` | the shared text boxes: one line, and many lines that fill their place or grow to a cap; the kind of words decides the keyboard ("Text fields") |
+| `assets/src/Workspace/DocDraft.elm` | a doc's draft kept on the device, pure: its key, what is written and when it is forgotten, who takes it back ("Docs", "A doc's draft") |
 | `assets/src/Workspace/Composer.elm` | the composer's rules, pure: how tall the box may grow, what gives way to a keyboard, what Enter says, the draft of each thread ("The composer") |
 | `assets/src/Workspace/Releases.elm`, `Form.elm`, `Viewer.elm`, `Review.elm`, `Text.elm`, `Markdown.elm`, `Found.elm`, `Time.elm`, `Icon.elm`, `Menu.elm` | releases; an agent's questions; the image viewer; a review of a mock grid (its draft, keys and views); words as text; time words; icons; the role type |
 | `assets/src/Workspace/DocsPane.elm`, `DocsMenus.elm`, `TagFilter.elm`, `QueriesPane.elm`, `Views.elm`, `Pins.elm`, `Board.elm`, `Chart.elm`, `Camera.elm` | Docs (its rail's two menus, the reader's pins; what filters it, and what a board's moves do, as plain functions) and Queries; the camera, not wired |
@@ -697,10 +698,77 @@ open it is always there.
 - **The views menu**: All docs, the pinned views in the order pinned, then
   the others. Right goes from a view to its pin, Left back, Up and Down go
   down the pins, Enter or Space presses it and the menu stays open with
-  the focus on the same view, wherever it is now. On the menu's button
-  Down or Up opens it, and an arrow pressed after it opened and before
-  the focus is in it (a frame; more on a busy machine) moves as it would
-  in the menu (`ButtonKey`): it is not lost.
+  the focus on the same view, wherever it is now. **The menu's button
+  has keys too** (`DocsMenus.onButtonKey`, shared with the threads'
+  views menu): closed, Down or Up opens it; open, every key the menu
+  takes but Space does what it would in the menu, so a key pressed after
+  it opened and before the focus is in it (a frame; more on a busy
+  machine) is not lost. What is drawn decides which: in the instant
+  before the open menu is drawn the arrows are taken and the other keys
+  (Escape, Home, End, a letter) are still the closed button's, which does
+  nothing with them.
+- **A doc's draft** (`Workspace.DocDraft`, pure; `Workspace.DocsPane`):
+  an editor's words (the title, the text, the answers, the why, the
+  tags, the version they began from and when they were last written)
+  are kept on the device as their person types, under a key of the
+  workspace, the person and the doc
+  (`av-docdraft-<workspace>-<person>-d-<doc>`, `-n` for a new doc), and
+  asked back when the editor opens with nothing of this visit's in it:
+  after leaving it, after a reload. The rules:
+  - **The line.** An editor holding a draft from before says so over the
+    title: "Your draft, kept on this device." (with "3 wk ago" once it is
+    more than a day old, `DocDraft.old`) and **Discard draft**.
+  - **Close keeps it.** The editor's X leaves as Back does: a draft with
+    words stays, here and on the device, and its label says so ("Close.
+    Your draft is kept"). Only Discard draft drops one, and it offers
+    **Undo** ("Draft discarded. Undo") for as long as the editor stays
+    open and untouched; Undo puts every word back, on the device too.
+  - **Save** forgets the draft only when the editor holds exactly what
+    was sent (`DocDraft.after`). Words typed while the save was on its
+    way (the boxes are never locked) stay in the editor as a draft begun
+    from the version just saved; a new doc's become that doc's draft.
+  - **The doc moved on** since the draft began, whenever that happens
+    (read back after a reload, or with the editor open while an agent or
+    another person saves): the line says from which version to which,
+    that it cannot be saved as it is (Save then sends nothing: it puts
+    the focus on "Keep my words", which brings the line into view, as
+    does a save the server refused), and gives two ways on: "Read v2" (the doc's
+    page; the draft stays) and "Keep my words on v2", which the line
+    says will make saving replace v2 with the draft: it sets the draft's
+    base, so that save is the person's own choice. The doc is read again
+    when the lobby says it was saved and when a save is refused for it,
+    so the line always names the real latest version; it is the one
+    message (the newer-version notice and the refusal's words give way
+    to it). An editor nothing was typed in simply follows the doc. A doc
+    deleted meanwhile reads "This doc was deleted. Your draft is kept:
+    copy what you need."
+  - **The doc's page says so**: Edit reads "Edit draft" when a draft of
+    that doc is kept, in this visit or on the device (asked as the page
+    opens).
+  - **Discard draft is offered only with the saved doc at hand** (not
+    while it is being read again, nor when that failed): there is always
+    a version to show in the draft's place, and an Undo.
+  - **The guard** (`Context.guard`, the browser's "leave page?"): only
+    for words the device did not keep. Every write is answered
+    (`stash_wrote`): kept, or not (storage full or blocked, a draft too
+    long, nobody known to keep it for). Words it did not keep are
+    guarded and the line says "Your draft is not saved on this device:
+    storage is full or blocked."; words it keeps are never asked about,
+    in the editor, after Close or on a reload.
+  - **Nothing is written before the device has answered** for that doc
+    (`answered`): a key typed in the frame the editor appears cannot
+    overwrite a draft not yet read. When the answer comes both are kept,
+    the draft first (`DocDraft.joined`).
+  - **Tabs**, as the composer: a tab writes only on its own person's
+    act. The one thing heard is a draft going from the device (saved or
+    discarded in another tab; `DocDraft.gone`): an editor showing that
+    draft and not typed in here reads the saved doc again; one typed in
+    writes its own words back, so its line stays true and a reload has
+    them (its save is refused if the doc moved, with the line's ways
+    on). That cannot go round: a write is never heard, only a removal,
+    and what is written back is never nothing.
+  - Forgotten at log-out (`app.js`). A draft over 400,000 characters is
+    not written (the copy before it stays).
 - **What is open**: a doc's pin is beside Edit, and in an old version's and
   the history's head; a view's beside its name, over a list or a board. A
   deleted doc and the editor have none.
@@ -1963,17 +2031,20 @@ the box at 1280 is drawn as it was. The parts' own rules are in
 `assets/tests/TextFieldTest.elm`.
 
 **Where each box stands.** On the parts now: the form's "Other" box, a
-doc's answers, a doc's text, a query's SQL. The composer and the mock
+doc's answers, a doc's text, a query's SQL, a thread's rename box, a
+doc's title and why, a view's name, a tag's name and meaning. The composer and the mock
 viewer's note keep the same rules with code of their own
 (`Workspace.Composer`, `Workspace.Review`) and move later, when they
-have settled. The rest (the one-line fields of docs, tags, views,
-queries, connections, the Desk's and the lists' search boxes, a thread's
-rename, an archive's record, sign-in and a new workspace) already meet
+have settled. The rest (the other one-line fields of docs, tags, views,
+queries and connections, the Desk's and the lists' search boxes, an
+archive's record, sign-in and a new workspace) already meet
 the measurable points and move in later stages, a few at a time, each
-with its desk proved unchanged. First in the next stage: a thread's
-rename box (26 px high, under the 44), and a doc being written, which is
-not kept when the page is left (the composer keeps a draft; a doc does
-not yet). A read-only box that only shows a link
+with its desk proved unchanged. **Stage two** moved a thread's rename
+box (it was 26 px high; under a finger it is the 44 px of the head's two
+lines, laid over the line under it so nothing in the head moves; `Name`
+kind), a doc's title (its look is bigger than 16 px and keeps its own
+size) and its why, a view's name, and a tag's name (`Code` kind: a slug)
+and meaning. A read-only box that only shows a link
 or a key to copy is not a text field.
 
 ## The composer (`Workspace.Composer`)

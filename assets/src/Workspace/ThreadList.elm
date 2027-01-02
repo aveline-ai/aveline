@@ -150,7 +150,7 @@ key pressed at =
 
 {-| The rail's title: the view shown, and the menu's button.
 -}
-title : { view : View, open : Bool, press : msg } -> Html msg
+title : { view : View, open : Bool, press : msg, key : Key -> msg } -> Html msg
 title t =
     let
         shown =
@@ -171,6 +171,7 @@ title t =
             )
         , A.attribute "aria-label" ("View: " ++ shown)
         , E.onClick t.press
+        , Menus.onButtonKey t.open t.key
         ]
         [ Html.span [ class "av-rail-title-name" ] [ Html.text shown ], Icon.icon "chevron-down" Icon.S16 ]
 
