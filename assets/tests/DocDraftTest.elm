@@ -301,6 +301,31 @@ editor =
                         , step (Saved "deploys" (Err (Api.ApiError { code = "deleted", message = "That doc is deleted" }))) >> step (GotDoc ( "deploys", Nothing ) (Ok (doc 4 |> (\d -> { d | deleted = True })))) >> line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "This doc was deleted. Your draft is kept: copy what you need." ]
                         , step (Saved "deploys" (Err Api.NetworkError)) >> .drafts >> Dict.get "deploys" >> Maybe.andThen .error >> Expect.equal (Just "Lost the connection. Try again.")
                         ]
+        , test "Save sends nothing while the doc has moved on, and a refused save is marked until the doc is read again" <|
+            \_ ->
+                editing
+                    |> got 3
+                    |> step (DraftBody "Typed here.")
+                    |> step (DraftWhy "Because")
+                    |> Expect.all
+                        [ got 4 >> step Save >> .drafts >> Dict.get "deploys" >> Maybe.map (\d -> ( d.busy, d.sent )) >> Expect.equal (Just ( False, Nothing ))
+                        , got 4 >> step KeepOnLatest >> step Save >> .drafts >> Dict.get "deploys" >> Maybe.map .busy >> Expect.equal (Just True)
+                        , step Save >> step (Saved "deploys" (Err (Api.ApiError { code = "changed", message = "" }))) >> .drafts >> Dict.get "deploys" >> Maybe.map .refused >> Expect.equal (Just True)
+                        , step Save >> step (Saved "deploys" (Err (Api.ApiError { code = "changed", message = "" }))) >> got 4 >> .drafts >> Dict.get "deploys" >> Maybe.map .refused >> Expect.equal (Just False)
+                        ]
+        , test "an untouched editor on Preview stays on Preview when it follows the doc read again" <|
+            \_ ->
+                editing |> got 3 |> step (DraftPreview True) |> got 4 |> .drafts |> Dict.get "deploys" |> Maybe.map (\d -> ( d.base, d.preview )) |> Expect.equal (Just ( 4, True ))
+        , test "words the device did not keep: Close says so, and the doc's page says Edit, not Edit draft" <|
+            \_ ->
+                editing
+                    |> got 3
+                    |> step (DraftBody "Typed here.")
+                    |> step (Wrote "deploys" False)
+                    |> Expect.all
+                        [ line >> Query.find [ id "av-doc-discard" ] >> Query.has [ attribute (Html.Attributes.attribute "aria-label" "Close. Your draft is not saved on this device") ]
+                        , step Discard >> Docs.show context (DocPage "deploys") >> Tuple.first >> got 3 >> line >> Query.find [ id "av-doc-edit" ] >> Query.hasNot [ text "Edit draft" ]
+                        ]
         , test "only words the device did not keep are guarded, and the line says so" <|
             \_ ->
                 editing
@@ -364,7 +389,7 @@ editor =
                     |> step (DraftBody "Late.")
                     |> step (Saved "" (Ok (doc 1)))
                     |> Expect.all [ words "" >> Expect.equal Nothing, words "deploys" >> Expect.equal (Just ( "T", "Late.", ( "", "" ) )) ]
-        , test "the doc moved on since the draft began: said, and the draft keeps its old base so the save is refused as ever" <|
+        , test "the doc moved on since the draft began: said, and the draft keeps its old base so a save would be refused" <|
             \_ ->
                 editing
                     |> got 5

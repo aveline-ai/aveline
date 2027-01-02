@@ -2404,12 +2404,13 @@ async function drafts(browser) {
   const movedLine = (await line().innerText()).replace(/\s+/g, " ").trim();
   check(/began from v1 and the doc is now at v2/.test(movedLine) && /Read v2/.test(movedLine) && /Keep my words on v2: saving will then replace v2 with your draft/.test(movedLine), `a draft of a doc that has changed since says so, with the way to read it and to keep the words (${movedLine})`);
   await shoot(page, "drafts-02-moved");
-  const refusal = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(`/docs/${made.slug}`));
+  let saves = 0;
+  page.on("request", (r) => r.method() === "POST" && r.url().endsWith(`/docs/${made.slug}`) && (saves += 1));
+  const onKeep = () => page.evaluate(() => document.activeElement?.id === "av-doc-draft-onto");
   await page.click("#av-doc-save");
-  const refused = (await refusal).status();
-  await page.waitForSelector("#av-doc-save:not([disabled])");
+  await until("Save to go to the line's Keep my words", onKeep);
   const after = (await papi(owner, "GET", `${W}/docs/${made.slug}`)).doc;
-  check(refused === 409 && after.body === "Changed elsewhere." && (await read()).includes("My change.") && (await line().locator("#av-doc-draft-onto").count()) === 1 && (await page.locator("#av-doc-save-error").innerText()).trim() === "", `and saving it is refused (${refused}), nothing overwritten, the words still in the editor, the line the one message`);
+  check(saves === 0 && after.body === "Changed elsewhere." && (await read()).includes("My change.") && (await page.locator("#av-doc-save-error").innerText()).trim() === "", `Save on a doc that moved sends nothing (${saves}): it goes to the line's Keep my words, nothing overwritten, the words still in the editor`);
   await page.click("#av-doc-draft-read");
   await page.waitForSelector("#av-doc-body-input", { state: "detached" });
   await until("the new version read", async () => (await page.locator(".av-doc .av-md").first().innerText()).includes("Changed elsewhere."));
@@ -2426,7 +2427,7 @@ async function drafts(browser) {
 
   // The doc moves on WHILE the editor is open (an agent or another person
   // saves as its person types): the line says so with the real latest
-  // version, twice over; Save is refused; Keep my words, Save, and the new
+  // version, twice over; Save sends nothing and shows the line; Keep my words, Save, and the new
   // version holds exactly the person's words.
   const elsewhere = await browserFor(browser, 390, otherMail);
   await opened(edit);
@@ -2436,9 +2437,23 @@ async function drafts(browser) {
   await papi(elsewhere, "POST", `${W}/docs/${made.slug}`, { base: 3, why: "Another person", body: "Another person's words." });
   await until("the line to say the doc moved on", async () => /began from v3 and the doc is now at v4/.test(await line().innerText().catch(() => "")));
   check((await page.locator("#av-doc-newer").count()) === 0 && (await line().locator("#av-doc-draft-onto").innerText()) === "Keep my words on v4", "the doc saved by another person while the editor is open: one line says so, with Keep my words on v4");
-  const refusal2 = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(`/docs/${made.slug}`));
-  await page.click("#av-doc-save");
-  check((await refusal2).status() === 409, "Save is refused");
+  // As on a phone: the keyboard up, the caret in the text, the line
+  // above what is seen. A tap on Save sends nothing and brings the line,
+  // with its Keep my words, into the band over the keyboard.
+  const kb = (h) => page.evaluate((h) => { const vv = window.visualViewport; Object.defineProperty(vv, "height", { configurable: true, get: () => h ?? window.innerHeight }); vv.dispatchEvent(new Event("resize")); }, h);
+  await page.fill("#av-doc-body-input", "Typed with the editor open." + "\nA line.".repeat(40));
+  await page.focus("#av-doc-body-input");
+  await kb(330);
+  await page.keyboard.press("End");
+  const band = () => page.evaluate(() => { const r = document.querySelector("#av-doc-draft-onto").getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), seen: r.top >= 0 && r.bottom <= window.visualViewport.height }; });
+  const hidden = await band();
+  saves = 0;
+  await page.locator("#av-doc-save").dispatchEvent("click");
+  await until("the line in the band over the keyboard", async () => (await onKeep()) && (await band()).seen);
+  check(saves === 0, `keyboard up and the doc moved: a tap on Save sends nothing and brings the line into view (its Keep at ${hidden.top} before, ${(await band()).top} to ${(await band()).bottom} of 330 after)`);
+  await shoot(page, "drafts-06b-save-brings-the-line");
+  await kb(null);
+  await page.fill("#av-doc-body-input", "Typed with the editor open.");
   await papi(elsewhere, "POST", `${W}/docs/${made.slug}`, { base: 4, why: "Again", body: "Another person's words, again." });
   await until("the line to name the newer latest", async () => /now at v5/.test(await line().innerText()));
   check((await line().locator("#av-doc-draft-onto").innerText()) === "Keep my words on v5" && (await read()).includes("Typed with the editor open."), "moved on twice: the line names the real latest, v5, the words still there");
@@ -2499,6 +2514,7 @@ async function drafts(browser) {
     // The line is drawn a moment before the page is told to guard.
     await until("the guard for the words the device refused", asks);
     check(await asks(), `words the device refused: the line says so, and leaving asks (${(await line().innerText()).trim()})`);
+    check((await page.locator("#av-doc-discard").getAttribute("aria-label")) === "Close. Your draft is not saved on this device", "and Close says the draft is not saved on this device");
     await shoot(page, "drafts-08-not-kept");
     await opened(edit);
     await page.waitForSelector("#av-doc-draft-discard");

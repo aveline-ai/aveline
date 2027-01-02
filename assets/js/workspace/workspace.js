@@ -623,7 +623,8 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
     } catch (_) {}
   };
   app.ports.workspaceStash?.subscribe(({ key, value }) => {
-    if (!stashOk(key)) return;
+    // (A doc's draft under a key not let through was not kept: say so.)
+    if (!stashOk(key)) return void (typeof key === "string" && key.startsWith("av-docdraft-") && value && send({ type: "stash_wrote", payload: { key, ok: false } }));
     if (key.startsWith("av-unsent-")) return unsentWrite(key, value);
     try {
       if (!value) localStorage.removeItem(key);
@@ -921,6 +922,9 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
         return void el.scrollIntoView({ block: "nearest" });
       }
       el.focus({ preventScroll: true });
+      // A doc's draft that cannot be saved as it is (the doc moved on):
+      // Save asked for the line's way on, so the line comes into view.
+      if (id === "av-doc-draft-onto") return void (el.closest("#av-doc-draft-kept") || el).scrollIntoView({ block: "nearest" });
       // The Search Desk's box: the last search is in it, selected, so the
       // next key starts a new one and an arrow keeps it.
       if (id === "av-desk-q" && el.value) el.select();

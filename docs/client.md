@@ -730,8 +730,9 @@ open it is always there.
   - **The doc moved on** since the draft began, whenever that happens
     (read back after a reload, or with the editor open while an agent or
     another person saves): the line says from which version to which,
-    that it cannot be saved as it is (the save is refused as any save
-    from an old version is), and gives two ways on: "Read v2" (the doc's
+    that it cannot be saved as it is (Save then sends nothing: it puts
+    the focus on "Keep my words", which brings the line into view, as
+    does a save the server refused), and gives two ways on: "Read v2" (the doc's
     page; the draft stays) and "Keep my words on v2", which the line
     says will make saving replace v2 with the draft: it sets the draft's
     base, so that save is the person's own choice. The doc is read again

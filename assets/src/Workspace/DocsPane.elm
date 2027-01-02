@@ -259,6 +259,7 @@ type alias Draft =
     -- blocked, or nobody known to keep them for): the page's guard is
     -- for these alone, and the line says so.
     , unkept : Bool
+    , refused : Bool
     }
 
 
@@ -646,7 +647,7 @@ showDocs ctx at model0 =
 
 blank : Maybe String -> Int -> String -> String -> List String -> Draft
 blank slug base t body tags =
-    { slug = slug, base = base, title = t, body = body, tags = tags, questions = "", why = "", preview = False, busy = False, error = Nothing, changed = False, restored = False, keptAt = 0, touched = False, discarded = Nothing, sent = Nothing, unkept = False }
+    { slug = slug, base = base, title = t, body = body, tags = tags, questions = "", why = "", preview = False, busy = False, error = Nothing, changed = False, restored = False, keptAt = 0, touched = False, discarded = Nothing, sent = Nothing, unkept = False, refused = False }
 
 
 {-| The device is asked for a doc's draft when its editor opens with no
@@ -1224,10 +1225,12 @@ update ctx msg model =
                                             -- was typed in: it is the doc as
                                             -- it is now (read again after a
                                             -- save elsewhere, it follows).
-                                            Dict.insert slug (blank (Just slug) d.version d.title d.body d.tags |> (\b -> { b | questions = String.join "\n" d.questions })) model.drafts
+                                            Dict.insert slug (blank (Just slug) d.version d.title d.body d.tags |> (\b -> { b | questions = String.join "\n" d.questions, preview = Dict.get slug model.drafts |> Maybe.map .preview |> Maybe.withDefault False })) model.drafts
 
                                         else
-                                            model.drafts
+                                            -- (A refused save's re-read: the
+                                            -- line is brought into view below.)
+                                            Dict.update slug (Maybe.map (\had -> { had | refused = False })) model.drafts
 
                                     _ ->
                                         model.drafts
@@ -1254,7 +1257,16 @@ update ctx msg model =
                              }
                                 |> pinSaid d.slug d.pinned
                             )
-                            |> (\( m, c ) -> ( m, c, Nothing ))
+                            |> (\( m, c ) ->
+                                    ( m
+                                    , if Dict.get d.slug model.drafts |> Maybe.map .refused |> Maybe.withDefault False then
+                                        Cmd.batch [ c, ctx.focus "av-doc-draft-onto" ]
+
+                                      else
+                                        c
+                                    , Nothing
+                                    )
+                               )
 
                     Err e ->
                         ( { model
@@ -1504,6 +1516,12 @@ update ctx msg model =
                     if d.busy then
                         ( model, Cmd.none, Nothing )
 
+                    else if movedOf model d /= Nothing then
+                        -- The doc moved on: the save would be refused, so
+                        -- none is sent. The line that says so, and its
+                        -- Keep my words, is brought into view and said.
+                        ( model, ctx.focus "av-doc-draft-onto", Nothing )
+
                     else if String.trim d.why == "" then
                         ( { model | drafts = Dict.insert key { d | error = Just "Say why, in a line: it is kept in the doc's history." } model.drafts }
                         , ctx.focus "av-doc-why"
@@ -1621,6 +1639,7 @@ update ctx msg model =
                                         { d
                                             | busy = False
                                             , sent = Nothing
+                                            , refused = conflict
                                             , error =
                                                 if conflict then
                                                     Nothing
@@ -3593,7 +3612,7 @@ docView ctx model slug version =
                             , Html.a [ class "av-btn-primary", id "av-doc-edit", A.href (path (DocEdit slug)) ]
                                 [ Html.text
                                     -- A draft of it is kept (in this visit, or on the device).
-                                    (if Dict.member slug model.keptBack || (Dict.get slug model.drafts |> Maybe.map worded_ |> Maybe.withDefault False) then
+                                    (if Dict.get slug model.drafts |> Maybe.map (\had -> worded_ had && not had.unkept) |> Maybe.withDefault (Dict.member slug model.keptBack) then
                                         "Edit draft"
 
                                      else
@@ -3841,11 +3860,14 @@ editorView ctx model key =
                             ""
 
                 closeLabel =
-                    if d.changed || String.trim d.why /= "" then
-                        "Close. Your draft is kept"
+                    if not (worded_ d) then
+                        "Close"
+
+                    else if d.unkept then
+                        "Close. Your draft is not saved on this device"
 
                     else
-                        "Close"
+                        "Close. Your draft is kept"
 
                 saveLabel =
                     if isNew then
