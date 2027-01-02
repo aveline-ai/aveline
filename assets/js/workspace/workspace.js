@@ -632,7 +632,14 @@ export const installWorkspace = (app, csrfToken, opts = {}) => {
       // `Workspace.DocDraft`): whole or not at all, as a review's; the
       // other tabs are told only when it goes (the `storage` listener
       // below), and a tab never writes on hearing that.
-      else if (key.startsWith("av-docdraft-")) { if (String(value).length <= 400000) localStorage.setItem(key, String(value)); }
+      // The page is told whether it was kept (`stash_wrote`): words the
+      // device refused (storage full or blocked) are the only ones the
+      // page warns about before it is left.
+      else if (key.startsWith("av-docdraft-")) {
+        let ok = false;
+        try { if (String(value).length <= 400000) { localStorage.setItem(key, String(value)); ok = localStorage.getItem(key) === String(value); } } catch (_) {}
+        send({ type: "stash_wrote", payload: { key, ok } });
+      }
       else localStorage.setItem(key, String(value).slice(0, 20000));
     } catch (_) {}
     if (!value && key.startsWith("av-review-")) send({ type: "stash", payload: { key, value: null, fresh: freshId() } });

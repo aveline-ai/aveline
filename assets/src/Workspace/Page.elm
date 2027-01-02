@@ -5080,6 +5080,20 @@ incoming value model =
 
         -- A form half-answered, or a grid's review half-written, in this
         -- browser before, asked back.
+        -- The device's word on a doc's draft written: kept, or not.
+        Ok ( "stash_wrote", payload ) ->
+            case D.decodeValue (D.map2 Tuple.pair (D.field "key" D.string) (D.field "ok" D.bool)) payload of
+                Ok ( key, ok ) ->
+                    case DocDraft.docOf model.config key of
+                        Just doc ->
+                            update (DocsMsg (Docs.Wrote doc ok)) model
+
+                        Nothing ->
+                            ( model, Cmd.none, NoOut )
+
+                Err _ ->
+                    ( model, Cmd.none, NoOut )
+
         Ok ( "stash", payload ) ->
             case
                 D.decodeValue

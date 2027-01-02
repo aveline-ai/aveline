@@ -16,6 +16,7 @@ import Test.Html.Selector exposing (attribute, id, text)
 import Workspace.Config as Config exposing (Config)
 import Workspace.DocDraft as DocDraft
 import Workspace.DocsPane as Docs exposing (Msg(..))
+import Workspace.Http as Api
 import Workspace.Route exposing (DocsAt(..))
 
 
@@ -117,10 +118,26 @@ rules =
             \_ ->
                 [ DocDraft.old { now = 1794000000000 + 23 * 3600000, at = 1794000000000 }, DocDraft.old { now = 1794000000000 + 25 * 3600000, at = 1794000000000 }, DocDraft.old { now = 1794000000000, at = 0 } ]
                     |> Expect.equal [ False, True, False ]
-        , test "the device's copy gone in another tab: only an editor showing it and not typed in here reads the saved doc again" <|
+        , test "the device's copy gone in another tab: an editor showing it untouched reads the saved doc again; one typed in writes its words back; else nothing" <|
             \_ ->
-                [ DocDraft.rereads { restored = True, touched = False }, DocDraft.rereads { restored = True, touched = True }, DocDraft.rereads { restored = False, touched = False } ]
-                    |> Expect.equal [ True, False, False ]
+                [ DocDraft.gone { restored = True, touched = False, worded = True }
+                , DocDraft.gone { restored = True, touched = True, worded = True }
+                , DocDraft.gone { restored = False, touched = True, worded = True }
+                , DocDraft.gone { restored = False, touched = False, worded = False }
+                , DocDraft.gone { restored = False, touched = True, worded = False }
+                ]
+                    |> Expect.equal [ DocDraft.Reread, DocDraft.WriteBack, DocDraft.WriteBack, DocDraft.Leave, DocDraft.Leave ]
+        , fuzz (Fuzz.map2 Tuple.pair Fuzz.bool Fuzz.string) "a write back is never a removal, the one thing another tab hears: it cannot go round" <|
+            \( changed, why ) ->
+                let
+                    worded =
+                        changed || String.trim why /= ""
+                in
+                if DocDraft.gone { restored = True, touched = True, worded = worded } == DocDraft.WriteBack then
+                    DocDraft.value { changed = changed } { kept | why = why } |> Expect.notEqual ""
+
+                else
+                    Expect.pass
         , test "the doc moved on since the draft began: said with both versions; a new doc's, or one at its base, not" <|
             \_ ->
                 [ DocDraft.moved { base = 3, saved = Just 5 }, DocDraft.moved { base = 3, saved = Just 3 }, DocDraft.moved { base = 0, saved = Just 1 }, DocDraft.moved { base = 3, saved = Nothing } ]
@@ -233,20 +250,87 @@ editor =
                         , step (DraftBody "New words.") >> line >> Query.hasNot [ id "av-doc-draft-kept" ]
                         , step (DraftBody "New words.") >> step UndoDiscard >> words "deploys" >> Expect.equal (Just ( "Deploys, saved", "New words.", ( "Saved?", "" ) ))
                         ]
-        , test "Discard draft while the doc is still being read again: the editor that comes offers the Undo all the same" <|
+        , test "Discard draft is not offered while the saved doc is not at hand, and does nothing: no words are lost" <|
             \_ ->
                 editing
                     |> got 3
                     |> back kept
                     |> Docs.show context (DocEdit "deploys")
                     |> Tuple.first
-                    |> step DiscardDraft
+                    |> Expect.all
+                        [ line >> Query.find [ id "av-doc-draft-kept" ] >> Query.hasNot [ text "Discard draft" ]
+                        , step DiscardDraft >> words "deploys" >> Expect.equal theirs
+                        , got 3 >> line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "Discard draft" ]
+                        ]
+        , test "the doc moves on while the editor is open and typed in: the line says so, with the latest version, and Keep my words" <|
+            \_ ->
+                editing
+                    |> got 3
+                    |> step (DraftBody "Typed here.")
+                    |> got 4
+                    |> Expect.all
+                        [ words "deploys" >> Expect.equal (Just ( "Deploys, saved", "Typed here.", ( "Saved?", "" ) ))
+                        , line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "It began from v3 and the doc is now at v4", text "Keep my words on v4" ]
+                        , got 5 >> line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "It began from v3 and the doc is now at v5", text "Keep my words on v5" ]
+                        , got 5 >> step KeepOnLatest >> .drafts >> Dict.get "deploys" >> Maybe.map .base >> Expect.equal (Just 5)
+                        , line >> Query.hasNot [ id "av-doc-newer" ]
+                        ]
+        , test "told of a newer version and then reading it: the notice has nothing more to say, after Keep my words too" <|
+            \_ ->
+                editing
+                    |> got 3
+                    |> step (DraftBody "Typed here.")
+                    |> Docs.docChanged { slug = "deploys", version = 4 }
+                    |> Expect.all
+                        [ line >> Query.has [ id "av-doc-newer" ]
+                        , got 4 >> line >> Query.hasNot [ id "av-doc-newer" ]
+                        , got 4 >> step KeepOnLatest >> line >> Query.hasNot [ id "av-doc-newer" ]
+                        ]
+        , test "an editor nothing was typed in follows the doc read again" <|
+            \_ ->
+                editing |> got 3 |> got 4 |> .drafts |> Dict.get "deploys" |> Maybe.map (\d -> ( d.base, d.changed )) |> Expect.equal (Just ( 4, False ))
+        , test "a save refused because the doc moved on, or was deleted, leaves the saying to the line" <|
+            \_ ->
+                editing
+                    |> got 3
+                    |> step (DraftBody "Typed here.")
+                    |> step (DraftWhy "Because")
+                    |> step Save
+                    |> Expect.all
+                        [ step (Saved "deploys" (Err (Api.ApiError { code = "changed", message = "This doc changed since version 3" }))) >> .drafts >> Dict.get "deploys" >> Maybe.map (\d -> ( d.error, d.busy )) >> Expect.equal (Just ( Nothing, False ))
+                        , step (Saved "deploys" (Err (Api.ApiError { code = "deleted", message = "That doc is deleted" }))) >> step (GotDoc ( "deploys", Nothing ) (Ok (doc 4 |> (\d -> { d | deleted = True })))) >> line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "This doc was deleted. Your draft is kept: copy what you need." ]
+                        , step (Saved "deploys" (Err Api.NetworkError)) >> .drafts >> Dict.get "deploys" >> Maybe.andThen .error >> Expect.equal (Just "Lost the connection. Try again.")
+                        ]
+        , test "only words the device did not keep are guarded, and the line says so" <|
+            \_ ->
+                editing
                     |> got 3
                     |> Expect.all
-                        [ words "deploys" >> Expect.equal saved
-                        , line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "Draft discarded.", text "Undo" ]
-                        , step UndoDiscard >> words "deploys" >> Expect.equal theirs
+                        [ back kept >> Docs.unsaved >> Expect.equal False
+                        , step (DraftBody "Typed here.") >> Docs.unsaved >> Expect.equal False
+                        , step (DraftBody "Typed here.") >> step Discard >> Docs.unsaved >> Expect.equal False
+                        , step (DraftBody "Typed here.") >> step (Wrote "deploys" False) >> Docs.unsaved >> Expect.equal True
+                        , step (DraftBody "Typed here.") >> step (Wrote "deploys" False) >> line >> Query.find [ id "av-doc-draft-kept" ] >> Query.has [ text "Your draft is not saved on this device: storage is full or blocked." ]
+                        , step (DraftBody "Typed here.") >> step (Wrote "deploys" False) >> step (Wrote "deploys" True) >> Docs.unsaved >> Expect.equal False
+                        , step (Wrote "deploys" False) >> Docs.unsaved >> Expect.equal False
                         ]
+        , test "a doc's page says Edit draft when a draft of it is kept, on the device or in this visit" <|
+            \_ ->
+                let
+                    reading =
+                        Docs.init context (DocPage "deploys") |> Tuple.first |> got 3
+
+                    edit =
+                        line >> Query.find [ id "av-doc-edit" ]
+                in
+                Expect.all
+                    [ \_ -> reading |> edit |> Query.has [ text "Edit" ]
+                    , \_ -> reading |> edit |> Query.hasNot [ text "Edit draft" ]
+                    , \_ -> reading |> back kept |> edit |> Query.has [ text "Edit draft" ]
+                    , \_ -> reading |> back kept |> step (KeptGone "deploys") |> edit |> Query.hasNot [ text "Edit draft" ]
+                    , \_ -> editing |> got 3 |> step (DraftBody "Typed here.") |> step Discard |> Docs.show context (DocPage "deploys") |> Tuple.first |> got 3 |> edit |> Query.has [ text "Edit draft" ]
+                    ]
+                    ()
         , test "words typed while a save is on its way stay in the editor, a draft begun from the version saved" <|
             \_ ->
                 editing

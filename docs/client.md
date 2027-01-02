@@ -727,24 +727,45 @@ open it is always there.
     was sent (`DocDraft.after`). Words typed while the save was on its
     way (the boxes are never locked) stay in the editor as a draft begun
     from the version just saved; a new doc's become that doc's draft.
-  - **The doc moved on** since the draft began: the line says from which
-    version to which, that it cannot be saved as it is (the save is
-    refused as any save from an old version is), and gives two ways on:
-    "Read v2" (the doc's page; the draft stays) and "Keep my words on
-    v2", which the line says will make saving replace v2 with the draft:
-    it sets the draft's base, so that save is the person's own choice.
-    A doc deleted meanwhile reads "This doc was deleted. Your draft is
-    kept: copy what you need."
+  - **The doc moved on** since the draft began, whenever that happens
+    (read back after a reload, or with the editor open while an agent or
+    another person saves): the line says from which version to which,
+    that it cannot be saved as it is (the save is refused as any save
+    from an old version is), and gives two ways on: "Read v2" (the doc's
+    page; the draft stays) and "Keep my words on v2", which the line
+    says will make saving replace v2 with the draft: it sets the draft's
+    base, so that save is the person's own choice. The doc is read again
+    when the lobby says it was saved and when a save is refused for it,
+    so the line always names the real latest version; it is the one
+    message (the newer-version notice and the refusal's words give way
+    to it). An editor nothing was typed in simply follows the doc. A doc
+    deleted meanwhile reads "This doc was deleted. Your draft is kept:
+    copy what you need."
+  - **The doc's page says so**: Edit reads "Edit draft" when a draft of
+    that doc is kept, in this visit or on the device (asked as the page
+    opens).
+  - **Discard draft is offered only with the saved doc at hand** (not
+    while it is being read again, nor when that failed): there is always
+    a version to show in the draft's place, and an Undo.
+  - **The guard** (`Context.guard`, the browser's "leave page?"): only
+    for words the device did not keep. Every write is answered
+    (`stash_wrote`): kept, or not (storage full or blocked, a draft too
+    long, nobody known to keep it for). Words it did not keep are
+    guarded and the line says "Your draft is not saved on this device:
+    storage is full or blocked."; words it keeps are never asked about,
+    in the editor, after Close or on a reload.
   - **Nothing is written before the device has answered** for that doc
     (`answered`): a key typed in the frame the editor appears cannot
     overwrite a draft not yet read. When the answer comes both are kept,
     the draft first (`DocDraft.joined`).
   - **Tabs**, as the composer: a tab writes only on its own person's
-    act, never on hearing. The one thing heard is a draft going from
-    the device (saved or discarded in another tab): an editor showing
-    that draft and not typed in here reads the saved doc again
-    (`DocDraft.rereads`); one typed in is left, its save refused if the
-    doc moved, with the line's ways on.
+    act. The one thing heard is a draft going from the device (saved or
+    discarded in another tab; `DocDraft.gone`): an editor showing that
+    draft and not typed in here reads the saved doc again; one typed in
+    writes its own words back, so its line stays true and a reload has
+    them (its save is refused if the doc moved, with the line's ways
+    on). That cannot go round: a write is never heard, only a removal,
+    and what is written back is never nothing.
   - Forgotten at log-out (`app.js`). A draft over 400,000 characters is
     not written (the copy before it stays).
 - **What is open**: a doc's pin is beside Edit, and in an old version's and

@@ -254,6 +254,11 @@ type alias Draft =
 
     -- The words a save on its way was sent with.
     , sent : Maybe DocDraft.Kept
+
+    -- The device did not keep the last words written (storage full or
+    -- blocked, or nobody known to keep them for): the page's guard is
+    -- for these alone, and the line says so.
+    , unkept : Bool
     }
 
 
@@ -312,10 +317,6 @@ type alias Model =
     -- written for a doc before that, so a key typed in the frame before
     -- the answer never overwrites a draft not yet read.
     , answered : Set String
-
-    -- A draft discarded while its doc was still being read again: the
-    -- editor that comes with the answer offers its Undo.
-    , discardedBack : Maybe ( String, DocDraft.Kept )
     , deleting : Maybe Prompt
     , acting : Bool
     , actError : Maybe String
@@ -365,6 +366,7 @@ type Msg
     | Discard
     | Kept String (Maybe String)
     | KeptGone String
+    | Wrote String Bool
     | DiscardDraft
     | UndoDiscard
     | KeepOnLatest
@@ -430,7 +432,6 @@ init ctx at =
             , drafts = Dict.empty
             , keptBack = Dict.empty
             , answered = Set.empty
-            , discardedBack = Nothing
             , deleting = Nothing
             , acting = False
             , actError = Nothing
@@ -594,7 +595,7 @@ showDocs ctx at model0 =
     let
         model =
             -- (Another address: a draft discarded is past its Undo.)
-            { model0 | at = at, deleting = Nothing, actError = Nothing, discardedBack = Nothing, drafts = Dict.map (\_ d -> { d | discarded = Nothing }) model0.drafts }
+            { model0 | at = at, deleting = Nothing, actError = Nothing, drafts = Dict.map (\_ d -> { d | discarded = Nothing }) model0.drafts }
 
         doc key =
             if model.docKey == Just key then
@@ -618,7 +619,8 @@ showDocs ctx at model0 =
             )
 
         DocPage slug ->
-            doc ( slug, Nothing )
+            -- (The device is asked too: Edit says when a draft is kept.)
+            doc ( slug, Nothing ) |> (\( m, c ) -> ( { m | answered = asking slug m }, Cmd.batch [ c, askKept ctx m slug ] ))
 
         DocVersion slug n ->
             doc ( slug, Just n )
@@ -644,7 +646,7 @@ showDocs ctx at model0 =
 
 blank : Maybe String -> Int -> String -> String -> List String -> Draft
 blank slug base t body tags =
-    { slug = slug, base = base, title = t, body = body, tags = tags, questions = "", why = "", preview = False, busy = False, error = Nothing, changed = False, restored = False, keptAt = 0, touched = False, discarded = Nothing, sent = Nothing }
+    { slug = slug, base = base, title = t, body = body, tags = tags, questions = "", why = "", preview = False, busy = False, error = Nothing, changed = False, restored = False, keptAt = 0, touched = False, discarded = Nothing, sent = Nothing, unkept = False }
 
 
 {-| The device is asked for a doc's draft when its editor opens with no
@@ -735,18 +737,11 @@ settleKept ctx doc model =
     case ( Dict.get doc model.keptBack, Dict.get doc model.drafts ) of
         ( Just k, Just d ) ->
             let
-                guardCmd =
-                    if unsaved model then
-                        Cmd.none
-
-                    else
-                        ctx.guard True
-
                 rest =
                     { model | keptBack = Dict.remove doc model.keptBack }
             in
             if DocDraft.takes { changed = d.changed, why = d.why } then
-                ( { rest | drafts = Dict.insert doc (worded k d) model.drafts }, guardCmd )
+                ( { rest | drafts = Dict.insert doc (worded k d) model.drafts }, Cmd.none )
 
             else
                 let
@@ -754,7 +749,7 @@ settleKept ctx doc model =
                         worded (DocDraft.joined { blank = savedDraft model doc |> Maybe.map keptOf |> Maybe.withDefault (keptOf (blank Nothing 0 "" "" [])), typed = keptOf d, kept = k }) d
                             |> (\j -> { j | touched = True })
                 in
-                ( { rest | drafts = Dict.insert doc both model.drafts }, Cmd.batch [ guardCmd, keep ctx rest doc both ] )
+                ( { rest | drafts = Dict.insert doc both model.drafts }, keep ctx rest doc both )
 
         _ ->
             ( model, Cmd.none )
@@ -773,12 +768,32 @@ draftKey at =
             Nothing
 
 
-{-| Whether any draft has words not saved, or a move on a board no answer
-yet (the page's guard).
+{-| Whether a draft holds words of its person's.
+-}
+worded_ : Draft -> Bool
+worded_ d =
+    d.changed || String.trim d.why /= ""
+
+
+{-| Whether the guard's state changed: the page is told only then.
+-}
+guardFor : Context -> Model -> Model -> Cmd Msg
+guardFor ctx before after =
+    if unsaved before == unsaved after then
+        Cmd.none
+
+    else
+        ctx.guard (unsaved after)
+
+
+{-| Whether any draft has words the device did not keep (it keeps a
+draft's words as they are typed, so leaving loses nothing: the browser is
+asked to warn only when it could not), or a move on a board no answer yet
+(the page's guard).
 -}
 unsaved : Model -> Bool
 unsaved model =
-    V.moving model.views || (Dict.values model.drafts |> List.any .changed)
+    V.moving model.views || (Dict.values model.drafts |> List.any (\d -> d.unkept && worded_ d))
 
 
 {-| The editor is open (a doc's or a new one's): it takes the page's
@@ -1096,25 +1111,20 @@ update ctx msg model =
 
                                 drafts =
                                     Dict.insert key next model.drafts
-
-                                guardCmd =
-                                    if next.changed && not (unsaved model) then
-                                        ctx.guard True
-
-                                    else
-                                        Cmd.none
                             in
                             if keptOf next /= keptOf d then
                                 -- The person's own input: the device keeps
-                                -- it, and a draft just discarded is past
-                                -- its Undo.
-                                ( { model | drafts = Dict.insert key { next | touched = True, discarded = Nothing } model.drafts }
-                                , Cmd.batch [ guardCmd, keep ctx model key next ]
-                                , Nothing
-                                )
+                                -- it (with nobody known to keep it for, it
+                                -- cannot), and a draft just discarded is
+                                -- past its Undo.
+                                let
+                                    after =
+                                        { model | drafts = Dict.insert key { next | touched = True, discarded = Nothing, unkept = d.unkept || DocDraft.key ctx.config key == Nothing } model.drafts }
+                                in
+                                ( after, Cmd.batch [ guardFor ctx model after, keep ctx model key next ], Nothing )
 
                             else
-                                ( { model | drafts = drafts }, guardCmd, Nothing )
+                                ( { model | drafts = drafts }, Cmd.none, Nothing )
 
                         Nothing ->
                             ( model, Cmd.none, Nothing )
@@ -1209,27 +1219,12 @@ update ctx msg model =
                             drafts =
                                 case model.at of
                                     DocEdit slug ->
-                                        if slug == d.slug && not (Dict.member slug model.drafts) then
-                                            Dict.insert slug
-                                                (blank (Just slug) d.version d.title d.body d.tags
-                                                    |> (\b ->
-                                                            { b
-                                                                | questions = String.join "\n" d.questions
-                                                                , discarded =
-                                                                    case model.discardedBack of
-                                                                        Just ( doc, k ) ->
-                                                                            if doc == slug then
-                                                                                Just k
-
-                                                                            else
-                                                                                Nothing
-
-                                                                        Nothing ->
-                                                                            Nothing
-                                                            }
-                                                       )
-                                                )
-                                                model.drafts
+                                        if slug == d.slug && not (Dict.get slug model.drafts |> Maybe.map (\had -> worded_ had || had.discarded /= Nothing || had.busy) |> Maybe.withDefault False) then
+                                            -- No editor yet, or one nothing
+                                            -- was typed in: it is the doc as
+                                            -- it is now (read again after a
+                                            -- save elsewhere, it follows).
+                                            Dict.insert slug (blank (Just slug) d.version d.title d.body d.tags |> (\b -> { b | questions = String.join "\n" d.questions })) model.drafts
 
                                         else
                                             model.drafts
@@ -1237,7 +1232,28 @@ update ctx msg model =
                                     _ ->
                                         model.drafts
                         in
-                        settleKept ctx d.slug ({ model | doc = Got d, drafts = drafts, discardedBack = Nothing } |> pinSaid d.slug d.pinned)
+                        settleKept ctx
+                            d.slug
+                            ({ model
+                                | doc = Got d
+                                , drafts = drafts
+
+                                -- (The newer version it was told of is
+                                -- the one now read: nothing more to say.)
+                                , newer =
+                                    case model.newer of
+                                        Just ( slug, v ) ->
+                                            if slug == d.slug && d.latest >= v then
+                                                Nothing
+
+                                            else
+                                                model.newer
+
+                                        Nothing ->
+                                            Nothing
+                             }
+                                |> pinSaid d.slug d.pinned
+                            )
                             |> (\( m, c ) -> ( m, c, Nothing ))
 
                     Err e ->
@@ -1589,11 +1605,38 @@ update ctx msg model =
                     )
 
                 Err e ->
+                    let
+                        -- Refused because the doc moved on, or was
+                        -- deleted: the doc is read again, and the line
+                        -- over the editor says which, with the ways on
+                        -- (one message, naming the real latest version).
+                        conflict =
+                            List.member (Api.errorCode e) [ "changed", "deleted" ]
+                    in
                     ( { model
                         | drafts =
-                            Dict.update key (Maybe.map (\d -> { d | busy = False, error = Just (Api.errorMessage e), sent = Nothing })) model.drafts
+                            Dict.update key
+                                (Maybe.map
+                                    (\d ->
+                                        { d
+                                            | busy = False
+                                            , sent = Nothing
+                                            , error =
+                                                if conflict then
+                                                    Nothing
+
+                                                else
+                                                    Just (Api.errorMessage e)
+                                        }
+                                    )
+                                )
+                                model.drafts
                       }
-                    , Cmd.none
+                    , if conflict && key /= "" then
+                        fetchDoc ctx model ( key, Nothing )
+
+                      else
+                        Cmd.none
                     , Nothing
                     )
 
@@ -1610,7 +1653,7 @@ update ctx msg model =
                 Nothing ->
                     -- Nothing was kept: what was typed before the answer
                     -- is written now.
-                    ( answeredFor
+                    ( { answeredFor | keptBack = Dict.remove doc answeredFor.keptBack }
                     , case Dict.get doc answeredFor.drafts of
                         Just d ->
                             if d.touched then
@@ -1628,37 +1671,47 @@ update ctx msg model =
             -- The device's copy went away in another tab (saved there, or
             -- discarded). Heard, so nothing is written: an editor showing
             -- that draft and not typed in here reads the saved doc again.
-            case Dict.get doc model.drafts of
+            -- One typed in here has its words written back: they are this
+            -- tab's, and the line says they are kept. (That cannot go
+            -- round: a tab hears only a draft going, never one written.)
+            let
+                gone =
+                    { model | keptBack = Dict.remove doc model.keptBack }
+            in
+            case Dict.get doc gone.drafts of
                 Just d ->
-                    if DocDraft.rereads { restored = d.restored, touched = d.touched } then
-                        let
-                            dropped =
-                                { model | drafts = Dict.remove doc model.drafts, answered = Set.insert doc model.answered }
+                    case DocDraft.gone { restored = d.restored, touched = d.touched, worded = worded_ d } of
+                        DocDraft.Reread ->
+                            let
+                                dropped =
+                                    { gone | drafts = Dict.remove doc gone.drafts, answered = Set.insert doc gone.answered }
 
-                            ( next, cmd ) =
-                                if draftKey model.at == Just doc then
-                                    show ctx model.at dropped
+                                ( next, cmd ) =
+                                    if draftKey model.at == Just doc then
+                                        show ctx model.at dropped
 
-                                else
-                                    ( dropped, Cmd.none )
-                        in
-                        ( next
-                        , Cmd.batch
-                            [ cmd
-                            , if unsaved next then
-                                Cmd.none
+                                    else
+                                        ( dropped, Cmd.none )
+                            in
+                            ( next, Cmd.batch [ cmd, guardFor ctx model next ], Nothing )
 
-                              else
-                                ctx.guard False
-                            ]
-                        , Nothing
-                        )
+                        DocDraft.WriteBack ->
+                            ( gone, keep ctx { gone | answered = Set.insert doc gone.answered } doc d, Nothing )
 
-                    else
-                        ( model, Cmd.none, Nothing )
+                        DocDraft.Leave ->
+                            ( gone, Cmd.none, Nothing )
 
                 Nothing ->
-                    ( model, Cmd.none, Nothing )
+                    ( gone, Cmd.none, Nothing )
+
+        Wrote doc ok ->
+            -- The device's word on a write: kept, or not (storage full or
+            -- blocked). Only words it did not keep are guarded.
+            let
+                next =
+                    { model | drafts = Dict.update doc (Maybe.map (\d -> { d | unkept = not ok })) model.drafts }
+            in
+            ( next, guardFor ctx model next, Nothing )
 
         DiscardDraft ->
             -- The draft goes, from here and from the device, and the
@@ -1667,30 +1720,23 @@ update ctx msg model =
             case draftKey model.at |> Maybe.andThen (\k -> Dict.get k model.drafts |> Maybe.map (Tuple.pair k)) of
                 Just ( key, d ) ->
                     let
+                        -- (Only with the saved doc at hand, as the line
+                        -- offers it: there is always something to show,
+                        -- and to undo to.)
                         next =
-                            { model
-                                | drafts = Dict.update key (\_ -> savedDraft model key |> Maybe.map (\b -> { b | discarded = Just (keptOf d) })) model.drafts
+                            case savedDraft model key of
+                                Just b ->
+                                    { model | drafts = Dict.insert key { b | discarded = Just (keptOf d) } model.drafts }
 
-                                -- (The doc is still being read again: its
-                                -- editor, when it comes, offers the Undo.)
-                                , discardedBack =
-                                    if savedDraft model key == Nothing then
-                                        Just ( key, keptOf d )
-
-                                    else
-                                        Nothing
-                            }
+                                Nothing ->
+                                    model
                     in
                     ( next
-                    , Cmd.batch
-                        [ forget ctx key
-                        , if unsaved next then
-                            Cmd.none
+                    , if savedDraft model key == Nothing then
+                        Cmd.none
 
-                          else
-                            ctx.guard False
-                        , ctx.focus "av-doc-draft-undo"
-                        ]
+                      else
+                        Cmd.batch [ forget ctx key, guardFor ctx model next, ctx.focus "av-doc-draft-undo" ]
                     , Nothing
                     )
 
@@ -1708,14 +1754,7 @@ update ctx msg model =
                             in
                             ( { model | drafts = Dict.insert key back model.drafts }
                             , Cmd.batch
-                                [ keep ctx model key back
-                                , if unsaved model then
-                                    Cmd.none
-
-                                  else
-                                    ctx.guard True
-                                , ctx.focus "av-doc-draft-discard"
-                                ]
+                                [ keep ctx model key back, ctx.focus "av-doc-draft-discard" ]
                             , Nothing
                             )
 
@@ -2341,19 +2380,37 @@ as it is, as its rows would move under a finger.
 -}
 heard : Context -> Follow.Heard -> Model -> ( Model, Cmd Msg )
 heard ctx what model =
-    case
+    (case
         if what == Follow.Opened then
             Follow.opened (V.opening model.at model.views)
 
         else
             Just what
-    of
+     of
         Just news ->
             V.hear (vctx ctx model) model.at news model.views
                 |> (\( views, cmd ) -> ( { model | views = views, old = model.old || boardShown model }, Cmd.map ViewsMsg cmd ))
 
         Nothing ->
             ( model, Cmd.none )
+    )
+        |> Tuple.mapSecond
+            (\cmd ->
+                -- The doc being edited was saved elsewhere: it is read
+                -- again, so the line over the editor names the real
+                -- latest version (and an editor nothing was typed in
+                -- follows it).
+                case ( what, draftKey model.at ) of
+                    ( Follow.Doc slug _, Just key ) ->
+                        if slug == key then
+                            Cmd.batch [ cmd, fetchDoc ctx model ( slug, Nothing ) ]
+
+                        else
+                            cmd
+
+                    _ ->
+                        cmd
+            )
 
 
 {-| The page is seen again.
@@ -3533,7 +3590,16 @@ docView ctx model slug version =
                     else
                         Html.div [ class "av-head-acts" ]
                             [ docPin model d.slug
-                            , Html.a [ class "av-btn-primary", id "av-doc-edit", A.href (path (DocEdit slug)) ] [ Html.text "Edit" ]
+                            , Html.a [ class "av-btn-primary", id "av-doc-edit", A.href (path (DocEdit slug)) ]
+                                [ Html.text
+                                    -- A draft of it is kept (in this visit, or on the device).
+                                    (if Dict.member slug model.keptBack || (Dict.get slug model.drafts |> Maybe.map worded_ |> Maybe.withDefault False) then
+                                        "Edit draft"
+
+                                     else
+                                        "Edit"
+                                    )
+                                ]
                             ]
                 }
             , Html.div [ class "av-log av-detail-log", id "av-doc-page" ]
@@ -3839,7 +3905,13 @@ editorView ctx model key =
                 ]
             , Html.div [ class "av-doc-editor", classList [ ( "is-preview", d.preview ) ], id "av-doc-editor" ]
                 [ Html.div [ class "av-doc-edit-top" ]
-                    [ newerBanner ctx model { emptyDoc | slug = Maybe.withDefault "" d.slug }
+                    [ -- (The line under it says a newer version itself,
+                      -- once the doc is read again: one message.)
+                      if movedOf model d == Nothing then
+                        newerBanner ctx model { emptyDoc | slug = Maybe.withDefault "" d.slug }
+
+                      else
+                        Html.text ""
                     , keptLine ctx model d
                     , Html.label [ class "av-sr-only", A.for "av-doc-title-input" ] [ Html.text "Title" ]
                     , Field.view
@@ -3933,71 +4005,109 @@ or left by Close): said in a line, with when it was kept if that is more
 than a day ago, and Discard draft. When the saved doc moved on since the
 draft began: that, a link to read the new version, and "Keep my words on
 v2" with what it will do (the save will not overwrite anything until the
-person chooses that). A doc deleted since says so. After Discard draft,
-for as long as the editor stays open and untouched: Undo.
+person chooses that); the same whenever the doc moved on, with the
+editor open too. A doc deleted since says so. Words the device could not
+keep say that. After Discard draft, for as long as the editor stays open
+and untouched: Undo.
 -}
 keptLine : Context -> Model -> Draft -> Html Msg
 keptLine ctx model d =
     let
         saved =
-            case model.doc of
-                Got doc ->
-                    if Just doc.slug == d.slug then
-                        Just doc
-
-                    else
-                        Nothing
-
-                _ ->
-                    Nothing
+            savedOf model d
 
         line =
             Html.div [ class "av-doc-newer av-doc-draft-kept", id "av-doc-draft-kept", A.attribute "role" "status" ]
 
+        -- Only with the saved doc at hand: there is something to show in
+        -- the draft's place, and to undo to.
         discard =
-            Html.button [ A.type_ "button", class "av-link-btn", id "av-doc-draft-discard", E.onClick DiscardDraft ] [ Html.text "Discard draft" ]
+            if worded_ d && (d.slug == Nothing || saved /= Nothing) then
+                Html.button [ A.type_ "button", class "av-link-btn", id "av-doc-draft-discard", E.onClick DiscardDraft ] [ Html.text "Discard draft" ]
+
+            else
+                Html.text ""
 
         yours =
-            "Your draft, kept on this device"
-                ++ (if DocDraft.old { now = ctx.now, at = d.keptAt } then
-                        " " ++ WTime.ago ctx.now d.keptAt
+            if d.unkept then
+                "Your draft is not saved on this device: storage is full or blocked. "
 
-                    else
-                        ""
-                   )
-                ++ ". "
+            else
+                "Your draft, kept on this device"
+                    ++ (if DocDraft.old { now = ctx.now, at = d.keptAt } then
+                            " " ++ WTime.ago ctx.now d.keptAt
+
+                        else
+                            ""
+                       )
+                    ++ ". "
     in
-    case ( d.discarded, d.restored ) of
-        ( Just _, _ ) ->
+    case ( d.discarded, Maybe.map .deleted saved, movedOf model d ) of
+        ( Just _, _, _ ) ->
             line
                 [ Html.text "Draft discarded. "
                 , Html.button [ A.type_ "button", class "av-link-btn", id "av-doc-draft-undo", E.onClick UndoDiscard ] [ Html.text "Undo" ]
                 ]
 
-        ( Nothing, False ) ->
-            Html.text ""
+        ( Nothing, Just True, _ ) ->
+            line
+                [ Html.text
+                    (if not (worded_ d) then
+                        "This doc was deleted. "
 
-        ( Nothing, True ) ->
-            case ( Maybe.map .deleted saved, DocDraft.moved { base = d.base, saved = Maybe.map .version saved } ) of
-                ( Just True, _ ) ->
-                    line [ Html.text "This doc was deleted. Your draft is kept: copy what you need. ", discard ]
+                     else if d.unkept then
+                        "This doc was deleted. " ++ yours ++ "Copy what you need. "
 
-                ( _, Just ( from, to ) ) ->
-                    let
-                        v =
-                            "v" ++ String.fromInt to
-                    in
-                    line
-                        [ Html.text (yours ++ "It began from v" ++ String.fromInt from ++ " and the doc is now at " ++ v ++ ", so it cannot be saved as it is. ")
-                        , Html.a [ class "av-link-btn", id "av-doc-draft-read", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage (Maybe.withDefault "" d.slug)))) ] [ Html.text ("Read " ++ v) ]
-                        , Html.text " or "
-                        , Html.button [ A.type_ "button", class "av-link-btn", id "av-doc-draft-onto", E.onClick KeepOnLatest ] [ Html.text ("Keep my words on " ++ v) ]
-                        , Html.text (": saving will then replace " ++ v ++ " with your draft. ")
-                        , discard
-                        ]
+                     else
+                        "This doc was deleted. Your draft is kept: copy what you need. "
+                    )
+                , discard
+                ]
 
-                _ ->
-                    line [ Html.text yours, discard ]
+        ( Nothing, _, Just ( from, to ) ) ->
+            let
+                v =
+                    "v" ++ String.fromInt to
+            in
+            line
+                [ Html.text (yours ++ "It began from v" ++ String.fromInt from ++ " and the doc is now at " ++ v ++ ", so it cannot be saved as it is. ")
+                , Html.a [ class "av-link-btn", id "av-doc-draft-read", A.href (Route.toPath ctx.config.pageBase (Route.Docs (DocPage (Maybe.withDefault "" d.slug)))) ] [ Html.text ("Read " ++ v) ]
+                , Html.text " or "
+                , Html.button [ A.type_ "button", class "av-link-btn", id "av-doc-draft-onto", E.onClick KeepOnLatest ] [ Html.text ("Keep my words on " ++ v) ]
+                , Html.text (": saving will then replace " ++ v ++ " with your draft. ")
+                , discard
+                ]
+
+        _ ->
+            if d.restored || (d.unkept && worded_ d) then
+                line [ Html.text yours, discard ]
+
+            else
+                Html.text ""
+
+
+{-| The saved doc an editor's draft is of, when it is at hand.
+-}
+savedOf : Model -> Draft -> Maybe Doc
+savedOf model d =
+    case model.doc of
+        Got doc ->
+            if Just doc.slug == d.slug then
+                Just doc
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| The saved doc moved on since the draft began (whenever that is so:
+read back from the device, or while the editor was open).
+-}
+movedOf : Model -> Draft -> Maybe ( Int, Int )
+movedOf model d =
+    DocDraft.moved { base = d.base, saved = savedOf model d |> Maybe.map .version }
 
 
 {-| The questions a doc answers, under its head: "Answers", each a line.

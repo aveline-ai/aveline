@@ -1,4 +1,4 @@
-module Workspace.DocDraft exposing (Kept, after, decode, docOf, encode, joined, key, moved, old, rereads, same, takes, value)
+module Workspace.DocDraft exposing (Gone(..), Kept, after, decode, docOf, encode, gone, joined, key, moved, old, same, takes, value)
 
 {-| A doc being written, kept on the device (docs/client.md, "A doc's
 draft"): the rules, pure. The words of an editor (a new doc's, or one
@@ -10,7 +10,7 @@ log-out (`app.js`). Closing the editor keeps it.
 
 As the composer's (`Workspace.Composer`): a tab writes only on its own
 person's act, never on hearing anything. The one thing a tab hears is a
-draft going from the device in another tab (`rereads`).
+draft going from the device in another tab (`gone`).
 
 -}
 
@@ -181,13 +181,32 @@ old { now, at } =
     at > 0 && now - at > 24 * 60 * 60 * 1000
 
 
-{-| The device's copy went away in another tab (saved there, or
-discarded): an editor showing that draft and not typed in here reads the
-saved doc again; one typed in here is left as it is.
+{-| What an editor does on hearing that the device's copy went away in
+another tab (saved there, or discarded).
 -}
-rereads : { restored : Bool, touched : Bool } -> Bool
-rereads { restored, touched } =
-    restored && not touched
+type Gone
+    = -- showing that draft and not typed in here: the saved doc, read again
+      Reread
+      -- typed in here: its words are this tab's, and are written back
+    | WriteBack
+      -- nothing of its person's in it
+    | Leave
+
+
+{-| A write back cannot go round between tabs: a tab is told only of a
+draft going (`workspace.js`), and what is written back is never nothing
+(`value` of a draft typed in is its words).
+-}
+gone : { restored : Bool, touched : Bool, worded : Bool } -> Gone
+gone g =
+    if g.restored && not g.touched then
+        Reread
+
+    else if g.touched && g.worded then
+        WriteBack
+
+    else
+        Leave
 
 
 {-| The saved doc moved on since the draft began: from which version to
